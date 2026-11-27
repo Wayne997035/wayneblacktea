@@ -9,6 +9,8 @@
 **問「線上是什麼狀態」一律走 `railway` CLI,NEVER 用 `lsof -i :PORT` / `curl localhost` 回答。**
 MCP 設定裡寫的是 `http://127.0.0.1:<port>/mcp`,很容易看到就一路追下去 —— 但那是「這台機器怎麼連」,不是「服務跑在哪」。本機沒東西在聽不代表線上沒跑,反之亦然。
 
+**問「線上跑哪個版本 / 哪個 commit」→ 讀 MCP resource `wayneblacktea://system/build-info`**(Claude Code 用 `ReadMcpResourceTool`)。它是 resource 不是 tool,`tools/list` 與 `expand_tools` 的分組都列不到它,只找 tool 會誤以為沒有版本機制。`railway deployment list` 只答部署成功沒,NEVER 拿它或讀碼推線上版本。欄位意思與 `version` / `build_id` 的分工 → README「Checking what's running」。
+
 **auto-deploy 斷掉時的重連是 maintainer-only 動作** —— Railway 的 GitHub OAuth 重新授權要在瀏覽器裡做,代不了。所以「merge 完自動部署」不成立時,正確反應是回報並請 maintainer 重連,不是反覆 `railway up` 硬推;在重連之前,每次 merge 都要手動 `railway up`。
 
 ### 部署失敗時先查什麼
