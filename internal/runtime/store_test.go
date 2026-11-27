@@ -34,8 +34,6 @@ type backend struct {
 	rawBudget func(t *testing.T, id uuid.UUID) string
 	// count returns the number of rows in runtime_runs or runtime_turns.
 	count func(t *testing.T, table string) int
-	// sameUsage compares a stored usage_json with the persisted input.
-	sameUsage func(want, got string) bool
 }
 
 func openRuntimeSQLite(t *testing.T) backend {
@@ -74,7 +72,6 @@ func openRuntimeSQLite(t *testing.T) backend {
 			}
 			return n
 		},
-		sameUsage: func(want, got string) bool { return want == got },
 	}
 }
 
@@ -266,6 +263,50 @@ func runPersistTurnCases(t *testing.T, b backend) {
 		checkTurnRejected(t, b, newTurn(uuid.New(), -1), "{}", runtime.ErrInvalidTurnSequence)
 		checkTurnRejected(t, b, newTurn(uuid.New(), math.MaxInt32+1), "{}", runtime.ErrInvalidTurnSequence)
 	})
+	runUsageAcceptanceCases(t, b)
+}
+
+// runUsageAcceptanceCases: input json.Valid accepts but Postgres JSONB cannot
+// hold (or the normalised read-back cannot parse) is rejected up front on
+// both backends; look-alike input that is fine is accepted.
+// [F1127-91] [F1127-92] [F1127-93] [F1127-94]
+func runUsageAcceptanceCases(t *testing.T, b backend) {
+	t.Helper()
+	rejected := []struct{ name, usage string }{
+		{"number_outside_float64_is_rejected", `{"input_tokens":1e400}`},
+		{"nul_escape_is_rejected", `{"note":"a` + ju("0000") + `b"}`},
+		{"nul_escape_in_key_is_rejected", `{"` + ju("0000") + `k":1}`},
+		{"lone_surrogate_escape_is_rejected", `{"note":"` + ju("d800") + `"}`},
+		{"lone_low_surrogate_escape_is_rejected", `{"note":"` + ju("dc00") + `"}`},
+		{"high_surrogate_then_text_is_rejected", `{"note":"` + ju("d800") + `x"}`},
+		{"high_surrogate_then_non_low_escape_is_rejected", `{"note":"` + ju("d800", "0041") + `"}`},
+		{"high_surrogate_then_high_surrogate_is_rejected", `{"note":"` + ju("d800", "d800") + `"}`},
+		{"high_surrogate_at_end_of_string_is_rejected", `{"note":"x` + ju("dbff") + `"}`},
+		{"invalid_utf8_is_rejected", "{\"note\":\"\xff\"}"},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			checkTurnRejected(t, b, newTurn(uuid.New(), 1), tc.usage, runtime.ErrInvalidUsageJSON)
+		})
+	}
+	accepted := []struct{ name, usage string }{
+		{"escaped_backslash_u0000_text_is_accepted", `{"note":"\\u0000"}`},
+		{"surrogate_pair_is_accepted", `{"note":"` + ju("d83d", "de00") + `"}`},
+		{"escaped_backslash_ud800_text_is_accepted", `{"note":"\\ud800"}`},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			runID := uuid.New()
+			if err := b.store.PersistTurn(ctx, newTurn(runID, 1), tc.usage); err != nil {
+				t.Fatalf("PersistTurn(%s) must succeed: %v", tc.usage, err)
+			}
+			got, err := b.store.ListTurnsByRun(ctx, runID)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("ListTurnsByRun: %v %+v", err, got)
+			}
+		})
+	}
 }
 
 func checkTurnRoundTrip(t *testing.T, b backend) {
@@ -294,9 +335,21 @@ func checkTurnRoundTrip(t *testing.T, b backend) {
 	if got[0].ModelProvider != "anthropic" || got[0].ModelID != "claude-opus-5" {
 		t.Fatalf("provider/model not persisted: %+v", got[0].Turn)
 	}
-	if !b.sameUsage(usage, got[0].UsageJSON) {
+	// usage is already in normalised form, so both backends return it byte for byte.
+	if got[0].UsageJSON != usage {
 		t.Fatalf("usage not persisted: want %s got %s", usage, got[0].UsageJSON)
 	}
+}
+
+// ju returns the JSON escapes \uXXXX for the given hex code units. They are
+// assembled at run time so the source holds no literal escape that an editor
+// or tool could decode into the character itself.
+func ju(codes ...string) string {
+	var b strings.Builder
+	for _, c := range codes {
+		b.WriteString(`\` + "u" + c)
+	}
+	return b.String()
 }
 
 func checkTurnRejected(t *testing.T, b backend, turn runtime.Turn, usage string, want error) {
@@ -415,6 +468,7 @@ func TestRuntimeStore_DualBackendParity(t *testing.T) {
 		in.Status = runtime.Status("paused")
 		requireBothReject(t, sq, pg, in)
 	})
+	t.Run("usage_json_reads_back_byte_identical", func(t *testing.T) { checkParityUsageJSON(t, sq, pg) })
 	t.Run("budget_json_identical_keys", func(t *testing.T) {
 		in := fullRun(runtime.StatusFailed)
 		_, _ = persistAndReadBoth(t, sq, pg, in)
@@ -429,6 +483,71 @@ func TestRuntimeStore_DualBackendParity(t *testing.T) {
 			t.Fatalf("budget_json differs: %v vs %v", a, c)
 		}
 	})
+}
+
+// [F1127-90] The same usage input reads back byte-identical on both backends.
+// want is the normalised form (keys sorted, no whitespace, no HTML escaping)
+// where the decision fixes the spelling; number spelling is an implementation
+// choice, so those rows assert parity and JSON value only (want "").
+func checkParityUsageJSON(t *testing.T, sq, pg backend) {
+	t.Helper()
+	cases := []struct{ name, in, want string }{
+		{
+			"keys_sorted_whitespace_dropped",
+			`{ "output_tokens": 45, "input_tokens": 120, "cache": {"z": 1, "a": 2} }`,
+			`{"cache":{"a":2,"z":1},"input_tokens":120,"output_tokens":45}`,
+		},
+		{"array_order_kept", `[3, 1, 2]`, `[3,1,2]`},
+		{"html_characters_not_escaped", `{"note": "café <b>&"}`, `{"note":"café <b>&"}`},
+		{"top_level_null", ` null `, `null`},
+		{"empty_input_is_empty_object", ``, `{}`},
+		{"duplicate_key_last_wins", `{"a":1,"a":2}`, `{"a":2}`},
+		{"surrogate_pair_decoded", `{"note":"` + ju("d83d", "de00") + `"}`, `{"note":"😀"}`},
+		{"number_spellings", `{"n":1.0,"e":1e3,"f":1.5e-7,"big":12345678901234567890}`, ``},
+		{"negative_zero", `{"z":-0,"y":-0.0}`, ``},
+	}
+	ctx := context.Background()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			read := func(b backend) string {
+				t.Helper()
+				runID := uuid.New()
+				if err := b.store.PersistTurn(ctx, newTurn(runID, 1), tc.in); err != nil {
+					t.Fatalf("%s PersistTurn(%s): %v", b.name, tc.in, err)
+				}
+				got, err := b.store.ListTurnsByRun(ctx, runID)
+				if err != nil || len(got) != 1 {
+					t.Fatalf("%s ListTurnsByRun: %v %+v", b.name, err, got)
+				}
+				return got[0].UsageJSON
+			}
+			gotSQ, gotPG := read(sq), read(pg)
+			if gotSQ != gotPG {
+				t.Fatalf("backends diverge on %s\nsqlite:   %s\npostgres: %s", tc.in, gotSQ, gotPG)
+			}
+			if tc.want != "" && gotSQ != tc.want {
+				t.Fatalf("usage %s read back %s, want %s", tc.in, gotSQ, tc.want)
+			}
+			if tc.want == "" {
+				assertSameJSONValue(t, tc.in, gotSQ)
+			}
+		})
+	}
+}
+
+// assertSameJSONValue: the normalised text decodes to the input's value.
+func assertSameJSONValue(t *testing.T, in, got string) {
+	t.Helper()
+	var a, b any
+	if err := json.Unmarshal([]byte(in), &a); err != nil {
+		t.Fatalf("decode input %s: %v", in, err)
+	}
+	if err := json.Unmarshal([]byte(got), &b); err != nil {
+		t.Fatalf("decode read-back %s: %v", got, err)
+	}
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("read-back %s is not the value of input %s", got, in)
+	}
 }
 
 func persistAndReadBoth(t *testing.T, sq, pg backend, r runtime.Run) (gotSQ, gotPG *runtime.Run) {

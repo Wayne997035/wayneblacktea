@@ -186,13 +186,14 @@ func (s *RuntimeStore) PruneOlderThan(ctx context.Context, cutoff time.Time) (in
 }
 
 // PersistTurn implements runtime.StoreIface. [F1127-31] usageJSON "" is stored
-// as "{}"; non-JSON text is rejected so SQLite matches Postgres JSONB.
+// as "{}"; text runtime.ValidateUsageJSON rejects is not stored, so SQLite
+// accepts exactly what Postgres JSONB accepts.
 func (s *RuntimeStore) PersistTurn(ctx context.Context, t runtime.Turn, usageJSON string) error {
 	if usageJSON == "" {
 		usageJSON = "{}"
 	}
-	if !json.Valid([]byte(usageJSON)) {
-		return runtime.ErrInvalidUsageJSON
+	if err := runtime.ValidateUsageJSON(usageJSON); err != nil {
+		return errWrap("RuntimeStore.PersistTurn", err)
 	}
 	if t.Sequence < 0 || t.Sequence > math.MaxInt32 {
 		return runtime.ErrInvalidTurnSequence
@@ -235,7 +236,10 @@ FROM runtime_turns WHERE run_id = ? ORDER BY sequence ASC, started_at ASC`
 			&started, &finished, &finishReason, &usage); err != nil {
 			return nil, errWrap("RuntimeStore.ListTurnsByRun", err)
 		}
-		rec := runtime.TurnRecord{UsageJSON: usage}
+		rec := runtime.TurnRecord{}
+		if rec.UsageJSON, err = runtime.NormalizeUsageJSON(usage); err != nil {
+			return nil, errWrap("RuntimeStore.ListTurnsByRun", err)
+		}
 		rec.Sequence = seq
 		rec.ModelProvider, rec.ModelID = provider, modelID
 		rec.InputDigest, rec.OutputDigest = inDigest, outDigest

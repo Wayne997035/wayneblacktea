@@ -18,8 +18,9 @@ import (
 var ErrRunNotFound = errors.New("runtime: run not found")
 
 // ErrInvalidUsageJSON is returned by PersistTurn when usageJSON is non-empty
-// but not valid JSON. Both backends reject it up front so SQLite (which would
-// store any text) and Postgres (JSONB rejects it) behave the same.
+// and ValidateUsageJSON rejects it: not JSON, or JSON that Postgres JSONB
+// cannot hold or NormalizeUsageJSON cannot read back. Both backends reject it
+// up front so SQLite (which would store any text) and Postgres behave the same.
 var ErrInvalidUsageJSON = errors.New("runtime: usage json is not valid json")
 
 // ErrInvalidTurnSequence is returned by PersistTurn when Sequence is outside
@@ -42,17 +43,18 @@ type StoreIface interface {
 	// PruneOlderThan deletes runs and turns whose own started_at is before
 	// cutoff and returns the total number of rows removed from both tables.
 	PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
-	// PersistTurn writes one turn; usageJSON is stored verbatim ("" -> "{}").
+	// PersistTurn writes one turn; usageJSON is stored verbatim ("" -> "{}")
+	// after ValidateUsageJSON accepts it.
 	PersistTurn(ctx context.Context, t Turn, usageJSON string) error
 	// ListTurnsByRun returns the run's turns ordered by Sequence, each with
-	// its stored usage JSON.
+	// its usage JSON in NormalizeUsageJSON form.
 	ListTurnsByRun(ctx context.Context, runID uuid.UUID) ([]TurnRecord, error)
 }
 
 // TurnRecord is a persisted Turn plus its usage_json column. Turn itself has
 // no usage field (run.go is frozen for this slice), so the column travels
-// beside it. Postgres JSONB normalises whitespace, so compare usage as JSON
-// rather than as bytes when the backend is Postgres.
+// beside it. UsageJSON is normalised on read, so the same input reads back
+// byte-identical on both backends. [F1127-90]
 type TurnRecord struct {
 	Turn
 	UsageJSON string
@@ -194,8 +196,8 @@ func (s *Store) PersistTurn(ctx context.Context, t Turn, usageJSON string) error
 	if usageJSON == "" {
 		usageJSON = "{}"
 	}
-	if !json.Valid([]byte(usageJSON)) {
-		return ErrInvalidUsageJSON
+	if err := ValidateUsageJSON(usageJSON); err != nil {
+		return err
 	}
 	if t.Sequence < 0 || t.Sequence > math.MaxInt32 {
 		return ErrInvalidTurnSequence
@@ -231,6 +233,10 @@ func (s *Store) ListTurnsByRun(ctx context.Context, runID uuid.UUID) ([]TurnReco
 	}
 	out := make([]TurnRecord, 0, len(rows))
 	for _, r := range rows {
+		usage, err := NormalizeUsageJSON(string(r.UsageJson))
+		if err != nil {
+			return nil, fmt.Errorf("runtime store: list turns: %w", err)
+		}
 		out = append(out, TurnRecord{
 			Turn: Turn{
 				ID:            r.ID,
@@ -244,7 +250,7 @@ func (s *Store) ListTurnsByRun(ctx context.Context, runID uuid.UUID) ([]TurnReco
 				FinishedAt:    timePtrFromPg(r.FinishedAt),
 				FinishReason:  FinishReason(r.FinishReason.String),
 			},
-			UsageJSON: string(r.UsageJson),
+			UsageJSON: usage,
 		})
 	}
 	return out, nil

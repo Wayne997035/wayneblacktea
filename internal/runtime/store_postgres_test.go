@@ -2,8 +2,6 @@ package runtime_test
 
 import (
 	"context"
-	"encoding/json"
-	"reflect"
 	"sync"
 	"testing"
 
@@ -95,14 +93,6 @@ func openRuntimePostgres(t *testing.T) backend {
 				t.Fatalf("count %s: %v", table, err)
 			}
 			return n
-		},
-		// JSONB normalises whitespace, so compare as JSON values.
-		sameUsage: func(want, got string) bool {
-			var a, b any
-			if json.Unmarshal([]byte(want), &a) != nil || json.Unmarshal([]byte(got), &b) != nil {
-				return false
-			}
-			return reflect.DeepEqual(a, b)
 		},
 	}
 }
