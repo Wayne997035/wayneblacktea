@@ -1034,7 +1034,15 @@ func assertAssembleCtxIsRunCtx(t *testing.T, log *fakePortLog, before time.Time)
 func contextCompileNilAssembler(t *testing.T) {
 	spy := &workSessionSpy{res: activeSessionResult(uuid.New())}
 	caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: "stop", HadCapabilityWrite: true}}
-	p := RunParams{RepoName: "repo-x", Budget: NewInteractiveBudget()}
+	wsID, presenceID := uuid.New(), uuid.New()
+	p := RunParams{
+		WorkspaceID:       &wsID,
+		Trigger:           Trigger{Type: "user_intent", Ref: "r-nil"},
+		Principal:         Principal{Kind: "user", ID: "u-nil"},
+		PresenceSessionID: &presenceID,
+		RepoName:          "repo-x",
+		Budget:            NewInteractiveBudget(),
+	}
 	run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
 	if !errors.Is(err, ErrContextAssemblerRequired) {
 		t.Fatalf("err = %v, want wrapping ErrContextAssemblerRequired", err)
@@ -1049,7 +1057,25 @@ func contextCompileNilAssembler(t *testing.T) {
 		t.Errorf("ErrorCode = %q, want empty", run.ErrorCode)
 	}
 	if run.FinishedAt == nil {
-		t.Error("FinishedAt = nil, want set")
+		t.Fatal("FinishedAt = nil, want set")
+	}
+	if run.StartedAt.IsZero() || run.FinishedAt.Before(run.StartedAt) {
+		t.Errorf("StartedAt = %v, FinishedAt = %v, want StartedAt set and FinishedAt not before it", run.StartedAt, *run.FinishedAt)
+	}
+	if run.WorkspaceID == nil || *run.WorkspaceID != wsID {
+		t.Errorf("WorkspaceID = %v, want %s", run.WorkspaceID, wsID)
+	}
+	if run.Trigger != p.Trigger {
+		t.Errorf("Trigger = %+v, want %+v", run.Trigger, p.Trigger)
+	}
+	if run.Principal != p.Principal {
+		t.Errorf("Principal = %+v, want %+v", run.Principal, p.Principal)
+	}
+	if run.PresenceSessionID == nil || *run.PresenceSessionID != presenceID {
+		t.Errorf("PresenceSessionID = %v, want %s", run.PresenceSessionID, presenceID)
+	}
+	if run.Budget != p.Budget {
+		t.Errorf("Budget = %+v, want %+v", run.Budget, p.Budget)
 	}
 	if caller.calls != 0 {
 		t.Errorf("Generate called %d times, want 0", caller.calls)
