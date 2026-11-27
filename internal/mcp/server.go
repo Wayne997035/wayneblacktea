@@ -723,9 +723,3 @@ func jsonText(v any) (*mcp.CallToolResult, error) {
 	}
 	return mcp.NewToolResultText(string(out)), nil
 }
-
-// waitBackground blocks until every background audit write tracked in
-// bgWrites has finished. [F1127-08] Test-only by convention: newTestMCPServer
-// calls it before closing the store; no handler or production shutdown path
-// may call it, or a response would wait on its own audit write.
-func (s *Server) waitBackground() { s.bgWrites.Wait() }
