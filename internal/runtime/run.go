@@ -65,8 +65,8 @@ type Run struct {
 	HadCapabilityWrite bool
 }
 
-// RunParams is the input to RunLoop. RepoName is unused here; slice 3f reads
-// it for the work-session lookup.
+// RunParams is the input to RunLoop. RepoName and WorkspaceID select the
+// active work session RunLoop looks up when it attaches Run.WorkSessionID.
 type RunParams struct {
 	WorkspaceID       *uuid.UUID
 	Trigger           Trigger

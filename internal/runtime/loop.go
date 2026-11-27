@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Wayne997035/wayneblacktea/internal/worksession"
 )
 
 var (
@@ -63,6 +65,10 @@ type LoopOptions struct {
 	// DuplicateCallThreshold is how many consecutive byte-identical Output
 	// values stop the run. Zero or negative means DefaultDuplicateCallThreshold.
 	DuplicateCallThreshold int
+	// WorkSessionStore is used once per run, at finalization, to look up the
+	// active work session of the run's workspace and repo (slice 3f). nil skips
+	// the whole attach step. [F1127-45]
+	WorkSessionStore worksession.StoreIface
 }
 
 // resolve returns the effective per-call deadline and duplicate threshold,
@@ -148,6 +154,38 @@ func classifyGenerateFailure(
 	}
 }
 
+// shouldAttachWorkSession reports whether a run is tied to the active work
+// session: only a run that had a capability write qualifies, and only when the
+// lookup found an active session. A pure Q&A run is never attached, whatever
+// the session state. Pure: no context, no I/O. [F1127-40]
+func shouldAttachWorkSession(hadCapabilityWrite bool, active *worksession.ActiveSessionResult) bool {
+	return hadCapabilityWrite && active != nil && active.Active
+}
+
+// attachWorkSession sets run.WorkSessionID from the active work session of the
+// run's workspace and repo. It is best-effort: any GetActive error (including
+// worksession.ErrNotFound) means no attach and never touches Status,
+// FinishReason or the caller's error. ctx is the caller's original context, not
+// the run-deadline context, which may have just expired. [F1127-41]
+func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOptions) {
+	// [F1127-45] No store or no repo: nothing to look up.
+	if opts.WorkSessionStore == nil || p.RepoName == "" {
+		return
+	}
+	workspaceID := uuid.Nil // [F1127-41] legacy runs without a workspace
+	if p.WorkspaceID != nil {
+		workspaceID = *p.WorkspaceID
+	}
+	active, err := opts.WorkSessionStore.GetActive(ctx, workspaceID, p.RepoName)
+	if err != nil { // [F1127-44] a failed side lookup never fails the run
+		return
+	}
+	// [F1127-42] Active with no Session row cannot be attached.
+	if shouldAttachWorkSession(run.HadCapabilityWrite, active) && active.Session != nil {
+		run.WorkSessionID = &active.Session.ID
+	}
+}
+
 // RunLoop runs the minimal interactive loop: validate budget, compile context,
 // then call the model once per turn until it signals stop, a safeguard trips,
 // or the budget is exceeded.
@@ -173,6 +211,11 @@ func classifyGenerateFailure(
 // (FinishReasonProviderDeadlineExceeded) > any other model error. Only that
 // last case sets Run.ErrorCode; every loop-decided termination leaves it empty
 // and is told apart by FinishReason.
+//
+// [F1127-43] On the way out, a run that had a capability write gets
+// Run.WorkSessionID set to the active work session of its workspace and repo
+// (see attachWorkSession), whatever Status it ended in. The start-up rejection
+// paths do not attach.
 func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts LoopOptions) (Run, error) {
 	if p.Budget.MaxTurns <= 0 || p.Budget.MaxDuration <= 0 {
 		return Run{}, fmt.Errorf("%w: MaxTurns=%d MaxDuration=%s must both be positive",
@@ -204,6 +247,31 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		StartedAt:         start,
 	}
 
+	// [F1127-43] The single finalization point: every created-Run termination
+	// below comes back through runTurns, so attach runs exactly once and no
+	// return point inside the loop can miss it. The two start-up rejections
+	// above return before this point on purpose and never look up a session.
+	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{start, callDeadline, dupThreshold})
+	attachWorkSession(origCtx, &run, p, opts)
+	return run, err
+}
+
+// loopTiming groups the per-run clock values runTurns needs.
+type loopTiming struct {
+	start        time.Time
+	callDeadline time.Duration
+	dupThreshold int
+}
+
+// runTurns is the turn loop of RunLoop: it runs turns until the model signals
+// stop, a safeguard trips, the run is cancelled or the budget is exceeded, and
+// returns the finished Run with the termination error. It never attaches a work
+// session; RunLoop does that once on the way out. [F1127-43]
+func runTurns(
+	origCtx, runCtx context.Context, caller ModelCaller, run Run, tm loopTiming,
+) (Run, error) {
+	start, callDeadline, dupThreshold := tm.start, tm.callDeadline, tm.dupThreshold
+
 	finish := func(status Status, reason FinishReason) {
 		now := time.Now()
 		run.Status = status
@@ -225,7 +293,7 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		}
 		// [F1124-31] Judge the budget before the turn starts, with the
 		// sequence number of the turn about to run (first turn = 1).
-		if exceeded, reason := p.Budget.CheckExceeded(Elapsed{Turns: seq, Duration: time.Since(start)}); exceeded {
+		if exceeded, reason := run.Budget.CheckExceeded(Elapsed{Turns: seq, Duration: time.Since(start)}); exceeded {
 			finish(StatusFailed, reason)
 			return run, fmt.Errorf("%w: %s", ErrBudgetExceeded, reason)
 		}

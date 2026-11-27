@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Wayne997035/wayneblacktea/internal/worksession"
 )
 
 // countingCaller counts Generate calls. If failAfter > 0 it calls t.Fatalf once
@@ -479,4 +483,292 @@ func TestRuntimeLoop_PositiveCostBudget_RejectedFailClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// workSessionSpy embeds worksession.StoreIface and overrides only GetActive.
+// The other eleven methods are left nil on purpose: if the loop ever called one,
+// the nil interface would panic and the test would go red.
+type workSessionSpy struct {
+	worksession.StoreIface
+	calls     int
+	gotWS     uuid.UUID
+	gotRepo   string
+	gotCtxErr error
+	res       *worksession.ActiveSessionResult
+	err       error
+}
+
+func (s *workSessionSpy) GetActive(ctx context.Context, workspaceID uuid.UUID, repoName string) (*worksession.ActiveSessionResult, error) {
+	s.calls++
+	s.gotWS, s.gotRepo, s.gotCtxErr = workspaceID, repoName, ctx.Err()
+	return s.res, s.err
+}
+
+func activeSessionResult(id uuid.UUID) *worksession.ActiveSessionResult {
+	return &worksession.ActiveSessionResult{Active: true, Session: &worksession.Session{ID: id}}
+}
+
+// F1127-40 (truth table from the 3f spec: each row flips one input)
+func TestShouldAttachWorkSession_TruthTable(t *testing.T) {
+	cases := []struct {
+		name   string
+		write  bool
+		active *worksession.ActiveSessionResult
+		want   bool
+	}{
+		{"write and active session", true, &worksession.ActiveSessionResult{Active: true}, true},
+		{"no write but active session", false, &worksession.ActiveSessionResult{Active: true}, false},
+		{"write but inactive result", true, &worksession.ActiveSessionResult{Active: false}, false},
+		{"write but nil result", true, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldAttachWorkSession(tc.write, tc.active); got != tc.want {
+				t.Errorf("shouldAttachWorkSession(%v, %+v) = %v, want %v", tc.write, tc.active, got, tc.want)
+			}
+		})
+	}
+}
+
+// F1127-41 (g3:343 happy path plus the argument the lookup must receive)
+func TestRuntimeLoop_AttachesRelevantWorkSession(t *testing.T) {
+	wsID, sessionID := uuid.New(), uuid.New()
+	cases := []struct {
+		name        string
+		workspaceID *uuid.UUID
+		wantWS      uuid.UUID
+	}{
+		{"workspace set", &wsID, wsID},
+		{"workspace nil is uuid.Nil", nil, uuid.Nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &workSessionSpy{res: activeSessionResult(sessionID)}
+			caller := fixedResponseModelCaller{Response: GenerateResponse{Output: "done", FinishReason: "stop", HadCapabilityWrite: true}}
+			p := RunParams{WorkspaceID: tc.workspaceID, RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}
+			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if run.WorkSessionID == nil || *run.WorkSessionID != sessionID {
+				t.Fatalf("WorkSessionID = %v, want %s", run.WorkSessionID, sessionID)
+			}
+			if spy.calls != 1 || spy.gotWS != tc.wantWS || spy.gotRepo != "wayneblacktea" {
+				t.Errorf("GetActive calls=%d ws=%s repo=%q, want 1/%s/wayneblacktea", spy.calls, spy.gotWS, spy.gotRepo, tc.wantWS)
+			}
+		})
+	}
+}
+
+// F1127-42 (g3:344: an active session alone is not enough; plus an active
+// result that carries no Session row must not panic)
+func TestRuntimeLoop_DoesNotAttachIrrelevantWorkSession(t *testing.T) {
+	cases := []struct {
+		name  string
+		write bool
+		res   *worksession.ActiveSessionResult
+	}{
+		{"pure Q&A with active session", false, activeSessionResult(uuid.New())},
+		{"write but active result has nil Session", true, &worksession.ActiveSessionResult{Active: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &workSessionSpy{res: tc.res}
+			caller := fixedResponseModelCaller{Response: GenerateResponse{Output: "x", FinishReason: "stop", HadCapabilityWrite: tc.write}}
+			p := RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}
+			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if run.WorkSessionID != nil {
+				t.Errorf("WorkSessionID = %v, want nil", run.WorkSessionID)
+			}
+		})
+	}
+}
+
+// F1127-43 (spec exception: the budget-exceeded run wrote on turn 1, so it
+// still gets the session)
+func TestRuntimeLoop_AttachesWorkSession_EvenWhenBudgetExceeded(t *testing.T) {
+	sessionID := uuid.New()
+	spy := &workSessionSpy{res: activeSessionResult(sessionID)}
+	caller := &countingCaller{t: t, resp: GenerateResponse{Output: "w", HadCapabilityWrite: true}, failAfter: 5}
+	p := RunParams{RepoName: "wayneblacktea", Budget: Budget{MaxTurns: 1, MaxDuration: 120 * time.Second}}
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+	if !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("err = %v, want ErrBudgetExceeded", err)
+	}
+	if run.WorkSessionID == nil || *run.WorkSessionID != sessionID {
+		t.Errorf("WorkSessionID = %v, want %s", run.WorkSessionID, sessionID)
+	}
+	if run.Status != StatusFailed || run.FinishReason != FinishReasonMaxTurns {
+		t.Errorf("status %q reason %q, want failed/%q", run.Status, run.FinishReason, FinishReasonMaxTurns)
+	}
+}
+
+// F1127-43 (every termination path that has a created Run attaches, and the
+// attach does not change how that path ended)
+func TestRuntimeLoop_AttachesWorkSession_OnEveryTerminalPath(t *testing.T) {
+	writeTurn := GenerateResponse{Output: "wrote", HadCapabilityWrite: true}
+	cases := []struct {
+		name        string
+		opts        LoopOptions
+		budget      Budget
+		fn          func(t *testing.T, cancel context.CancelFunc, ctx context.Context, call int) (GenerateResponse, error)
+		wantStatus  Status
+		wantReason  FinishReason
+		wantErrIs   error
+		wantErrCode string
+		wantCtxErr  error // ctx.Err() the lookup must see
+	}{
+		{
+			name:   "turn-start cancel",
+			budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second},
+			fn: func(_ *testing.T, cancel context.CancelFunc, _ context.Context, _ int) (GenerateResponse, error) {
+				cancel()
+				return writeTurn, nil
+			},
+			wantStatus: StatusCancelled, wantReason: FinishReasonCancelled, wantErrIs: context.Canceled,
+			// The spy does not react to ctx, so it attaches; a real store would
+			// fail on the cancelled ctx and the run would not attach (best-effort).
+			wantCtxErr: context.Canceled,
+		},
+		{
+			name:   "model error",
+			budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second},
+			fn: func(_ *testing.T, _ context.CancelFunc, _ context.Context, call int) (GenerateResponse, error) {
+				if call == 1 {
+					return writeTurn, nil
+				}
+				return GenerateResponse{}, errors.New("boom")
+			},
+			wantStatus: StatusFailed, wantReason: "", wantErrCode: errorCodeModel,
+		},
+		{
+			name:   "run MaxDuration",
+			budget: Budget{MaxTurns: 12, MaxDuration: 50 * time.Millisecond},
+			fn: func(t *testing.T, _ context.CancelFunc, ctx context.Context, call int) (GenerateResponse, error) {
+				if call == 1 {
+					return writeTurn, nil
+				}
+				return GenerateResponse{}, blockUntilDone(t, ctx)
+			},
+			wantStatus: StatusFailed, wantReason: FinishReasonMaxDuration, wantErrIs: ErrBudgetExceeded,
+		},
+		{
+			name:   "single call deadline",
+			opts:   LoopOptions{ProviderCallDeadline: 20 * time.Millisecond},
+			budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second},
+			fn: func(t *testing.T, _ context.CancelFunc, ctx context.Context, call int) (GenerateResponse, error) {
+				if call == 1 {
+					return writeTurn, nil
+				}
+				return GenerateResponse{}, blockUntilDone(t, ctx)
+			},
+			wantStatus: StatusFailed, wantReason: FinishReasonProviderDeadlineExceeded, wantErrIs: context.DeadlineExceeded,
+		},
+		{
+			name:   "duplicate call guard",
+			opts:   LoopOptions{DuplicateCallThreshold: 3},
+			budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second},
+			fn: func(_ *testing.T, _ context.CancelFunc, _ context.Context, call int) (GenerateResponse, error) {
+				return GenerateResponse{Output: "same", HadCapabilityWrite: call == 1}, nil
+			},
+			wantStatus: StatusFailed, wantReason: FinishReasonDuplicateCallGuard, wantErrIs: ErrDuplicateCallGuard,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionID := uuid.New()
+			spy := &workSessionSpy{res: activeSessionResult(sessionID)}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			caller := &funcCaller{fn: func(c context.Context, call int, _ GenerateRequest) (GenerateResponse, error) {
+				return tc.fn(t, cancel, c, call)
+			}}
+			tc.opts.WorkSessionStore = spy
+			run, err := RunLoop(ctx, caller, RunParams{RepoName: "wayneblacktea", Budget: tc.budget}, tc.opts)
+			if err == nil {
+				t.Fatal("err = nil, want the path's own termination error")
+			}
+			if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
+				t.Errorf("err = %v, want wrapping %v", err, tc.wantErrIs)
+			}
+			if run.Status != tc.wantStatus || run.FinishReason != tc.wantReason || run.ErrorCode != tc.wantErrCode {
+				t.Errorf("status %q reason %q code %q, want %q/%q/%q",
+					run.Status, run.FinishReason, run.ErrorCode, tc.wantStatus, tc.wantReason, tc.wantErrCode)
+			}
+			if spy.calls != 1 {
+				t.Fatalf("GetActive calls = %d, want 1", spy.calls)
+			}
+			if !errors.Is(spy.gotCtxErr, tc.wantCtxErr) { // errors.Is(nil, nil) is true
+				t.Errorf("ctx.Err() seen by GetActive = %v, want %v (the caller's ctx, not the run ctx)", spy.gotCtxErr, tc.wantCtxErr)
+			}
+			if run.WorkSessionID == nil || *run.WorkSessionID != sessionID {
+				t.Errorf("WorkSessionID = %v, want %s", run.WorkSessionID, sessionID)
+			}
+		})
+	}
+}
+
+// F1127-44 (a failed lookup never fails the run or changes how it ended)
+func TestRuntimeLoop_WorkSessionLookupError_DoesNotFailRun(t *testing.T) {
+	cases := []struct {
+		name string
+		res  *worksession.ActiveSessionResult
+		err  error
+	}{
+		{"ErrNotFound", nil, worksession.ErrNotFound},
+		{"arbitrary error", nil, errors.New("db down")},
+		{"result and error together: error wins", activeSessionResult(uuid.New()), errors.New("db down")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &workSessionSpy{res: tc.res, err: tc.err}
+			caller := fixedResponseModelCaller{Response: GenerateResponse{Output: "ok", FinishReason: "stop", HadCapabilityWrite: true}}
+			p := RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}
+			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if run.Status != StatusCompleted || run.FinishReason != "stop" {
+				t.Errorf("status %q reason %q, want completed/stop", run.Status, run.FinishReason)
+			}
+			if run.WorkSessionID != nil {
+				t.Errorf("WorkSessionID = %v, want nil", run.WorkSessionID)
+			}
+			if spy.calls != 1 {
+				t.Errorf("GetActive calls = %d, want 1", spy.calls)
+			}
+		})
+	}
+}
+
+// F1127-45 (no lookup without a repo, without a store, or on a start-up rejection)
+func TestRuntimeLoop_NoRepoOrNoStore_SkipsWorkSessionLookup(t *testing.T) {
+	write := fixedResponseModelCaller{Response: GenerateResponse{Output: "ok", FinishReason: "stop", HadCapabilityWrite: true}}
+	t.Run("empty repo", func(t *testing.T) {
+		spy := &workSessionSpy{res: activeSessionResult(uuid.New())}
+		run, err := RunLoop(context.Background(), write, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{WorkSessionStore: spy})
+		if err != nil || run.WorkSessionID != nil || spy.calls != 0 {
+			t.Errorf("err=%v WorkSessionID=%v calls=%d, want nil/nil/0", err, run.WorkSessionID, spy.calls)
+		}
+	})
+	t.Run("nil store", func(t *testing.T) {
+		run, err := RunLoop(context.Background(), write, RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}, LoopOptions{})
+		if err != nil || run.WorkSessionID != nil {
+			t.Errorf("err=%v WorkSessionID=%v, want nil/nil", err, run.WorkSessionID)
+		}
+	})
+	t.Run("start-up rejection", func(t *testing.T) {
+		spy := &workSessionSpy{res: activeSessionResult(uuid.New())}
+		p := RunParams{RepoName: "wayneblacktea", Budget: Budget{MaxTurns: 0, MaxDuration: 120 * time.Second}}
+		run, err := RunLoop(context.Background(), write, p, LoopOptions{WorkSessionStore: spy})
+		if !errors.Is(err, ErrInvalidBudget) {
+			t.Fatalf("err = %v, want ErrInvalidBudget", err)
+		}
+		if spy.calls != 0 || run.WorkSessionID != nil {
+			t.Errorf("calls=%d WorkSessionID=%v, want 0/nil", spy.calls, run.WorkSessionID)
+		}
+	})
 }
