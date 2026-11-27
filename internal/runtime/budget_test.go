@@ -148,3 +148,66 @@ func TestBudget_NewInteractiveBudget_UsesDefaults(t *testing.T) {
 		t.Errorf("NewInteractiveBudget() literal defaults drifted: %+v", got)
 	}
 }
+
+// F1127-20
+func TestBudget_MaxExternalWrites_DefaultValue(t *testing.T) {
+	tests := []struct {
+		name string
+		got  int
+	}{
+		{"interactive", DefaultInteractiveMaxExternalWrites},
+		{"operator", DefaultOperatorMaxExternalWrites},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != 0 {
+				t.Errorf("default max external writes = %d, want 0", tc.got)
+			}
+		})
+	}
+}
+
+// F1127-21
+func TestBudget_MaxExternalWrites_DenyOnExceed(t *testing.T) {
+	tests := []struct {
+		name      string
+		max       int
+		attempted int
+		want      bool
+	}{
+		{"zero max denies one write", 0, 1, false},
+		{"limit exactly met is allowed", 2, 2, true},
+		{"over limit is denied", 2, 3, false},
+		{"under limit is allowed", 2, 1, true},
+		{"negative max denies one write", -1, 1, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b := Budget{MaxExternalWrites: tc.max}
+			if got := b.ExternalWriteAllowed(tc.attempted); got != tc.want {
+				t.Errorf("Budget{MaxExternalWrites:%d}.ExternalWriteAllowed(%d) = %v, want %v", tc.max, tc.attempted, got, tc.want)
+			}
+		})
+	}
+}
+
+// F1127-22 (F1127-23: spec pack 67_SLOS_BUDGETS.md lists the same default in both budget lists)
+func TestBudget_NewInteractiveBudget_ExternalWritesDeniedByDefault(t *testing.T) {
+	tests := []struct {
+		name string
+		b    Budget
+	}{
+		{"NewInteractiveBudget", NewInteractiveBudget()},
+		{"zero Budget", Budget{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.b.ExternalWriteAllowed(1) {
+				t.Errorf("%s allows an external write, want deny", tc.name)
+			}
+			if tc.b.MaxExternalWrites != 0 {
+				t.Errorf("%s MaxExternalWrites = %d, want 0", tc.name, tc.b.MaxExternalWrites)
+			}
+		})
+	}
+}

@@ -30,12 +30,14 @@ Interactive:
 - max tool calls 20
 - max duration 120 s
 - configurable cost ceiling
+- max external writes: 0 (Phase 1-2; GTD decision 7a77498c)
 
 Operator:
 - lower per-run cost
 - strict concurrency
 - rate limits
 - backoff
+- max external writes: 0 (Phase 1-2; GTD decision 7a77498c)
 
 ## Perception
 
