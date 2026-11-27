@@ -66,8 +66,9 @@ COPY --from=frontend /web/dist ./cmd/server/web/dist
 # only consulted when WBT_COMMIT was left at its sentinel. Date is derived in the
 # same branch, so it moves together with Commit and never claims a build time
 # for a build whose commit is unknown. Version is deliberately NOT derived —
-# only a goreleaser tagged release sets a real version, a commit SHA must not
-# masquerade as one.
+# only an explicit WBT_VERSION sets a real version (the Railway service
+# variable, set to the new tag at every PR merge; see docs/ops.md), a commit
+# SHA must not masquerade as one.
 #
 # The hex assertion is load-bearing, not decoration. This value is interpolated
 # into the -ldflags string, and go build re-splits that string on whitespace —

@@ -11,6 +11,17 @@ MCP 設定裡寫的是 `http://127.0.0.1:<port>/mcp`,很容易看到就一路追
 
 **問「線上跑哪個版本 / 哪個 commit」→ 讀 MCP resource `wayneblacktea://system/build-info`**(Claude Code 用 `ReadMcpResourceTool`)。它是 resource 不是 tool,`tools/list` 與 `expand_tools` 的分組都列不到它,只找 tool 會誤以為沒有版本機制。`railway deployment list` 只答部署成功沒,NEVER 拿它或讀碼推線上版本。欄位意思與 `version` / `build_id` 的分工 → README「Checking what's running」。
 
+### 發版:每一支 PR merge 都要一個版號
+
+每支 PR merge 到 master 之後,Lead 在同一輪做完四步:
+
+1. 定版號(semver,類型判準照 Conventional Commits https://www.conventionalcommits.org/):`feat` 升 minor,`fix` / `chore` / `docs` / `refactor` 升 patch。major 停在 1 —— Go module 升 v2 起要把 module path 改成加 `/v2`(https://go.dev/ref/mod#major-version-suffixes),那是另一個決策。
+2. 把 tag 打在 merge commit 上並推到 origin。
+3. `railway variable set WBT_VERSION=<同一個版號>`(會觸發重新部署)。
+4. 部署完讀 `wayneblacktea://system/build-info`:`version` 等於新 tag、`commit` 等於 merge commit,兩者都對才算發版完成。
+
+只打 tag 不改變數,線上照樣回 `v0.0.0-<建置時間>-<commit12>`;忘了改變數,線上會顯示上一版的號,看起來像真的、比 `v0.0.0` 更容易誤判 —— 所以第 4 步不可省。
+
 **auto-deploy 斷掉時的重連是 maintainer-only 動作** —— Railway 的 GitHub OAuth 重新授權要在瀏覽器裡做,代不了。所以「merge 完自動部署」不成立時,正確反應是回報並請 maintainer 重連,不是反覆 `railway up` 硬推;在重連之前,每次 merge 都要手動 `railway up`。
 
 ### 部署失敗時先查什麼
