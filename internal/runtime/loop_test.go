@@ -1031,6 +1031,30 @@ func assertAssembleCtxIsRunCtx(t *testing.T, log *fakePortLog, before time.Time)
 	}
 }
 
+// assertCreatedRunIdentity checks that a run returned from the nil-assembler
+// path carries the same identity fields as the main path's Run, and sane times.
+func assertCreatedRunIdentity(t *testing.T, run Run, p RunParams) {
+	t.Helper()
+	if run.StartedAt.IsZero() || run.FinishedAt.Before(run.StartedAt) {
+		t.Errorf("StartedAt = %v, FinishedAt = %v, want StartedAt set and FinishedAt not before it", run.StartedAt, *run.FinishedAt)
+	}
+	if run.WorkspaceID == nil || *run.WorkspaceID != *p.WorkspaceID {
+		t.Errorf("WorkspaceID = %v, want %s", run.WorkspaceID, p.WorkspaceID)
+	}
+	if run.Trigger != p.Trigger {
+		t.Errorf("Trigger = %+v, want %+v", run.Trigger, p.Trigger)
+	}
+	if run.Principal != p.Principal {
+		t.Errorf("Principal = %+v, want %+v", run.Principal, p.Principal)
+	}
+	if run.PresenceSessionID == nil || *run.PresenceSessionID != *p.PresenceSessionID {
+		t.Errorf("PresenceSessionID = %v, want %s", run.PresenceSessionID, p.PresenceSessionID)
+	}
+	if run.Budget != p.Budget {
+		t.Errorf("Budget = %+v, want %+v", run.Budget, p.Budget)
+	}
+}
+
 func contextCompileNilAssembler(t *testing.T) {
 	spy := &workSessionSpy{res: activeSessionResult(uuid.New())}
 	caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: "stop", HadCapabilityWrite: true}}
@@ -1059,24 +1083,7 @@ func contextCompileNilAssembler(t *testing.T) {
 	if run.FinishedAt == nil {
 		t.Fatal("FinishedAt = nil, want set")
 	}
-	if run.StartedAt.IsZero() || run.FinishedAt.Before(run.StartedAt) {
-		t.Errorf("StartedAt = %v, FinishedAt = %v, want StartedAt set and FinishedAt not before it", run.StartedAt, *run.FinishedAt)
-	}
-	if run.WorkspaceID == nil || *run.WorkspaceID != wsID {
-		t.Errorf("WorkspaceID = %v, want %s", run.WorkspaceID, wsID)
-	}
-	if run.Trigger != p.Trigger {
-		t.Errorf("Trigger = %+v, want %+v", run.Trigger, p.Trigger)
-	}
-	if run.Principal != p.Principal {
-		t.Errorf("Principal = %+v, want %+v", run.Principal, p.Principal)
-	}
-	if run.PresenceSessionID == nil || *run.PresenceSessionID != presenceID {
-		t.Errorf("PresenceSessionID = %v, want %s", run.PresenceSessionID, presenceID)
-	}
-	if run.Budget != p.Budget {
-		t.Errorf("Budget = %+v, want %+v", run.Budget, p.Budget)
-	}
+	assertCreatedRunIdentity(t, run, p)
 	if caller.calls != 0 {
 		t.Errorf("Generate called %d times, want 0", caller.calls)
 	}
