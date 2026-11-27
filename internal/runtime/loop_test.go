@@ -72,7 +72,8 @@ func TestRuntimeLoop_InteractiveRun_HappyPath(t *testing.T) {
 func TestRuntimeLoop_ModelError_FailsRun(t *testing.T) {
 	boom := errors.New("boom")
 	caller := &countingCaller{t: t, err: boom}
-	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
+	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()},
+		LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want wrapping boom", err)
 	}
@@ -297,11 +298,31 @@ func TestRuntimeLoop_DuplicateCallGuard_BreaksPingPong(t *testing.T) {
 		wantDup   bool
 	}{
 		{"threshold 3 identical", LoopOptions{DuplicateCallThreshold: 3, ContextAssembler: newFakeAssembler(t)}, []string{"same text"}, 3, true},
-		{"zero threshold uses default 3", LoopOptions{ContextAssembler: newFakeAssembler(t)}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
-		{"negative threshold uses default", LoopOptions{DuplicateCallThreshold: -1, ContextAssembler: newFakeAssembler(t)}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
+		{
+			"zero threshold uses default 3",
+			LoopOptions{ContextAssembler: newFakeAssembler(t)},
+			[]string{"same text"},
+			DefaultDuplicateCallThreshold, true,
+		},
+		{
+			"negative threshold uses default",
+			LoopOptions{DuplicateCallThreshold: -1, ContextAssembler: newFakeAssembler(t)},
+			[]string{"same text"},
+			DefaultDuplicateCallThreshold, true,
+		},
 		{"threshold 2", LoopOptions{DuplicateCallThreshold: 2, ContextAssembler: newFakeAssembler(t)}, []string{"same text"}, 2, true},
-		{"alternating outputs never trip", LoopOptions{DuplicateCallThreshold: 2, ContextAssembler: newFakeAssembler(t)}, []string{"a", "b"}, 12, false},
-		{"streak broken then restarted", LoopOptions{DuplicateCallThreshold: 3, ContextAssembler: newFakeAssembler(t)}, []string{"a", "a", "b", "b", "b"}, 5, true},
+		{
+			"alternating outputs never trip",
+			LoopOptions{DuplicateCallThreshold: 2, ContextAssembler: newFakeAssembler(t)},
+			[]string{"a", "b"},
+			12, false,
+		},
+		{
+			"streak broken then restarted",
+			LoopOptions{DuplicateCallThreshold: 3, ContextAssembler: newFakeAssembler(t)},
+			[]string{"a", "a", "b", "b", "b"},
+			5, true,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -348,7 +369,8 @@ func TestRuntimeLoop_ProviderDeadlineExceeded_FinishReasonSet(t *testing.T) {
 	}}
 	p := RunParams{Budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second}}
 	start := time.Now()
-	run, err := RunLoop(context.Background(), caller, p, LoopOptions{ProviderCallDeadline: 20 * time.Millisecond, ContextAssembler: newFakeAssembler(t)})
+	run, err := RunLoop(context.Background(), caller, p,
+		LoopOptions{ProviderCallDeadline: 20 * time.Millisecond, ContextAssembler: newFakeAssembler(t)})
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Errorf("RunLoop took %s, want < 1s", elapsed)
 	}
@@ -387,7 +409,8 @@ func TestRuntimeLoop_NoRawChainOfThoughtPersisted(t *testing.T) {
 		}
 		return GenerateResponse{Output: "thinking", RawReasoning: sentinel}, nil
 	}}
-	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
+	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()},
+		LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if err != nil {
 		t.Fatalf("RunLoop err = %v", err)
 	}
@@ -753,13 +776,15 @@ func TestRuntimeLoop_NoRepoOrNoStore_SkipsWorkSessionLookup(t *testing.T) {
 	write := fixedResponseModelCaller{Response: GenerateResponse{Output: "ok", FinishReason: "stop", HadCapabilityWrite: true}}
 	t.Run("empty repo", func(t *testing.T) {
 		spy := &workSessionSpy{res: activeSessionResult(uuid.New())}
-		run, err := RunLoop(context.Background(), write, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
+		run, err := RunLoop(context.Background(), write, RunParams{Budget: NewInteractiveBudget()},
+			LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
 		if err != nil || run.WorkSessionID != nil || spy.calls != 0 {
 			t.Errorf("err=%v WorkSessionID=%v calls=%d, want nil/nil/0", err, run.WorkSessionID, spy.calls)
 		}
 	})
 	t.Run("nil store", func(t *testing.T) {
-		run, err := RunLoop(context.Background(), write, RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
+		run, err := RunLoop(context.Background(), write, RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()},
+			LoopOptions{ContextAssembler: newFakeAssembler(t)})
 		if err != nil || run.WorkSessionID != nil {
 			t.Errorf("err=%v WorkSessionID=%v, want nil/nil", err, run.WorkSessionID)
 		}
@@ -845,7 +870,8 @@ func TestRuntimeLoop_WorkSessionLookupError_LogsWarnExceptNotFound(t *testing.T)
 			t.Cleanup(func() { slog.SetDefault(prev) })
 
 			p := RunParams{Budget: NewInteractiveBudget(), RepoName: "wayneblacktea"}
-			run, err := RunLoop(context.Background(), writeThenStop(), p, LoopOptions{WorkSessionStore: &workSessionSpy{err: tc.err}, ContextAssembler: newFakeAssembler(t)})
+			run, err := RunLoop(context.Background(), writeThenStop(), p,
+				LoopOptions{WorkSessionStore: &workSessionSpy{err: tc.err}, ContextAssembler: newFakeAssembler(t)})
 			if err != nil || run.Status != StatusCompleted {
 				t.Fatalf("err = %v status %q, want nil/completed", err, run.Status)
 			}
