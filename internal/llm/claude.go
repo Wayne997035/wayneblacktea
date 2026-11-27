@@ -179,6 +179,16 @@ func sanitiseClaudeErr(err error) error {
 	return sanitiseTransportErr(err)
 }
 
+// SanitiseProviderErr is the exported form of sanitiseClaudeErr for callers
+// outside this package that hold a raw *anthropic.Error from a direct SDK call
+// (internal/ai, internal/snapshot). The result keeps only status + request id
+// for SDK errors; other errors pass through sanitiseTransportErr, so wrapped
+// sentinels such as context.Canceled still satisfy errors.Is. nil stays nil.
+// [F1127-70]
+func SanitiseProviderErr(err error) error {
+	return sanitiseClaudeErr(err)
+}
+
 // Compile-time assertion that ClaudeClient satisfies JSONClient.
 var _ JSONClient = (*ClaudeClient)(nil)
 

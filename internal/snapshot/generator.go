@@ -144,7 +144,8 @@ func (g *Generator) Generate(
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("snapshot generator: Haiku API call for %q: %w", slug, err)
+		// [F1127-79] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		return nil, fmt.Errorf("snapshot generator: Haiku API call for %q: %w", slug, llm.SanitiseProviderErr(err))
 	}
 
 	if len(resp.Content) == 0 {

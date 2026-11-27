@@ -125,7 +125,8 @@ func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, er
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("atomizer: API call failed: %w", err)
+		// [F1127-76] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		return nil, fmt.Errorf("atomizer: API call failed: %w", llm.SanitiseProviderErr(err))
 	}
 	a.costRecorder().Record(ctx, a.workspaceID, aicost.RecordParams{
 		Caller:           "atomizer.Atomize",
@@ -196,7 +197,8 @@ func (a *Atomizer) Consolidate(ctx context.Context, text string) (*ConsolidatedA
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("consolidator: API call failed: %w", err)
+		// [F1127-77] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		return nil, fmt.Errorf("consolidator: API call failed: %w", llm.SanitiseProviderErr(err))
 	}
 	a.costRecorder().Record(ctx, a.workspaceID, aicost.RecordParams{
 		Caller:           "atomizer.Consolidate",
