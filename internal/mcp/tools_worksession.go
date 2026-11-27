@@ -732,6 +732,12 @@ func wrapUntrustedContextPack(pack *contextpack.Pack) *contextpack.Pack {
 				items[i].Reasons = clipSafeSlice(items[i].Reasons, gtdBodyMaxRunes)
 			}
 			items[i].Provenance = neutralizeProvenanceMap(items[i].Provenance)
+			// [F1127-54] Typed provenance free text; times, Stale and Layer are
+			// not free text and stay as they are. [F1127-55] a reflection test
+			// fails when any other string field of Item is added unhandled.
+			items[i].ProvenanceInfo.SourceType = neutralizeBoundaryMarkers(items[i].ProvenanceInfo.SourceType)
+			items[i].ProvenanceInfo.SourceID = neutralizeBoundaryMarkers(items[i].ProvenanceInfo.SourceID)
+			items[i].ProvenanceInfo.Reason = neutralizeBoundaryMarkers(items[i].ProvenanceInfo.Reason)
 		}
 		out.Items = items
 	}

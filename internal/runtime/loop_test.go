@@ -3,6 +3,8 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Wayne997035/wayneblacktea/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/internal/worksession"
 )
 
@@ -41,7 +44,7 @@ func TestRuntimeLoop_InteractiveRun_HappyPath(t *testing.T) {
 		Principal: Principal{Kind: "user", ID: "u1"},
 		Budget:    Budget{MaxTurns: 12, MaxDuration: 120 * time.Second},
 	}
-	run, err := RunLoop(context.Background(), caller, p, LoopOptions{})
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if err != nil {
 		t.Fatalf("RunLoop err = %v, want nil", err)
 	}
@@ -69,7 +72,7 @@ func TestRuntimeLoop_InteractiveRun_HappyPath(t *testing.T) {
 func TestRuntimeLoop_ModelError_FailsRun(t *testing.T) {
 	boom := errors.New("boom")
 	caller := &countingCaller{t: t, err: boom}
-	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{})
+	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want wrapping boom", err)
 	}
@@ -86,7 +89,7 @@ func TestRuntimeLoop_MaxTurnsExceeded_FinishReasonSet(t *testing.T) {
 	const maxTurns = 2
 	caller := &countingCaller{t: t, resp: GenerateResponse{FinishReason: ""}, failAfter: maxTurns + 3}
 	p := RunParams{Budget: Budget{MaxTurns: maxTurns, MaxDuration: 120 * time.Second}}
-	run, err := RunLoop(context.Background(), caller, p, LoopOptions{})
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if !errors.Is(err, ErrBudgetExceeded) {
 		t.Fatalf("err = %v, want ErrBudgetExceeded", err)
 	}
@@ -124,7 +127,7 @@ func TestRuntimeLoop_ZeroBudget_RejectedFailClosed(t *testing.T) {
 			// Returns "stop" so that, if the check were removed, the loop
 			// would run exactly one turn and calls==1 would turn this red.
 			caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: "stop"}, failAfter: 5}
-			run, err := RunLoop(context.Background(), caller, RunParams{Budget: tc.budget}, LoopOptions{})
+			run, err := RunLoop(context.Background(), caller, RunParams{Budget: tc.budget}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 			if !errors.Is(err, ErrInvalidBudget) {
 				t.Errorf("err = %v, want ErrInvalidBudget", err)
 			}
@@ -151,7 +154,7 @@ func TestRuntimeLoop_InteractiveBudget_Accepted(t *testing.T) {
 	for name, b := range budgets {
 		t.Run(name, func(t *testing.T) {
 			caller := &countingCaller{t: t, resp: GenerateResponse{Output: "ok", FinishReason: "stop"}, failAfter: 5}
-			run, err := RunLoop(context.Background(), caller, RunParams{Budget: b}, LoopOptions{})
+			run, err := RunLoop(context.Background(), caller, RunParams{Budget: b}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 			if err != nil {
 				t.Fatalf("err = %v, want nil", err)
 			}
@@ -199,7 +202,7 @@ func TestRuntimeLoop_ContextCancelled_StopsPromptly(t *testing.T) {
 		return GenerateResponse{}, blockUntilDone(t, c)
 	}}
 	start := time.Now()
-	run, err := RunLoop(ctx, caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{})
+	run, err := RunLoop(ctx, caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Errorf("RunLoop took %s after cancel, want < 1s", elapsed)
 	}
@@ -222,7 +225,7 @@ func TestRuntimeLoop_ContextPreCancelled_NoGenerateCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: ""}, failAfter: 5}
-	run, err := RunLoop(ctx, caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{})
+	run, err := RunLoop(ctx, caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if caller.calls != 0 {
 		t.Errorf("Generate calls = %d, want 0", caller.calls)
 	}
@@ -245,7 +248,7 @@ func TestRuntimeLoop_CancelBeatsBudgetAtTurnStart(t *testing.T) {
 		return GenerateResponse{Output: "x"}, nil
 	}}
 	p := RunParams{Budget: Budget{MaxTurns: 1, MaxDuration: 120 * time.Second}}
-	run, err := RunLoop(ctx, caller, p, LoopOptions{})
+	run, err := RunLoop(ctx, caller, p, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if caller.calls != 1 {
 		t.Errorf("Generate calls = %d, want 1", caller.calls)
 	}
@@ -274,7 +277,7 @@ func TestRuntimeLoop_NegativeProviderCallDeadline_UsesDefault(t *testing.T) {
 		}
 		return GenerateResponse{Output: "ok", FinishReason: "stop"}, nil
 	}}
-	opts := LoopOptions{ProviderCallDeadline: -time.Second}
+	opts := LoopOptions{ProviderCallDeadline: -time.Second, ContextAssembler: newFakeAssembler(t)}
 	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, opts)
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
@@ -293,12 +296,12 @@ func TestRuntimeLoop_DuplicateCallGuard_BreaksPingPong(t *testing.T) {
 		wantTurns int
 		wantDup   bool
 	}{
-		{"threshold 3 identical", LoopOptions{DuplicateCallThreshold: 3}, []string{"same text"}, 3, true},
-		{"zero threshold uses default 3", LoopOptions{}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
-		{"negative threshold uses default", LoopOptions{DuplicateCallThreshold: -1}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
-		{"threshold 2", LoopOptions{DuplicateCallThreshold: 2}, []string{"same text"}, 2, true},
-		{"alternating outputs never trip", LoopOptions{DuplicateCallThreshold: 2}, []string{"a", "b"}, 12, false},
-		{"streak broken then restarted", LoopOptions{DuplicateCallThreshold: 3}, []string{"a", "a", "b", "b", "b"}, 5, true},
+		{"threshold 3 identical", LoopOptions{DuplicateCallThreshold: 3, ContextAssembler: newFakeAssembler(t)}, []string{"same text"}, 3, true},
+		{"zero threshold uses default 3", LoopOptions{ContextAssembler: newFakeAssembler(t)}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
+		{"negative threshold uses default", LoopOptions{DuplicateCallThreshold: -1, ContextAssembler: newFakeAssembler(t)}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
+		{"threshold 2", LoopOptions{DuplicateCallThreshold: 2, ContextAssembler: newFakeAssembler(t)}, []string{"same text"}, 2, true},
+		{"alternating outputs never trip", LoopOptions{DuplicateCallThreshold: 2, ContextAssembler: newFakeAssembler(t)}, []string{"a", "b"}, 12, false},
+		{"streak broken then restarted", LoopOptions{DuplicateCallThreshold: 3, ContextAssembler: newFakeAssembler(t)}, []string{"a", "a", "b", "b", "b"}, 5, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -345,7 +348,7 @@ func TestRuntimeLoop_ProviderDeadlineExceeded_FinishReasonSet(t *testing.T) {
 	}}
 	p := RunParams{Budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second}}
 	start := time.Now()
-	run, err := RunLoop(context.Background(), caller, p, LoopOptions{ProviderCallDeadline: 20 * time.Millisecond})
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{ProviderCallDeadline: 20 * time.Millisecond, ContextAssembler: newFakeAssembler(t)})
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Errorf("RunLoop took %s, want < 1s", elapsed)
 	}
@@ -384,7 +387,7 @@ func TestRuntimeLoop_NoRawChainOfThoughtPersisted(t *testing.T) {
 		}
 		return GenerateResponse{Output: "thinking", RawReasoning: sentinel}, nil
 	}}
-	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{})
+	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if err != nil {
 		t.Fatalf("RunLoop err = %v", err)
 	}
@@ -410,7 +413,7 @@ func TestRuntimeLoop_BlockingCaller_StopsAtMaxDuration(t *testing.T) {
 	}}
 	p := RunParams{Budget: Budget{MaxTurns: 12, MaxDuration: 50 * time.Millisecond}}
 	start := time.Now()
-	run, err := RunLoop(context.Background(), caller, p, LoopOptions{})
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Errorf("RunLoop took %s, want < 1s", elapsed)
 	}
@@ -441,7 +444,7 @@ func TestRuntimeLoop_CancelBeatsMaxDuration(t *testing.T) {
 		return GenerateResponse{}, c.Err()
 	}}
 	p := RunParams{Budget: Budget{MaxTurns: 12, MaxDuration: 50 * time.Millisecond}}
-	run, err := RunLoop(origCtx, caller, p, LoopOptions{})
+	run, err := RunLoop(origCtx, caller, p, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 	if run.Status != StatusCancelled || run.FinishReason != FinishReasonCancelled || run.ErrorCode != "" {
 		t.Errorf("run = status %q reason %q code %q, want cancelled/cancelled/empty", run.Status, run.FinishReason, run.ErrorCode)
 	}
@@ -468,7 +471,7 @@ func TestRuntimeLoop_PositiveCostBudget_RejectedFailClosed(t *testing.T) {
 			// would run exactly one turn and calls==1 would turn this red.
 			caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: "stop"}, failAfter: 5}
 			b := Budget{MaxTurns: 12, MaxDuration: 120 * time.Second, MaxCostMicroUSD: tc.cost}
-			run, err := RunLoop(context.Background(), caller, RunParams{Budget: b}, LoopOptions{})
+			run, err := RunLoop(context.Background(), caller, RunParams{Budget: b}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 			if !errors.Is(err, ErrCostBudgetUnsupported) {
 				t.Fatalf("err = %v, want ErrCostBudgetUnsupported", err)
 			}
@@ -546,7 +549,7 @@ func TestRuntimeLoop_AttachesRelevantWorkSession(t *testing.T) {
 			spy := &workSessionSpy{res: activeSessionResult(sessionID)}
 			caller := fixedResponseModelCaller{Response: GenerateResponse{Output: "done", FinishReason: "stop", HadCapabilityWrite: true}}
 			p := RunParams{WorkspaceID: tc.workspaceID, RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}
-			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
 			if err != nil {
 				t.Fatalf("err = %v, want nil", err)
 			}
@@ -576,7 +579,7 @@ func TestRuntimeLoop_DoesNotAttachIrrelevantWorkSession(t *testing.T) {
 			spy := &workSessionSpy{res: tc.res}
 			caller := fixedResponseModelCaller{Response: GenerateResponse{Output: "x", FinishReason: "stop", HadCapabilityWrite: tc.write}}
 			p := RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}
-			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
 			if err != nil {
 				t.Fatalf("err = %v, want nil", err)
 			}
@@ -594,7 +597,7 @@ func TestRuntimeLoop_AttachesWorkSession_EvenWhenBudgetExceeded(t *testing.T) {
 	spy := &workSessionSpy{res: activeSessionResult(sessionID)}
 	caller := &countingCaller{t: t, resp: GenerateResponse{Output: "w", HadCapabilityWrite: true}, failAfter: 5}
 	p := RunParams{RepoName: "wayneblacktea", Budget: Budget{MaxTurns: 1, MaxDuration: 120 * time.Second}}
-	run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
 	if !errors.Is(err, ErrBudgetExceeded) {
 		t.Fatalf("err = %v, want ErrBudgetExceeded", err)
 	}
@@ -657,7 +660,7 @@ func TestRuntimeLoop_AttachesWorkSession_OnEveryTerminalPath(t *testing.T) {
 		},
 		{
 			name:   "single call deadline",
-			opts:   LoopOptions{ProviderCallDeadline: 20 * time.Millisecond},
+			opts:   LoopOptions{ProviderCallDeadline: 20 * time.Millisecond, ContextAssembler: newFakeAssembler(t)},
 			budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second},
 			fn: func(t *testing.T, _ context.CancelFunc, ctx context.Context, call int) (GenerateResponse, error) {
 				if call == 1 {
@@ -669,7 +672,7 @@ func TestRuntimeLoop_AttachesWorkSession_OnEveryTerminalPath(t *testing.T) {
 		},
 		{
 			name:   "duplicate call guard",
-			opts:   LoopOptions{DuplicateCallThreshold: 3},
+			opts:   LoopOptions{DuplicateCallThreshold: 3, ContextAssembler: newFakeAssembler(t)},
 			budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second},
 			fn: func(_ *testing.T, _ context.CancelFunc, _ context.Context, call int) (GenerateResponse, error) {
 				return GenerateResponse{Output: "same", HadCapabilityWrite: call == 1}, nil
@@ -687,6 +690,7 @@ func TestRuntimeLoop_AttachesWorkSession_OnEveryTerminalPath(t *testing.T) {
 				return tc.fn(t, cancel, c, call)
 			}}
 			tc.opts.WorkSessionStore = spy
+			tc.opts.ContextAssembler = newFakeAssembler(t)
 			run, err := RunLoop(ctx, caller, RunParams{RepoName: "wayneblacktea", Budget: tc.budget}, tc.opts)
 			if err == nil {
 				t.Fatal("err = nil, want the path's own termination error")
@@ -727,7 +731,7 @@ func TestRuntimeLoop_WorkSessionLookupError_DoesNotFailRun(t *testing.T) {
 			spy := &workSessionSpy{res: tc.res, err: tc.err}
 			caller := fixedResponseModelCaller{Response: GenerateResponse{Output: "ok", FinishReason: "stop", HadCapabilityWrite: true}}
 			p := RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}
-			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+			run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
 			if err != nil {
 				t.Fatalf("err = %v, want nil", err)
 			}
@@ -749,13 +753,13 @@ func TestRuntimeLoop_NoRepoOrNoStore_SkipsWorkSessionLookup(t *testing.T) {
 	write := fixedResponseModelCaller{Response: GenerateResponse{Output: "ok", FinishReason: "stop", HadCapabilityWrite: true}}
 	t.Run("empty repo", func(t *testing.T) {
 		spy := &workSessionSpy{res: activeSessionResult(uuid.New())}
-		run, err := RunLoop(context.Background(), write, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{WorkSessionStore: spy})
+		run, err := RunLoop(context.Background(), write, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
 		if err != nil || run.WorkSessionID != nil || spy.calls != 0 {
 			t.Errorf("err=%v WorkSessionID=%v calls=%d, want nil/nil/0", err, run.WorkSessionID, spy.calls)
 		}
 	})
 	t.Run("nil store", func(t *testing.T) {
-		run, err := RunLoop(context.Background(), write, RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}, LoopOptions{})
+		run, err := RunLoop(context.Background(), write, RunParams{RepoName: "wayneblacktea", Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
 		if err != nil || run.WorkSessionID != nil {
 			t.Errorf("err=%v WorkSessionID=%v, want nil/nil", err, run.WorkSessionID)
 		}
@@ -763,7 +767,7 @@ func TestRuntimeLoop_NoRepoOrNoStore_SkipsWorkSessionLookup(t *testing.T) {
 	t.Run("start-up rejection", func(t *testing.T) {
 		spy := &workSessionSpy{res: activeSessionResult(uuid.New())}
 		p := RunParams{RepoName: "wayneblacktea", Budget: Budget{MaxTurns: 0, MaxDuration: 120 * time.Second}}
-		run, err := RunLoop(context.Background(), write, p, LoopOptions{WorkSessionStore: spy})
+		run, err := RunLoop(context.Background(), write, p, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
 		if !errors.Is(err, ErrInvalidBudget) {
 			t.Fatalf("err = %v, want ErrInvalidBudget", err)
 		}
@@ -807,7 +811,7 @@ func TestRuntimeLoop_WorkSessionLookupHangs_ReturnsWithinTimeout(t *testing.T) {
 	spy := &hangingWorkSessionSpy{t: t}
 	p := RunParams{Budget: NewInteractiveBudget(), RepoName: "wayneblacktea"}
 	start := time.Now()
-	run, err := RunLoop(context.Background(), writeThenStop(), p, LoopOptions{WorkSessionStore: spy})
+	run, err := RunLoop(context.Background(), writeThenStop(), p, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Errorf("RunLoop took %s with a hung store, want < 1s", elapsed)
 	}
@@ -841,7 +845,7 @@ func TestRuntimeLoop_WorkSessionLookupError_LogsWarnExceptNotFound(t *testing.T)
 			t.Cleanup(func() { slog.SetDefault(prev) })
 
 			p := RunParams{Budget: NewInteractiveBudget(), RepoName: "wayneblacktea"}
-			run, err := RunLoop(context.Background(), writeThenStop(), p, LoopOptions{WorkSessionStore: &workSessionSpy{err: tc.err}})
+			run, err := RunLoop(context.Background(), writeThenStop(), p, LoopOptions{WorkSessionStore: &workSessionSpy{err: tc.err}, ContextAssembler: newFakeAssembler(t)})
 			if err != nil || run.Status != StatusCompleted {
 				t.Fatalf("err = %v status %q, want nil/completed", err, run.Status)
 			}
@@ -851,6 +855,208 @@ func TestRuntimeLoop_WorkSessionLookupError_LogsWarnExceptNotFound(t *testing.T)
 			}
 			if tc.wantLog && !strings.Contains(out, "level=WARN") {
 				t.Errorf("lookup failure not logged at WARN: %q", out)
+			}
+		})
+	}
+}
+
+// proceduralScore returns the Score of the procedural item of a pack.
+func proceduralScore(t *testing.T, pack *contextpack.Pack) float64 {
+	t.Helper()
+	for _, it := range pack.Items {
+		if it.Type == contextpack.TypeProcedure {
+			return it.Score
+		}
+	}
+	t.Fatalf("pack has no procedural item: %+v", pack.Items)
+	return 0
+}
+
+const contextCompileMaxDuration = 3 * time.Second
+
+// contextCompileParams is the RunParams of the F1127-52 happy case; every
+// field the context compile must forward is set.
+func contextCompileParams(projectID, taskID *uuid.UUID, files []string) RunParams {
+	return RunParams{
+		Trigger:      Trigger{Type: "user_intent", Ref: "r1"},
+		Principal:    Principal{Kind: "user", ID: "u1"},
+		Budget:       Budget{MaxTurns: 5, MaxDuration: contextCompileMaxDuration},
+		RepoName:     "repo-x",
+		ProjectID:    projectID,
+		TaskID:       taskID,
+		Objective:    "deploy status",
+		FilesTouched: files,
+	}
+}
+
+// twoTurnCaller does not stop on turn 1 and stops on turn 2, recording both
+// requests.
+func twoTurnCaller(reqs *[]GenerateRequest) *funcCaller {
+	return &funcCaller{fn: func(_ context.Context, call int, req GenerateRequest) (GenerateResponse, error) {
+		*reqs = append(*reqs, req)
+		if call == 1 {
+			return GenerateResponse{Output: "thinking"}, nil
+		}
+		return GenerateResponse{Output: "done", FinishReason: "stop"}, nil
+	}}
+}
+
+// F1127-52, F1127-53. Assembler is a concrete type, so the fake cannot see the
+// Request itself; each Request field is judged by what the ports received.
+func TestRuntimeLoop_ContextCompile_UsesRealContextPack_NotStub(t *testing.T) {
+	t.Run("happy: real Assemble, pack on every turn", contextCompileHappy)
+	t.Run("nil assembler fails the run without calling the model", contextCompileNilAssembler)
+	t.Run("start-up rejections win over the assembler check", contextCompileRejectionOrder)
+}
+
+// assertPortsSawRequest checks the port-side observation of every Request field.
+func assertPortsSawRequest(t *testing.T, log *fakePortLog, pack *contextpack.Pack, projectID, taskID uuid.UUID) {
+	t.Helper()
+	if got := log.assembleCalls(); got != 1 {
+		t.Errorf("Assemble ran %d times, want exactly 1", got)
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.taskIDs) != 1 || log.taskIDs[0] != taskID {
+		t.Errorf("GetTaskByID args = %v, want [%s]", log.taskIDs, taskID)
+	}
+	if len(log.projectIDs) != 1 || log.projectIDs[0] != projectID {
+		t.Errorf("GetProjectByID args = %v, want [%s]", log.projectIDs, projectID)
+	}
+	if len(log.proceduralFs) != 1 || log.proceduralFs[0].RepoName != "repo-x" {
+		t.Errorf("procedural QueryFilter = %+v, want RepoName repo-x", log.proceduralFs)
+	}
+	if len(log.knowledgeQs) != 1 || log.knowledgeQs[0] != "deploy status" || pack.Objective != "deploy status" {
+		t.Errorf("SearchReadOnly queries = %v, pack.Objective = %q, want both \"deploy status\"", log.knowledgeQs, pack.Objective)
+	}
+}
+
+func contextCompileHappy(t *testing.T) {
+	projectID, taskID := uuid.New(), uuid.New()
+	asm, log := newFakeAssemblerWithLog(t, "internal/a.go")
+	var reqs []GenerateRequest
+
+	before := time.Now()
+	run, err := RunLoop(context.Background(), twoTurnCaller(&reqs),
+		contextCompileParams(&projectID, &taskID, []string{"internal/a.go", "other.go"}), LoopOptions{ContextAssembler: asm})
+	if err != nil {
+		t.Fatalf("RunLoop err = %v", err)
+	}
+	if len(reqs) != 2 {
+		t.Fatalf("Generate calls = %d, want 2", len(reqs))
+	}
+	for i, r := range reqs {
+		if r.ContextPack == nil || len(r.ContextPack.Items) == 0 {
+			t.Fatalf("turn %d ContextPack = %+v, want non-nil with items", i+1, r.ContextPack)
+		}
+	}
+	pack := reqs[0].ContextPack
+	assertPortsSawRequest(t, log, pack, projectID, taskID)
+
+	// FilesTouched: compare with a control run that passes none.
+	ctrlAsm, _ := newFakeAssemblerWithLog(t, "internal/a.go")
+	var ctrlReqs []GenerateRequest
+	if _, cerr := RunLoop(context.Background(), twoTurnCaller(&ctrlReqs),
+		contextCompileParams(&projectID, &taskID, nil), LoopOptions{ContextAssembler: ctrlAsm}); cerr != nil {
+		t.Fatalf("control RunLoop err = %v", cerr)
+	}
+	if with, without := proceduralScore(t, pack), proceduralScore(t, ctrlReqs[0].ContextPack); with <= without {
+		t.Errorf("procedural score with FilesTouched = %v, without = %v, want with > without", with, without)
+	}
+
+	assertAssembleCtxIsRunCtx(t, log, before)
+
+	// Digest is recomputed here from the pack the model received.
+	raw, err := json.Marshal(pack.Items)
+	if err != nil {
+		t.Fatalf("marshal items: %v", err)
+	}
+	sum := sha256.Sum256(raw)
+	want := "sha256:" + hex.EncodeToString(sum[:])
+	if run.ContextDigest != want {
+		t.Errorf("ContextDigest = %q, want %q", run.ContextDigest, want)
+	}
+	if old := sha256Digest("user_intentr1useru1"); run.ContextDigest == old {
+		t.Errorf("ContextDigest still equals the old trigger/principal formula %q", old)
+	}
+	for i, r := range reqs {
+		if r.ContextDigest != want {
+			t.Errorf("turn %d ContextDigest = %q, want %q", i+1, r.ContextDigest, want)
+		}
+	}
+}
+
+// assertAssembleCtxIsRunCtx: the ctx the ports saw carries the run deadline,
+// before+MaxDuration <= deadline <= atPort+MaxDuration, so it is runCtx and not
+// the caller's deadline-free context.
+func assertAssembleCtxIsRunCtx(t *testing.T, log *fakePortLog, before time.Time) {
+	t.Helper()
+	pc, ok := log.firstCtx("knowledge.SearchReadOnly")
+	if !ok {
+		t.Fatal("no port received a context")
+	}
+	deadline, hasDeadline := pc.ctx.Deadline()
+	if !hasDeadline {
+		t.Fatal("Assemble ctx has no deadline, want the run deadline (runCtx)")
+	}
+	lo, hi := before.Add(contextCompileMaxDuration), pc.at.Add(contextCompileMaxDuration)
+	if deadline.Before(lo) || deadline.After(hi) {
+		t.Errorf("deadline %s not within [%s, %s]", deadline, lo, hi)
+	}
+}
+
+func contextCompileNilAssembler(t *testing.T) {
+	spy := &workSessionSpy{res: activeSessionResult(uuid.New())}
+	caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: "stop", HadCapabilityWrite: true}}
+	p := RunParams{RepoName: "repo-x", Budget: NewInteractiveBudget()}
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{WorkSessionStore: spy})
+	if !errors.Is(err, ErrContextAssemblerRequired) {
+		t.Fatalf("err = %v, want wrapping ErrContextAssemblerRequired", err)
+	}
+	if run.ID == uuid.Nil {
+		t.Error("run.ID is uuid.Nil, want a created run")
+	}
+	if run.Status != StatusFailed || run.FinishReason != FinishReasonContextCompilerUnavailable {
+		t.Errorf("status %q reason %q, want failed/%q", run.Status, run.FinishReason, FinishReasonContextCompilerUnavailable)
+	}
+	if run.ErrorCode != "" {
+		t.Errorf("ErrorCode = %q, want empty", run.ErrorCode)
+	}
+	if run.FinishedAt == nil {
+		t.Error("FinishedAt = nil, want set")
+	}
+	if caller.calls != 0 {
+		t.Errorf("Generate called %d times, want 0", caller.calls)
+	}
+	if spy.calls != 0 {
+		t.Errorf("work-session lookup called %d times, want 0", spy.calls)
+	}
+}
+
+func contextCompileRejectionOrder(t *testing.T) {
+	cases := []struct {
+		name    string
+		budget  Budget
+		wantErr error
+	}{
+		{"MaxTurns 0", Budget{MaxTurns: 0, MaxDuration: time.Second}, ErrInvalidBudget},
+		{"cost cap set", Budget{MaxTurns: 5, MaxDuration: time.Second, MaxCostMicroUSD: 1}, ErrCostBudgetUnsupported},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &countingCaller{t: t}
+			run, err := RunLoop(context.Background(), caller, RunParams{Budget: tc.budget}, LoopOptions{})
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("err = %v, want wrapping %v", err, tc.wantErr)
+			}
+			if errors.Is(err, ErrContextAssemblerRequired) {
+				t.Errorf("err wraps ErrContextAssemblerRequired, the start-up rejection must come first: %v", err)
+			}
+			if run.ID != uuid.Nil {
+				t.Errorf("run.ID = %s, want uuid.Nil (Run{})", run.ID)
+			}
+			if caller.calls != 0 {
+				t.Errorf("Generate called %d times, want 0", caller.calls)
 			}
 		})
 	}

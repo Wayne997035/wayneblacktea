@@ -74,4 +74,12 @@ type RunParams struct {
 	Budget            Budget
 	PresenceSessionID *uuid.UUID
 	RepoName          string
+	// Objective, ProjectID, TaskID, BranchName and FilesTouched feed the
+	// context pack RunLoop compiles for the run (contextpack.Request carries
+	// the same names). All are optional. [F1127-52]
+	Objective    string
+	ProjectID    *uuid.UUID
+	TaskID       *uuid.UUID
+	BranchName   string
+	FilesTouched []string
 }

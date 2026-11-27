@@ -500,11 +500,12 @@ func itemFromTask(t db.Task) Item {
 		summary += " — " + t.Description.String
 	}
 	return Item{
-		Type:        TypeTask,
-		ID:          t.ID,
-		SourceTable: "tasks",
-		Summary:     truncateRunes(summary, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeTask,
+		ID:             t.ID,
+		SourceTable:    "tasks",
+		Summary:        truncateRunes(summary, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeTask, t.ID.String(), "tasks", t.CreatedAt.Time),
 	}
 }
 
@@ -524,17 +525,22 @@ func itemFromProject(p db.Project, repoName string) Item {
 		summary += " — " + p.Description.String
 	}
 	return Item{
-		Type:        TypeProject,
-		ID:          p.ID,
-		SourceTable: "projects",
-		Summary:     truncateRunes(summary, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeProject,
+		ID:             p.ID,
+		SourceTable:    "projects",
+		Summary:        truncateRunes(summary, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeProject, p.ID.String(), "projects", p.CreatedAt.Time),
 	}
 }
 
 func itemFromWorkSession(s *worksession.Session) Item {
 	prov := map[string]string{"source_table": "work_sessions"}
+	// created stays the zero time when CreatedAt does not parse; the item is
+	// then reported Stale, the safe reading of an unknown age.
+	var created time.Time
 	if t, err := time.Parse(time.RFC3339, s.CreatedAt); err == nil {
+		created = t
 		prov["recent"] = isRecent(t)
 	} else {
 		slog.Warn("itemFromWorkSession: parsing CreatedAt failed, omitting recent flag",
@@ -554,11 +560,12 @@ func itemFromWorkSession(s *worksession.Session) Item {
 		summary += " — " + s.Goal
 	}
 	return Item{
-		Type:        TypeSession,
-		ID:          s.ID,
-		SourceTable: "work_sessions",
-		Summary:     truncateRunes(summary, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeSession,
+		ID:             s.ID,
+		SourceTable:    "work_sessions",
+		Summary:        truncateRunes(summary, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeSession, s.ID.String(), "work_sessions", created),
 	}
 }
 
@@ -574,11 +581,12 @@ func itemFromDecision(d db.Decision) Item {
 		prov["task_id"] = uuid.UUID(d.TaskID.Bytes).String()
 	}
 	return Item{
-		Type:        TypeDecision,
-		ID:          d.ID,
-		SourceTable: "decisions",
-		Summary:     truncateRunes(d.Title+" — "+d.Decision, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeDecision,
+		ID:             d.ID,
+		SourceTable:    "decisions",
+		Summary:        truncateRunes(d.Title+" — "+d.Decision, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeDecision, d.ID.String(), "decisions", d.CreatedAt.Time),
 	}
 }
 
@@ -591,22 +599,24 @@ func itemFromKnowledge(k db.KnowledgeItem) Item {
 		prov["task_id"] = uuid.UUID(k.TaskID.Bytes).String()
 	}
 	return Item{
-		Type:        TypeKnowledge,
-		ID:          k.ID,
-		SourceTable: "knowledge_items",
-		Summary:     truncateRunes(k.Title+" — "+k.Content, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeKnowledge,
+		ID:             k.ID,
+		SourceTable:    "knowledge_items",
+		Summary:        truncateRunes(k.Title+" — "+k.Content, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeKnowledge, k.ID.String(), "knowledge_items", k.CreatedAt.Time),
 	}
 }
 
 func itemFromAtom(at atom.Atom) Item {
 	prov := map[string]string{"source_table": "memory_atoms", "recent": isRecent(at.CreatedAt)}
 	return Item{
-		Type:        TypeAtom,
-		ID:          at.ID,
-		SourceTable: "memory_atoms",
-		Summary:     truncateRunes(at.Content, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeAtom,
+		ID:             at.ID,
+		SourceTable:    "memory_atoms",
+		Summary:        truncateRunes(at.Content, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeAtom, at.ID.String(), "memory_atoms", at.CreatedAt),
 	}
 }
 
@@ -626,11 +636,12 @@ func itemFromProcedural(p procedural.ProceduralMemory) Item {
 		prov["files"] = strings.Join(p.FilesTouched, ",")
 	}
 	return Item{
-		Type:        TypeProcedure,
-		ID:          p.ID,
-		SourceTable: "procedural_memories",
-		Summary:     truncateRunes(p.Title+" — "+p.WhenToUse, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeProcedure,
+		ID:             p.ID,
+		SourceTable:    "procedural_memories",
+		Summary:        truncateRunes(p.Title+" — "+p.WhenToUse, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeProcedure, p.ID.String(), "procedural_memories", p.CreatedAt),
 	}
 }
 
@@ -652,11 +663,12 @@ func itemFromSkill(s *skill.Skill) (Item, error) {
 		prov["confidence"] = fmt.Sprintf("%.2f", float64(s.SuccessCount)/float64(total))
 	}
 	return Item{
-		Type:        TypeSkill,
-		ID:          id,
-		SourceTable: "skills",
-		Summary:     truncateRunes(s.Name+" — "+s.Description, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeSkill,
+		ID:             id,
+		SourceTable:    "skills",
+		Summary:        truncateRunes(s.Name+" — "+s.Description, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeSkill, id.String(), "skills", s.CreatedAt),
 	}, nil
 }
 
@@ -668,11 +680,12 @@ func itemFromOutcome(o outcome.Outcome) Item {
 	}
 	summary := fmt.Sprintf("%s %s: %s", o.EntityType, o.Result, o.Notes)
 	return Item{
-		Type:        TypeOutcome,
-		ID:          o.ID,
-		SourceTable: "outcomes",
-		Summary:     truncateRunes(summary, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeOutcome,
+		ID:             o.ID,
+		SourceTable:    "outcomes",
+		Summary:        truncateRunes(summary, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeOutcome, o.ID.String(), "outcomes", o.CreatedAt),
 	}
 }
 
@@ -682,11 +695,12 @@ func itemFromReflection(r *reflection.Reflection) Item {
 		prov["task_id"] = r.RelatedEntityID.String()
 	}
 	return Item{
-		Type:        TypeReflection,
-		ID:          r.ID,
-		SourceTable: "reflections",
-		Summary:     truncateRunes(r.Summary, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeReflection,
+		ID:             r.ID,
+		SourceTable:    "reflections",
+		Summary:        truncateRunes(r.Summary, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeReflection, r.ID.String(), "reflections", r.CreatedAt),
 	}
 }
 
@@ -698,11 +712,12 @@ func itemFromBehaviorRule(r *behaviorrule.BehaviorRule) Item {
 	}
 	summary := fmt.Sprintf("IF %s THEN %s", r.Condition, r.Action)
 	return Item{
-		Type:        TypeRule,
-		ID:          r.ID,
-		SourceTable: "behavior_rules",
-		Summary:     truncateRunes(summary, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeRule,
+		ID:             r.ID,
+		SourceTable:    "behavior_rules",
+		Summary:        truncateRunes(summary, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeRule, r.ID.String(), "behavior_rules", r.CreatedAt),
 	}
 }
 
@@ -719,10 +734,11 @@ func itemFromSessionHandoff(h *db.SessionHandoff) Item {
 		summary += " — " + h.ContextSummary.String
 	}
 	return Item{
-		Type:        TypeSession,
-		ID:          h.ID,
-		SourceTable: "session_handoffs",
-		Summary:     truncateRunes(summary, maxSummaryRunes),
-		Provenance:  prov,
+		Type:           TypeSession,
+		ID:             h.ID,
+		SourceTable:    "session_handoffs",
+		Summary:        truncateRunes(summary, maxSummaryRunes),
+		Provenance:     prov,
+		ProvenanceInfo: newItemProvenance(TypeSession, h.ID.String(), "session_handoffs", h.CreatedAt.Time),
 	}
 }

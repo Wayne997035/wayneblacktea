@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Wayne997035/wayneblacktea/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/internal/worksession"
 )
 
@@ -32,6 +34,10 @@ var (
 	// same Output DuplicateCallThreshold times in a row. It is not a budget
 	// error: it does not wrap ErrBudgetExceeded. [F1127-11]
 	ErrDuplicateCallGuard = errors.New("runtime: duplicate call guard tripped")
+	// ErrContextAssemblerRequired means RunLoop was called without
+	// LoopOptions.ContextAssembler. The run fails before any model call: a
+	// model must never answer without the context pack. [F1127-53]
+	ErrContextAssemblerRequired = errors.New("runtime: context assembler is required")
 )
 
 // StatusCancelled means the caller's context was cancelled mid-run.
@@ -46,6 +52,9 @@ const (
 	// FinishReasonDuplicateCallGuard means the model returned identical Output
 	// DuplicateCallThreshold turns in a row.
 	FinishReasonDuplicateCallGuard FinishReason = "duplicate_call_guard"
+	// FinishReasonContextCompilerUnavailable means the run could not compile
+	// its context pack (no assembler given), so no model call was made.
+	FinishReasonContextCompilerUnavailable FinishReason = "context_compiler_unavailable"
 )
 
 const (
@@ -70,6 +79,10 @@ type LoopOptions struct {
 	// active work session of the run's workspace and repo (slice 3f). nil skips
 	// the whole attach step. [F1127-45]
 	WorkSessionStore worksession.StoreIface
+	// ContextAssembler compiles the context pack of every run. Required: nil
+	// fails the run with ErrContextAssemblerRequired before any Generate call.
+	// [F1127-53]
+	ContextAssembler *contextpack.Assembler
 }
 
 // resolve returns the effective per-call deadline and duplicate threshold,
@@ -88,7 +101,10 @@ func (o LoopOptions) resolve() (callDeadline time.Duration, dupThreshold int) {
 // GenerateRequest is what the loop sends to a ModelCaller.
 type GenerateRequest struct {
 	ContextDigest string
-	PriorTurns    []Turn
+	// ContextPack is the pack compiled once at run start, sent on every turn.
+	// [F1127-52]
+	ContextPack *contextpack.Pack
+	PriorTurns  []Turn
 }
 
 // GenerateResponse is what a ModelCaller returns. An empty FinishReason means
@@ -125,9 +141,31 @@ func sha256Digest(s string) string {
 	return "sha256:" + hex.EncodeToString(h[:])
 }
 
-// compileContext is a minimal stub: a digest of the trigger and principal.
-func compileContext(p RunParams) string {
-	return sha256Digest(p.Trigger.Type + p.Trigger.Ref + p.Principal.Kind + p.Principal.ID)
+// compileContext assembles the run's context pack through the real Assembler
+// and returns it with its digest: "sha256:" + sha256 of the JSON of
+// pack.Items. assembler MUST be non-nil: RunLoop checks that before calling.
+// Assemble itself never fails (a failing port becomes a Pack warning), so the
+// only real error left is a JSON failure of the items. [F1127-52]
+func compileContext(
+	ctx context.Context, assembler *contextpack.Assembler, p RunParams,
+) (*contextpack.Pack, string, error) {
+	pack, err := assembler.Assemble(ctx, contextpack.Request{
+		Objective:    p.Objective,
+		RepoName:     p.RepoName,
+		ProjectID:    p.ProjectID,
+		TaskID:       p.TaskID,
+		BranchName:   p.BranchName,
+		FilesTouched: p.FilesTouched,
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("runtime: assemble context: %w", err)
+	}
+	raw, err := json.Marshal(pack.Items)
+	if err != nil {
+		return nil, "", fmt.Errorf("runtime: marshal context items: %w", err)
+	}
+	h := sha256.Sum256(raw)
+	return pack, "sha256:" + hex.EncodeToString(h[:]), nil
 }
 
 // classifyGenerateFailure turns a failed Generate call into the run's terminal
@@ -231,7 +269,15 @@ func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOpti
 // [F1127-43] On the way out, a run that had a capability write gets
 // Run.WorkSessionID set to the active work session of its workspace and repo
 // (see attachWorkSession), whatever Status it ended in. The start-up rejection
-// paths do not attach.
+// paths and the missing-assembler path do not attach: no turn ran, so there
+// can be no capability write.
+//
+// [F1127-53] The two start-up rejections are checked first and return Run{}.
+// Only after them is opts.ContextAssembler checked; nil returns a created,
+// failed Run (FinishReasonContextCompilerUnavailable, ErrorCode empty) wrapping
+// ErrContextAssemblerRequired, with no Generate call. The context pack is
+// compiled with runCtx, so MaxDuration bounds it, and goes into every turn's
+// GenerateRequest. [F1127-52]
 func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts LoopOptions) (Run, error) {
 	if p.Budget.MaxTurns <= 0 || p.Budget.MaxDuration <= 0 {
 		return Run{}, fmt.Errorf("%w: MaxTurns=%d MaxDuration=%s must both be positive",
@@ -244,6 +290,24 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 			ErrCostBudgetUnsupported, p.Budget.MaxCostMicroUSD)
 	}
 
+	// [F1127-53] After the two rejections above, before any work: no assembler,
+	// no model call.
+	if opts.ContextAssembler == nil {
+		now := time.Now()
+		return Run{
+			ID:                uuid.New(),
+			WorkspaceID:       p.WorkspaceID,
+			Trigger:           p.Trigger,
+			Principal:         p.Principal,
+			PresenceSessionID: p.PresenceSessionID,
+			Status:            StatusFailed,
+			Budget:            p.Budget,
+			FinishReason:      FinishReasonContextCompilerUnavailable,
+			StartedAt:         now,
+			FinishedAt:        &now,
+		}, fmt.Errorf("runtime: run not started: %w", ErrContextAssemblerRequired)
+	}
+
 	callDeadline, dupThreshold := opts.resolve()
 
 	// [F1127-14] runCtx makes MaxDuration interrupt a blocked Generate.
@@ -251,6 +315,23 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 	defer cancel()
 
 	start := time.Now()
+	// [F1127-52] runCtx, not origCtx: MaxDuration bounds the context compile.
+	pack, digest, cerr := compileContext(runCtx, opts.ContextAssembler, p)
+	if cerr != nil {
+		now := time.Now()
+		return Run{
+			ID:                uuid.New(),
+			WorkspaceID:       p.WorkspaceID,
+			Trigger:           p.Trigger,
+			Principal:         p.Principal,
+			PresenceSessionID: p.PresenceSessionID,
+			Status:            StatusFailed,
+			Budget:            p.Budget,
+			FinishReason:      FinishReasonContextCompilerUnavailable,
+			StartedAt:         start,
+			FinishedAt:        &now,
+		}, cerr
+	}
 	run := Run{
 		ID:                uuid.New(),
 		WorkspaceID:       p.WorkspaceID,
@@ -259,7 +340,7 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		PresenceSessionID: p.PresenceSessionID,
 		Status:            StatusRunning,
 		Budget:            p.Budget,
-		ContextDigest:     compileContext(p),
+		ContextDigest:     digest,
 		StartedAt:         start,
 	}
 
@@ -267,7 +348,7 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 	// below comes back through runTurns, so attach runs exactly once and no
 	// return point inside the loop can miss it. The two start-up rejections
 	// above return before this point on purpose and never look up a session.
-	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{start, callDeadline, dupThreshold})
+	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{start, callDeadline, dupThreshold, pack})
 	attachWorkSession(origCtx, &run, p, opts)
 	return run, err
 }
@@ -277,6 +358,7 @@ type loopTiming struct {
 	start        time.Time
 	callDeadline time.Duration
 	dupThreshold int
+	pack         *contextpack.Pack
 }
 
 // runTurns is the turn loop of RunLoop: it runs turns until the model signals
@@ -318,6 +400,7 @@ func runTurns(
 		callCtx, ccancel := context.WithTimeout(runCtx, callDeadline)
 		resp, err := caller.Generate(callCtx, GenerateRequest{
 			ContextDigest: run.ContextDigest,
+			ContextPack:   tm.pack,
 			PriorTurns:    run.Turns,
 		})
 		callErr := callCtx.Err() // read before ccancel, which sets Canceled
