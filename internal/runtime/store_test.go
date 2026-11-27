@@ -283,6 +283,11 @@ func runUsageAcceptanceCases(t *testing.T, b backend) {
 		{"high_surrogate_then_high_surrogate_is_rejected", `{"note":"` + ju("d800", "d800") + `"}`},
 		{"high_surrogate_at_end_of_string_is_rejected", `{"note":"x` + ju("dbff") + `"}`},
 		{"invalid_utf8_is_rejected", "{\"note\":\"\xff\"}"},
+		// [F1127-95] numbers whose read-back value would differ.
+		{"integer_beyond_float64_precision_is_rejected", `{"input_tokens":9007199254740993}`},
+		{"large_integer_rounded_is_rejected", `{"input_tokens":12345678901234567890}`},
+		{"underflow_to_zero_is_rejected", `{"cost":1e-400}`},
+		{"decimal_beyond_float64_digits_is_rejected", `{"cost":0.1000000000000000055511151231257827}`},
 	}
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,6 +298,10 @@ func runUsageAcceptanceCases(t *testing.T, b backend) {
 		{"escaped_backslash_u0000_text_is_accepted", `{"note":"\\u0000"}`},
 		{"surrogate_pair_is_accepted", `{"note":"` + ju("d83d", "de00") + `"}`},
 		{"escaped_backslash_ud800_text_is_accepted", `{"note":"\\ud800"}`},
+		// [F1127-95] numbers float64 holds exactly.
+		{"largest_exact_integer_is_accepted", `{"input_tokens":9007199254740992}`},
+		{"short_decimal_is_accepted", `{"cost":0.1}`},
+		{"zero_spellings_are_accepted", `{"a":0,"b":-0,"c":0.0e5,"d":-0.000}`},
 	}
 	for _, tc := range accepted {
 		t.Run(tc.name, func(t *testing.T) {
@@ -503,7 +512,7 @@ func checkParityUsageJSON(t *testing.T, sq, pg backend) {
 		{"empty_input_is_empty_object", ``, `{}`},
 		{"duplicate_key_last_wins", `{"a":1,"a":2}`, `{"a":2}`},
 		{"surrogate_pair_decoded", `{"note":"` + ju("d83d", "de00") + `"}`, `{"note":"😀"}`},
-		{"number_spellings", `{"n":1.0,"e":1e3,"f":1.5e-7,"big":12345678901234567890}`, ``},
+		{"number_spellings", `{"n":1.0,"e":1e3,"f":1.5e-7,"m":9007199254740992}`, ``},
 		{"negative_zero", `{"z":-0,"y":-0.0}`, ``},
 	}
 	ctx := context.Background()
