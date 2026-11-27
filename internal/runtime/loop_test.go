@@ -1,8 +1,12 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 )
@@ -154,5 +158,274 @@ func TestRuntimeLoop_InteractiveBudget_Accepted(t *testing.T) {
 	}
 	if b := NewInteractiveBudget(); b.MaxCostMicroUSD != 0 || b.MaxToolCalls != 20 {
 		t.Errorf("NewInteractiveBudget = %+v, want cost 0 and tool calls 20", b)
+	}
+}
+
+// blockUntilDone is a ModelCaller body that blocks until ctx is done and
+// returns ctx.Err(). It carries a 2s fuse so a ctx that was never wired through
+// fails with a message instead of hanging until the go test timeout.
+func blockUntilDone(t *testing.T, ctx context.Context) error {
+	t.Helper()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(2 * time.Second):
+		t.Fatalf("Generate still blocked after 2s: ctx passed to the model was never cancelled or timed out")
+		return nil
+	}
+}
+
+// funcCaller adapts a function to ModelCaller and counts calls.
+type funcCaller struct {
+	calls int
+	fn    func(ctx context.Context, call int, req GenerateRequest) (GenerateResponse, error)
+}
+
+func (f *funcCaller) Generate(ctx context.Context, req GenerateRequest) (GenerateResponse, error) {
+	f.calls++
+	return f.fn(ctx, f.calls, req)
+}
+
+// F1127-10
+func TestRuntimeLoop_ContextCancelled_StopsPromptly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(20*time.Millisecond, cancel)
+	caller := &funcCaller{fn: func(c context.Context, _ int, _ GenerateRequest) (GenerateResponse, error) {
+		return GenerateResponse{}, blockUntilDone(t, c)
+	}}
+	start := time.Now()
+	run, err := RunLoop(ctx, caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{})
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("RunLoop took %s after cancel, want < 1s", elapsed)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want wrapping context.Canceled", err)
+	}
+	if errors.Is(err, ErrBudgetExceeded) {
+		t.Errorf("cancel misclassified as budget error: %v", err)
+	}
+	if run.Status != StatusCancelled || run.FinishReason != FinishReasonCancelled || run.ErrorCode != "" {
+		t.Errorf("run = status %q reason %q code %q, want cancelled/cancelled/empty", run.Status, run.FinishReason, run.ErrorCode)
+	}
+	if run.FinishedAt == nil {
+		t.Error("FinishedAt not set on cancelled run")
+	}
+}
+
+// F1127-10 (the per-turn start check: a stub that ignores ctx never sees the cancel)
+func TestRuntimeLoop_ContextPreCancelled_NoGenerateCall(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: ""}, failAfter: 5}
+	run, err := RunLoop(ctx, caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{})
+	if caller.calls != 0 {
+		t.Errorf("Generate calls = %d, want 0", caller.calls)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want wrapping context.Canceled", err)
+	}
+	if run.Status != StatusCancelled || run.FinishReason != FinishReasonCancelled || run.ErrorCode != "" {
+		t.Errorf("run = status %q reason %q code %q, want cancelled/cancelled/empty", run.Status, run.FinishReason, run.ErrorCode)
+	}
+}
+
+// F1127-11
+func TestRuntimeLoop_DuplicateCallGuard_BreaksPingPong(t *testing.T) {
+	cases := []struct {
+		name      string
+		opts      LoopOptions
+		outputs   []string // cycled
+		wantTurns int
+		wantDup   bool
+	}{
+		{"threshold 3 identical", LoopOptions{DuplicateCallThreshold: 3}, []string{"same text"}, 3, true},
+		{"zero threshold uses default 3", LoopOptions{}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
+		{"threshold 2", LoopOptions{DuplicateCallThreshold: 2}, []string{"same text"}, 2, true},
+		{"alternating outputs never trip", LoopOptions{DuplicateCallThreshold: 2}, []string{"a", "b"}, 12, false},
+		{"streak broken then restarted", LoopOptions{DuplicateCallThreshold: 3}, []string{"a", "a", "b", "b", "b"}, 5, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &funcCaller{fn: func(_ context.Context, call int, _ GenerateRequest) (GenerateResponse, error) {
+				if call > 12 {
+					t.Fatalf("Generate called %d times, over the MaxTurns of 12", call)
+				}
+				return GenerateResponse{Output: tc.outputs[(call-1)%len(tc.outputs)]}, nil
+			}}
+			p := RunParams{Budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second}}
+			run, err := RunLoop(context.Background(), caller, p, tc.opts)
+			if err == nil {
+				t.Fatal("err = nil, want a guard or budget error")
+			}
+			if len(run.Turns) != tc.wantTurns {
+				t.Errorf("len(Turns) = %d, want %d", len(run.Turns), tc.wantTurns)
+			}
+			if run.Status != StatusFailed || run.ErrorCode != "" {
+				t.Errorf("Status=%q ErrorCode=%q, want failed/empty", run.Status, run.ErrorCode)
+			}
+			if tc.wantDup {
+				if !errors.Is(err, ErrDuplicateCallGuard) || errors.Is(err, ErrBudgetExceeded) {
+					t.Errorf("err = %v, want ErrDuplicateCallGuard and not ErrBudgetExceeded", err)
+				}
+				if run.FinishReason != FinishReasonDuplicateCallGuard {
+					t.Errorf("FinishReason = %q, want %q", run.FinishReason, FinishReasonDuplicateCallGuard)
+				}
+			} else {
+				if errors.Is(err, ErrDuplicateCallGuard) || !errors.Is(err, ErrBudgetExceeded) {
+					t.Errorf("err = %v, want ErrBudgetExceeded and not ErrDuplicateCallGuard", err)
+				}
+				if run.FinishReason != FinishReasonMaxTurns {
+					t.Errorf("FinishReason = %q, want %q", run.FinishReason, FinishReasonMaxTurns)
+				}
+			}
+		})
+	}
+}
+
+// F1127-12 (also the R1-01 classification contrast: call deadline vs run deadline)
+func TestRuntimeLoop_ProviderDeadlineExceeded_FinishReasonSet(t *testing.T) {
+	caller := &funcCaller{fn: func(c context.Context, _ int, _ GenerateRequest) (GenerateResponse, error) {
+		return GenerateResponse{}, blockUntilDone(t, c)
+	}}
+	p := RunParams{Budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second}}
+	start := time.Now()
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{ProviderCallDeadline: 20 * time.Millisecond})
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("RunLoop took %s, want < 1s", elapsed)
+	}
+	if run.FinishReason != FinishReasonProviderDeadlineExceeded {
+		t.Errorf("FinishReason = %q, want %q (not %q)", run.FinishReason, FinishReasonProviderDeadlineExceeded, FinishReasonMaxDuration)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want wrapping context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, ErrBudgetExceeded) {
+		t.Errorf("per-call timeout misclassified as run budget error: %v", err)
+	}
+	if run.Status != StatusFailed || run.ErrorCode != "" {
+		t.Errorf("Status=%q ErrorCode=%q, want failed/empty", run.Status, run.ErrorCode)
+	}
+}
+
+// F1127-13
+func TestRuntimeLoop_NoRawChainOfThoughtPersisted(t *testing.T) {
+	const sentinel = "<<SENTINEL>> internal scratch reasoning"
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	caller := &funcCaller{fn: func(_ context.Context, call int, req GenerateRequest) (GenerateResponse, error) {
+		if call == 2 {
+			prior, err := json.Marshal(req)
+			if err != nil {
+				t.Fatalf("marshal request: %v", err)
+			}
+			if strings.Contains(string(prior), "SENTINEL") {
+				t.Errorf("RawReasoning forwarded to the model in the next request: %s", prior)
+			}
+			return GenerateResponse{Output: "final answer", FinishReason: "stop", RawReasoning: sentinel}, nil
+		}
+		return GenerateResponse{Output: "thinking", RawReasoning: sentinel}, nil
+	}}
+	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, LoopOptions{})
+	if err != nil {
+		t.Fatalf("RunLoop err = %v", err)
+	}
+	if run.FinalOutput != "final answer" {
+		t.Errorf("FinalOutput = %q, want %q", run.FinalOutput, "final answer")
+	}
+	blob, err := json.Marshal(run)
+	if err != nil {
+		t.Fatalf("marshal run: %v", err)
+	}
+	if strings.Contains(string(blob), "SENTINEL") {
+		t.Errorf("raw reasoning leaked into the marshaled Run: %s", blob)
+	}
+	if strings.Contains(logs.String(), "SENTINEL") {
+		t.Errorf("raw reasoning leaked into slog output: %s", logs.String())
+	}
+}
+
+// F1127-14 (R1-01: run MaxDuration interrupts a blocked Generate)
+func TestRuntimeLoop_BlockingCaller_StopsAtMaxDuration(t *testing.T) {
+	caller := &funcCaller{fn: func(c context.Context, _ int, _ GenerateRequest) (GenerateResponse, error) {
+		return GenerateResponse{}, blockUntilDone(t, c)
+	}}
+	p := RunParams{Budget: Budget{MaxTurns: 12, MaxDuration: 50 * time.Millisecond}}
+	start := time.Now()
+	run, err := RunLoop(context.Background(), caller, p, LoopOptions{})
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("RunLoop took %s, want < 1s", elapsed)
+	}
+	if run.Status != StatusFailed || run.FinishReason != FinishReasonMaxDuration || run.ErrorCode != "" {
+		t.Errorf("run = status %q reason %q code %q, want failed/%s/empty", run.Status, run.FinishReason, run.ErrorCode, FinishReasonMaxDuration)
+	}
+	if !errors.Is(err, ErrBudgetExceeded) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want wrapping both ErrBudgetExceeded and context.DeadlineExceeded", err)
+	}
+	if len(run.Turns) != 0 {
+		t.Errorf("len(Turns) = %d, want 0", len(run.Turns))
+	}
+}
+
+// F1127-15 (cancel and run timeout both true: cancel must win. The cancel is
+// issued from inside Generate after runCtx expired, so a pre-cancelled ctx,
+// which the per-turn start check would catch, is not what is being tested.)
+func TestRuntimeLoop_CancelBeatsMaxDuration(t *testing.T) {
+	origCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	caller := &funcCaller{fn: func(c context.Context, _ int, _ GenerateRequest) (GenerateResponse, error) {
+		select {
+		case <-c.Done(): // runCtx's MaxDuration expired
+		case <-time.After(2 * time.Second):
+			t.Fatalf("Generate still blocked after 2s: MaxDuration never reached the model ctx")
+		}
+		cancel()
+		return GenerateResponse{}, c.Err()
+	}}
+	p := RunParams{Budget: Budget{MaxTurns: 12, MaxDuration: 50 * time.Millisecond}}
+	run, err := RunLoop(origCtx, caller, p, LoopOptions{})
+	if run.Status != StatusCancelled || run.FinishReason != FinishReasonCancelled || run.ErrorCode != "" {
+		t.Errorf("run = status %q reason %q code %q, want cancelled/cancelled/empty", run.Status, run.FinishReason, run.ErrorCode)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want wrapping context.Canceled", err)
+	}
+	if errors.Is(err, ErrBudgetExceeded) {
+		t.Errorf("cancel misclassified as run timeout: %v", err)
+	}
+}
+
+// F1127-16
+func TestRuntimeLoop_PositiveCostBudget_RejectedFailClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		cost int64
+	}{
+		{"one micro-USD", 1},
+		{"large", 5_000_000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Returns "stop" so that, if the check were removed, the loop
+			// would run exactly one turn and calls==1 would turn this red.
+			caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: "stop"}, failAfter: 5}
+			b := Budget{MaxTurns: 12, MaxDuration: 120 * time.Second, MaxCostMicroUSD: tc.cost}
+			run, err := RunLoop(context.Background(), caller, RunParams{Budget: b}, LoopOptions{})
+			if !errors.Is(err, ErrCostBudgetUnsupported) {
+				t.Fatalf("err = %v, want ErrCostBudgetUnsupported", err)
+			}
+			if errors.Is(err, ErrBudgetExceeded) || errors.Is(err, ErrInvalidBudget) {
+				t.Errorf("cost rejection misclassified: %v", err)
+			}
+			if caller.calls != 0 {
+				t.Errorf("Generate calls = %d, want 0", caller.calls)
+			}
+			if len(run.Turns) != 0 || run.ID.String() != "00000000-0000-0000-0000-000000000000" || run.Status != "" {
+				t.Errorf("run = %+v, want zero value", run)
+			}
+		})
 	}
 }
