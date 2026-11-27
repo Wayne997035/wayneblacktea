@@ -57,11 +57,11 @@ const errorCodeModel = "model_error"
 
 // LoopOptions carries optional loop behaviour.
 type LoopOptions struct {
-	// ProviderCallDeadline bounds one Generate call. Zero means
+	// ProviderCallDeadline bounds one Generate call. Zero or negative means
 	// DefaultProviderCallDeadline.
 	ProviderCallDeadline time.Duration
 	// DuplicateCallThreshold is how many consecutive byte-identical Output
-	// values stop the run. Zero means DefaultDuplicateCallThreshold.
+	// values stop the run. Zero or negative means DefaultDuplicateCallThreshold.
 	DuplicateCallThreshold int
 }
 
@@ -91,9 +91,9 @@ type GenerateResponse struct {
 	FinishReason       FinishReason
 	HadCapabilityWrite bool
 	// RawReasoning is raw internal reasoning text a provider may return. Single
-	// producer, zero consumers by design: RunLoop reads it once and discards it,
-	// so it can never reach a persisted or logged surface. Do not "clean up" this
-	// seemingly unused field or start forwarding it. [F1127-13]
+	// producer, zero consumers by design: RunLoop never reads it, so it can never
+	// reach a persisted or logged surface. Do not "clean up" this seemingly
+	// unused field or start forwarding it. [F1127-13]
 	RawReasoning string
 }
 

@@ -230,6 +230,56 @@ func TestRuntimeLoop_ContextPreCancelled_NoGenerateCall(t *testing.T) {
 	}
 }
 
+// F1127-10 (turn-start order: when the caller cancelled and the budget is also
+// used up, the run is reported as cancelled, not as a budget failure)
+func TestRuntimeLoop_CancelBeatsBudgetAtTurnStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// MaxTurns 1: turn 2 starts with the turn budget exceeded and ctx cancelled.
+	caller := &funcCaller{fn: func(_ context.Context, _ int, _ GenerateRequest) (GenerateResponse, error) {
+		cancel()
+		return GenerateResponse{Output: "x"}, nil
+	}}
+	p := RunParams{Budget: Budget{MaxTurns: 1, MaxDuration: 120 * time.Second}}
+	run, err := RunLoop(ctx, caller, p, LoopOptions{})
+	if caller.calls != 1 {
+		t.Errorf("Generate calls = %d, want 1", caller.calls)
+	}
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("err = %v, want context.Canceled and not ErrBudgetExceeded", err)
+	}
+	if run.Status != StatusCancelled || run.FinishReason != FinishReasonCancelled || run.ErrorCode != "" {
+		t.Errorf("run = status %q reason %q code %q, want cancelled/cancelled/empty", run.Status, run.FinishReason, run.ErrorCode)
+	}
+	if len(run.Turns) != 1 {
+		t.Errorf("len(Turns) = %d, want 1 (the completed first turn is kept)", len(run.Turns))
+	}
+}
+
+// F1127-12 (a negative ProviderCallDeadline falls back to the default instead
+// of expiring every model call before it starts)
+func TestRuntimeLoop_NegativeProviderCallDeadline_UsesDefault(t *testing.T) {
+	caller := &funcCaller{fn: func(c context.Context, _ int, _ GenerateRequest) (GenerateResponse, error) {
+		if err := c.Err(); err != nil {
+			return GenerateResponse{}, err
+		}
+		if dl, ok := c.Deadline(); !ok {
+			t.Error("Generate ctx has no deadline")
+		} else if rem := time.Until(dl); rem < DefaultProviderCallDeadline-5*time.Second {
+			t.Errorf("Generate ctx deadline in %s, want about %s", rem, DefaultProviderCallDeadline)
+		}
+		return GenerateResponse{Output: "ok", FinishReason: "stop"}, nil
+	}}
+	opts := LoopOptions{ProviderCallDeadline: -time.Second}
+	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()}, opts)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if run.Status != StatusCompleted {
+		t.Errorf("Status = %q, want %q", run.Status, StatusCompleted)
+	}
+}
+
 // F1127-11
 func TestRuntimeLoop_DuplicateCallGuard_BreaksPingPong(t *testing.T) {
 	cases := []struct {
@@ -241,6 +291,7 @@ func TestRuntimeLoop_DuplicateCallGuard_BreaksPingPong(t *testing.T) {
 	}{
 		{"threshold 3 identical", LoopOptions{DuplicateCallThreshold: 3}, []string{"same text"}, 3, true},
 		{"zero threshold uses default 3", LoopOptions{}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
+		{"negative threshold uses default", LoopOptions{DuplicateCallThreshold: -1}, []string{"same text"}, DefaultDuplicateCallThreshold, true},
 		{"threshold 2", LoopOptions{DuplicateCallThreshold: 2}, []string{"same text"}, 2, true},
 		{"alternating outputs never trip", LoopOptions{DuplicateCallThreshold: 2}, []string{"a", "b"}, 12, false},
 		{"streak broken then restarted", LoopOptions{DuplicateCallThreshold: 3}, []string{"a", "a", "b", "b", "b"}, 5, true},
