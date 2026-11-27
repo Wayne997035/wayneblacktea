@@ -36,6 +36,7 @@ import (
 	apimw "github.com/Wayne997035/wayneblacktea/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/internal/notion"
 	"github.com/Wayne997035/wayneblacktea/internal/proposal"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/internal/scheduler"
 	"github.com/Wayne997035/wayneblacktea/internal/snapshot"
 	"github.com/Wayne997035/wayneblacktea/internal/storage"
@@ -1169,6 +1170,19 @@ func wireScheduler(
 			Minute:    15,
 		}); err != nil {
 			return nil, fmt.Errorf("wiring ai_cost_ledger pruner: %w", err)
+		}
+		// [F1127-36] runtime_runs + runtime_turns, PG-only, 30-day TTL (one
+		// row per run / per model call: high-volume telemetry, §1.3). 04:55
+		// is the first free slot after the 04:50 job. RunLoop has no
+		// production caller yet, so the tables stay empty until slice 5c.
+		if err := sched.WithPruner(scheduler.PrunerSpec{
+			Name:      "runtime_run",
+			Store:     wbtruntime.NewStore(pool),
+			Retention: 30 * 24 * time.Hour,
+			Hour:      4,
+			Minute:    55,
+		}); err != nil {
+			return nil, fmt.Errorf("wiring runtime_run pruner: %w", err)
 		}
 	}
 	return sched, nil

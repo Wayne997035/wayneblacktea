@@ -7,6 +7,7 @@ package db
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -46,7 +47,13 @@ type Querier interface {
 	CreatePendingProposal(ctx context.Context, arg CreatePendingProposalParams) (PendingProposal, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateReviewSchedule(ctx context.Context, arg CreateReviewScheduleParams) (ReviewSchedule, error)
+	// [F1127-30] One INSERT per run; the caller supplies id (Run.ID) so GetByID can find it.
+	CreateRuntimeRun(ctx context.Context, arg CreateRuntimeRunParams) (RuntimeRun, error)
+	// [F1127-31] usage_json is passed through as its own parameter ('{}' for empty, decided by the store).
+	CreateRuntimeTurn(ctx context.Context, arg CreateRuntimeTurnParams) (RuntimeTurn, error)
 	CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error)
+	DeleteRuntimeRunsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
+	DeleteRuntimeTurnsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	// The Go-side store wraps this in a transaction together with cleanup of
 	// work_session_tasks + work_sessions.current_task_id (the cascade behaviour
 	// previously enforced by FKs; see migration 000026 and gtd.Store.DeleteTask).
@@ -56,6 +63,7 @@ type Querier interface {
 	GetProjectByID(ctx context.Context, arg GetProjectByIDParams) (Project, error)
 	GetProjectByName(ctx context.Context, arg GetProjectByNameParams) (Project, error)
 	GetRepoByName(ctx context.Context, arg GetRepoByNameParams) (Repo, error)
+	GetRuntimeRunByID(ctx context.Context, id uuid.UUID) (RuntimeRun, error)
 	GetTasksByProject(ctx context.Context, arg GetTasksByProjectParams) ([]Task, error)
 	HandoffsSince(ctx context.Context, arg HandoffsSinceParams) ([]SessionHandoff, error)
 	// [F170-05] row_limit/row_offset — same reasoning as ListActiveProjects
@@ -115,6 +123,7 @@ type Querier interface {
 	// regress. Ordering: newest activity first via COALESCE(updated_at, created_at)
 	// DESC so completed rows surface in roughly the order they were finished.
 	ListProjectTasksAllStatuses(ctx context.Context, arg ListProjectTasksAllStatusesParams) ([]Task, error)
+	ListRuntimeTurnsByRun(ctx context.Context, runID uuid.UUID) ([]RuntimeTurn, error)
 	ResolveHandoff(ctx context.Context, arg ResolveHandoffParams) (int64, error)
 	ResolvePendingProposal(ctx context.Context, arg ResolvePendingProposalParams) (PendingProposal, error)
 	ReviewedSince(ctx context.Context, arg ReviewedSinceParams) ([]ReviewedSinceRow, error)

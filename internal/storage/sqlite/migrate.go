@@ -33,7 +33,9 @@ import (
 // [F1003-09] 86 -> 87 for migrations/sqlite/000087_pending_proposals_status_pending_sort_key.
 // [F1011-02] 87 -> 88 for migrations/sqlite/000088_task_area_changye (data
 // only, one task_areas row, no schema object added).
-const latestSQLiteSchemaVersion = 88
+// [F1127-37] 88 -> 89 for migrations/sqlite/000089_runtime_runs (GTD 55d814f6, seq 3d).
+// [F1127-37] 89 -> 90 for migrations/sqlite/000090_runtime_turns (GTD 55d814f6, seq 3d).
+const latestSQLiteSchemaVersion = 90
 
 // frozenSnapshotVersion is the highest migration number whose schema changes
 // are ALREADY reflected in internal/storage/sqlite/schema.sql (the retired
