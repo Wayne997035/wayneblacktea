@@ -772,3 +772,86 @@ func TestRuntimeLoop_NoRepoOrNoStore_SkipsWorkSessionLookup(t *testing.T) {
 		}
 	})
 }
+
+// hangingWorkSessionSpy blocks in GetActive until its ctx ends (blockUntilDone
+// carries the 2s fuse) and records how that ctx ended.
+type hangingWorkSessionSpy struct {
+	worksession.StoreIface
+	t         *testing.T
+	gotCtxErr error
+}
+
+func (s *hangingWorkSessionSpy) GetActive(ctx context.Context, _ uuid.UUID, _ string) (*worksession.ActiveSessionResult, error) {
+	err := blockUntilDone(s.t, ctx)
+	s.gotCtxErr = ctx.Err()
+	return nil, err
+}
+
+// finishStop is the model's stop reason used by writeThenStop.
+const finishStop FinishReason = "stop"
+
+// writeThenStop is a caller whose single turn had a capability write and stops.
+func writeThenStop() *funcCaller {
+	return &funcCaller{fn: func(_ context.Context, _ int, _ GenerateRequest) (GenerateResponse, error) {
+		return GenerateResponse{Output: "ok", FinishReason: finishStop, HadCapabilityWrite: true}, nil
+	}}
+}
+
+// F1127-46 (a hung store cannot keep RunLoop from returning: the lookup runs
+// after MaxDuration stops applying, so it needs its own bound)
+func TestRuntimeLoop_WorkSessionLookupHangs_ReturnsWithinTimeout(t *testing.T) {
+	prev := attachLookupTimeout
+	attachLookupTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { attachLookupTimeout = prev })
+
+	spy := &hangingWorkSessionSpy{t: t}
+	p := RunParams{Budget: NewInteractiveBudget(), RepoName: "wayneblacktea"}
+	start := time.Now()
+	run, err := RunLoop(context.Background(), writeThenStop(), p, LoopOptions{WorkSessionStore: spy})
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("RunLoop took %s with a hung store, want < 1s", elapsed)
+	}
+	if err != nil {
+		t.Fatalf("err = %v, want nil (a failed lookup must not fail the run)", err)
+	}
+	if run.Status != StatusCompleted || run.FinishReason != finishStop || run.WorkSessionID != nil {
+		t.Errorf("run = status %q reason %q ws %v, want completed/stop/nil", run.Status, run.FinishReason, run.WorkSessionID)
+	}
+	if !errors.Is(spy.gotCtxErr, context.DeadlineExceeded) {
+		t.Errorf("store ctx ended with %v, want context.DeadlineExceeded", spy.gotCtxErr)
+	}
+}
+
+// F1127-47 (a store error is logged at Warn so an unattached run is visible;
+// ErrNotFound is the normal "no active session" answer and is not logged)
+func TestRuntimeLoop_WorkSessionLookupError_LogsWarnExceptNotFound(t *testing.T) {
+	cases := []struct {
+		name    string
+		err     error
+		wantLog bool
+	}{
+		{"store error is logged", errors.New("store down"), true},
+		{"not found is not logged", worksession.ErrNotFound, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			p := RunParams{Budget: NewInteractiveBudget(), RepoName: "wayneblacktea"}
+			run, err := RunLoop(context.Background(), writeThenStop(), p, LoopOptions{WorkSessionStore: &workSessionSpy{err: tc.err}})
+			if err != nil || run.Status != StatusCompleted {
+				t.Fatalf("err = %v status %q, want nil/completed", err, run.Status)
+			}
+			out := logs.String()
+			if got := strings.Contains(out, "work session lookup failed"); got != tc.wantLog {
+				t.Errorf("logged = %v, want %v; log output %q", got, tc.wantLog, out)
+			}
+			if tc.wantLog && !strings.Contains(out, "level=WARN") {
+				t.Errorf("lookup failure not logged at WARN: %q", out)
+			}
+		})
+	}
+}

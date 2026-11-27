@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -162,11 +163,18 @@ func shouldAttachWorkSession(hadCapabilityWrite bool, active *worksession.Active
 	return hadCapabilityWrite && active != nil && active.Active
 }
 
+// attachLookupTimeout bounds the work-session lookup at finalization. The
+// lookup runs after runTurns, outside MaxDuration, so without its own bound a
+// hung store would keep RunLoop from returning. A var so tests can shorten it.
+// [F1127-46]
+var attachLookupTimeout = 5 * time.Second
+
 // attachWorkSession sets run.WorkSessionID from the active work session of the
 // run's workspace and repo. It is best-effort: any GetActive error (including
 // worksession.ErrNotFound) means no attach and never touches Status,
 // FinishReason or the caller's error. ctx is the caller's original context, not
-// the run-deadline context, which may have just expired. [F1127-41]
+// the run-deadline context, which may have just expired; the lookup is bounded
+// by attachLookupTimeout on top of it. [F1127-41]
 func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOptions) {
 	// [F1127-45] No store or no repo: nothing to look up.
 	if opts.WorkSessionStore == nil || p.RepoName == "" {
@@ -176,8 +184,16 @@ func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOpti
 	if p.WorkspaceID != nil {
 		workspaceID = *p.WorkspaceID
 	}
-	active, err := opts.WorkSessionStore.GetActive(ctx, workspaceID, p.RepoName)
+	lctx, cancel := context.WithTimeout(ctx, attachLookupTimeout) // [F1127-46]
+	defer cancel()
+	active, err := opts.WorkSessionStore.GetActive(lctx, workspaceID, p.RepoName)
 	if err != nil { // [F1127-44] a failed side lookup never fails the run
+		// [F1127-47] ErrNotFound just means no active session; anything else is
+		// a store problem worth seeing, since the run silently stays unattached.
+		if !errors.Is(err, worksession.ErrNotFound) {
+			slog.Warn("runtime: work session lookup failed, run not attached",
+				"run_id", run.ID, "repo", p.RepoName, "error", err)
+		}
 		return
 	}
 	// [F1127-42] Active with no Session row cannot be attached.
