@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/validator"
-	"github.com/Wayne997035/wayneblacktea/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
 	"github.com/google/uuid"
 )
 

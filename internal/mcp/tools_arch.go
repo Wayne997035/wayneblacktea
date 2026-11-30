@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/Wayne997035/wayneblacktea/internal/arch"
-	"github.com/Wayne997035/wayneblacktea/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )

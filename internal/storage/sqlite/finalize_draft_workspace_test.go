@@ -16,8 +16,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/outcome"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/google/uuid"
 )
 

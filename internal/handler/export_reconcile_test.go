@@ -1,6 +1,6 @@
 package handler
 
-import "github.com/Wayne997035/wayneblacktea/internal/gtd"
+import "github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 
 // WithRepoResolverForTest pins the reconcile repo resolver for tests whose
 // subject is branch / pr_url / TOCTOU behaviour rather than repo

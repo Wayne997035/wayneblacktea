@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
 )
 
 const osWindows = "windows"

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/discipline"
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/google/uuid"
 )
 

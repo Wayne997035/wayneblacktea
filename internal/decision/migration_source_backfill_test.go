@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
-	migrationfs "github.com/Wayne997035/wayneblacktea/migrations"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 	"github.com/google/uuid"
 )
 

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/bootcfg"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/bootcfg"
 )
 
 func TestWorkspaceIDFromEnv_Unset(t *testing.T) {

@@ -11,8 +11,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
 )
 
 // TestNewServerStores_SQLite_HappyPath verifies the SQLite bundle wires every

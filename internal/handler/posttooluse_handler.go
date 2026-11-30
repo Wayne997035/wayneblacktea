@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/labstack/echo/v4"
 )
 

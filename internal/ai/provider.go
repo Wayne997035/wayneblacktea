@@ -3,7 +3,7 @@ package ai
 import (
 	"context"
 
-	"github.com/Wayne997035/wayneblacktea/internal/search"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/search"
 )
 
 // compile-time assertions: embedding clients and adapters satisfy their interfaces.

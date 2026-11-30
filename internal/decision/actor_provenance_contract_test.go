@@ -17,9 +17,9 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
-	sqlitestore "github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/migrations/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	sqlitestore "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
 	"github.com/golang-migrate/migrate/v4"
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
 	"github.com/golang-migrate/migrate/v4/source/iofs"

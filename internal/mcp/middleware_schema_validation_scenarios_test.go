@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/internal/vision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )

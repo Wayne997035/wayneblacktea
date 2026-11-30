@@ -31,9 +31,9 @@ import (
 	"strings"
 	"time"
 
-	localai "github.com/Wayne997035/wayneblacktea/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	localai "github.com/Wayne997035/wayneblacktea/v2/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

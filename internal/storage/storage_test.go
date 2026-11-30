@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 )
 
 // TestBackendFromEnv covers the five required cases.

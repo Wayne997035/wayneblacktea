@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 )
 
 // DeliveryGoal is a single row in the doctor JSON's goals_due array: an

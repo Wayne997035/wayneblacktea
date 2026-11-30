@@ -6,7 +6,7 @@ package gitremote
 import (
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 )
 
 // DeriveGitHubSlug normalizes a GitHub remote URL to "owner/repo".

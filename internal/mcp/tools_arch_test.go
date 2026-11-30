@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
 )
 
 // TestHandleGetProjectArch_FileMapOptIn_DefaultOff pins W2: without

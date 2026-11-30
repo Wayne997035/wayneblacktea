@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 )

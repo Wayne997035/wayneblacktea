@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
 )
 
 // StatusReport is the JSON shape printed by `wbt status --format json`.

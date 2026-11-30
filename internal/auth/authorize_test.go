@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/auth"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
 	"github.com/labstack/echo/v4"
 )
 

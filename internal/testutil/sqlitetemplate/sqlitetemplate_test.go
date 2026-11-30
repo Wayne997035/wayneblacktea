@@ -16,8 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/internal/testutil/sqlitetemplate"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/sqlitetemplate"
 )
 
 // keyCounter makes uniqueKey collision-proof even under `go test -count=N`,

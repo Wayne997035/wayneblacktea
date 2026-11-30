@@ -38,8 +38,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/guard"
-	"github.com/Wayne997035/wayneblacktea/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/guard"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 )
 
 // maxStdinBytes caps stdin reads. PreToolUse payloads can include full file

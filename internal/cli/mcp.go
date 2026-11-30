@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/internal/mcprunner"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/mcprunner"
 	"github.com/joho/godotenv"
 )
 

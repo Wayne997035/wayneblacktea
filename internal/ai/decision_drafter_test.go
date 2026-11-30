@@ -10,7 +10,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 )
 
 // stubJSONClient is a deterministic llm.JSONClient for drafter tests.

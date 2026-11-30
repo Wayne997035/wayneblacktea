@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // [F1126-09] A window large enough to hold a whole marker must still come back

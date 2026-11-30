@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/arch"
-	migrationfs "github.com/Wayne997035/wayneblacktea/migrations"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )

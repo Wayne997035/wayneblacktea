@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // KindGeneral is the default task kind used when none is supplied; centralised

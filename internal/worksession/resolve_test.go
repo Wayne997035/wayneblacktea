@@ -3,7 +3,7 @@ package worksession_test
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 	"github.com/google/uuid"
 )
 

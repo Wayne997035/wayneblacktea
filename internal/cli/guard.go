@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/guard"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/guard"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 )

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // [GTD c761ba5c] DecodeTaskParams is the A1-seam call site of

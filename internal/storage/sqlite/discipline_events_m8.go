@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/watchdog"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
 	"github.com/google/uuid"
 )
 

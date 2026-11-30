@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 )
 
 // generateSelfSignedCA creates a minimal self-signed CA certificate and

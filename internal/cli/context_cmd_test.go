@@ -12,11 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/internal/session"
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 

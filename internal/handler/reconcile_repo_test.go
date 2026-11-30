@@ -7,11 +7,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/completioncandidate"
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/completioncandidate"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
 	"github.com/google/uuid"
 )
 

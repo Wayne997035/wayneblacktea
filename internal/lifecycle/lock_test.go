@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
 )
 
 // TestAcquireSetupLock_Happy acquires the lock once, confirms the lock file

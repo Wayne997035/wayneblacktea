@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/cli"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/cli"
 )
 
 // TestResolveSince covers the --since flag and the 90-day default. These

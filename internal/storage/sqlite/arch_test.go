@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/arch"
-	"github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 )
 
 func openArchDB(t *testing.T, dsn string) *sqlite.ArchStore {

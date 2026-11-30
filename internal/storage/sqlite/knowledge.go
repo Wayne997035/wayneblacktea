@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	localai "github.com/Wayne997035/wayneblacktea/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/decay"
-	"github.com/Wayne997035/wayneblacktea/internal/knowledge"
+	localai "github.com/Wayne997035/wayneblacktea/v2/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decay"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )

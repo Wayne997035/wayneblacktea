@@ -44,7 +44,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/evals"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/evals"
 )
 
 // allowedProviders is the exhaustive client-side allowlist for --provider

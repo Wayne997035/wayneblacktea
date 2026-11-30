@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 

@@ -1,6 +1,6 @@
 package mcp
 
-import "github.com/Wayne997035/wayneblacktea/internal/validator"
+import "github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 
 // maxTagCount mirrors validator.MaxTagCount for the one remaining
 // package-level reference in this package (tools_knowledge.go's tag-count

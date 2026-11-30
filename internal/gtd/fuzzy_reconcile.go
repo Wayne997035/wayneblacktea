@@ -30,7 +30,7 @@ package gtd
 import (
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/google/uuid"
 )
 

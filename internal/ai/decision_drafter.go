@@ -14,7 +14,7 @@ import (
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
 
-	"github.com/Wayne997035/wayneblacktea/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 )
 
 // ErrInjectionDetected is returned by enforceDraftCaps (and surfaced by

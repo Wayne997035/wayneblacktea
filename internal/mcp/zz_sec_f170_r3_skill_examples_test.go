@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 )
 
 // [F170-SEC-R3-01] neutralizeSkillExamples used to inspect the literal key
