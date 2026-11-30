@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/validator"
-	migrationfs "github.com/Wayne997035/wayneblacktea/migrations"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // Postgres pgx/v5 driver
 	"github.com/golang-migrate/migrate/v4/source/iofs"

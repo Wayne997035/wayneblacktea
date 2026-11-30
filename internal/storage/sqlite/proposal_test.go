@@ -6,9 +6,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/google/uuid"
 )
 

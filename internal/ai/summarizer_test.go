@@ -11,7 +11,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 
-	localai "github.com/Wayne997035/wayneblacktea/internal/ai"
+	localai "github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 )
 
 // newMockServer creates a test HTTP server that returns the given JSON body and status.

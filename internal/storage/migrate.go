@@ -13,7 +13,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // Postgres pgx/v5 driver
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 
-	migrationfs "github.com/Wayne997035/wayneblacktea/migrations"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 )
 
 // RunMigrations applies all pending Postgres migrations using the migrations/

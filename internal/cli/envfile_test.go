@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/cli"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/cli"
 )
 
 // fakePostgresDSNEnv is a test fixture DSN. Defined as a constant so the

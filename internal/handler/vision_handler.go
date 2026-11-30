@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/validator"
-	"github.com/Wayne997035/wayneblacktea/internal/vision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )

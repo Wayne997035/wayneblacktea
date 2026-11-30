@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 )
 
 // U13 Phase B, group B1 (tools_gtd.go and tools_worksession.go sections):

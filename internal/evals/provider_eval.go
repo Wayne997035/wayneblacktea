@@ -23,8 +23,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 )
 
 // Category name constants — the --category flag values cmd/wbt-eval

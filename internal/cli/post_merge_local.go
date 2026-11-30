@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/gitremote"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gitremote"
 	"github.com/joho/godotenv"
 )
 

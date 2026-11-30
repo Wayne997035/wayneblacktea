@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/Wayne997035/wayneblacktea/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // ErrTagNoise is returned when a string contains tool-call serialization

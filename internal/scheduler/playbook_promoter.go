@@ -7,12 +7,12 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/internal/playbook"
-	"github.com/Wayne997035/wayneblacktea/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/google/uuid"
 )
 

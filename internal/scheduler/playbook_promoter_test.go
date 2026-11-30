@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/playbook"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )

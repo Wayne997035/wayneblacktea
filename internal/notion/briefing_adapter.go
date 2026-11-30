@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	"github.com/google/uuid"
 )
 

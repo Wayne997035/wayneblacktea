@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 )
 
 // [GTD bc948b70] Notes' 500-rune cap is load-bearing for a guarantee that is

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/google/uuid"
 )
 

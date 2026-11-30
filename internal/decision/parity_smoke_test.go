@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/internal/testutil/conformance"
-	"github.com/Wayne997035/wayneblacktea/internal/testutil/sqlitetemplate"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/sqlitetemplate"
 	"github.com/google/uuid"
 )
 

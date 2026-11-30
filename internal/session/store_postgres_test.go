@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	localai "github.com/Wayne997035/wayneblacktea/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/session"
+	localai "github.com/Wayne997035/wayneblacktea/v2/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

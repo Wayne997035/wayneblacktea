@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/discipline"
-	"github.com/Wayne997035/wayneblacktea/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
 )
 
 // goSourceFilesInPackageDir reads every non-test .go file in this package's

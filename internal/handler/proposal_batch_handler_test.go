@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )

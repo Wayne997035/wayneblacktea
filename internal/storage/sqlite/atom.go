@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/internal/likeescape"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/likeescape"
 	"github.com/google/uuid"
 )
 

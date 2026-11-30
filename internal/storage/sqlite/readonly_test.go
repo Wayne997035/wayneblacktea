@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 )
 
 // seedCurrentSchemaDB creates a fresh SQLite file at latestSQLiteSchemaVersion

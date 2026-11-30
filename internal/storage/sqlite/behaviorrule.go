@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
 	"github.com/google/uuid"
 )
 

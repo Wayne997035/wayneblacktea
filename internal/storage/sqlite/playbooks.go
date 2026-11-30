@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/internal/playbook"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/google/uuid"
 )
 

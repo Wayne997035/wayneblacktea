@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 )
 
 // TestIsReservedAuditAction_ASCIIConfusables is the [F1124-02] guard: common

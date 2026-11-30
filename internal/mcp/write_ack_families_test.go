@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/internal/vision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )

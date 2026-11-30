@@ -3,7 +3,7 @@ package evals
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/discipline"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
 )
 
 // ---------------------------------------------------------------------------

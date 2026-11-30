@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 )
 
 // TestDecodeDecisionParams_ForgedSourceIgnored is the P3.0a forged-payload

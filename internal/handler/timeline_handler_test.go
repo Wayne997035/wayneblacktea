@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/internal/timeline"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/timeline"
 	"github.com/labstack/echo/v4"
 )
 

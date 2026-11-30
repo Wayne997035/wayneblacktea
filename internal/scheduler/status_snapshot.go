@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
 )
 
 // statusSnapshotJobTimeout caps the full Saturday status snapshot run.

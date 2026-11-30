@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/validator"
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/migrations/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
 	"github.com/golang-migrate/migrate/v4"
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
 	"github.com/golang-migrate/migrate/v4/source/iofs"

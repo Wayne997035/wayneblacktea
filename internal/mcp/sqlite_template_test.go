@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
-	"github.com/Wayne997035/wayneblacktea/internal/testutil/sqlitetemplate"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/sqlitetemplate"
 )
 
 // sqliteTemplateKey identifies this package's shared migrate-once SQLite

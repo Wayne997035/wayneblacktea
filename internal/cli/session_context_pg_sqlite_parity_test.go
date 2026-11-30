@@ -21,11 +21,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/internal/session"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
-	migrationfs "github.com/Wayne997035/wayneblacktea/migrations"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )

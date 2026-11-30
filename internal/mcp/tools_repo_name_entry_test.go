@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/internal/session"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/internal/vision"
-	"github.com/Wayne997035/wayneblacktea/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 

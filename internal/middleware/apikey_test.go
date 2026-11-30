@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	apimw "github.com/Wayne997035/wayneblacktea/internal/middleware"
+	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/labstack/echo/v4"
 )
 

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 )
 
 // successThreshold is the minimum count of result=="success" outcomes

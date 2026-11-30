@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 )
 
 // [F984-01] knowledgeMaxContentLen is the largest content this package accepts,

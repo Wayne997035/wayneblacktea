@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/completioncandidate"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/internal/testutil/sqlitetemplate"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/completioncandidate"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/sqlitetemplate"
 	"github.com/google/uuid"
 )
 

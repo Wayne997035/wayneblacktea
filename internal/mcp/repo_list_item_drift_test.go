@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 )
 
 // repoListItemFieldExemptions maps a db.Repo field name to why repoListItem

@@ -3,7 +3,7 @@ package proposal
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 )
 
 // TestDecodeDecisionParams_ForgedSourceIgnored [F205-01] is the P3.0a

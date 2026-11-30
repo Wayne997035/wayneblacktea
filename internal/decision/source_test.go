@@ -3,7 +3,7 @@ package decision_test
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 )
 
 // TestSource_Valid is a pure unit test (no DB) for decision.Source.Valid —

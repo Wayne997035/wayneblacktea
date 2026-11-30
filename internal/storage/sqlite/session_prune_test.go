@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/session"
-	"github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 )
 
 func handoffRowExists(t *testing.T, d *sqlite.DB, id string) bool {
