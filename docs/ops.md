@@ -16,9 +16,9 @@ MCP 設定裡寫的是 `http://127.0.0.1:<port>/mcp`,很容易看到就一路追
 每支 PR merge 到 master 之後,Lead 在同一輪做完四步:
 
 1. 定版號(semver,類型判準照 Conventional Commits https://www.conventionalcommits.org/):`feat` 升 minor,`fix` / `chore` / `docs` / `refactor` 升 patch。major 停在 1 —— Go module 升 v2 起要把 module path 改成加 `/v2`(https://go.dev/ref/mod#major-version-suffixes),那是另一個決策。
-2. 把 tag 打在 merge commit 上並推到 origin。
-3. `railway variable set WBT_VERSION=<同一個版號>`(會觸發重新部署)。
-4. 部署完讀 `wayneblacktea://system/build-info`:`version` 等於新 tag、`commit` 等於 merge commit,兩者都對才算發版完成。
+2. 把 tag 打在 merge commit 上並推到 origin。tag 只寫 `vX.Y.Z` —— Go module 版本不收 `+` 後綴(https://go.dev/ref/mod#versions),帶了 go 指令會忽略那個 tag。
+3. `railway variable set 'WBT_VERSION=vX.Y.Z+<merge 日期 YYYYMMDD>.pr<PR 號>'`(例 `v1.1.0+20261127.pr215`;會觸發重新部署)。`+` 後面是 semver 的 build metadata(https://semver.org/#spec-item-10),只給人看、不影響版本排序。
+4. 部署完讀 `wayneblacktea://system/build-info`:`version` 等於第 3 步那串、`commit` 等於 merge commit,兩者都對才算發版完成。
 
 只打 tag 不改變數,線上照樣回 `v0.0.0-<建置時間>-<commit12>`;忘了改變數,線上會顯示上一版的號,看起來像真的、比 `v0.0.0` 更容易誤判 —— 所以第 4 步不可省。
 
