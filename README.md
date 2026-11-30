@@ -212,9 +212,12 @@ fields matter:
   own commit — the equality was a side effect of the first fix, not the goal.
 - `version` is the release tag when the binary carries one. There are two ways
   it can: `go install …@v1.0.1` bakes the module version into the build info,
-  and `build/Dockerfile` can inject one through `-ldflags`. Otherwise —
-  including every Railway production deploy, which builds from a branch rather
-  than a tag — it is a synthetic,
+  and `build/Dockerfile` can inject one through `-ldflags` (Railway production
+  deploys take it from the `WBT_VERSION` service variable, set at every PR
+  merge to `v<generation>.<minor>.<PR number>+<merge date YYYYMMDD>`; the git
+  tag is the same string without the `+<merge date>` build metadata).
+  Otherwise — including a Railway deploy whose `WBT_VERSION` was never set —
+  it is a synthetic,
   Go-pseudo-version-shaped identifier: `v0.0.0-<build-time-yyyymmddhhmmss>-<commit-sha12>`,
   derived from the build's commit SHA and build timestamp (`build/Dockerfile`
   reads these from Railway's `RAILWAY_GIT_COMMIT_SHA` build arg). **The

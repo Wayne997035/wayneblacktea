@@ -13,12 +13,21 @@ MCP 設定裡寫的是 `http://127.0.0.1:<port>/mcp`,很容易看到就一路追
 
 ### 發版:每一支 PR merge 都要一個版號
 
+版號 = `v<世代>.<x>.<PR 號>+<merge 日期 YYYYMMDD,台北時間>`,例 `v2.1.230+20261205`。
+
+- **世代**(第一位)= master 目前的世代,現在是 2;WBT 3.0 全部開發完的那支 PR 才升 3,升了不回頭。Go 規定主版號 ≥2 的 tag 要配 module path 尾巴 `/vN`(https://go.dev/ref/mod#major-version-suffixes),所以升世代的那支 PR 要同時改 module path。
+- **x**(第二位):`feat` PR 讓 x +1;`fix` / `chore` / `docs` / `refactor` 只換 PR 號,x 不動。類型看 PR 標題的 Conventional Commits 前綴(https://www.conventionalcommits.org/)。
+- **第三位 = PR 號**,版號一看就知道是哪支 PR。
+- `+` 後面是 semver 的 build metadata(https://semver.org/#spec-item-10),只給人看、不影響排序。
+
 每支 PR merge 到 master 之後,Lead 在同一輪做完四步:
 
-1. 定版號(semver,類型判準照 Conventional Commits https://www.conventionalcommits.org/):`feat` 升 minor,`fix` / `chore` / `docs` / `refactor` 升 patch。major 停在 1 —— Go module 升 v2 起要把 module path 改成加 `/v2`(https://go.dev/ref/mod#major-version-suffixes),那是另一個決策。
-2. 把 tag 打在 merge commit 上並推到 origin。tag 只寫 `vX.Y.Z` —— Go module 版本不收 `+` 後綴(https://go.dev/ref/mod#versions),帶了 go 指令會忽略那個 tag。
-3. `railway variable set 'WBT_VERSION=vX.Y.Z+<merge 日期 YYYYMMDD>.pr<PR 號>'`(例 `v1.1.0+20261127.pr215`;會觸發重新部署)。`+` 後面是 semver 的 build metadata(https://semver.org/#spec-item-10),只給人看、不影響版本排序。
+1. 定版號:上一版讀 `wayneblacktea://system/build-info` 的 `version`;merge 日期取 `gh pr view <N> --json mergedAt`(UTC)換成台北日期。
+2. 在 merge commit 上打 tag `v<世代>.<x>.<PR 號>` 並推到 GitHub。tag 不帶 `+日期` —— Go module 版本不收 build metadata(https://go.dev/ref/mod#versions)。
+3. `railway variable set 'WBT_VERSION=v<世代>.<x>.<PR 號>+<merge 日期>'`(會觸發重新部署)。
 4. 部署完讀 `wayneblacktea://system/build-info`:`version` 等於第 3 步那串、`commit` 等於 merge commit,兩者都對才算發版完成。
+
+**module path 改成 `/v2` 之前 NEVER 打 v2 tag** —— 路徑沒有 `/v2` 的 module,go 指令拒收 v2 以上的版本(同上 major-version-suffixes)。在那之前線上顯示 `v2.0.215+20261127`,GitHub 沒有對應 tag;改路徑的那支 PR merge 後才打第一個 v2 tag。
 
 只打 tag 不改變數,線上照樣回 `v0.0.0-<建置時間>-<commit12>`;忘了改變數,線上會顯示上一版的號,看起來像真的、比 `v0.0.0` 更容易誤判 —— 所以第 4 步不可省。
 

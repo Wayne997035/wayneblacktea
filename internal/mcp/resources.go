@@ -898,8 +898,8 @@ type buildInfoResource struct {
 const buildIDNote = "version answers WHICH RELEASE: the release tag when the binary carries one — " +
 	"either baked in by `go install <module>@<tag>` or injected via -ldflags (see README's " +
 	"\"Checking what's running\"; Railway production deploys get it from the WBT_VERSION service " +
-	"variable, set at every PR merge to the new tag plus +<merge date>.pr<PR number> build " +
-	"metadata) — and otherwise a synthetic " +
+	"variable, set at every PR merge to v<generation>.<minor>.<PR number>+<merge date YYYYMMDD>, " +
+	"whose git tag is the same string without the +<merge date> build metadata) — and otherwise a synthetic " +
 	"v0.0.0-<build-time>-<commit12> pseudo-version that sorts below every real tag. " +
 	"build_id answers WHICH BUILD EXACTLY: <commit>@<RFC3339 build time>, with the commit verbatim " +
 	"rather than truncated, so it can be handed straight to `git show`. The two are deliberately " +
