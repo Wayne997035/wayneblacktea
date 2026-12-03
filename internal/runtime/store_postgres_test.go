@@ -5,8 +5,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/runtime"
-	migrationfs "github.com/Wayne997035/wayneblacktea/migrations"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"

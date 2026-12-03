@@ -9,17 +9,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/Wayne997035/wayneblacktea/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/internal/behaviorrule"
-	"github.com/Wayne997035/wayneblacktea/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/internal/db"
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/internal/reflection"
-	"github.com/Wayne997035/wayneblacktea/internal/session"
-	"github.com/Wayne997035/wayneblacktea/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 )
 
 // Fakes for the 11 contextpack read ports (internal/contextpack/ports.go).

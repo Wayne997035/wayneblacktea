@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 )
 
 var (

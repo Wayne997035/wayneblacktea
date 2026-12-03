@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/risk"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/risk"
 )
 
 var (

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/internal/risk"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/risk"
 )
 
 // Principal Kinds (15_POLICY_AUTHORITY.md:20).
