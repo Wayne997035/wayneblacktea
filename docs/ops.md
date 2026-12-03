@@ -27,8 +27,6 @@ MCP 設定裡寫的是 `http://127.0.0.1:<port>/mcp`,很容易看到就一路追
 3. `railway variable set 'WBT_VERSION=v<世代>.<x>.<PR 號>+<merge 日期>'`(會觸發重新部署)。
 4. 部署完讀 `wayneblacktea://system/build-info`:`version` 等於第 3 步那串、`commit` 等於 merge commit,兩者都對才算發版完成。
 
-**module path 改成 `/v2` 之前 NEVER 打 v2 tag** —— 路徑沒有 `/v2` 的 module,go 指令拒收 v2 以上的版本(同上 major-version-suffixes)。在那之前線上顯示 `v2.0.215+20261127`,GitHub 沒有對應 tag;改路徑的那支 PR merge 後才打第一個 v2 tag。
-
 只打 tag 不改變數,線上照樣回 `v0.0.0-<建置時間>-<commit12>`;忘了改變數,線上會顯示上一版的號,看起來像真的、比 `v0.0.0` 更容易誤判 —— 所以第 4 步不可省。
 
 **auto-deploy 斷掉時的重連是 maintainer-only 動作** —— Railway 的 GitHub OAuth 重新授權要在瀏覽器裡做,代不了。所以「merge 完自動部署」不成立時,正確反應是回報並請 maintainer 重連,不是反覆 `railway up` 硬推;在重連之前,每次 merge 都要手動 `railway up`。
