@@ -1,6 +1,7 @@
 -- 000089_runtime_runs.up.sql
 -- [F1127-30] [F1127-38] WBT 3.0 Runtime execution record, one row per run. No FK
--- (CLAUDE.md red-line #9); started_at is the TTL-prune anchor. Retention:
+-- ([F1203-02] see docs/wbt-3.0/50-data-api/50_DATA_MODEL.md, "No FK"); started_at
+-- is the TTL-prune anchor. Retention:
 -- 30 days via the daily runtime_run pruner (backend-security-design.md §1.3).
 CREATE TABLE runtime_runs (
     id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),

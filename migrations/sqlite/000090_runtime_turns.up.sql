@@ -21,3 +21,5 @@ CREATE TABLE IF NOT EXISTS runtime_turns (
     usage_json     TEXT    NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_runtime_turns_run_sequence ON runtime_turns (run_id, sequence);
+-- [F1203-01] started_at index: the daily 30-day prune DELETEs by started_at.
+CREATE INDEX IF NOT EXISTS idx_runtime_turns_started_at ON runtime_turns (started_at DESC);

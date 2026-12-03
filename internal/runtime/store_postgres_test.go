@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -94,6 +95,36 @@ func openRuntimePostgres(t *testing.T) backend {
 			}
 			return n
 		},
+		explainTurnsPrune: func(t *testing.T) string {
+			t.Helper()
+			tx, err := pgPool.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin: %v", err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			// An empty table makes the planner pick a seq scan regardless of
+			// indexes; SET LOCAL dies with the rollback.
+			if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+				t.Fatalf("disable seqscan: %v", err)
+			}
+			rows, err := tx.Query(ctx, "EXPLAIN DELETE FROM runtime_turns WHERE started_at < now() - interval '30 days'")
+			if err != nil {
+				t.Fatalf("explain turns prune: %v", err)
+			}
+			defer rows.Close()
+			var lines []string
+			for rows.Next() {
+				var line string
+				if err := rows.Scan(&line); err != nil {
+					t.Fatalf("scan explain row: %v", err)
+				}
+				lines = append(lines, line)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatalf("explain rows: %v", err)
+			}
+			return strings.Join(lines, "\n")
+		},
 	}
 }
 
@@ -116,4 +147,9 @@ func TestRuntimeStore_Postgres_PruneOlderThan_DeletesRunsAndTurns(t *testing.T) 
 		t.Fatalf("truncate: %v", err)
 	}
 	runPruneCases(t, b)
+}
+
+func TestRuntimeStore_Postgres_TurnsPruneUsesStartedAtIndex(t *testing.T) {
+	// [F1203-01] the 30-day turns prune must be index-served on Postgres.
+	checkTurnsPruneUsesStartedAtIndex(t, openRuntimePostgres(t))
 }

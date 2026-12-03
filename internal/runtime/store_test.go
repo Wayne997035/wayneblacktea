@@ -34,6 +34,20 @@ type backend struct {
 	rawBudget func(t *testing.T, id uuid.UUID) string
 	// count returns the number of rows in runtime_runs or runtime_turns.
 	count func(t *testing.T, table string) int
+	// explainTurnsPrune returns the query-plan text of the runtime_turns
+	// retention DELETE.
+	explainTurnsPrune func(t *testing.T) string
+}
+
+// checkTurnsPruneUsesStartedAtIndex asserts the retention DELETE on
+// runtime_turns is served by the started_at index, not a full scan.
+func checkTurnsPruneUsesStartedAtIndex(t *testing.T, b backend) {
+	t.Helper()
+	plan := b.explainTurnsPrune(t)
+	t.Logf("%s: runtime_turns prune plan:\n%s", b.name, plan)
+	if !strings.Contains(plan, "idx_runtime_turns_started_at") {
+		t.Errorf("%s: runtime_turns prune does not use idx_runtime_turns_started_at; plan:\n%s", b.name, plan)
+	}
 }
 
 func openRuntimeSQLite(t *testing.T) backend {
@@ -71,6 +85,31 @@ func openRuntimeSQLite(t *testing.T) backend {
 				t.Fatalf("count %s: %v", table, err)
 			}
 			return n
+		},
+		explainTurnsPrune: func(t *testing.T) string {
+			t.Helper()
+			rows, err := d.SqlConn().QueryContext(ctx, "EXPLAIN QUERY PLAN DELETE FROM runtime_turns WHERE started_at < '2026-01-01T00:00:00.000000000Z'")
+			if err != nil {
+				t.Fatalf("explain turns prune: %v", err)
+			}
+			var details []string
+			for rows.Next() {
+				var id, parent, notused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+					_ = rows.Close()
+					t.Fatalf("scan explain row: %v", err)
+				}
+				details = append(details, detail)
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				t.Fatalf("explain rows: %v", err)
+			}
+			if err := rows.Close(); err != nil {
+				t.Fatalf("close explain rows: %v", err)
+			}
+			return strings.Join(details, "\n")
 		},
 	}
 }
@@ -457,6 +496,11 @@ func TestRuntimeStore_SQLite_PersistTurn_RecordsProviderAndUsage(t *testing.T) {
 // [F1127-35]
 func TestRuntimeStore_SQLite_PruneOlderThan_DeletesRunsAndTurns(t *testing.T) {
 	runPruneCases(t, openRuntimeSQLite(t))
+}
+
+func TestRuntimeStore_SQLite_TurnsPruneUsesStartedAtIndex(t *testing.T) {
+	// [F1203-01] the 30-day turns prune must be index-served on SQLite.
+	checkTurnsPruneUsesStartedAtIndex(t, openRuntimeSQLite(t))
 }
 
 // [F1127-34] [F1127-38] [F1127-39] The same Run written to both backends must
