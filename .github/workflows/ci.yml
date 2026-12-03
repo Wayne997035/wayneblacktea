@@ -133,6 +133,11 @@ jobs:
         working-directory: build
         run: task build-all
 
+      # [F1203-04] web/dist is in place by here; cmd/server tests need it.
+      - name: Run cmd/server unit tests (needs web/dist)
+        working-directory: build
+        run: task test-server
+
   # [F0925-26] Runs on every push/PR unconditionally, not just when go.mod /
   # go.sum changed — an upstream advisory on an already-committed dependency
   # needs to surface even when this diff doesn't touch dependency files.

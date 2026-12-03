@@ -43,6 +43,7 @@ import (
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/timeline"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	echolog "github.com/labstack/echo/v4/middleware"
 	mcphttp "github.com/mark3labs/mcp-go/server"
@@ -1159,33 +1160,44 @@ func wireScheduler(
 			return nil, fmt.Errorf("wiring discipline event m8 pruner: %w", err)
 		}
 	}
-	// Wire ai_cost_ledger pruner — PG-only, 30-day TTL per §1.3. 04:15 avoids
-	// overlap with the 03:00-04:00 prune cluster.
 	if pool := stores.PgxPool(); pool != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
+		// [F1203-03] register every Postgres-only pruner from the list so the
+		// wiring is testable without a database.
+		for _, spec := range pgPrunerSpecs(pool) {
+			if err := sched.WithPruner(spec); err != nil {
+				return nil, fmt.Errorf("wiring %s pruner: %w", spec.Name, err)
+			}
+		}
+	}
+	return sched, nil
+}
+
+// pgPrunerSpecs lists the Postgres-only pruners wireScheduler registers, in
+// registration order. Building the specs only wraps pool; it is not
+// dereferenced until a scheduled run fires.
+func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
+	return []scheduler.PrunerSpec{
+		// Wire ai_cost_ledger pruner — PG-only, 30-day TTL per §1.3. 04:15 avoids
+		// overlap with the 03:00-04:00 prune cluster.
+		{
 			Name:      "ai_cost_ledger",
 			Store:     scheduler.NewAICostLedgerPrunerAdapter(pool),
 			Retention: 30 * 24 * time.Hour,
 			Hour:      4,
 			Minute:    15,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring ai_cost_ledger pruner: %w", err)
-		}
+		},
 		// [F1127-36] runtime_runs + runtime_turns, PG-only, 30-day TTL (one
 		// row per run / per model call: high-volume telemetry, §1.3). 04:55
 		// is the first free slot after the 04:50 job. RunLoop has no
 		// production caller yet, so the tables stay empty until slice 5c.
-		if err := sched.WithPruner(scheduler.PrunerSpec{
+		{
 			Name:      "runtime_run",
 			Store:     wbtruntime.NewStore(pool),
 			Retention: 30 * 24 * time.Hour,
 			Hour:      4,
 			Minute:    55,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring runtime_run pruner: %w", err)
-		}
+		},
 	}
-	return sched, nil
 }
 
 // wireDiscordSender converts a possibly-nil *discord.Client into the
