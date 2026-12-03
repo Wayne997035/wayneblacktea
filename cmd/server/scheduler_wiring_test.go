@@ -254,6 +254,15 @@ func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
 				t.Errorf("pruner %q Store = %T, want *runtime.Store", spec.Name, spec.Store)
 			}
 		}
+		if spec.Name == "ai_cost_ledger" {
+			// [F1203-07] ai_cost_ledger must use its own adapter, never the runtime_run store (decision 81eb1ef6).
+			if _, isRuntime := spec.Store.(*wbtruntime.Store); isRuntime {
+				t.Errorf("pruner %q Store = %T, must not be *runtime.Store", spec.Name, spec.Store)
+			}
+			if got, want := reflect.TypeOf(spec.Store), reflect.TypeOf(scheduler.NewAICostLedgerPrunerAdapter(nil)); got != want {
+				t.Errorf("pruner %q Store type = %v, want %v", spec.Name, got, want)
+			}
+		}
 	}
 	for name := range expected {
 		if seen[name] != 1 {

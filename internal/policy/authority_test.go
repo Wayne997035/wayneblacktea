@@ -173,16 +173,18 @@ func TestPolicyAuthorize_ApprovalLookupUnavailable_DeniesClosed(t *testing.T) {
 	}
 	keep := []struct {
 		name string
+		kind string
 		e    Effect
 		want Decision
 	}{
-		{"human_compute_allow", EffectCompute, Allow},
-		{"human_reversible_confirm", EffectWriteReversible, RequireConfirmation},
-		{"human_read_allow", EffectRead, Allow},
+		{"human_compute_allow", KindHuman, EffectCompute, Allow},
+		{"human_reversible_confirm", KindHuman, EffectWriteReversible, RequireConfirmation},
+		{"human_read_allow", KindHuman, EffectRead, Allow},
+		{"operator_compute_allow", KindOperator, EffectCompute, Allow}, // [F1203-06]
 	}
 	for _, c := range keep {
 		t.Run(c.name, func(t *testing.T) {
-			r := req(KindHuman, c.e)
+			r := req(c.kind, c.e)
 			r.ApprovalLookupUnavailable = true
 			d, err := Authorize(context.Background(), r)
 			if d != c.want || err != nil {

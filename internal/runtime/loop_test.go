@@ -1120,3 +1120,11 @@ func contextCompileRejectionOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeLoop_AttachLookupTimeout_DefaultIsFiveSeconds(t *testing.T) {
+	// [F1203-08] decision ea351ab7: the attach lookup is bounded by a 5 second timeout.
+	// No t.Parallel(): another test in this package temporarily overrides this variable.
+	if attachLookupTimeout != 5*time.Second {
+		t.Errorf("attachLookupTimeout = %v, want 5s (decision ea351ab7)", attachLookupTimeout)
+	}
+}
