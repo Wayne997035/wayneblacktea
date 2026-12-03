@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 )
 
 // safeSessionHandoff is the ONLY representation of a *db.SessionHandoff that

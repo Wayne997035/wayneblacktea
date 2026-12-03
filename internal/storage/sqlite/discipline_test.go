@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/discipline"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/google/uuid"
 )
 

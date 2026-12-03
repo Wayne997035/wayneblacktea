@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 )
 
 // TestGTDStore_CreateProjectTx_InvalidRepoName is the SQLite half of sprint

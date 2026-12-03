@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/cli"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/cli"
 )
 
 // TestRunReconcile_UsesGitHubSlug pins [F0925-31]: reconcile queries gh with

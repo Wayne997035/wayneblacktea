@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
 )
 
 // TestIsSafeURL_BlockedRanges covers SSRF block rules for IP literals, schemes,

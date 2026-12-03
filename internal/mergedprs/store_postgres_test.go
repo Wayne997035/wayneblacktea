@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/mergedprs"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

@@ -3,8 +3,8 @@ package worksession_test
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/validator"
-	"github.com/Wayne997035/wayneblacktea/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 )
 
 // TestCheckControlChars_MatchesValidatorCheckCommandField is the parity test

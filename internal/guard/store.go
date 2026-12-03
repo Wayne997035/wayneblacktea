@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 )
 
 // Store handles guard_events persistence.

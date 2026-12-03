@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"

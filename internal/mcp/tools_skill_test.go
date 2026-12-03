@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 

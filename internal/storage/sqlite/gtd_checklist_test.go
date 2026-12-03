@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/google/uuid"
 )
 

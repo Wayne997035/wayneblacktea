@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 )
 
 // These three tests guard pgAcceptAdapter.materializeGoal/materializeProject/

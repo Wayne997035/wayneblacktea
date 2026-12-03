@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/buildinfo"
-	"github.com/Wayne997035/wayneblacktea/internal/cli"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/cli"
 	"gopkg.in/yaml.v3"
 )
 

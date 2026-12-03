@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/discord"
-	"github.com/Wayne997035/wayneblacktea/internal/scheduler"
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/discord"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 )
 
 // wiringTestStores is a minimal storage.ServerStores test double for

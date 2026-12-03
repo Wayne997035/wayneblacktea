@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
 )
 
 // [F1003-06] SQLite side of the two-backend parity pair for "UpsertRepo

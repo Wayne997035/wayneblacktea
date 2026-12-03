@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
 )
 
 // TestNohupSupervisor_StartStop spawns `sleep 30` via the supervisor, waits

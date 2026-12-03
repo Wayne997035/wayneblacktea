@@ -11,9 +11,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/Wayne997035/wayneblacktea/internal/discordbot"
-	"github.com/Wayne997035/wayneblacktea/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/discordbot"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )

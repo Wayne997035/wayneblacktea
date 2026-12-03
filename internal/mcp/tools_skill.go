@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"

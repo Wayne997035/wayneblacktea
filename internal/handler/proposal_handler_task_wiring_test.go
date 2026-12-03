@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 )
 
 // A handler built WITHOUT WithGoalProjectAccept must fail CLOSED for TypeTask: a

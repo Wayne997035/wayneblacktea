@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/testutil/sqlitetemplate"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/sqlitetemplate"
 	"github.com/google/uuid"
 )
 

@@ -1,6 +1,6 @@
 package ai
 
-import "github.com/Wayne997035/wayneblacktea/internal/redact"
+import "github.com/Wayne997035/wayneblacktea/v2/internal/redact"
 
 // RedactCredentials replaces common credential patterns with [REDACTED].
 // Applied to LLM-emitted atom content before DB persistence (backend-security §3.1).

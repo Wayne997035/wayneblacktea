@@ -125,7 +125,7 @@ func DBConfigToWbtConfig(apiKey, port string, db DBConfig) WbtConfig {
 // WriteMCPJSON marshals the .mcp.json content and returns the bytes.
 //
 // The MCP entry points at `wbt mcp` rather than the standalone
-// `wayneblacktea-mcp` binary so that `go install .../cmd/wbt@latest`
+// `wayneblacktea-mcp` binary so that `go install .../v2/cmd/wbt@latest`
 // installs everything an end user needs.
 func WriteMCPJSON(db DBConfig) ([]byte, error) {
 	env := map[string]string{

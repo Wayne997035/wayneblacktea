@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/migrations/sqlite"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
 	"github.com/golang-migrate/migrate/v4"
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
 	"github.com/golang-migrate/migrate/v4/source/iofs"

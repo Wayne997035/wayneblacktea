@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"

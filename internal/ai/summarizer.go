@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/Wayne997035/wayneblacktea/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"

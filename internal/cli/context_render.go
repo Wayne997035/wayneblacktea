@@ -3,8 +3,8 @@ package cli
 import (
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 )
 
 // untrustedLocalDBWrapStart / untrustedLocalDBWrapEnd bracket

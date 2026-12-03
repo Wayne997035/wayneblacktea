@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // [GTD a2466b37 / c761ba5c] ResolveTaskKind's warning text embeds a

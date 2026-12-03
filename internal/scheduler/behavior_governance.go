@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/behaviorrule"
-	"github.com/Wayne997035/wayneblacktea/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 )

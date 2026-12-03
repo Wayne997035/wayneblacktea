@@ -1,6 +1,6 @@
 package guard
 
-import "github.com/Wayne997035/wayneblacktea/internal/risk"
+import "github.com/Wayne997035/wayneblacktea/v2/internal/risk"
 
 // [F1124-20] The T0-T7 classification logic lives in internal/risk; this file
 // only keeps guard's existing public names so matcher, store and cmd/wbt-guard

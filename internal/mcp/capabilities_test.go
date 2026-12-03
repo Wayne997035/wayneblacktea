@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/llm"
-	mcpsrv "github.com/Wayne997035/wayneblacktea/internal/mcp"
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	mcpsrv "github.com/Wayne997035/wayneblacktea/v2/internal/mcp"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 )
 
 // TestServerCapabilityRegistry_MatchesKnownSet is the drift guard the A3/G2

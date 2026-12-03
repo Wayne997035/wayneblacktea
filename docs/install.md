@@ -13,7 +13,7 @@
 
 ## Quick start
 
-Build `wbt` and `wayneblacktea-server` from the same clone. `go install .../cmd/wbt@latest` resolves to the latest tagged release from the Go module proxy — mixing that with a server built from your clone (whatever commit that is) gives you two binaries from two different versions with no warning:
+Build `wbt` and `wayneblacktea-server` from the same clone. `go install .../v2/cmd/wbt@latest` resolves to the latest tagged release from the Go module proxy — mixing that with a server built from your clone (whatever commit that is) gives you two binaries from two different versions with no warning:
 
 ```bash
 git clone https://github.com/Wayne997035/wayneblacktea.git
@@ -164,7 +164,7 @@ Set via `ANTHROPIC_API_KEY` in your shell environment or in `config.yaml`. After
 |--------|-----------|-------|
 | Claude Code | HTTP (auto-registered by `wbt setup`) | Run `wbt setup`; no further config needed |
 | Claude Code (legacy stdio) | stdio | Use `wbt setup --no-mcp`, then add manually: `wbt mcp` as the command in `.mcp.json` |
-| Claude Desktop | stdio | `go install …/cmd/wbt@latest`, then add `wbt mcp` as the command in Claude Desktop's MCP config. There is no DXT package — this project ships no binaries. |
+| Claude Desktop | stdio | `go install …/v2/cmd/wbt@latest`, then add `wbt mcp` as the command in Claude Desktop's MCP config. There is no DXT package — this project ships no binaries. |
 | Cursor | HTTP | Manual config — run `wbt status --format json` to get the current URL, then point Cursor at `http://localhost:<port>/mcp` |
 | Other MCP clients | varies | Run `wbt status --format json` to discover the current URL |
 

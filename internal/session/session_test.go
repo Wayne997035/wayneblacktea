@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/session"
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

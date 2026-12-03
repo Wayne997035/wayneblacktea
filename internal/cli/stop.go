@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
 )
 
 // RunStop terminates the background wayneblacktea server identified by

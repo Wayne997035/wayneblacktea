@@ -91,6 +91,7 @@ COPY --from=frontend /web/dist ./cmd/server/web/dist
 # identity is silent, and the running service is unaffected either way —
 # Railway removes the previous deployment only once a new one reaches Active,
 # so a failed build leaves the current version serving.
+# [F1130-02] The -X symbol paths below must carry the go.mod module path; TestLdflagsXPaths_MatchModulePath fails when they drift.
 RUN set -eu; \
     VERSION_VAL="${WBT_VERSION}"; \
     COMMIT_VAL="${WBT_COMMIT}"; \
@@ -121,9 +122,9 @@ RUN set -eu; \
         esac; \
     fi; \
     echo "build identity: version=${VERSION_VAL} commit=${COMMIT_VAL} date=${DATE_VAL}"; \
-    CGO_ENABLED=0 go build -ldflags "-X github.com/Wayne997035/wayneblacktea/internal/buildinfo.Version=${VERSION_VAL} \
-    -X github.com/Wayne997035/wayneblacktea/internal/buildinfo.Commit=${COMMIT_VAL} \
-    -X github.com/Wayne997035/wayneblacktea/internal/buildinfo.Date=${DATE_VAL}" \
+    CGO_ENABLED=0 go build -ldflags "-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Version=${VERSION_VAL} \
+    -X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Commit=${COMMIT_VAL} \
+    -X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Date=${DATE_VAL}" \
     -o /app/server ./cmd/server/
 
 # Stage 3: Minimal runtime image

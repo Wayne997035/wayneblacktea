@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
 )
 
 // TestIsValidDigestStatus verifies the five-value enum and rejects anything

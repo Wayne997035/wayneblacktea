@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	mcpsrv "github.com/Wayne997035/wayneblacktea/internal/mcp"
-	"github.com/Wayne997035/wayneblacktea/internal/storage"
+	mcpsrv "github.com/Wayne997035/wayneblacktea/v2/internal/mcp"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 )
 
 // TestNew_AcceptsSQLiteBundle verifies the MCP server constructor wires up

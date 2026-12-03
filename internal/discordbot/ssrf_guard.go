@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/Wayne997035/wayneblacktea/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
 )
 
 // ErrSSRF is a type alias for httpguard.ErrSSRF for backward compatibility.

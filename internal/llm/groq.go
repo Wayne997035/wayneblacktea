@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
 )
 
 const (

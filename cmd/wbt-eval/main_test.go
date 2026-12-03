@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/internal/evals"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/evals"
 )
 
 // TestValidateFlags exercises the exhaustive client-side flag allowlist:
