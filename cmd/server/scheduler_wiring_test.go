@@ -217,8 +217,9 @@ func TestWireScheduler_RegistersEveryPgPrunerSpec(t *testing.T) {
 
 // TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger pins the Postgres-only
 // pruner list: names, retention, schedule slot and store type. Expected values
-// come from the requirement docs (.specs/2026-11-27-wbt3-wave3-refresh.md:194
-// and .specs/2026-09-07-wbt3-spec-g3-runtime.md:148), not from the code.
+// come from the requirements, not from the code: ai_cost_ledger keeps 30 days
+// and prunes at 04:15 (docs/retention-policy.md); runtime_run keeps 30 days and
+// prunes at 04:55, the first free slot after 04:50 (WBT 3.0 slice 3d, GTD 55d814f6).
 func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
 	// [F1127-36] runtime_run is registered with 30-day retention at 04:55 and a non-nil store.
 	type want struct {
