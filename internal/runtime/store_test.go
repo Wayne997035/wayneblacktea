@@ -88,7 +88,8 @@ func openRuntimeSQLite(t *testing.T) backend {
 		},
 		explainTurnsPrune: func(t *testing.T) string {
 			t.Helper()
-			rows, err := d.SqlConn().QueryContext(ctx, "EXPLAIN QUERY PLAN DELETE FROM runtime_turns WHERE started_at < '2026-01-01T00:00:00.000000000Z'")
+			rows, err := d.SqlConn().QueryContext(ctx,
+				"EXPLAIN QUERY PLAN DELETE FROM runtime_turns WHERE started_at < '2026-01-01T00:00:00.000000000Z'")
 			if err != nil {
 				t.Fatalf("explain turns prune: %v", err)
 			}
