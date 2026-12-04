@@ -52,7 +52,7 @@ type Event struct {
 type TaskSource interface {
 	Tasks(ctx context.Context, projectID *uuid.UUID) ([]db.Task, error)
 	// TasksForTimeline returns all tasks (any status) whose created_at OR
-	// (status='completed' AND updated_at) falls in [from, to] (inclusive).
+	// (status='completed' AND completed_at) falls in [from, to] (inclusive).
 	// Workspace scoping is applied by the implementation.
 	TasksForTimeline(ctx context.Context, from, to time.Time) ([]db.Task, error)
 	// TasksByDueDateRange returns tasks whose status is pending or
@@ -99,10 +99,17 @@ type VisionSource interface {
 	List(ctx context.Context, filter vision.ListVisionFilter) ([]vision.VisionItemSummary, error)
 }
 
+// ProjectSource lists projects so task events can carry the owning project's
+// repo_name. Status "all" returns every status (workspace-scoped).
+type ProjectSource interface {
+	ProjectsFiltered(ctx context.Context, status string) ([]db.Project, error)
+}
+
 // Aggregator pulls events from all domain stores and merges them into a
 // single sorted timeline.
 type Aggregator struct {
 	Tasks     TaskSource
+	Projects  ProjectSource
 	Decisions DecisionSource
 	Activity  ActivitySource
 	Knowledge KnowledgeSource
@@ -163,8 +170,8 @@ func (a *Aggregator) collectTasks(ctx context.Context, from, to time.Time) ([]Ev
 				out = append(out, *e)
 			}
 		}
-		if t.Status == "completed" && t.UpdatedAt.Valid {
-			if e := newEvent(KindTaskCompleted, t.UpdatedAt.Time, t.ID.String(), t.Title, from, to); e != nil {
+		if t.Status == "completed" && t.CompletedAt.Valid { // [F1203-79]
+			if e := newEvent(KindTaskCompleted, t.CompletedAt.Time, t.ID.String(), t.Title, from, to); e != nil {
 				e.ProjectID = uuidFromPgtype(t.ProjectID)
 				out = append(out, *e)
 			}
@@ -188,7 +195,48 @@ func (a *Aggregator) collectTasks(ctx context.Context, from, to time.Time) ([]Ev
 			out = append(out, *e)
 		}
 	}
+	if err := a.fillTaskRepoNames(ctx, out); err != nil {
+		return out, err // [F1203-63]
+	}
 	return out, nil
+}
+
+// fillTaskRepoNames sets RepoName on every task event that carries a
+// ProjectID, from the owning project's repo_name. It queries the project
+// source at most once per call and only when some event has a ProjectID; a nil
+// source is a no-op. Status "all" is used so tasks of completed / archived
+// projects resolve too. A lookup failure is returned (the handler answers 500)
+// rather than degraded: a silent fallback would reproduce the "repo filter
+// shows 0 task events" bug during a DB hiccup (decision 4a6e5e0f).
+func (a *Aggregator) fillTaskRepoNames(ctx context.Context, events []Event) error {
+	if a.Projects == nil {
+		return nil
+	}
+	need := false
+	for i := range events {
+		if events[i].ProjectID != "" {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return nil
+	}
+	projects, err := a.Projects.ProjectsFiltered(ctx, "all") // [F1203-61]
+	if err != nil {
+		return fmt.Errorf("timeline projects: %w", err)
+	}
+	repoByProject := make(map[string]string, len(projects))
+	for _, p := range projects {
+		repoByProject[p.ID.String()] = repoNameOf(p.RepoName) // [F1203-62]
+	}
+	for i := range events {
+		if events[i].ProjectID == "" {
+			continue
+		}
+		events[i].RepoName = repoByProject[events[i].ProjectID] // [F1203-60]
+	}
+	return nil
 }
 
 func (a *Aggregator) collectDecisions(ctx context.Context, from, to time.Time) ([]Event, error) {

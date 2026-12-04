@@ -517,7 +517,8 @@ func (s *Store) batchMarkTasksCompleted(ctx context.Context, wsID uuid.UUID, tas
 			  AND status NOT IN ('completed','cancelled')
 			ORDER BY id FOR UPDATE)
 		UPDATE tasks t
-		SET status = 'completed', artifact = COALESCE($2, t.artifact), updated_at = NOW()
+		SET status = 'completed', artifact = COALESCE($2, t.artifact), updated_at = NOW(),
+		    completed_at = CASE WHEN t.status = 'completed' AND t.completed_at IS NOT NULL THEN t.completed_at ELSE NOW() END -- [F1203-76]
 		FROM locked
 		WHERE t.id = locked.id`,
 		strings.Join(placeholders, ","))

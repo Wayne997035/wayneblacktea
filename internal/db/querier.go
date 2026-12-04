@@ -27,6 +27,8 @@ type Querier interface {
 	// upsert_project_arch.summary/file_map's established convention. Without
 	// COALESCE, re-completing a reopened task without re-supplying artifact
 	// silently wiped an already-recorded PR/commit link.
+	// completed_at keeps the original value when the task is already completed
+	// (re-completing only to add an artifact must not move the completion time).
 	CompleteTask(ctx context.Context, arg CompleteTaskParams) (Task, error)
 	CountCompletedTasksThisWeek(ctx context.Context, workspaceID pgtype.UUID) (int64, error)
 	// COUNT-only twin of ListProjectTasksAllStatuses, same WHERE

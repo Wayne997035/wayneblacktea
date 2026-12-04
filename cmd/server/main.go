@@ -876,6 +876,7 @@ func wireHandlers(
 	authSessH := handler.NewAuthSessionHandler(apiKey)
 	timelineAgg := &timeline.Aggregator{
 		Tasks:     stores.GTD(),
+		Projects:  stores.GTD(), // [F1203-64]
 		Decisions: stores.Decision(),
 		Activity:  stores.GTD(),
 		Knowledge: stores.Knowledge(),

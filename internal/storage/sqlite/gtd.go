@@ -50,7 +50,7 @@ var _ gtd.StoreIface = (*GTDStore)(nil)
 
 const tasksSelectCols = `id, workspace_id, project_id, title, description, status,
 	priority, importance, context, assignee, due_date, artifact,
-	created_at, updated_at, kind, branch_name, pr_url, commit_shas, area, checklist`
+	created_at, updated_at, kind, branch_name, pr_url, commit_shas, area, checklist, completed_at`
 
 // scanTask reads a row in tasksSelectCols order into db.Task, converting
 // SQLite TEXT columns to the pgtype values the Postgres stores already use.
@@ -66,12 +66,12 @@ func scanTask(scan func(...any) error) (db.Task, error) {
 		branchNameNS, prURLNS                                                  sql.NullString
 		commitSHAsStr                                                          sql.NullString
 		areaStr                                                                string
-		checklistNS                                                            sql.NullString
+		checklistNS, completedNS                                               sql.NullString
 	)
 
 	err := scan(&idStr, &workspaceIDNS, &projectIDNS, &t.Title, &descNS, &statusStr,
 		&t.Priority, &importanceNI, &contextNS, &assigneeNS, &dueDateNS, &artifactNS,
-		&createdNS, &updNS, &kindStr, &branchNameNS, &prURLNS, &commitSHAsStr, &areaStr, &checklistNS)
+		&createdNS, &updNS, &kindStr, &branchNameNS, &prURLNS, &commitSHAsStr, &areaStr, &checklistNS, &completedNS)
 	if err != nil {
 		return db.Task{}, err
 	}
@@ -94,6 +94,7 @@ func scanTask(scan func(...any) error) (db.Task, error) {
 	t.Artifact = pgtypeText(artifactNS.String, artifactNS.Valid)
 	t.CreatedAt = parseTimestamptz(createdNS)
 	t.UpdatedAt = parseTimestamptz(updNS)
+	t.CompletedAt = parseTimestamptz(completedNS)
 	if kindStr == "" {
 		kindStr = defaultTaskKind
 	}
@@ -511,8 +512,8 @@ func (s *GTDStore) ImportTask(ctx context.Context, t db.Task) error {
 	const q = `INSERT INTO tasks
 		(id, workspace_id, project_id, title, description, status, priority, importance,
 		 context, assignee, due_date, artifact, kind, branch_name, pr_url, commit_shas,
-		 checklist, vision_item_id, created_at, updated_at, area)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)`
+		 checklist, vision_item_id, created_at, updated_at, area, completed_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)`
 	_, err := s.db.conn.ExecContext(ctx, q,
 		t.ID.String(), pgUUIDToNullString(t.WorkspaceID), pgUUIDToNullString(t.ProjectID),
 		t.Title, pgTextToNullString(t.Description), t.Status, t.Priority, importance,
@@ -520,7 +521,8 @@ func (s *GTDStore) ImportTask(ctx context.Context, t db.Task) error {
 		pgTimestamptzToNullString(t.DueDate), pgTextToNullString(t.Artifact),
 		kind, pgTextToNullString(t.BranchName), pgTextToNullString(t.PRUrl), commitSHAsJSON,
 		checklistJSON, pgUUIDToNullString(t.VisionItemID),
-		pgTimestamptzToString(t.CreatedAt), pgTimestamptzToString(t.UpdatedAt), area)
+		pgTimestamptzToString(t.CreatedAt), pgTimestamptzToString(t.UpdatedAt), area,
+		pgTimestamptzToNullString(t.CompletedAt)) // [F1203-79]
 	if err != nil {
 		return errWrap("ImportTask", err)
 	}
@@ -655,6 +657,7 @@ func (s *GTDStore) TasksFiltered(ctx context.Context, f gtd.TaskFilter) ([]db.Ta
 		err  error
 	)
 	updatedSinceArg := nullTimeArg(f.UpdatedSince)
+	completedSinceArg := nullTimeArg(f.CompletedSince) // [F1203-81] last positional parameter of every branch
 	// [F0930-20] Same likePattern construction as the Postgres twin
 	// (internal/gtd/store.go queryFilteredTasks): built once in Go, bound as
 	// one parameter, escaped via the same shared likeescape.Escape (D15) so
@@ -677,10 +680,11 @@ func (s *GTDStore) TasksFiltered(ctx context.Context, f gtd.TaskFilter) ([]db.Ta
 			  AND (?5 IS NULL OR updated_at >= ?5)
 			  AND (?6 = '' OR area = ?6)
 			  AND (?7 = '' OR title LIKE ?7 ESCAPE '\')
+			  AND (?8 IS NULL OR completed_at >= ?8) -- [F1203-81]
 			ORDER BY priority ASC, created_at ASC
 			LIMIT ?3 OFFSET ?4`
 		rows, err = s.db.conn.QueryContext(ctx, q,
-			nullStringFromUUID(f.ProjectID), s.db.workspaceArg(), f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern)
+			nullStringFromUUID(f.ProjectID), s.db.workspaceArg(), f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	case "all":
 		const q = `SELECT ` + tasksSelectCols + ` FROM tasks
 			WHERE (?1 IS NULL OR project_id = ?1)
@@ -688,10 +692,11 @@ func (s *GTDStore) TasksFiltered(ctx context.Context, f gtd.TaskFilter) ([]db.Ta
 			  AND (?5 IS NULL OR updated_at >= ?5)
 			  AND (?6 = '' OR area = ?6)
 			  AND (?7 = '' OR title LIKE ?7 ESCAPE '\')
+			  AND (?8 IS NULL OR completed_at >= ?8) -- [F1203-81]
 			ORDER BY priority ASC, created_at ASC
 			LIMIT ?3 OFFSET ?4`
 		rows, err = s.db.conn.QueryContext(ctx, q,
-			nullStringFromUUID(f.ProjectID), s.db.workspaceArg(), f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern)
+			nullStringFromUUID(f.ProjectID), s.db.workspaceArg(), f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	default:
 		const q = `SELECT ` + tasksSelectCols + ` FROM tasks
 			WHERE status = ?1
@@ -700,10 +705,11 @@ func (s *GTDStore) TasksFiltered(ctx context.Context, f gtd.TaskFilter) ([]db.Ta
 			  AND (?6 IS NULL OR updated_at >= ?6)
 			  AND (?7 = '' OR area = ?7)
 			  AND (?8 = '' OR title LIKE ?8 ESCAPE '\')
+			  AND (?9 IS NULL OR completed_at >= ?9) -- [F1203-81]
 			ORDER BY priority ASC, created_at ASC
 			LIMIT ?4 OFFSET ?5`
 		rows, err = s.db.conn.QueryContext(ctx, q,
-			f.Status, nullStringFromUUID(f.ProjectID), s.db.workspaceArg(), f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern)
+			f.Status, nullStringFromUUID(f.ProjectID), s.db.workspaceArg(), f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	}
 	if err != nil {
 		return nil, errWrap("TasksFiltered", err)
@@ -803,7 +809,7 @@ func (s *GTDStore) TasksByDueDateRange(ctx context.Context, from, to time.Time) 
 }
 
 // TasksForTimeline returns all tasks (any status) where created_at OR
-// (status='completed' AND updated_at) falls inside [from, to] (inclusive),
+// (status='completed' AND completed_at) falls inside [from, to] (inclusive),
 // scoped to the configured workspace. Mirrors the Postgres-side
 // gtd.Store.TasksForTimeline; both back the timeline aggregator's
 // historical task_created / task_completed event query.
@@ -816,7 +822,7 @@ func (s *GTDStore) TasksForTimeline(ctx context.Context, from, to time.Time) ([]
 	const q = `SELECT ` + tasksSelectCols + ` FROM tasks
 		WHERE (
 		    (created_at >= ?1 AND created_at <= ?2)
-		    OR (status = 'completed' AND updated_at >= ?1 AND updated_at <= ?2)
+		    OR (status = 'completed' AND completed_at >= ?1 AND completed_at <= ?2) -- [F1203-79]
 		)
 		AND (?3 IS NULL OR workspace_id = ?3)
 		ORDER BY COALESCE(updated_at, created_at) DESC
@@ -1233,7 +1239,8 @@ func (s *GTDStore) BatchCompleteTasksByPRMatch(ctx context.Context, matches []gt
 			SET status     = 'completed',
 			    artifact   = ?2,
 			    pr_url     = ?2,
-			    updated_at = ?3
+			    updated_at = ?3,
+			    completed_at = CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?3 END -- [F1203-76]
 			WHERE id = ?1
 			  AND (?4 IS NULL OR workspace_id = ?4)
 			  AND status IN ('pending', 'in_progress')`
@@ -1278,7 +1285,8 @@ func (s *GTDStore) BatchCompleteTasksByPRMatch(ctx context.Context, matches []gt
 // wiped an already-recorded PR/commit link.
 func (s *GTDStore) CompleteTask(ctx context.Context, id uuid.UUID, artifact *string) (*db.Task, error) {
 	const q = `UPDATE tasks
-		SET status = 'completed', artifact = COALESCE(?2, artifact), updated_at = ?3
+		SET status = 'completed', artifact = COALESCE(?2, artifact), updated_at = ?3,
+		    completed_at = CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?3 END -- [F1203-76]
 		WHERE id = ?1
 		  AND (?4 IS NULL OR workspace_id = ?4)`
 	now := nowRFC3339()
@@ -1371,6 +1379,7 @@ var sqliteTaskRestoreColumns = []string{
 	"priority", "importance", "context", "assignee", "due_date", "artifact",
 	"checklist", "kind", "branch_name", "pr_url", "commit_shas",
 	"vision_item_id", "created_at", "updated_at", "area",
+	"completed_at", // [F1203-77]
 }
 
 // sqliteRestoreInsertSQL builds "INSERT INTO <table> (<cols…>) SELECT
@@ -1713,7 +1722,8 @@ func (s *GTDStore) UpdateTaskStatus(ctx context.Context, id uuid.UUID, status gt
 // SQLite's two-argument TRIM(X, Y) strips exactly the runes
 // strings.TrimSpace strips.
 const updateTaskStatusSQL = `UPDATE tasks
-		SET status = ?2, updated_at = ?3
+		SET status = ?2, updated_at = ?3,
+		    completed_at = CASE WHEN ?2 = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?3 END) ELSE NULL END -- [F1203-76][F1203-77]
 		WHERE id = ?1
 		  AND (?2 <> 'in_progress' OR TRIM(COALESCE(assignee, ''), ?5) <> '')
 		  AND (?4 IS NULL OR workspace_id = ?4)`
@@ -1736,7 +1746,8 @@ const updateTaskStatusSQL = `UPDATE tasks
 // zero-argument TRIM() only strips ASCII space and would let a
 // tab/NBSP/ideographic-space assignee through.
 const updateTaskStatusGuardedSQL = `UPDATE tasks
-		SET status = ?2, updated_at = ?3
+		SET status = ?2, updated_at = ?3,
+		    completed_at = CASE WHEN ?2 = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?3 END) ELSE NULL END -- [F1203-76][F1203-77]
 		WHERE id = ?1
 		  AND status = ?5
 		  AND (?2 <> 'in_progress' OR TRIM(COALESCE(assignee, ''), ?6) <> '')
@@ -1883,7 +1894,8 @@ func (a *sqliteBeginTaskAdapter) BeginTx(ctx context.Context) error {
 // is gtd.AssigneeSpaceChars, so SQLite's two-argument TRIM(X, Y) strips
 // exactly the runes strings.TrimSpace strips.
 const beginTaskStatusSQL = `UPDATE tasks
-		    SET status = 'in_progress', updated_at = ?2
+		    SET status = 'in_progress', updated_at = ?2,
+		        completed_at = NULL -- [F1203-77]
 		  WHERE id = ?1
 		    AND (?3 IS NULL OR workspace_id = ?3)
 		    AND status != 'in_progress'
@@ -2155,6 +2167,7 @@ func (s *GTDStore) UpdateTask(ctx context.Context, id uuid.UUID, p gtd.UpdateTas
 		    commit_shas = CASE WHEN ?13 IS NOT NULL THEN json_insert(COALESCE(commit_shas, '[]'), '$[#]', ?13) ELSE commit_shas END,
 		    area        = COALESCE(?16, area),
 		    project_id  = CASE WHEN ?17 = 1 THEN ?18 ELSE project_id END,
+		    completed_at = CASE WHEN ?9 = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?14 END) ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
 		    updated_at  = ?14
 		WHERE id = ?1
 		  AND (?15 IS NULL OR workspace_id = ?15)`
@@ -2625,7 +2638,8 @@ const sqliteTaskSnapshotJSON = `json_object(
 	'context', t.context, 'assignee', t.assignee, 'due_date', t.due_date, 'artifact', t.artifact,
 	'checklist', json(t.checklist), 'kind', t.kind, 'branch_name', t.branch_name, 'pr_url', t.pr_url,
 	'commit_shas', json(t.commit_shas), 'vision_item_id', t.vision_item_id, 'created_at', t.created_at,
-	'updated_at', t.updated_at, 'area', t.area
+	'updated_at', t.updated_at, 'area', t.area,
+	'completed_at', t.completed_at -- [F1203-77]
 )`
 
 func (a *sqliteDeleteProjectAdapter) run(ctx context.Context, q string, args ...any) error {
@@ -2890,7 +2904,7 @@ func (s *GTDStore) RecentCompletedTasks(ctx context.Context, projectID uuid.UUID
 		WHERE status = 'completed'
 		  AND project_id = ?1
 		  AND (?2 IS NULL OR workspace_id = ?2)
-		ORDER BY updated_at DESC, id DESC
+		ORDER BY completed_at DESC, id DESC -- [F1203-80]
 		LIMIT ?3`
 	rows, err := s.db.conn.QueryContext(ctx, q, projectID.String(), s.db.workspaceArg(), limit)
 	if err != nil {
@@ -3076,16 +3090,16 @@ func (s *GTDStore) WeeklyProgress(ctx context.Context) (completed, total int64, 
 
 	const completedQ = `SELECT COUNT(*) FROM tasks
 		WHERE status = 'completed'
-		  AND updated_at >= ?1
-		  AND (?2 IS NULL OR workspace_id = ?2)`
-	if err = s.db.conn.QueryRowContext(ctx, completedQ, weekStart, s.db.workspaceArg()).Scan(&completed); err != nil {
+		  AND completed_at >= ?1 AND completed_at < ?2 -- [F1203-80]
+		  AND (?3 IS NULL OR workspace_id = ?3)`
+	if err = s.db.conn.QueryRowContext(ctx, completedQ, weekStart, weekEnd, s.db.workspaceArg()).Scan(&completed); err != nil {
 		return 0, 0, errWrap("WeeklyProgress completed", err)
 	}
 
 	const totalQ = `SELECT COUNT(*) FROM tasks
 		WHERE (?1 IS NULL OR workspace_id = ?1)
 		  AND (
-		    (status = 'completed' AND updated_at >= ?2 AND updated_at < ?3)
+		    (status = 'completed' AND completed_at >= ?2 AND completed_at < ?3) -- [F1203-80]
 		    OR (status IN ('pending','in_progress')
 		        AND ((due_date >= ?2 AND due_date < ?3)
 		          OR created_at >= ?2))

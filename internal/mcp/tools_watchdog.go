@@ -485,7 +485,7 @@ func (s *Server) detectTaskNoOutcome(ctx context.Context, wsID *uuid.UUID) []age
 	// 500, recently-completed rows silently fall outside the window and this
 	// detection goes dead again despite the Go-side cutoff check below.
 	cutoff7d := time.Now().Add(-7 * 24 * time.Hour)
-	tasks, err := s.gtd.TasksFiltered(ctx, gtd.TaskFilter{Status: "completed", Limit: 500, UpdatedSince: &cutoff7d})
+	tasks, err := s.gtd.TasksFiltered(ctx, gtd.TaskFilter{Status: "completed", Limit: 500, CompletedSince: &cutoff7d}) // [F1203-81]
 	if err != nil {
 		slog.Warn("analyze_agent_behavior: gtd.TasksFiltered (task_no_outcome) failed", "error", err)
 		return nil
@@ -508,7 +508,7 @@ func (s *Server) detectTaskNoOutcome(ctx context.Context, wsID *uuid.UUID) []age
 		if t.Status != "completed" {
 			continue
 		}
-		completedAt := t.UpdatedAt
+		completedAt := t.CompletedAt // [F1203-81]
 		if !completedAt.Valid || completedAt.Time.Before(cutoff7d) {
 			continue
 		}

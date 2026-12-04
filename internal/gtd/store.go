@@ -396,7 +396,7 @@ func (s *Store) TasksByDueDateRange(ctx context.Context, from, to time.Time) ([]
 func (s *Store) TasksFiltered(ctx context.Context, f TaskFilter) ([]db.Task, error) {
 	const selectCols = `id, project_id, title, description, status, priority, assignee,
 		due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		branch_name, pr_url, commit_shas, area`
+		branch_name, pr_url, commit_shas, area, completed_at`
 	return s.queryFilteredTasks(ctx, selectCols, f)
 }
 
@@ -407,6 +407,12 @@ func (s *Store) queryFilteredTasks(ctx context.Context, selectCols string, f Tas
 	var updatedSinceArg any
 	if f.UpdatedSince != nil {
 		updatedSinceArg = *f.UpdatedSince
+	}
+	// [F1203-81] CompletedSince is the last positional parameter of every
+	// branch (append-only, no renumbering), nil = no filter.
+	var completedSinceArg any
+	if f.CompletedSince != nil {
+		completedSinceArg = *f.CompletedSince
 	}
 	// [F0930-20] likePattern is built once in Go (empty Q → empty pattern,
 	// the "$N::text = '' OR ..." guard below then no-ops exactly like area's
@@ -438,9 +444,10 @@ func (s *Store) queryFilteredTasks(ctx context.Context, selectCols string, f Tas
 			  AND ($5::timestamptz IS NULL OR updated_at >= $5)
 			  AND ($6::text = '' OR area = $6)
 			  AND ($7::text = '' OR title ILIKE $7 ESCAPE '\')
+			  AND ($8::timestamptz IS NULL OR completed_at >= $8) -- [F1203-81]
 			ORDER BY priority ASC, created_at ASC
 			LIMIT $3 OFFSET $4`
-		rows, err = s.dbtx.Query(ctx, q, pgconv.ToUUID(f.ProjectID), s.workspaceID, f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern)
+		rows, err = s.dbtx.Query(ctx, q, pgconv.ToUUID(f.ProjectID), s.workspaceID, f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	case "all":
 		q := `SELECT ` + selectCols + `
 			FROM tasks
@@ -449,9 +456,10 @@ func (s *Store) queryFilteredTasks(ctx context.Context, selectCols string, f Tas
 			  AND ($5::timestamptz IS NULL OR updated_at >= $5)
 			  AND ($6::text = '' OR area = $6)
 			  AND ($7::text = '' OR title ILIKE $7 ESCAPE '\')
+			  AND ($8::timestamptz IS NULL OR completed_at >= $8) -- [F1203-81]
 			ORDER BY priority ASC, created_at ASC
 			LIMIT $3 OFFSET $4`
-		rows, err = s.dbtx.Query(ctx, q, pgconv.ToUUID(f.ProjectID), s.workspaceID, f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern)
+		rows, err = s.dbtx.Query(ctx, q, pgconv.ToUUID(f.ProjectID), s.workspaceID, f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	default:
 		q := `SELECT ` + selectCols + `
 			FROM tasks
@@ -461,10 +469,11 @@ func (s *Store) queryFilteredTasks(ctx context.Context, selectCols string, f Tas
 			  AND ($6::timestamptz IS NULL OR updated_at >= $6)
 			  AND ($7::text = '' OR area = $7)
 			  AND ($8::text = '' OR title ILIKE $8 ESCAPE '\')
+			  AND ($9::timestamptz IS NULL OR completed_at >= $9) -- [F1203-81]
 			ORDER BY priority ASC, created_at ASC
 			LIMIT $4 OFFSET $5`
 		rows, err = s.dbtx.Query(ctx, q, f.Status, pgconv.ToUUID(f.ProjectID), s.workspaceID,
-			f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern)
+			f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("listing filtered tasks: %w", err)
@@ -476,7 +485,7 @@ func (s *Store) queryFilteredTasks(ctx context.Context, selectCols string, f Tas
 		if err := rows.Scan(
 			&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 			&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning filtered task: %w", err)
 		}
@@ -542,7 +551,7 @@ func (s *Store) TaskAreaExists(ctx context.Context, area string) (bool, error) {
 }
 
 // TasksForTimeline returns all tasks (any status) where created_at OR
-// (status='completed' AND updated_at) falls inside [from, to] (inclusive),
+// (status='completed' AND completed_at) falls inside [from, to] (inclusive),
 // scoped to the configured workspace. Used by the timeline aggregator to
 // build historical task_created / task_completed events without scanning
 // every active task in the workspace.
@@ -552,11 +561,11 @@ func (s *Store) TaskAreaExists(ctx context.Context, area string) (bool, error) {
 func (s *Store) TasksForTimeline(ctx context.Context, from, to time.Time) ([]db.Task, error) {
 	const q = `SELECT id, project_id, title, description, status, priority, assignee,
 		due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		branch_name, pr_url, commit_shas, area
+		branch_name, pr_url, commit_shas, area, completed_at
 		FROM tasks
 		WHERE (
 		    (created_at >= $1 AND created_at <= $2)
-		    OR (status = 'completed' AND updated_at >= $1 AND updated_at <= $2)
+		    OR (status = 'completed' AND completed_at >= $1 AND completed_at <= $2) -- [F1203-79]
 		)
 		AND ($3::uuid IS NULL OR workspace_id = $3)
 		ORDER BY COALESCE(updated_at, created_at) DESC
@@ -572,7 +581,7 @@ func (s *Store) TasksForTimeline(ctx context.Context, from, to time.Time) ([]db.
 		if err := rows.Scan(
 			&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 			&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning task for timeline: %w", err)
 		}
@@ -849,7 +858,8 @@ func (s *Store) applyOnePRMatch(ctx context.Context, tx pgx.Tx, qtx *db.Queries,
 		SET status     = 'completed',
 		    artifact   = $1,
 		    pr_url     = $1,
-		    updated_at = NOW()
+		    updated_at = NOW(),
+		    completed_at = CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END -- [F1203-76]
 		WHERE id = $2
 		  AND ($3::uuid IS NULL OR workspace_id = $3)
 		  AND status IN ('pending', 'in_progress')`
@@ -1522,6 +1532,7 @@ func (s *Store) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskParams
 		    commit_shas = CASE WHEN $12::text IS NOT NULL THEN array_append(commit_shas, $12::text) ELSE commit_shas END,
 		    area        = COALESCE($15::text, area),
 		    project_id  = CASE WHEN $16::boolean THEN $17::uuid ELSE project_id END,
+		    completed_at = CASE WHEN $8::text = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END) ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
 		    updated_at  = NOW()
 		WHERE id = $13
 		  AND ($14::uuid IS NULL OR workspace_id = $14)
@@ -2751,7 +2762,7 @@ func (s *Store) TopPendingTask(ctx context.Context) (*db.Task, error) {
 }
 
 // RecentCompletedTasks returns recently-completed tasks for a project,
-// scoped to the configured workspace, ordered by updated_at DESC. Hand-written
+// scoped to the configured workspace, ordered by completed_at DESC. Hand-written
 // query (not sqlc) to avoid touching codegen for a single new read.
 func (s *Store) RecentCompletedTasks(ctx context.Context, projectID uuid.UUID, limit int32) ([]db.Task, error) {
 	const q = `SELECT id, project_id, title, description, status, priority, assignee,
@@ -2761,7 +2772,7 @@ func (s *Store) RecentCompletedTasks(ctx context.Context, projectID uuid.UUID, l
 		WHERE status = 'completed'
 		  AND project_id = $1
 		  AND ($2::uuid IS NULL OR workspace_id = $2)
-		ORDER BY updated_at DESC, id DESC
+		ORDER BY completed_at DESC NULLS LAST, id DESC -- [F1203-80]
 		LIMIT $3`
 	rows, err := s.dbtx.Query(ctx, q, projectID, s.workspaceID, limit)
 	if err != nil {

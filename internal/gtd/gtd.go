@@ -607,6 +607,11 @@ type TaskFilter struct {
 	// inside the recency window are never dropped by row count alone.
 	UpdatedSince *time.Time
 
+	// CompletedSince, when non-nil, adds `completed_at >= *CompletedSince` to
+	// the WHERE clause on both backends (tasks never completed have a NULL
+	// completed_at and are excluded). It can be combined with UpdatedSince.
+	CompletedSince *time.Time // [F1203-81]
+
 	// Area, when non-empty, restricts results to that single task_areas row
 	// (migration 000079). Empty means "every area" and preserves the prior
 	// behaviour for existing callers. Applied in the WHERE clause, not
