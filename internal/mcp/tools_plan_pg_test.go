@@ -298,7 +298,8 @@ func TestHandleConfirmPlan_Postgres_UnknownProject_WritesNothing(t *testing.T) {
 
 	plans := []map[string]any{
 		{
-			"phases":     `[{"title":"PG Unknown Project A","description":"A","priority":1},{"title":"PG Unknown Project B","description":"B","priority":2}]`,
+			"phases": `[{"title":"PG Unknown Project A","description":"A","priority":1},` +
+				`{"title":"PG Unknown Project B","description":"B","priority":2}]`,
 			"decisions":  `[{"title":"PG Unknown Project Decision","decision":"Use X"}]`,
 			"project_id": missing,
 		},

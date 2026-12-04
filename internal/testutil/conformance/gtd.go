@@ -105,7 +105,9 @@ type GTDTaskPlanter func(t *testing.T, ctx context.Context, projectID uuid.UUID,
 // guard), which is still a state old data can be in. A's delete preview
 // (TaskIDsByProjectAllStatuses) must list only A's own task, DeleteProjectExpecting
 // must count 1, and B's task must still be readable afterwards.
-func gtdSmokeDeleteProjectCrossWorkspaceTaskIgnored(t *testing.T, ctx context.Context, store, secondWorkspaceStore gtd.StoreIface, plantForeignTask GTDTaskPlanter) {
+func gtdSmokeDeleteProjectCrossWorkspaceTaskIgnored(
+	t *testing.T, ctx context.Context, store, secondWorkspaceStore gtd.StoreIface, plantForeignTask GTDTaskPlanter,
+) {
 	proj := gtdSmokeProject(t, ctx, store, "smoke-xws-taskset-proj")
 	own := gtdSmokeTask(t, ctx, store, "smoke-xws-taskset-own", &proj)
 	foreign := plantForeignTask(t, ctx, proj, "smoke-xws-taskset-foreign")

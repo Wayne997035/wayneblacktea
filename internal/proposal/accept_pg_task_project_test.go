@@ -63,7 +63,8 @@ func TestAcceptTaskProposal_Postgres_PayloadProjectIDIgnored(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("tasks titled %q = %d, want 1", title, n)
 	}
-	if err := pool.QueryRow(ctx, `SELECT project_id FROM tasks WHERE workspace_id = $1 AND title = $2`, wsID, title).Scan(&projectID); err != nil {
+	const projectIDByTitle = `SELECT project_id FROM tasks WHERE workspace_id = $1 AND title = $2`
+	if err := pool.QueryRow(ctx, projectIDByTitle, wsID, title).Scan(&projectID); err != nil {
 		t.Fatalf("read project_id: %v", err)
 	}
 	if projectID.Valid {

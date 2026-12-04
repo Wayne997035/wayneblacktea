@@ -43,7 +43,7 @@ func TestGroqProbe_ModelNotListedNotifies(t *testing.T) {
 	c, n := probeChain(t, srv.URL, "gone-model")
 	c.ProbeGroqModels(context.Background())
 	ev := n.expect(t, 1)[0]
-	if ev.Kind != EventModelNotListed || ev.Reason != "model_not_listed" || ev.Model != "gone-model" || ev.Provider != "groq" {
+	if ev.Kind != EventModelNotListed || ev.Reason != "model_not_listed" || ev.Model != "gone-model" || ev.Provider != provGroq {
 		t.Errorf("event = %+v", ev)
 	}
 	if !strings.Contains(buf.String(), "level=ERROR") {

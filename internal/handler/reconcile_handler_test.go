@@ -927,7 +927,7 @@ type observedRow struct {
 // url; fails the test if zero or multiple rows match.
 func getMergedPRsObservedRow(t *testing.T, d *sqlite.DB, url string) observedRow {
 	t.Helper()
-	row := d.SqlConn().QueryRow(
+	row := d.SqlConn().QueryRowContext(t.Context(),
 		`SELECT repo, url, COALESCE(title,''), observed_at
 		FROM merged_prs_observed WHERE url = ?1`, url)
 	var (
@@ -949,7 +949,7 @@ func getMergedPRsObservedRow(t *testing.T, d *sqlite.DB, url string) observedRow
 func countMergedPRsObservedByURL(t *testing.T, d *sqlite.DB, url string) int {
 	t.Helper()
 	var n int
-	if err := d.SqlConn().QueryRow(
+	if err := d.SqlConn().QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM merged_prs_observed WHERE url = ?1`, url,
 	).Scan(&n); err != nil {
 		t.Fatalf("count merged_prs_observed: %v", err)

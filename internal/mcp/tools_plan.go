@@ -79,6 +79,36 @@ type decisionInput struct {
 	Alternatives string `json:"alternatives"`
 }
 
+// planProjectID parses confirm_plan's optional project_id and, when it is set,
+// checks the project before anything is written. A non-nil result is the tool
+// error to return as-is.
+func (s *Server) planProjectID(ctx context.Context, args map[string]any) (*uuid.UUID, *mcp.CallToolResult) {
+	raw := stringArg(args, "project_id")
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, mcp.NewToolResultError(errMsgInvalidProjectIDUUID)
+	}
+	// The project is checked before anything is written. The stores' own guard
+	// (CreateTask / CreateTaskTx) stays as defence in depth, but it cannot cover
+	// a plan whose phases are all untitled: no CreateTask runs, so the plan's
+	// decisions would be logged against a missing project; and on the
+	// transaction backends U14 would hide its error from the caller.
+	// Static text: a missing project and another workspace's read the same.
+	// [F1203-68] confirm_plan project pre-check
+	if s.gtd != nil {
+		if _, perr := s.gtd.GetProjectByID(ctx, id); perr != nil {
+			if errors.Is(perr, gtd.ErrNotFound) {
+				return nil, mcp.NewToolResultError("project not found")
+			}
+			return nil, storeErrorResult("checking project", perr)
+		}
+	}
+	return &id, nil
+}
+
 func (s *Server) handleConfirmPlan(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
 
@@ -101,28 +131,9 @@ func (s *Server) handleConfirmPlan(ctx context.Context, req mcp.CallToolRequest)
 		}
 	}
 
-	var projectID *uuid.UUID
-	if raw := stringArg(args, "project_id"); raw != "" {
-		id, err := uuid.Parse(raw)
-		if err != nil {
-			return mcp.NewToolResultError(errMsgInvalidProjectIDUUID), nil
-		}
-		projectID = &id
-	}
-	// The project is checked before anything is written. The stores' own guard
-	// (CreateTask / CreateTaskTx) stays as defence in depth, but it cannot cover
-	// a plan whose phases are all untitled: no CreateTask runs, so the plan's
-	// decisions would be logged against a missing project; and on the
-	// transaction backends U14 would hide its error from the caller.
-	// Static text: a missing project and another workspace's read the same.
-	// [F1203-68] confirm_plan project pre-check
-	if projectID != nil && s.gtd != nil {
-		if _, perr := s.gtd.GetProjectByID(ctx, *projectID); perr != nil {
-			if errors.Is(perr, gtd.ErrNotFound) {
-				return mcp.NewToolResultError("project not found"), nil
-			}
-			return storeErrorResult("checking project", perr), nil
-		}
+	projectID, projErr := s.planProjectID(ctx, args)
+	if projErr != nil {
+		return projErr, nil
 	}
 	repoName := stringArg(args, "repo_name")
 	// [F0925-29] Checked before the transaction: the name reaches both the

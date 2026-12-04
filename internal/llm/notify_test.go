@@ -167,12 +167,14 @@ func TestLLMAlert_MessagePerEventKind(t *testing.T) {
 		{
 			"failure rate",
 			HealthEvent{Kind: EventFailureRate, Provider: provGroq, Model: "m", Reason: "http_400", FailurePct: 30, Window: 20},
-			true, []string{"30%", "20", "http_400"},
+			true,
+			[]string{"30%", "20", "http_400"},
 		},
 		{
 			"model not listed",
 			HealthEvent{Kind: EventModelNotListed, Provider: provGroq, Model: "gone", Reason: "model_not_listed"},
-			true, []string{"gone", provGroq},
+			true,
+			[]string{"gone", provGroq},
 		},
 		{"recovered is silent", HealthEvent{Kind: EventRecovered, Provider: "groq", Model: "m"}, false, nil},
 		{"unknown kind is silent", HealthEvent{Kind: "bogus"}, false, nil},
