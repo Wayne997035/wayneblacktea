@@ -79,3 +79,36 @@ nc -z -G 15 <aiven-host> <port>; echo "RC=$?"      # RC=1 → 被擋,psql 這條
 ```
 
 被擋時的替代路徑有兩條:production 自己的 HTTP API(`GET /api/tasks?status=all`,帶 `X-API-Key`),或 Aiven 主控台的 query editor。
+
+## 外部監控:LLM 狀態端點
+
+給外部 uptime 監控輪詢「LLM 還活著嗎」。其他三個通道(Discord 推播、啟動時探測模型清單、dashboard 橫幅)見各自程式;這一條是唯一不需要任何金鑰的讀法。
+
+**端點**:`GET /health/llm-status`(同路徑也接受 `HEAD`,只回狀態碼、不回 body)。
+
+- **不需認證**:不帶 `X-API-Key`、不需要自訂 header。細節(provider、model、計數)仍只在認證後的 `/api/health/llm`。
+- **回應**:`{"status":"ok|impaired|down"}`,body 只有這一個鍵,不含 provider 或 model 名稱。
+- **狀態碼**:`200` = `ok` 或 `impaired`(有 fallback 在撐);`503` = `down`。`down` 包含三種情況:所有 provider 都持續失敗、**剛重啟尚未有任何成功呼叫**(unknown)、以及沒有設定任何 provider。
+- **限流**:每個 IP 每秒 1 次,超過回 `429`。
+- **重啟後的雜訊**:程序重啟後到第一次 LLM 成功呼叫前會是 `503`(`classifyLLM` 的既有設計:沒有證據不當作健康)。呼叫可能相隔很久,這段時間的 `down` 不代表故障。
+- 監控服務只要能依 HTTP 狀態碼判 up/down 即可。
+
+### UptimeRobot 免費版設定步驟
+
+帳號由 user 自行開立(不在 repo 內)。
+
+1. 登入 UptimeRobot,新增 monitor,類型選 **HTTP(s)**。
+2. URL 填 `https://<正式網域>/health/llm-status`(`<正式網域>` 取自 `railway variables --json | jq -r '.RAILWAY_PUBLIC_DOMAIN'`;不要在 URL 或 header 放任何金鑰)。
+3. 不設任何 header。
+4. 方法選 GET(若有選項);沒有選項就用預設即可,端點同時支援 GET 與 HEAD。免費版 monitor 送 HEAD 或 GET 一律**未驗證**,以官網為準。
+5. 以狀態碼判斷:`200` = up,`503` = down。
+6. 通知管道(email / Discord / 其他)由 user 在 UptimeRobot 自行設定。
+
+**免費版的檢查間隔與通知管道上限:未驗證,以官網 https://uptimerobot.com/pricing 為準。** 本文不寫出具體間隔或數量。
+
+驗證本機行為(剛啟動、尚無成功呼叫時預期 503):
+
+```bash
+curl -s -w ' %{http_code}\n' localhost:<PORT>/health/llm-status
+# 預期:{"status":"down"} 503
+```

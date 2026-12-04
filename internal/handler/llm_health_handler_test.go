@@ -269,3 +269,128 @@ func TestGetLLMHealth_FailureRatioIsDerivable(t *testing.T) {
 			"from the response alone", p.Calls, p.Failures)
 	}
 }
+
+// serveLLMStatus calls GetLLMStatus with the given method and returns the
+// recorder.
+func serveLLMStatus(t *testing.T, chain *llm.Chain, method string) *httptest.ResponseRecorder {
+	t.Helper()
+	e := echo.New()
+	req := httptest.NewRequestWithContext(context.Background(), method, "/health/llm-status", nil)
+	rec := httptest.NewRecorder()
+	if err := NewLLMHealthHandler(chain).GetLLMStatus(e.NewContext(req, rec)); err != nil {
+		t.Fatalf("GetLLMStatus: %v", err)
+	}
+	return rec
+}
+
+func deadStub(name, model string) *healthStubProvider {
+	return &healthStubProvider{
+		name: name, model: model,
+		err: &llm.Retryable{Provider: name, Reason: "http_404", Err: context.DeadlineExceeded},
+	}
+}
+
+// statusChains builds one chain per verdict the endpoint must distinguish.
+func statusChains(t *testing.T) map[string]*llm.Chain {
+	t.Helper()
+	healthy := llm.NewChain(&healthStubProvider{name: "claude", model: "claude-x"})
+	if _, err := healthy.CompleteJSON(context.Background(), llm.JSONRequest{Task: "t"}); err != nil {
+		t.Fatalf("priming call failed: %v", err)
+	}
+	impaired := llm.NewChain(deadStub("groq", "gone-model"), &healthStubProvider{name: "claude", model: "claude-x"})
+	driveFailures(impaired)
+	allDead := llm.NewChain(deadStub("groq", "gone-model"))
+	driveFailures(allDead)
+	return map[string]*llm.Chain{
+		"healthy": healthy, "impaired": impaired, "all sustained": allDead,
+		"never succeeded": llm.NewChain(&healthStubProvider{name: "groq", model: "m"}),
+		"nil chain":       nil,
+		"empty chain":     llm.NewChain(),
+	}
+}
+
+func TestLLMStatus_MapsVerdictsToWordAndCode(t *testing.T) {
+	// [F1203-54]
+	chains := statusChains(t)
+	tests := []struct {
+		name     string
+		wantCode int
+		wantWord string
+	}{
+		{"healthy", http.StatusOK, "ok"},
+		{"impaired", http.StatusOK, "impaired"},
+		{"all sustained", http.StatusServiceUnavailable, "down"},
+		{"never succeeded", http.StatusServiceUnavailable, "down"},
+		{"nil chain", http.StatusServiceUnavailable, "down"},
+		{"empty chain", http.StatusServiceUnavailable, "down"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := serveLLMStatus(t, chains[tt.name], http.MethodGet)
+			if rec.Code != tt.wantCode {
+				t.Errorf("code = %d, want %d", rec.Code, tt.wantCode)
+			}
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("body %q: %v", rec.Body.String(), err)
+			}
+			if body["status"] != tt.wantWord {
+				t.Errorf("status = %q, want %q", body["status"], tt.wantWord)
+			}
+		})
+	}
+}
+
+func TestLLMStatus_BodyCarriesOnlyStatusWord(t *testing.T) {
+	// [F1203-54]
+	chains := statusChains(t)
+	for _, name := range []string{"all sustained", "healthy", "impaired"} {
+		t.Run(name, func(t *testing.T) {
+			rec := serveLLMStatus(t, chains[name], http.MethodGet)
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("body %q: %v", rec.Body.String(), err)
+			}
+			if len(body) != 1 {
+				t.Errorf("body keys = %v, want exactly one (status)", body)
+			}
+			if _, ok := body["status"]; !ok {
+				t.Errorf("body %v has no status key", body)
+			}
+			raw := rec.Body.String()
+			for _, leak := range []string{"groq", "claude", "gone-model", "claude-x"} {
+				if strings.Contains(raw, leak) {
+					t.Errorf("body %q leaks %q", raw, leak)
+				}
+			}
+		})
+	}
+}
+
+func TestLLMStatus_HeadReturnsCodeWithoutBody(t *testing.T) {
+	// [F1203-54]
+	chains := statusChains(t)
+	tests := []struct {
+		name     string
+		wantCode int
+	}{
+		{"nil chain", http.StatusServiceUnavailable},
+		{"all sustained", http.StatusServiceUnavailable},
+		{"healthy", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			head := serveLLMStatus(t, chains[tt.name], http.MethodHead)
+			if head.Code != tt.wantCode {
+				t.Errorf("HEAD code = %d, want %d", head.Code, tt.wantCode)
+			}
+			if head.Body.Len() != 0 {
+				t.Errorf("HEAD body = %q, want empty", head.Body.String())
+			}
+			get := serveLLMStatus(t, chains[tt.name], http.MethodGet)
+			if get.Code != tt.wantCode || !strings.Contains(get.Body.String(), `"status"`) {
+				t.Errorf("GET = %d %q, want %d with a status body", get.Code, get.Body.String(), tt.wantCode)
+			}
+		})
+	}
+}

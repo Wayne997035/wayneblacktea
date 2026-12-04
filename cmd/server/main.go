@@ -215,6 +215,9 @@ func run() error {
 	e.POST("/api/session", handlers.authSession.IssueSession, sessionRL)
 
 	api := e.Group("/api", apimw.APIKeyMiddleware(apiKey))
+	// Unauthenticated, minimal LLM status for an external uptime monitor.
+	// MUST be registered on the root `e`, never on `api` (GTD decision 39604c84).
+	registerLLMStatusRoute(e, handlers.llmHealth)
 	mutationRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))
 
 	api.GET("/context/today", handlers.ctx.GetTodayContext)
@@ -364,6 +367,17 @@ func run() error {
 
 	// --- Scheduler ------------------------------------------------------
 	discordClient := discord.NewClient()
+	// [F1203-52] Discord push for LLM health events, wired once the client
+	// exists. A nil client (no DISCORD_WEBHOOK_URL) leaves the chain without a
+	// notifier rather than with one that panics on a nil receiver.
+	aiw.chain.SetNotifier(wireLLMNotifier(discordClient))
+	// [F1203-53] Startup model-list probe, off the startup path: a slow or
+	// hanging /models call must never delay e.Start or the Railway healthcheck.
+	go func() {
+		probeCtx, probeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer probeCancel()
+		aiw.chain.ProbeGroqModels(probeCtx)
+	}()
 	notionClient := notion.NewClient()
 	briefingStores := notion.NewBriefingStores(stores)
 	pruner := buildPruner(stores)
@@ -1215,6 +1229,36 @@ func wireDiscordSender(discordClient *discord.Client) scheduler.DiscordSender {
 		return nil
 	}
 	return discordClient
+}
+
+// wireLLMNotifier converts a possibly-nil *discord.Client into an
+// llm.Notifier without boxing a typed nil (same footgun as wireDiscordSender:
+// a nil *discord.Client wrapped by NewSenderNotifier would be a non-nil
+// Notifier that panics on Send).
+func wireLLMNotifier(discordClient *discord.Client) llm.Notifier {
+	if discordClient == nil {
+		return nil
+	}
+	return llm.NewSenderNotifier(discordClient)
+}
+
+// routeRegistrar is the part of *echo.Echo / *echo.Group that
+// registerLLMStatusRoute needs. Both have identical GET and HEAD signatures.
+type routeRegistrar interface {
+	GET(path string, h echo.HandlerFunc, m ...echo.MiddlewareFunc) *echo.Route
+	HEAD(path string, h echo.HandlerFunc, m ...echo.MiddlewareFunc) *echo.Route
+}
+
+// registerLLMStatusRoute mounts GET and HEAD /health/llm-status, sharing one
+// rate limiter (1 request per second per IP) so the unauthenticated route
+// cannot be used to hammer the process. r MUST be the root echo, not the
+// /api group: the group's API-key middleware would defeat the endpoint's
+// purpose (an external monitor that holds no key).
+func registerLLMStatusRoute(r routeRegistrar, h *handler.LLMHealthHandler) {
+	// [F1203-54]
+	rl := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(1))
+	r.GET("/health/llm-status", h.GetLLMStatus, rl)
+	r.HEAD("/health/llm-status", h.GetLLMStatus, rl)
 }
 
 // wirePendingProposalsPruneSQLite wires the SQLite-only counterpart to

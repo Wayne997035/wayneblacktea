@@ -126,6 +126,35 @@ func NewLLMHealthHandler(chain *llm.Chain) *LLMHealthHandler {
 	return &LLMHealthHandler{chain: chain}
 }
 
+// llmStatusDown is the single failure word GetLLMStatus exposes: degraded,
+// unknown and unconfigured all read as "down" to an anonymous caller.
+const llmStatusDown = "down"
+
+// GetLLMStatus handles GET/HEAD /health/llm-status, the unauthenticated
+// endpoint an external uptime monitor polls (GTD decision 39604c84). It returns
+// only a status code (200 for ok/impaired, 503 otherwise) and one word. It
+// never names a provider or model and never reports counters: the details stay
+// behind auth on /api/health/llm.
+func (h *LLMHealthHandler) GetLLMStatus(c echo.Context) error {
+	word, code := llmStatusDown, http.StatusServiceUnavailable
+	if h.chain != nil && h.chain.Len() > 0 {
+		verdict, vcode := classifyLLM(h.chain.Health())
+		code = vcode
+		switch verdict {
+		case llmStatusOK, llmStatusImpaired:
+			word = verdict
+		default:
+			word = llmStatusDown
+		}
+	}
+	// [F1203-54] HEAD gets the status code and no body, enforced here rather
+	// than left to net/http (a recorder does not strip it).
+	if c.Request().Method == http.MethodHead {
+		return c.NoContent(code)
+	}
+	return c.JSON(code, map[string]string{"status": word})
+}
+
 // GetLLMHealth handles GET /api/health/llm.
 //
 // The status code carries the verdict deliberately: an uptime monitor that

@@ -131,6 +131,24 @@ func TestDecisionDrafter_PromptWrapsUntrustedInput(t *testing.T) {
 	}
 }
 
+// TestDecisionDrafter_MaxTokensAbove384 pins the raised output budget while
+// keeping json_object mode on (GTD decision a6de7b8a (c)).
+func TestDecisionDrafter_MaxTokensAbove384(t *testing.T) {
+	// [F1203-58]
+	stub := &stubJSONClient{out: `{"title":"x","decision":"","rationale":""}`}
+	d := NewDecisionDrafter(stub)
+	in := DecisionDraftInput{TriggerTool: "add_task", ArgsSummary: "a", ResultSummary: "ok"}
+	if _, err := d.Draft(context.Background(), in); err != nil {
+		t.Fatalf("Draft: %v", err)
+	}
+	if stub.gotR.MaxTokens <= 384 {
+		t.Errorf("MaxTokens = %d, want > 384", stub.gotR.MaxTokens)
+	}
+	if !stub.gotR.JSONMode {
+		t.Error("JSONMode = false, want true (json_object mode must stay on)")
+	}
+}
+
 // repeatRune builds a string of n copies of r, used for over-cap test inputs.
 func repeatRune(r rune, n int) string {
 	out := make([]rune, n)
