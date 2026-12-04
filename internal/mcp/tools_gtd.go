@@ -601,7 +601,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 // touches a legitimate value.
 const (
 	gtdTitleMaxRunes  = 2000
-	gtdBodyMaxRunes   = contextpack.ModelFieldMaxRunes // one cap for MCP bodies and context pack fields [PR217 R2-S1]
+	gtdBodyMaxRunes   = contextpack.ModelFieldMaxRunes // one cap for MCP bodies and context pack fields [PR217 R2-S1] [F1204-07]
 	commitSHAMaxRunes = 200
 )
 

@@ -166,7 +166,7 @@ func compileContext(
 	// [F1204-02] Stored text must be neutralised before the model sees it, and
 	// the digest is evidence of what the model saw, so neutralise first.
 	pack = contextpack.NeutralizeForModel(pack)
-	// NeutralizeForModel leaves Objective alone because an MCP objective is the
+	// [F1204-06] NeutralizeForModel leaves Objective alone because an MCP objective is the
 	// caller's own goal from the same call. A runtime objective can come from an
 	// event or a delegated analysis instead, so it is neutralised here.
 	pack.Objective = safetext.NeutralizeBoundaryMarkers(pack.Objective) // [PR217 SEC217-03]

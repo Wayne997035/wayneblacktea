@@ -1259,7 +1259,7 @@ func TestRuntimeLoop_ContextPackNeutralisedBeforeModel(t *testing.T) {
 	}
 }
 
-// [PR217 SEC217-03] A runtime Objective can come from an event or a delegated
+// [PR217 SEC217-03] [F1204-06] A runtime Objective can come from an event or a delegated
 // analysis rather than from the caller of this very call, so it must reach the
 // model boundary-marker-neutralised like every other stored text in the pack.
 func TestRuntimeLoop_ObjectiveNeutralisedBeforeModel(t *testing.T) {
