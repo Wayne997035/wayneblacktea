@@ -182,6 +182,7 @@ SQLite schema evolution runs through golang-migrate against the embedded `migrat
 | `daily-activity-log-prune` | Daily 04:35 | Deletes `activity_log` rows older than 365 days |
 | `daily-project-status-snapshot-prune` | Daily 04:40 | Deletes `project_status_snapshots` rows older than 180 days (Postgres-only) |
 | `daily-session-handoff-prune` | Daily 04:45 | Deletes resolved `session_handoffs` rows older than 365 days (open handoffs are never pruned) |
+| `daily-runtime_run-prune` | Daily 04:55 | Deletes `runtime_runs` and `runtime_turns` rows whose `started_at` is older than 30 days (Postgres-only; both tables stay empty until RunLoop gets a production caller in WBT 3.0 slice 5c) |
 | `daily-review-reminder` | Daily 08:00 | Notifies Discord when spaced-repetition reviews are due |
 | `daily-notion-briefing` | Daily 08:00 | Posts active tasks + pending handoffs to the Notion morning briefing page |
 | `cognitive-stuck-task-detection` | Daily 09:00 | Finds `in_progress` tasks not updated in 7 days and proposes a follow-up task per stuck task |
