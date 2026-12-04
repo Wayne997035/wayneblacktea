@@ -390,6 +390,12 @@ func (h *GTDHandler) CreateTask(c echo.Context) error {
 		if errors.Is(err, gtd.ErrInvalidAssignee) {
 			return c.JSON(http.StatusBadRequest, errResp(err.Error()))
 		}
+		// Static text: the caller's project_id is not echoed, and a missing
+		// project reads the same as another workspace's.
+		// [F1203-69] map the create-side project guard
+		if errors.Is(err, gtd.ErrProjectNotFound) {
+			return c.JSON(http.StatusBadRequest, errResp("project not found"))
+		}
 		c.Logger().Errorf("CreateTask: %v", err)
 		return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
 	}

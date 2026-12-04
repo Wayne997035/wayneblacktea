@@ -64,7 +64,8 @@ var (
 	// ErrNotFound is returned when a requested entity does not exist.
 	ErrNotFound = errors.New("gtd: not found")
 	// ErrProjectNotFound is returned by UpdateTask when UpdateTaskParams.Project
-	// names a project that does not exist or belongs to another workspace.
+	// names a project that does not exist or belongs to another workspace, and
+	// by CreateTask and CreateTaskTx when CreateTaskParams.ProjectID does. [F1203-65]
 	// [F1011-11] It is built with errors.New and does NOT wrap ErrNotFound: a
 	// caller that maps errors.Is(err, ErrNotFound) to "task not found" must not
 	// report a missing project as a missing task. Stores MUST return this value,

@@ -717,6 +717,14 @@ func (s *Store) CreateTask(ctx context.Context, p CreateTaskParams) (*db.Task, e
 		assignee = normalized
 	}
 
+	// A project the task points at must exist in this store's workspace (also
+	// under WithTx). uuid.Nil is an id no project has, so it is refused too.
+	// The error is returned as is: callers match it with errors.Is.
+	// [F1203-65] project guard on create, same rule UpdateTask applies
+	if err := s.checkTaskProject(ctx, &ProjectRef{ID: p.ProjectID}); err != nil {
+		return nil, err
+	}
+
 	area := p.Area
 	if area == "" {
 		area = "unsorted"

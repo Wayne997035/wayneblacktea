@@ -109,6 +109,21 @@ func (s *Server) handleConfirmPlan(ctx context.Context, req mcp.CallToolRequest)
 		}
 		projectID = &id
 	}
+	// The project is checked before anything is written. The stores' own guard
+	// (CreateTask / CreateTaskTx) stays as defence in depth, but it cannot cover
+	// a plan whose phases are all untitled: no CreateTask runs, so the plan's
+	// decisions would be logged against a missing project; and on the
+	// transaction backends U14 would hide its error from the caller.
+	// Static text: a missing project and another workspace's read the same.
+	// [F1203-68] confirm_plan project pre-check
+	if projectID != nil && s.gtd != nil {
+		if _, perr := s.gtd.GetProjectByID(ctx, *projectID); perr != nil {
+			if errors.Is(perr, gtd.ErrNotFound) {
+				return mcp.NewToolResultError("project not found"), nil
+			}
+			return storeErrorResult("checking project", perr), nil
+		}
+	}
 	repoName := stringArg(args, "repo_name")
 	// [F0925-29] Checked before the transaction: the name reaches both the
 	// logged decisions and the plan's work session.

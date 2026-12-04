@@ -1383,6 +1383,13 @@ func (s *Server) handleAddTask(ctx context.Context, args AddTaskArgs) (*mcp.Call
 
 	task, err := s.gtd.CreateTask(ctx, p)
 	if err != nil {
+		// Static text, identical to update_task's: the caller's project_id is not
+		// echoed and a missing project reads the same as another workspace's.
+		// ErrProjectNotFound stays out of callerFacingSentinels (see update_task).
+		// [F1203-67] map the create-side project guard
+		if errors.Is(err, gtd.ErrProjectNotFound) {
+			return mcp.NewToolResultError("project not found"), nil
+		}
 		slog.Warn("add_task: CreateTask failed", "title", args.Title, "err", err)
 		return storeErrorResult("creating task", err), nil
 	}

@@ -606,6 +606,25 @@ func (s *GTDStore) projectByID(ctx context.Context, id uuid.UUID) (*db.Project, 
 	return &p, nil
 }
 
+// projectByIDTx is projectByID on the caller's transaction instead of the shared
+// connection (see CreateTaskTx for why that matters). Same SQL, same workspace
+// scope, same ErrNotFound.
+func (s *GTDStore) projectByIDTx(ctx context.Context, tx *sql.Tx, id uuid.UUID) (*db.Project, error) {
+	const q = `SELECT ` + projectsSelectCols + ` FROM projects
+		WHERE id = ?1
+		  AND (?2 IS NULL OR workspace_id = ?2)
+		LIMIT 1`
+	row := tx.QueryRowContext(ctx, q, id.String(), s.db.workspaceArg())
+	p, err := scanProject(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, gtd.ErrNotFound
+	}
+	if err != nil {
+		return nil, errWrap("projectByIDTx", err)
+	}
+	return &p, nil
+}
+
 // scanTaskRows drains a *sql.Rows result (already opened) into a []db.Task
 // slice and closes the rows. The caller-supplied label is used in error
 // messages for traceability. Extracted to eliminate structural duplication
@@ -986,6 +1005,15 @@ func (s *GTDStore) CreateTask(ctx context.Context, p gtd.CreateTaskParams) (*db.
 		assignee = normalized
 	}
 
+	// A project the task points at must exist in this store's workspace;
+	// uuid.Nil is an id no project has, so it is refused too. The check reuses
+	// UpdateTask's resolveProjectWrite (its ErrNotFound becomes
+	// gtd.ErrProjectNotFound); the flag/value it also returns are not needed here.
+	// [F1203-66] project guard on create
+	if _, _, err := s.resolveProjectWrite(ctx, &gtd.ProjectRef{ID: p.ProjectID}); err != nil {
+		return nil, err
+	}
+
 	// commit_shas stored as JSON TEXT in SQLite; always empty on creation.
 	const commitSHAsJSON = "[]"
 	const q = `INSERT INTO tasks
@@ -1046,6 +1074,20 @@ func (s *GTDStore) CreateTaskTx(ctx context.Context, tx *sql.Tx, p gtd.CreateTas
 			return uuid.UUID{}, fmt.Errorf("creating task %q: %w", p.Title, nerr)
 		}
 		assignee = normalized
+	}
+
+	// Same guard as CreateTask, but the lookup MUST go through tx: the pool has
+	// one connection (db.go SetMaxOpenConns(1)) and the caller's tx holds it, so
+	// s.db.conn would block until the context ends. ErrNotFound becomes
+	// gtd.ErrProjectNotFound (the MCP layer reads ErrNotFound as "task not found").
+	if p.ProjectID != nil {
+		// [F1203-66] project guard on create, inside the caller's transaction
+		if _, err := s.projectByIDTx(ctx, tx, *p.ProjectID); err != nil {
+			if errors.Is(err, gtd.ErrNotFound) {
+				return uuid.UUID{}, gtd.ErrProjectNotFound
+			}
+			return uuid.UUID{}, err
+		}
 	}
 
 	// commit_shas stored as JSON TEXT in SQLite; always empty on creation.
