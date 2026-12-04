@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -194,6 +195,53 @@ func runPersistRunCases(t *testing.T, b backend) {
 		}
 	})
 	t.Run("final_output_not_persisted", func(t *testing.T) { checkFinalOutputNotPersisted(t, b) })
+	t.Run("text_with_nul_rejected", func(t *testing.T) {
+		// [F1204-04]
+		in := typicalRun()
+		in.Trigger.Ref = "a\x00b"
+		if err := checkRunTextRejected(b, in); err != "" {
+			t.Error(err)
+		}
+	})
+	t.Run("text_with_invalid_utf8_rejected", func(t *testing.T) {
+		// [F1204-04]
+		in := typicalRun()
+		in.Trigger.Ref = "a\xffb"
+		if err := checkRunTextRejected(b, in); err != "" {
+			t.Error(err)
+		}
+	})
+}
+
+// checkRunTextRejected persists in and returns "" when the store answered
+// ErrInvalidText and wrote no row; otherwise it returns the failure text.
+// It never calls t.Fatalf so both halves of a parity test always run.
+// [F1204-04]
+func checkRunTextRejected(b backend, in runtime.Run) string {
+	ctx := context.Background()
+	err := b.store.PersistRun(ctx, in)
+	if !errors.Is(err, runtime.ErrInvalidText) {
+		return fmt.Sprintf("%s: PersistRun want ErrInvalidText, got %v", b.name, err)
+	}
+	if _, gerr := b.store.GetByID(ctx, in.ID); !errors.Is(gerr, runtime.ErrRunNotFound) {
+		return fmt.Sprintf("%s: rejected run must not be stored, GetByID got %v", b.name, gerr)
+	}
+	return ""
+}
+
+// checkTurnTextRejected is the Turn counterpart of checkRunTextRejected.
+// [F1204-04]
+func checkTurnTextRejected(b backend, in runtime.Turn) string {
+	ctx := context.Background()
+	err := b.store.PersistTurn(ctx, in, "")
+	if !errors.Is(err, runtime.ErrInvalidText) {
+		return fmt.Sprintf("%s: PersistTurn want ErrInvalidText, got %v", b.name, err)
+	}
+	got, lerr := b.store.ListTurnsByRun(ctx, in.RunID)
+	if lerr != nil || len(got) != 0 {
+		return fmt.Sprintf("%s: rejected turn must not be stored: %v %+v", b.name, lerr, got)
+	}
+	return ""
 }
 
 func checkStatusRoundTrip(t *testing.T, b backend, st runtime.Status) {
@@ -302,6 +350,22 @@ func runPersistTurnCases(t *testing.T, b backend) {
 	t.Run("out_of_range_sequence_is_rejected_and_not_stored", func(t *testing.T) {
 		checkTurnRejected(t, b, newTurn(uuid.New(), -1), "{}", runtime.ErrInvalidTurnSequence)
 		checkTurnRejected(t, b, newTurn(uuid.New(), math.MaxInt32+1), "{}", runtime.ErrInvalidTurnSequence)
+	})
+	t.Run("text_with_nul_rejected", func(t *testing.T) {
+		// [F1204-04]
+		in := newTurn(uuid.New(), 1)
+		in.ModelID = "a\x00b"
+		if err := checkTurnTextRejected(b, in); err != "" {
+			t.Error(err)
+		}
+	})
+	t.Run("text_with_invalid_utf8_rejected", func(t *testing.T) {
+		// [F1204-04]
+		in := newTurn(uuid.New(), 1)
+		in.ModelID = "a\xffb"
+		if err := checkTurnTextRejected(b, in); err != "" {
+			t.Error(err)
+		}
 	})
 	runUsageAcceptanceCases(t, b)
 }
@@ -522,6 +586,26 @@ func TestRuntimeStore_DualBackendParity(t *testing.T) {
 		in.Status = runtime.Status("paused")
 		requireBothReject(t, sq, pg, in)
 	})
+	for _, tc := range []struct{ name, bad string }{
+		{"text_with_nul_rejected_on_both_backends", "a\x00b"},
+		{"text_with_invalid_utf8_rejected_on_both_backends", "a\xffb"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// [F1204-04] each half reports on its own (Errorf, never Fatalf).
+			run := typicalRun()
+			run.Trigger.Ref = tc.bad
+			turn := newTurn(uuid.New(), 1)
+			turn.ModelID = tc.bad
+			for _, b := range []backend{sq, pg} {
+				if msg := checkRunTextRejected(b, run); msg != "" {
+					t.Errorf("run: %s", msg)
+				}
+				if msg := checkTurnTextRejected(b, turn); msg != "" {
+					t.Errorf("turn: %s", msg)
+				}
+			}
+		})
+	}
 	t.Run("usage_json_reads_back_byte_identical", func(t *testing.T) { checkParityUsageJSON(t, sq, pg) })
 	t.Run("budget_json_identical_keys", func(t *testing.T) {
 		in := fullRun(runtime.StatusFailed)

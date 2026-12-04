@@ -117,6 +117,10 @@ func textOrNull(s string) pgtype.Text {
 // [F1127-30] [F1127-33] budget_json is the Budget struct only; FinalOutput and
 // HadCapabilityWrite are never written.
 func (s *Store) PersistRun(ctx context.Context, r Run) error {
+	// [F1204-04] reject NUL / invalid UTF-8 before any write, same sentinel as SQLite.
+	if err := ValidateRunText(r); err != nil {
+		return err
+	}
 	budget, err := json.Marshal(r.Budget)
 	if err != nil {
 		return fmt.Errorf("runtime store: marshal budget: %w", err)
@@ -193,6 +197,9 @@ func (s *Store) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, er
 
 // PersistTurn implements StoreIface. [F1127-31] usageJSON "" is stored as "{}".
 func (s *Store) PersistTurn(ctx context.Context, t Turn, usageJSON string) error {
+	if err := ValidateTurnText(t); err != nil {
+		return err
+	}
 	if usageJSON == "" {
 		usageJSON = "{}"
 	}

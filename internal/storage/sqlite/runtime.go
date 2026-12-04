@@ -86,6 +86,9 @@ func rtParseTimePtr(v sql.NullString, dst **time.Time) error {
 // budget_json is the Budget struct only; FinalOutput / HadCapabilityWrite are
 // never written.
 func (s *RuntimeStore) PersistRun(ctx context.Context, r runtime.Run) error {
+	if err := runtime.ValidateRunText(r); err != nil {
+		return errWrap("RuntimeStore.PersistRun", err)
+	}
 	budget, err := json.Marshal(r.Budget)
 	if err != nil {
 		return errWrap("RuntimeStore.PersistRun", err)
@@ -189,6 +192,9 @@ func (s *RuntimeStore) PruneOlderThan(ctx context.Context, cutoff time.Time) (in
 // as "{}"; text runtime.ValidateUsageJSON rejects is not stored, so SQLite
 // accepts exactly what Postgres JSONB accepts.
 func (s *RuntimeStore) PersistTurn(ctx context.Context, t runtime.Turn, usageJSON string) error {
+	if err := runtime.ValidateTurnText(t); err != nil {
+		return errWrap("RuntimeStore.PersistTurn", err)
+	}
 	if usageJSON == "" {
 		usageJSON = "{}"
 	}
