@@ -4,8 +4,9 @@
 -- generated id. Timestamps are written in the fixed-width
 -- sqliteTimestampLayout (see 000089 header).
 --
--- Retention: 30-day TTL enforced by RuntimeStore.PruneOlderThan on the
--- turn's own started_at (backend-security-design.md §1.3).
+-- Retention: 30 days by the turn's own started_at. RuntimeStore.PruneOlderThan
+-- implements the prune, but no SQLite job is registered: the runtime_run
+-- prune job is Postgres-only (docs/retention-policy.md, footnote 5).
 
 CREATE TABLE IF NOT EXISTS runtime_turns (
     id             TEXT    PRIMARY KEY,

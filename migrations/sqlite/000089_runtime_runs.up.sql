@@ -6,8 +6,9 @@
 -- TEXT comparison in the prune DELETE is a time-order comparison.
 -- The CHECK string lists are identical to the Postgres file.
 --
--- Retention: 30-day TTL enforced by RuntimeStore.PruneOlderThan
--- (backend-security-design.md §1.3).
+-- Retention: 30 days by started_at. RuntimeStore.PruneOlderThan implements
+-- the prune, but no SQLite job is registered: the runtime_run prune job is
+-- Postgres-only (docs/retention-policy.md, footnote 5).
 
 CREATE TABLE IF NOT EXISTS runtime_runs (
     id                  TEXT    PRIMARY KEY,
