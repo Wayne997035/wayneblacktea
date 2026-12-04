@@ -123,22 +123,11 @@ func recallSlotSize(v any) int {
 	return recallRunes(b)
 }
 
-// enforceRecallRuneBudget keeps the whole recall response within maxRunes.
-//
-// It always sets truncated_by_budget; only when rows were dropped does it add
-// budget_notice. Rows are dropped whole, from the last row of whichever branch
-// currently encodes largest (ties: the later branch), until the response,
-// notice included, fits. A branch value of a dynamic type it does not know is
-// dropped as a whole rather than passed through, so an unrecognised branch can
-// never defeat the cap. Every pass removes at least one row or ends the loop.
-func enforceRecallRuneBudget(result map[string]any, maxRunes int) map[string]any {
-	// [F1203-73] aggregate response budget; unknown branch types fail closed.
-	out := make(map[string]any, len(result)+2)
-	for k, v := range result {
-		out[k] = v
-	}
-	var omitted [recallBranchCount]int
-
+// recallBuildSlots collects the addressable branch values of out in tie-break
+// order. The semantic map is copied so the caller's map is never mutated; a
+// semantic value of unknown shape is replaced by two empty branches and counted
+// once under knowledge (fail closed).
+func recallBuildSlots(out map[string]any, omitted *[recallBranchCount]int) []recallSlot {
 	var slots []recallSlot
 	add := func(idx int, container map[string]any, key string) {
 		if _, ok := container[key]; ok {
@@ -155,13 +144,47 @@ func enforceRecallRuneBudget(result map[string]any, maxRunes int) map[string]any
 		add(recallBranchKnowledge, semCopy, "knowledge")
 		add(recallBranchDecisions, semCopy, "decisions")
 	} else if raw, present := out["semantic"]; present {
-		// Unknown shape for the whole semantic branch: replace it, count it once.
 		n, _ := recallRowCount(raw)
 		omitted[recallBranchKnowledge] += n
 		out["semantic"] = map[string]any{"knowledge": []any{}, "decisions": []any{}}
 	}
 	add(recallBranchProcedural, out, "procedural")
 	add(recallBranchAtoms, out, "atoms")
+	return slots
+}
+
+// recallPickVictim returns the index of the slot with the largest encoding that
+// still holds rows (ties: the later slot), or -1 when no slot has rows.
+func recallPickVictim(slots []recallSlot) int {
+	victim, victimSize := -1, -1
+	for i, sl := range slots {
+		n, _ := recallRowCount(sl.container[sl.key])
+		if n == 0 {
+			continue
+		}
+		if size := recallSlotSize(sl.container[sl.key]); size >= victimSize {
+			victim, victimSize = i, size
+		}
+	}
+	return victim
+}
+
+// enforceRecallRuneBudget keeps the whole recall response within maxRunes.
+//
+// It always sets truncated_by_budget; only when rows were dropped does it add
+// budget_notice. Rows are dropped whole, from the last row of whichever branch
+// currently encodes largest (ties: the later branch), until the response,
+// notice included, fits. A branch value of a dynamic type it does not know is
+// dropped as a whole rather than passed through, so an unrecognised branch can
+// never defeat the cap. Every pass removes at least one row or ends the loop.
+func enforceRecallRuneBudget(result map[string]any, maxRunes int) map[string]any {
+	// [F1203-73] aggregate response budget; unknown branch types fail closed.
+	out := make(map[string]any, len(result)+2)
+	for k, v := range result {
+		out[k] = v
+	}
+	var omitted [recallBranchCount]int
+	slots := recallBuildSlots(out, &omitted)
 
 	setSignal := func() {
 		total := 0
@@ -181,16 +204,7 @@ func enforceRecallRuneBudget(result map[string]any, maxRunes int) map[string]any
 			return out
 		}
 
-		victim, victimSize := -1, -1
-		for i, sl := range slots {
-			n, _ := recallRowCount(sl.container[sl.key])
-			if n == 0 {
-				continue
-			}
-			if size := recallSlotSize(sl.container[sl.key]); size >= victimSize {
-				victim, victimSize = i, size
-			}
-		}
+		victim := recallPickVictim(slots)
 		if victim < 0 {
 			// Nothing left to drop yet still over budget (or unencodable):
 			// empty every branch and stop.

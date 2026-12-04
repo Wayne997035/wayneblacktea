@@ -222,9 +222,11 @@ func recallCalleeIn(e ast.Expr, set map[string]bool) bool {
 	return ok && set[id.Name]
 }
 
+// recallAppendBuiltin is the builtin G3 / G4 look for.
+const recallAppendBuiltin = "append"
+
 func recallIsNilIdent(e ast.Expr) bool {
-	id, ok := e.(*ast.Ident)
-	return ok && id.Name == "nil"
+	return isNilIdent(e)
 }
 
 func recallIsEmptyLiteral(e ast.Expr) bool {
@@ -278,7 +280,7 @@ func recallIsAppendOfBuilders(e ast.Expr, name string) bool {
 	if !ok {
 		return false
 	}
-	if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != "append" || len(call.Args) < 2 {
+	if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != recallAppendBuiltin || len(call.Args) < 2 {
 		return false
 	}
 	if first, ok := call.Args[0].(*ast.Ident); !ok || first.Name != name {
@@ -339,7 +341,7 @@ func recallCheckAppends(fd *ast.FuncDecl, report recallReport) {
 		if !ok {
 			return true
 		}
-		if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != "append" {
+		if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != recallAppendBuiltin {
 			return true
 		}
 		for _, a := range call.Args[min(1, len(call.Args)):] {

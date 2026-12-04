@@ -254,8 +254,8 @@ func (p recallProcStub) Query(_ context.Context, _ procedural.QueryFilter) ([]pr
 	return p.rows, nil
 }
 
-// recallFixtureRows holds n rows per branch, every free-text body bodyRunes
-// runes of body (a repeated rune, so no boundary marker can appear).
+// recallFixtureRows holds n rows per branch whose large free-text field is the
+// given body (callers pass a repeated rune, so no boundary marker can appear).
 type recallFixtureRows struct {
 	k []db.KnowledgeItem
 	d []db.Decision
@@ -494,5 +494,54 @@ func TestRecallBudget_UnknownBranchTypeFailsClosed(t *testing.T) {
 	}
 	if string(atomsJSON) != "[]" {
 		t.Errorf("atoms serialised as %s, want []", atomsJSON)
+	}
+}
+
+// TestRecallBudget_UnknownSemanticShapeFailsClosed pins that a semantic value
+// that is not the expected map is replaced by two empty branches and reported,
+// not passed through.
+func TestRecallBudget_UnknownSemanticShapeFailsClosed(t *testing.T) {
+	// [F1203-73] unknown semantic shape: replaced by empty knowledge/decisions and counted.
+	t.Parallel()
+	result := map[string]any{"semantic": "an unexpected scalar", "atoms": []any{}}
+	got := enforceRecallRuneBudget(result, recallRuneBudget)
+
+	semJSON, err := json.Marshal(got["semantic"])
+	if err != nil {
+		t.Fatalf("marshal semantic: %v", err)
+	}
+	if want := `{"decisions":[],"knowledge":[]}`; string(semJSON) != want {
+		t.Errorf("semantic serialised as %s, want %s", semJSON, want)
+	}
+	if got["truncated_by_budget"] != true {
+		t.Errorf("truncated_by_budget = %v, want true", got["truncated_by_budget"])
+	}
+	if notice, _ := got["budget_notice"].(string); !strings.Contains(notice, "knowledge=1") {
+		t.Errorf("budget_notice does not report knowledge=1: %q", notice)
+	}
+}
+
+// TestRecallBudget_EnvelopeOverBudgetTerminates pins the empty-everything
+// fallback: when no branch has a row left to drop yet the response is still over
+// budget, enforceRecallRuneBudget returns (it does not loop or index a missing
+// victim), leaves every branch as [] and reports nothing omitted.
+func TestRecallBudget_EnvelopeOverBudgetTerminates(t *testing.T) {
+	// [F1203-73] fallback: nothing droppable and still over budget ends the loop.
+	t.Parallel()
+	result := map[string]any{
+		"atoms":    []recallAtomItem{},
+		"semantic": map[string]any{"knowledge": []recallKnowledgeItem{}, "decisions": []recallDecisionItem{}},
+	}
+	const tinyBudget = 5
+	got := enforceRecallRuneBudget(result, tinyBudget)
+
+	b, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	for _, want := range []string{`"atoms":[]`, `"knowledge":[]`, `"decisions":[]`, `"truncated_by_budget":false`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("response lacks %s: %s", want, b)
+		}
 	}
 }
