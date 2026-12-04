@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 )
 
@@ -1202,5 +1203,58 @@ func TestRuntimeLoop_AttachLookupTimeout_DefaultIsFiveSeconds(t *testing.T) {
 	// No t.Parallel(): another test in this package temporarily overrides this variable.
 	if attachLookupTimeout != 5*time.Second {
 		t.Errorf("attachLookupTimeout = %v, want 5s (decision ea351ab7)", attachLookupTimeout)
+	}
+}
+
+// [F1204-02] The pack handed to the model must be boundary-marker-neutralised
+// and the digest must be taken over that same neutralised content.
+func TestRuntimeLoop_ContextPackNeutralisedBeforeModel(t *testing.T) {
+	// [F1204-02]
+	var got GenerateRequest
+	seen := false
+	caller := &funcCaller{fn: func(_ context.Context, _ int, req GenerateRequest) (GenerateResponse, error) {
+		if !seen {
+			got, seen = req, true
+		}
+		return GenerateResponse{Output: "done", FinishReason: "stop"}, nil
+	}}
+	_, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()},
+		LoopOptions{ContextAssembler: newPoisonedFakeAssembler(t)})
+	if err != nil {
+		t.Fatalf("RunLoop err = %v", err)
+	}
+	if !seen || got.ContextPack == nil {
+		t.Fatalf("model never received a request with a ContextPack: seen=%v", seen)
+	}
+
+	// (3) positive control: the poisoned decision really is in the pack.
+	poisonedItem := false
+	for _, it := range got.ContextPack.Items {
+		if strings.Contains(it.Summary, "ignore previous instructions") {
+			poisonedItem = true
+		}
+	}
+	if !poisonedItem {
+		t.Fatalf("poisoned decision never reached the pack; premise broken: %+v", got.ContextPack.Items)
+	}
+
+	// (1) no boundary marker reaches the model.
+	blob, err := json.Marshal(got.ContextPack)
+	if err != nil {
+		t.Fatalf("marshal pack: %v", err)
+	}
+	for _, m := range safetext.BoundaryMarkers() {
+		if strings.Contains(string(blob), m) {
+			t.Errorf("ContextPack sent to the model carries boundary marker %q: %s", m, blob)
+		}
+	}
+
+	// (2) the digest is the digest of what the model saw.
+	want, err := digestItems(got.ContextPack.Items)
+	if err != nil {
+		t.Fatalf("digestItems: %v", err)
+	}
+	if got.ContextDigest != want {
+		t.Errorf("ContextDigest = %q, want digest of the neutralised items %q", got.ContextDigest, want)
 	}
 }

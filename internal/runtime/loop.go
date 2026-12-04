@@ -101,8 +101,9 @@ func (o LoopOptions) resolve() (callDeadline time.Duration, dupThreshold int) {
 // GenerateRequest is what the loop sends to a ModelCaller.
 type GenerateRequest struct {
 	ContextDigest string
-	// ContextPack is the pack compiled once at run start, sent on every turn.
-	// [F1127-52]
+	// ContextPack is the pack compiled once at run start and neutralised by
+	// contextpack.NeutralizeForModel before the digest is taken; sent on every
+	// turn. [F1127-52] [F1204-02]
 	ContextPack *contextpack.Pack
 	PriorTurns  []Turn
 }
@@ -160,6 +161,9 @@ func compileContext(
 	if err != nil {
 		return nil, "", fmt.Errorf("runtime: assemble context: %w", err)
 	}
+	// [F1204-02] Stored text must be neutralised before the model sees it, and
+	// the digest is evidence of what the model saw, so neutralise first.
+	pack = contextpack.NeutralizeForModel(pack)
 	digest, err := digestItems(pack.Items)
 	if err != nil {
 		return nil, "", err
