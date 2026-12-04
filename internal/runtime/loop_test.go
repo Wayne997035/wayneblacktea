@@ -655,9 +655,9 @@ func TestRuntimeLoop_AttachesWorkSession_OnEveryTerminalPath(t *testing.T) {
 				return writeTurn, nil
 			},
 			wantStatus: StatusCancelled, wantReason: FinishReasonCancelled, wantErrIs: context.Canceled,
-			// The spy does not react to ctx, so it attaches; a real store would
-			// fail on the cancelled ctx and the run would not attach (best-effort).
-			wantCtxErr: context.Canceled,
+			// PR217 R1-M1: the lookup keeps the caller's values but not its
+			// cancellation, so even a store that honours ctx can attach.
+			wantCtxErr: nil,
 		},
 		{
 			name:   "model error",
@@ -735,6 +735,82 @@ func TestRuntimeLoop_AttachesWorkSession_OnEveryTerminalPath(t *testing.T) {
 				t.Errorf("WorkSessionID = %v, want %s", run.WorkSessionID, sessionID)
 			}
 		})
+	}
+}
+
+// F1127-52 / PR217 R1-M2: the digest is evidence of what the model saw, so a
+// time-derived field alone changes it.
+func TestDigestItems_IsEvidenceOfWhatTheModelSaw(t *testing.T) {
+	item := contextpack.Item{
+		Type: "decision", ID: uuid.New(), SourceTable: "decisions", Summary: "same summary",
+		ProvenanceInfo: contextpack.ItemProvenance{SourceType: "decision", Reason: "retrieved from decisions"},
+	}
+	stale := item
+	stale.ProvenanceInfo.Stale = true
+
+	first, err := digestItems([]contextpack.Item{item})
+	if err != nil {
+		t.Fatalf("digestItems: %v", err)
+	}
+	again, err := digestItems([]contextpack.Item{item})
+	if err != nil {
+		t.Fatalf("digestItems: %v", err)
+	}
+	if first != again {
+		t.Errorf("identical items: digests %q and %q differ", first, again)
+	}
+	got, err := digestItems([]contextpack.Item{stale})
+	if err != nil {
+		t.Fatalf("digestItems: %v", err)
+	}
+	if got == first {
+		t.Errorf("digest %q ignores ProvenanceInfo.Stale; it must change when what the model sees changes", got)
+	}
+	if !strings.HasPrefix(first, "sha256:") || len(first) != len("sha256:")+64 {
+		t.Errorf("digest %q, want \"sha256:\" + 64 hex", first)
+	}
+}
+
+// ctxAwareWorkSessionSpy behaves like a real store: once its ctx has ended it
+// returns ctx.Err() instead of a result.
+type ctxAwareWorkSessionSpy struct {
+	worksession.StoreIface
+	gotCtxErr error
+	res       *worksession.ActiveSessionResult
+}
+
+func (s *ctxAwareWorkSessionSpy) GetActive(ctx context.Context, _ uuid.UUID, _ string) (*worksession.ActiveSessionResult, error) {
+	s.gotCtxErr = ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.res, nil
+}
+
+// F1127-43 / PR217 R1-M1: a caller-cancelled run that wrote still attaches
+// against a store that honours ctx; attachLookupTimeout is the only bound.
+func TestRuntimeLoop_CallerCancelled_StillAttachesWithCtxAwareStore(t *testing.T) {
+	sessionID := uuid.New()
+	spy := &ctxAwareWorkSessionSpy{res: activeSessionResult(sessionID)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	caller := &funcCaller{fn: func(_ context.Context, _ int, _ GenerateRequest) (GenerateResponse, error) {
+		cancel()
+		return GenerateResponse{Output: "wrote", HadCapabilityWrite: true}, nil
+	}}
+	p := RunParams{RepoName: "wayneblacktea", Budget: Budget{MaxTurns: 12, MaxDuration: 120 * time.Second}}
+	run, err := RunLoop(ctx, caller, p, LoopOptions{WorkSessionStore: spy, ContextAssembler: newFakeAssembler(t)})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if run.Status != StatusCancelled {
+		t.Errorf("Status = %q, want %q", run.Status, StatusCancelled)
+	}
+	if spy.gotCtxErr != nil {
+		t.Errorf("ctx.Err() seen by GetActive = %v, want nil (the lookup must not inherit the caller's cancellation)", spy.gotCtxErr)
+	}
+	if run.WorkSessionID == nil || *run.WorkSessionID != sessionID {
+		t.Errorf("WorkSessionID = %v, want %s", run.WorkSessionID, sessionID)
 	}
 }
 

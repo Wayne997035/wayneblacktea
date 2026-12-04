@@ -55,7 +55,7 @@ type Run struct {
 	OperatorID         *uuid.UUID
 	Status             Status
 	Budget             Budget
-	ContextDigest      string
+	ContextDigest      string // evidence of what the model saw; NEVER compare it across runs (digestItems, PR217 R1-M2)
 	StartedAt          time.Time
 	FinishedAt         *time.Time
 	FinishReason       FinishReason

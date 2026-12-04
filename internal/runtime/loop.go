@@ -142,10 +142,10 @@ func sha256Digest(s string) string {
 }
 
 // compileContext assembles the run's context pack through the real Assembler
-// and returns it with its digest: "sha256:" + sha256 of the JSON of
-// pack.Items. assembler MUST be non-nil: RunLoop checks that before calling.
-// Assemble itself never fails (a failing port becomes a Pack warning), so the
-// only real error left is a JSON failure of the items. [F1127-52]
+// and returns it with its digest (see digestItems). assembler MUST be non-nil:
+// RunLoop checks that before calling. Assemble itself never fails (a failing
+// port becomes a Pack warning), so the only real error left is a JSON failure
+// of the items. [F1127-52]
 func compileContext(
 	ctx context.Context, assembler *contextpack.Assembler, p RunParams,
 ) (*contextpack.Pack, string, error) {
@@ -160,12 +160,26 @@ func compileContext(
 	if err != nil {
 		return nil, "", fmt.Errorf("runtime: assemble context: %w", err)
 	}
-	raw, err := json.Marshal(pack.Items)
+	digest, err := digestItems(pack.Items)
 	if err != nil {
-		return nil, "", fmt.Errorf("runtime: marshal context items: %w", err)
+		return nil, "", err
+	}
+	return pack, digest, nil
+}
+
+// digestItems returns "sha256:" + sha256 of the JSON of items. It is evidence
+// of exactly what this run sent to the model, time-derived fields included
+// (ProvenanceInfo.Stale, the "recent" provenance flag and the score it adds),
+// so two runs over the same stored rows can get different digests.
+// NEVER compare it across runs to decide whether content changed; add a
+// separate content hash if that is ever needed. [F1127-52] [PR217 R1-M2]
+func digestItems(items []contextpack.Item) (string, error) {
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return "", fmt.Errorf("runtime: marshal context items: %w", err)
 	}
 	h := sha256.Sum256(raw)
-	return pack, "sha256:" + hex.EncodeToString(h[:]), nil
+	return "sha256:" + hex.EncodeToString(h[:]), nil
 }
 
 // classifyGenerateFailure turns a failed Generate call into the run's terminal
@@ -211,8 +225,10 @@ var attachLookupTimeout = 5 * time.Second
 // run's workspace and repo. It is best-effort: any GetActive error (including
 // worksession.ErrNotFound) means no attach and never touches Status,
 // FinishReason or the caller's error. ctx is the caller's original context, not
-// the run-deadline context, which may have just expired; the lookup is bounded
-// by attachLookupTimeout on top of it. [F1127-41]
+// the run-deadline context, which may have just expired. Its values are kept
+// but its cancellation is not: a caller-cancelled run that wrote still attaches
+// ([F1127-43] whatever Status), so attachLookupTimeout is the only bound on the
+// lookup. [F1127-41] [PR217 R1-M1]
 func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOptions) {
 	// [F1127-45] No store or no repo: nothing to look up.
 	if opts.WorkSessionStore == nil || p.RepoName == "" {
@@ -222,7 +238,7 @@ func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOpti
 	if p.WorkspaceID != nil {
 		workspaceID = *p.WorkspaceID
 	}
-	lctx, cancel := context.WithTimeout(ctx, attachLookupTimeout) // [F1127-46]
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attachLookupTimeout) // [F1127-46]
 	defer cancel()
 	active, err := opts.WorkSessionStore.GetActive(lctx, workspaceID, p.RepoName)
 	if err != nil { // [F1127-44] a failed side lookup never fails the run
