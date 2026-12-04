@@ -21,7 +21,9 @@ func TestPGStore_Timeline_TaskEventsCarryProjectRepoName(t *testing.T) {
 	store := newPgGTDStore(pool, &wsID)
 	ctx := context.Background()
 
-	p, err := store.CreateProject(ctx, gtd.CreateProjectParams{Name: "tl-p-" + uuid.NewString()[:8], Title: "P", RepoName: "changye-nightmart"})
+	p, err := store.CreateProject(ctx, gtd.CreateProjectParams{
+		Name: "tl-p-" + uuid.NewString()[:8], Title: "P", RepoName: "changye-nightmart",
+	})
 	if err != nil {
 		t.Fatalf("CreateProject P: %v", err)
 	}
@@ -41,7 +43,6 @@ func TestPGStore_Timeline_TaskEventsCarryProjectRepoName(t *testing.T) {
 	due := now.Add(24 * time.Hour)
 	want := map[uuid.UUID]string{p.ID: "changye-nightmart", n.ID: "", c.ID: "archived-repo"}
 	for pid := range want {
-		pid := pid
 		if _, err := store.CreateTask(ctx, gtd.CreateTaskParams{ProjectID: &pid, Title: "task of " + pid.String(), DueDate: &due}); err != nil {
 			t.Fatalf("CreateTask: %v", err)
 		}

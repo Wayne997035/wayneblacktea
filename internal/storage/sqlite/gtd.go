@@ -709,7 +709,8 @@ func (s *GTDStore) TasksFiltered(ctx context.Context, f gtd.TaskFilter) ([]db.Ta
 			ORDER BY priority ASC, created_at ASC
 			LIMIT ?4 OFFSET ?5`
 		rows, err = s.db.conn.QueryContext(ctx, q,
-			f.Status, nullStringFromUUID(f.ProjectID), s.db.workspaceArg(), f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
+			f.Status, nullStringFromUUID(f.ProjectID), s.db.workspaceArg(), f.Limit, f.Offset,
+			updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	}
 	if err != nil {
 		return nil, errWrap("TasksFiltered", err)
@@ -1723,7 +1724,9 @@ func (s *GTDStore) UpdateTaskStatus(ctx context.Context, id uuid.UUID, status gt
 // strings.TrimSpace strips.
 const updateTaskStatusSQL = `UPDATE tasks
 		SET status = ?2, updated_at = ?3,
-		    completed_at = CASE WHEN ?2 = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?3 END) ELSE NULL END -- [F1203-76][F1203-77]
+		    completed_at = CASE WHEN ?2 = 'completed'
+		        THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?3 END)
+		        ELSE NULL END -- [F1203-76][F1203-77]
 		WHERE id = ?1
 		  AND (?2 <> 'in_progress' OR TRIM(COALESCE(assignee, ''), ?5) <> '')
 		  AND (?4 IS NULL OR workspace_id = ?4)`
@@ -1747,7 +1750,9 @@ const updateTaskStatusSQL = `UPDATE tasks
 // tab/NBSP/ideographic-space assignee through.
 const updateTaskStatusGuardedSQL = `UPDATE tasks
 		SET status = ?2, updated_at = ?3,
-		    completed_at = CASE WHEN ?2 = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?3 END) ELSE NULL END -- [F1203-76][F1203-77]
+		    completed_at = CASE WHEN ?2 = 'completed'
+		        THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?3 END)
+		        ELSE NULL END -- [F1203-76][F1203-77]
 		WHERE id = ?1
 		  AND status = ?5
 		  AND (?2 <> 'in_progress' OR TRIM(COALESCE(assignee, ''), ?6) <> '')
@@ -2167,7 +2172,9 @@ func (s *GTDStore) UpdateTask(ctx context.Context, id uuid.UUID, p gtd.UpdateTas
 		    commit_shas = CASE WHEN ?13 IS NOT NULL THEN json_insert(COALESCE(commit_shas, '[]'), '$[#]', ?13) ELSE commit_shas END,
 		    area        = COALESCE(?16, area),
 		    project_id  = CASE WHEN ?17 = 1 THEN ?18 ELSE project_id END,
-		    completed_at = CASE WHEN ?9 = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?14 END) ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
+		    completed_at = CASE WHEN ?9 = 'completed'
+		        THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?14 END)
+		        ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
 		    updated_at  = ?14
 		WHERE id = ?1
 		  AND (?15 IS NULL OR workspace_id = ?15)`

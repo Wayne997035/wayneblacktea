@@ -106,7 +106,7 @@ func (e pgCompletedAtEnv) completionPaths() []pgCompletionPath {
 			must(t, err)
 		}},
 		{"update_task", func(t *testing.T, id uuid.UUID) {
-			st := "completed"
+			st := statusCompleted
 			_, err := e.gtd.UpdateTask(ctx, id, gtd.UpdateTaskParams{Status: &st})
 			must(t, err)
 		}},
@@ -139,7 +139,7 @@ func TestPGStore_CompletedAt_SetByEveryCompletionPath(t *testing.T) {
 			run(t, id)
 			after := time.Now().Add(slack)
 			status, completed, _ := e.row(t, id)
-			if status != "completed" {
+			if status != statusCompleted {
 				t.Fatalf("status = %q, want completed", status)
 			}
 			if !completed.Valid {
@@ -186,6 +186,7 @@ func TestPGStore_CompletedAt_SetByEveryCompletionPath(t *testing.T) {
 	}
 }
 
+//nolint:gocyclo // one subtest per leave-completed path and target status; splitting detaches checks from their seeded task
 func TestPGStore_CompletedAt_ClearedWhenLeavingCompleted(t *testing.T) {
 	ctx := context.Background()
 	type leave func(e pgCompletedAtEnv, id uuid.UUID, from, target gtd.TaskStatus) error
@@ -392,7 +393,7 @@ func pgTaskIDs(ts []db.Task) []uuid.UUID {
 
 func TestTasksFiltered_CompletedSince_PG(t *testing.T) {
 	ctx := context.Background()
-	for _, status := range []string{"completed", "all"} {
+	for _, status := range []string{statusCompleted, "all"} {
 		t.Run(status, func(t *testing.T) {
 			// [F1203-81]
 			e := newPGCompletedAtEnv(t)

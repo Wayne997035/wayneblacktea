@@ -111,13 +111,14 @@ func (e completedAtEnv) completionPaths() []struct {
 			must(t, err)
 		}},
 		{"update_task", func(t *testing.T, id uuid.UUID) {
-			st := "completed"
+			st := taskStatusCompleted
 			_, err := e.gtd.UpdateTask(ctx, id, gtd.UpdateTaskParams{Status: &st})
 			must(t, err)
 		}},
 	}
 }
 
+//nolint:gocyclo // table-driven: one subtest per completion path with a shared assertion
 func TestSQLiteStore_CompletedAt_SetByEveryCompletionPath(t *testing.T) {
 	t.Parallel()
 	for _, p := range newCompletedAtEnv(t).completionPaths() {
@@ -135,7 +136,7 @@ func TestSQLiteStore_CompletedAt_SetByEveryCompletionPath(t *testing.T) {
 			run(t, id)
 			after := time.Now().UTC().Add(time.Millisecond)
 			got := e.get(t, id)
-			if got.Status != "completed" {
+			if got.Status != taskStatusCompleted {
 				t.Fatalf("status = %q, want completed", got.Status)
 			}
 			if !got.CompletedAt.Valid {
@@ -185,6 +186,7 @@ func TestSQLiteStore_CompletedAt_SetByEveryCompletionPath(t *testing.T) {
 	}
 }
 
+//nolint:gocyclo // one subtest per leave-completed path and target status; splitting detaches checks from their seeded task
 func TestSQLiteStore_CompletedAt_ClearedWhenLeavingCompleted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -254,7 +256,7 @@ func TestSQLiteStore_CompletedAt_ClearedWhenLeavingCompleted(t *testing.T) {
 			t.Fatalf("BeginTask: %v", err)
 		}
 		got := e.get(t, id)
-		if got.Status != "in_progress" {
+		if got.Status != statusInProgress {
 			t.Fatalf("status = %q, want in_progress", got.Status)
 		}
 		if got.CompletedAt.Valid {
@@ -299,7 +301,7 @@ func TestSQLiteImportTask_CopiesCompletedAt(t *testing.T) {
 	mk := func(completed pgtype.Timestamptz) uuid.UUID {
 		id := uuid.New()
 		err := e.gtd.ImportTask(ctx, db.Task{
-			ID: id, Title: "imported", Status: "completed", Priority: 3,
+			ID: id, Title: "imported", Status: taskStatusCompleted, Priority: 3,
 			CreatedAt:   pgtype.Timestamptz{Time: when.Add(-time.Hour), Valid: true},
 			UpdatedAt:   pgtype.Timestamptz{Time: when, Valid: true},
 			CompletedAt: completed,
@@ -441,7 +443,7 @@ func TestTasksFiltered_CompletedSince_SQLite(t *testing.T) {
 	e.setCompletedAt(t, recent, recentAt)
 
 	cutoff := now.Add(-7 * 24 * time.Hour)
-	got, err := e.gtd.TasksFiltered(ctx, gtd.TaskFilter{Status: "completed", Limit: 100, CompletedSince: &cutoff})
+	got, err := e.gtd.TasksFiltered(ctx, gtd.TaskFilter{Status: taskStatusCompleted, Limit: 100, CompletedSince: &cutoff})
 	if err != nil {
 		t.Fatalf("TasksFiltered: %v", err)
 	}
@@ -487,7 +489,7 @@ func TestSQLiteStore_CompletedAt_SurvivesDeleteAndRestore(t *testing.T) {
 		t.Fatalf("RestoreProject: restored=%d err=%v, want 1 task and no error", restored, err)
 	}
 	got := e.get(t, task.ID)
-	if got.Status != "completed" {
+	if got.Status != taskStatusCompleted {
 		t.Fatalf("status = %q after restore, want completed", got.Status)
 	}
 	if !got.CompletedAt.Valid || !got.CompletedAt.Time.Equal(c1.Time) {

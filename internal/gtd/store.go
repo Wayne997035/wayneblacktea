@@ -447,7 +447,8 @@ func (s *Store) queryFilteredTasks(ctx context.Context, selectCols string, f Tas
 			  AND ($8::timestamptz IS NULL OR completed_at >= $8) -- [F1203-81]
 			ORDER BY priority ASC, created_at ASC
 			LIMIT $3 OFFSET $4`
-		rows, err = s.dbtx.Query(ctx, q, pgconv.ToUUID(f.ProjectID), s.workspaceID, f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
+		rows, err = s.dbtx.Query(ctx, q, pgconv.ToUUID(f.ProjectID), s.workspaceID, f.Limit, f.Offset,
+			updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	case "all":
 		q := `SELECT ` + selectCols + `
 			FROM tasks
@@ -459,7 +460,8 @@ func (s *Store) queryFilteredTasks(ctx context.Context, selectCols string, f Tas
 			  AND ($8::timestamptz IS NULL OR completed_at >= $8) -- [F1203-81]
 			ORDER BY priority ASC, created_at ASC
 			LIMIT $3 OFFSET $4`
-		rows, err = s.dbtx.Query(ctx, q, pgconv.ToUUID(f.ProjectID), s.workspaceID, f.Limit, f.Offset, updatedSinceArg, f.Area, likePattern, completedSinceArg)
+		rows, err = s.dbtx.Query(ctx, q, pgconv.ToUUID(f.ProjectID), s.workspaceID, f.Limit, f.Offset,
+			updatedSinceArg, f.Area, likePattern, completedSinceArg)
 	default:
 		q := `SELECT ` + selectCols + `
 			FROM tasks
@@ -1532,7 +1534,9 @@ func (s *Store) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskParams
 		    commit_shas = CASE WHEN $12::text IS NOT NULL THEN array_append(commit_shas, $12::text) ELSE commit_shas END,
 		    area        = COALESCE($15::text, area),
 		    project_id  = CASE WHEN $16::boolean THEN $17::uuid ELSE project_id END,
-		    completed_at = CASE WHEN $8::text = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END) ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
+		    completed_at = CASE WHEN $8::text = 'completed'
+		        THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END)
+		        ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
 		    updated_at  = NOW()
 		WHERE id = $13
 		  AND ($14::uuid IS NULL OR workspace_id = $14)

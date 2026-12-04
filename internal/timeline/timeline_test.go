@@ -880,6 +880,7 @@ func eventsOfKind(events []timeline.Event, kind timeline.Kind) []timeline.Event 
 	return out
 }
 
+//nolint:gocyclo // table-driven: one subtest per repo_name case (owner repo, NULL repo, stale string, no project)
 func TestCollectTasks_RepoName(t *testing.T) {
 	from, to, mid := repoRange()
 	before := mid.Add(-3 * 24 * time.Hour)
@@ -923,7 +924,8 @@ func TestCollectTasks_RepoName(t *testing.T) {
 			}
 			seen[e.RefID][e.Kind] = true
 		}
-		if !seen[t1.String()][timeline.KindTaskCreated] || !seen[t2.String()][timeline.KindTaskCompleted] || !seen[t3.String()][timeline.KindTaskDue] || !seen[tq.String()][timeline.KindTaskCreated] {
+		if !seen[t1.String()][timeline.KindTaskCreated] || !seen[t2.String()][timeline.KindTaskCompleted] ||
+			!seen[t3.String()][timeline.KindTaskDue] || !seen[tq.String()][timeline.KindTaskCreated] {
 			t.Fatalf("missing expected event kinds: %+v", seen)
 		}
 		for _, e := range events {
@@ -1020,7 +1022,10 @@ func TestCollectTasks_RepoName(t *testing.T) {
 		agg := &timeline.Aggregator{
 			Tasks: &fakeTaskSource{
 				timelineTasks: []db.Task{
-					{ID: uuid.New(), Title: "x1", Status: "completed", CreatedAt: ts(mid), CompletedAt: ts(mid), UpdatedAt: ts(mid), ProjectID: pgUUID(xID)},
+					{
+						ID: uuid.New(), Title: "x1", Status: "completed", CreatedAt: ts(mid), CompletedAt: ts(mid),
+						UpdatedAt: ts(mid), ProjectID: pgUUID(xID),
+					},
 					{ID: uuid.New(), Title: "x2", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(xID)},
 					{ID: uuid.New(), Title: "y1", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(yID)},
 				},
@@ -1056,6 +1061,7 @@ func TestCollectTasks_RepoName(t *testing.T) {
 	})
 }
 
+//nolint:gocyclo // table-driven: one subtest per lookup-count and project-status case
 func TestCollectTasks_RepoName_SingleLookupAllStatuses(t *testing.T) {
 	from, to, mid := repoRange()
 

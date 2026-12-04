@@ -61,6 +61,8 @@ func tasksHasColumn(t *testing.T, conn *sql.DB, col string) bool {
 // TestSQLiteMigration000091_BackfillsCompletedAtFromUpdatedAt proves 000091
 // adds a nullable completed_at, backfills it from updated_at for completed
 // rows only, and that down removes the column (GTD:850ae3c8).
+//
+//nolint:gocyclo // seed, up, assert backfill, down, assert drop: one migration's lifecycle in order
 func TestSQLiteMigration000091_BackfillsCompletedAtFromUpdatedAt(t *testing.T) {
 	t.Parallel()
 	// [F1203-75]

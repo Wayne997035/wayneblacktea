@@ -14,6 +14,8 @@ import (
 // TestTimeline_SQLiteStore_TaskEventsCarryProjectRepoName drives the real
 // SQLite store through the Aggregator, so the check does not depend on a fake
 // that could drift from ProjectsFiltered (GTD:850ae3c8).
+//
+//nolint:gocyclo // one seeded real store, then a flat run of per-kind repo_name assertions
 func TestTimeline_SQLiteStore_TaskEventsCarryProjectRepoName(t *testing.T) {
 	// [F1203-60]
 	ctx := context.Background()
@@ -44,7 +46,6 @@ func TestTimeline_SQLiteStore_TaskEventsCarryProjectRepoName(t *testing.T) {
 	due := now.Add(24 * time.Hour)
 	want := map[uuid.UUID]string{p.ID: "changye-nightmart", n.ID: "", c.ID: "archived-repo"}
 	for pid := range want {
-		pid := pid
 		if _, err := store.CreateTask(ctx, gtd.CreateTaskParams{ProjectID: &pid, Title: "task of " + pid.String(), DueDate: &due}); err != nil {
 			t.Fatalf("CreateTask: %v", err)
 		}
