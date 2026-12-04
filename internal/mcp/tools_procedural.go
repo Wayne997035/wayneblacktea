@@ -6,8 +6,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -88,52 +86,6 @@ func wrapUntrustedProceduralMemories(memories []procedural.ProceduralMemory) []p
 	return out
 }
 
-// recallItemBodyMaxRunes bounds the free-text fields recall's semantic and
-// atoms branches neutralize below (neutralizeRecallKnowledgeItems,
-// neutralizeRecallAtoms). Generous read-time-only backstop, same rationale
-// as decisionBodyMaxRunes (tools_decision.go); recall caps every branch's
-// result count at 5, so this is a marker-stuffing defence, not a
-// token-diet measure.
-const recallItemBodyMaxRunes = 20000
-
-// neutralizeRecallKnowledgeItems neutralizes the free-text Title/Content
-// fields of the knowledge items recall's semantic branch returns.
-//
-// Named/scoped to this file rather than tools_knowledge.go (which owns the
-// rest of db.KnowledgeItem's PENDING inventory rows — add_knowledge,
-// search_knowledge, list_knowledge) for the same parallel-dispatch
-// collision-avoidance reason this file's own now-merged clip-loop helper
-// used to carry in its doc comment (ticket ff812f80 consolidated it into
-// clipSafeSlice): this handler's call site (handleRecall, tools_procedural.go)
-// is not part of that file's assignment, but returns the identical stored
-// struct.
-func neutralizeRecallKnowledgeItems(items []db.KnowledgeItem) []db.KnowledgeItem {
-	out := make([]db.KnowledgeItem, len(items))
-	for i, it := range items {
-		cp := it
-		cp.Title = clipSafe(it.Title, recallItemBodyMaxRunes)
-		cp.Content = clipSafe(it.Content, recallItemBodyMaxRunes)
-		out[i] = cp
-	}
-	return out
-}
-
-// neutralizeRecallAtoms neutralizes the free-text Content field of atoms
-// recall's atoms branch returns. Keywords/Tags are left untouched to match
-// tools_atom.go's own PENDING inventory scoping for this type (Content
-// only) — this file's recall handler reaches the same atom.Atom struct
-// through a different call site than that file's traverse_atoms/
-// search_atoms.
-func neutralizeRecallAtoms(atoms []atom.Atom) []atom.Atom {
-	out := make([]atom.Atom, len(atoms))
-	for i, a := range atoms {
-		cp := a
-		cp.Content = clipSafe(a.Content, recallItemBodyMaxRunes)
-		out[i] = cp
-	}
-	return out
-}
-
 func (s *Server) registerProceduralTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"add_procedural",
@@ -191,7 +143,9 @@ func (s *Server) registerProceduralTools(ms *server.MCPServer) {
 		mcp.WithDescription(
 			"Unified cross-type memory search. Searches episodic (recent session handoffs), "+
 				"semantic (knowledge + decisions), and procedural memories simultaneously. "+
-				"Use for broad 'what do I know about X' queries.",
+				"Use for broad 'what do I know about X' queries. The response is capped at 18000 runes: "+
+				"it always carries truncated_by_budget, and when rows were dropped a budget_notice "+
+				"says how many per branch.",
 		),
 		mcp.WithString("query",
 			mcp.Description("Search query to run across all memory types"),
@@ -392,23 +346,25 @@ func (s *Server) handleRecall(ctx context.Context, req mcp.CallToolRequest) (*mc
 	// Atoms: search memory_atoms by keyword.
 	result["atoms"] = recallAtoms(ctx, s, query)
 
-	return jsonText(result)
+	return jsonText(enforceRecallRuneBudget(result, recallRuneBudget))
 }
 
-// recallAtoms searches memory atoms and returns a slice (never nil).
-func recallAtoms(ctx context.Context, s *Server, query string) []atom.Atom {
+// recallAtoms searches memory atoms and returns a slice (never nil). The
+// declared result type is pinned to []recallAtomItem by the AST guard.
+func recallAtoms(ctx context.Context, s *Server, query string) []recallAtomItem {
+	// [F1203-74] result type pinned by TestRecallBranchesReturnOnlySafeTypes (G6)
 	if s.atom == nil {
-		return []atom.Atom{}
+		return []recallAtomItem{}
 	}
 	atoms, err := s.atom.Search(ctx, s.workspaceUUID(), query, 5)
 	if err != nil {
 		slog.Warn("recall: atom search failed", "err", err)
-		return []atom.Atom{}
+		return []recallAtomItem{}
 	}
 	if atoms == nil {
-		return []atom.Atom{}
+		return []recallAtomItem{}
 	}
-	return neutralizeRecallAtoms(atoms)
+	return newRecallAtomItems(atoms)
 }
 
 // recallEpisodic retrieves the latest session handoff and filters by query.
@@ -444,54 +400,49 @@ func recallEpisodic(ctx context.Context, s *Server, query string) []any {
 }
 
 // recallKnowledge searches knowledge items and falls back to empty on error.
-func recallKnowledge(ctx context.Context, s *Server, query string) any {
+func recallKnowledge(ctx context.Context, s *Server, query string) []recallKnowledgeItem {
 	if s.knowledge == nil {
-		return []any{}
+		return []recallKnowledgeItem{}
 	}
 	items, err := s.knowledge.Search(ctx, query, 5)
 	if err != nil {
 		slog.Warn("recall: knowledge search failed", "err", err)
-		return []any{}
+		return []recallKnowledgeItem{}
 	}
 	if items == nil {
-		return []any{}
+		return []recallKnowledgeItem{}
 	}
-	return neutralizeRecallKnowledgeItems(items)
+	return newRecallKnowledgeItems(items)
 }
 
 // recallDecisions fetches the most recent decisions and filters by query.
-func recallDecisions(ctx context.Context, s *Server, query string) any {
+func recallDecisions(ctx context.Context, s *Server, query string) []recallDecisionItem {
 	if s.decision == nil {
-		return []any{}
+		return []recallDecisionItem{}
 	}
 	decisions, err := s.decision.All(ctx, 20)
 	if err != nil {
 		slog.Warn("recall: decision list failed", "err", err)
-		return []any{}
+		return []recallDecisionItem{}
 	}
 	if decisions == nil {
-		return []any{}
+		return []recallDecisionItem{}
 	}
 	qLower := strings.ToLower(query)
-	var filtered []any
+	var filtered []recallDecisionItem
 	for _, d := range decisions {
 		if strings.Contains(strings.ToLower(d.Decision), qLower) ||
 			strings.Contains(strings.ToLower(d.Title), qLower) ||
 			strings.Contains(strings.ToLower(d.RepoName.String), qLower) ||
 			strings.Contains(strings.ToLower(d.Rationale), qLower) {
-			// wrapUntrustedDecision (tools_decision.go) — reused directly
-			// since it already exists in this package, unlike the
-			// file-local helpers above (no collision risk: it's an
-			// already-committed Phase A helper, not something a parallel
-			// Phase B branch might independently reinvent).
-			filtered = append(filtered, *wrapUntrustedDecision(&d))
+			filtered = append(filtered, newRecallDecisionItem(&d))
 		}
 		if len(filtered) >= 5 {
 			break
 		}
 	}
 	if filtered == nil {
-		return []any{}
+		return []recallDecisionItem{}
 	}
 	return filtered
 }

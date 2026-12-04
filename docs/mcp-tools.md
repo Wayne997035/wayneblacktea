@@ -845,6 +845,8 @@ Unified cross-type memory search. Searches episodic (recent session handoffs), s
 
 `query` required. Optional `types` (comma-separated: episodic, semantic, procedural; default all three).
 
+The whole response is capped at 18000 runes. The response always carries `truncated_by_budget` (bool). When rows had to be dropped (whole rows only, never part of a field), it is `true` and a `budget_notice` string states the budget and how many rows were omitted per branch; use `search_knowledge` / `list_decisions` / `search_atoms` / `query_procedural` for the full rows. The notice never contains stored text.
+
 ---
 
 ## Automatic trigger mechanisms
