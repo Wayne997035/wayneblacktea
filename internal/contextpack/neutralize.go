@@ -1,8 +1,6 @@
 package contextpack
 
 import (
-	"unicode/utf8"
-
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
@@ -10,11 +8,6 @@ import (
 // the free-text fields it clips. internal/mcp's gtdBodyMaxRunes is defined as
 // this constant, so MCP responses and the runtime loop share this one limit.
 const ModelFieldMaxRunes = 20000
-
-// clipMarker is the single-rune (U+2026) marker appended to clipped text. One
-// rune, so a clipped field costs cap+1 runes and the marker can never be split
-// across a truncation boundary.
-const clipMarker = "…"
 
 // NeutralizeForModel returns a copy of pack with every free-text field that
 // can carry stored text clipped (bounded + boundary-marker-neutralised) or
@@ -45,9 +38,9 @@ const clipMarker = "…"
 //
 // Warning.Summary is a server literal since [F170-SEC-R3-02]: warnStoreErr
 // emits "<source> failed" and keeps the error object in its slog line only.
-// clipSafe below stays, and what it does is neutralise boundary markers and
+// safetext.ClipSafe stays, and what it does is neutralise boundary markers and
 // bound length. It does NOT redact. Redaction happens at the source, where
-// the error object still exists; do not read clipSafe as the redacting
+// the error object still exists; do not read ClipSafe as the redacting
 // control.
 //
 // Omitted.Reason is the literal "budget" at the only site that builds one
@@ -67,11 +60,11 @@ func NeutralizeForModel(pack *Pack) *Pack {
 		items := make([]Item, len(pack.Items))
 		copy(items, pack.Items)
 		for i := range items {
-			items[i].Summary = clipSafe(items[i].Summary, ModelFieldMaxRunes)
+			items[i].Summary = safetext.ClipSafe(items[i].Summary, ModelFieldMaxRunes)
 			items[i].Type = safetext.NeutralizeBoundaryMarkers(items[i].Type)
 			items[i].SourceTable = safetext.NeutralizeBoundaryMarkers(items[i].SourceTable)
 			if len(items[i].Reasons) > 0 {
-				items[i].Reasons = clipSafeSlice(items[i].Reasons, ModelFieldMaxRunes)
+				items[i].Reasons = safetext.ClipSafeSlice(items[i].Reasons, ModelFieldMaxRunes)
 			}
 			items[i].Provenance = NeutralizeProvenance(items[i].Provenance)
 			// [F1127-54] Typed provenance free text; times, Stale and Layer are
@@ -88,7 +81,7 @@ func NeutralizeForModel(pack *Pack) *Pack {
 		copy(warnings, pack.Warnings)
 		for i := range warnings {
 			warnings[i].Type = safetext.NeutralizeBoundaryMarkers(warnings[i].Type)
-			warnings[i].Summary = clipSafe(warnings[i].Summary, ModelFieldMaxRunes)
+			warnings[i].Summary = safetext.ClipSafe(warnings[i].Summary, ModelFieldMaxRunes)
 		}
 		out.Warnings = warnings
 	}
@@ -97,7 +90,7 @@ func NeutralizeForModel(pack *Pack) *Pack {
 		copy(omitted, pack.Omitted)
 		for i := range omitted {
 			omitted[i].Type = safetext.NeutralizeBoundaryMarkers(omitted[i].Type)
-			omitted[i].Reason = clipSafe(omitted[i].Reason, ModelFieldMaxRunes)
+			omitted[i].Reason = safetext.ClipSafe(omitted[i].Reason, ModelFieldMaxRunes)
 		}
 		out.Omitted = omitted
 	}
@@ -126,38 +119,6 @@ func NeutralizeProvenance(prov map[string]string) map[string]string {
 	out := make(map[string]string, len(prov))
 	for k, v := range prov {
 		out[safetext.NeutralizeBoundaryMarkers(k)] = safetext.NeutralizeBoundaryMarkers(v)
-	}
-	return out
-}
-
-// clipRunes returns s capped at maxRunes, appending clipMarker if, and only
-// if, s was actually shortened. Rune-based, so multi-byte text (CJK) is never
-// cut mid-rune and the result is always valid UTF-8.
-func clipRunes(s string, maxRunes int) string {
-	if utf8.RuneCountInString(s) <= maxRunes {
-		return s
-	}
-	runes := []rune(s)
-	return string(runes[:maxRunes]) + clipMarker
-}
-
-// clipSafe clips to maxRunes, strips any boundary marker the content carries,
-// then clips again. Clipping first keeps the replacement scan off a huge
-// input; clipping again afterwards is what makes maxRunes a hard bound,
-// because one marker in the set is a rune shorter than the placeholder that
-// replaces it and marker-dense content would otherwise grow back past the cap.
-func clipSafe(s string, maxRunes int) string {
-	return clipRunes(safetext.NeutralizeBoundaryMarkers(clipRunes(s, maxRunes)), maxRunes)
-}
-
-// clipSafeSlice applies clipSafe to every element. nil in, nil out.
-func clipSafeSlice(ss []string, maxRunes int) []string {
-	if ss == nil {
-		return nil
-	}
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = clipSafe(s, maxRunes)
 	}
 	return out
 }

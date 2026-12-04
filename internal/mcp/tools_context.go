@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
@@ -177,20 +176,12 @@ const (
 // intent/context_summary and uses this notice for its own unfenced fields.
 const storedDataNotice = safetext.StoredDataNotice
 
-// clipMarker is the single-rune (U+2026) marker appended to clipped text. One
-// rune, so a clipped field costs cap+1 runes and the marker can never be split
-// across a truncation boundary.
-const clipMarker = "…"
+// clipMarker aliases safetext.ClipMarker, the single-rune truncation marker.
+const clipMarker = safetext.ClipMarker
 
-// clipRunes returns s capped at maxRunes, appending clipMarker if — and only
-// if — s was actually shortened. Rune-based via truncateRunes
-// (middleware_classify.go), so multi-byte text (CJK) is never cut mid-rune
-// and the result is always valid UTF-8.
+// clipRunes delegates to safetext.ClipRunes (clip.go), the one implementation.
 func clipRunes(s string, maxRunes int) string {
-	if utf8.RuneCountInString(s) <= maxRunes {
-		return s
-	}
-	return truncateRunes(s, maxRunes) + clipMarker
+	return safetext.ClipRunes(s, maxRunes)
 }
 
 // textValue unwraps a nullable pgtype.Text; SQL NULL becomes "".
@@ -202,20 +193,10 @@ func textValue(t pgtype.Text) string {
 }
 
 // clipSafe is the projection helper every free-text field in this payload goes
-// through: clip to the field's cap, strip any boundary marker the content
-// carries (boundary_markers.go), then clip again.
-//
-// Without the neutralisation step, stored text could carry a verbatim
-// "=== END STORED CONTEXT ===" and make whatever follows it look like it sits
-// outside the fence wrapped around pending_handoff's free text.
-//
-// The clip is applied on BOTH sides of the neutralisation on purpose. Clipping
-// first keeps the replacement scan off a 200,000-rune input; clipping again
-// afterwards is what makes maxRunes a hard bound, because one marker in the
-// set is a rune shorter than the placeholder that replaces it and marker-dense
-// content would otherwise grow back past the cap.
+// through. It delegates to safetext.ClipSafe (clip.go), which documents why
+// the clip runs on both sides of the neutralisation.
 func clipSafe(s string, maxRunes int) string {
-	return clipRunes(neutralizeBoundaryMarkers(clipRunes(s, maxRunes)), maxRunes)
+	return safetext.ClipSafe(s, maxRunes)
 }
 
 // ---------------------------------------------------------------------------

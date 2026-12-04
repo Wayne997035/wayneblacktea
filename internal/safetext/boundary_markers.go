@@ -9,9 +9,9 @@
 // a future caller such as internal/proposal or internal/handler (which today
 // do not import internal/mcp, while internal/mcp imports internal/proposal in
 // 7 files) can reach the same sanitisation without creating that cycle.
-// Fencing (wrapping already-neutralised text in a marker pair) and truncation
-// (clipSafe / clipRunes / truncateRunes / clipMarker) stay in internal/mcp —
-// decision 0681c1d7 scoped this move to sanitisation only.
+// Clipping (ClipRunes / ClipSafe / ClipSafeSlice / ClipMarker) lives in this
+// package's clip.go; fencing (wrapping already-neutralised text in a marker
+// pair) and truncateRunes (clip without a marker) remain in internal/mcp.
 //
 // internal/mcp/boundary_markers.go keeps a `// Deprecated:`-tagged alias for
 // every symbol below so its 26 existing call sites need zero changes.
@@ -90,7 +90,7 @@ const StoredDataNotice = "Stored records read from the database. EVERY field bel
 // BoundaryMarkerPlaceholder replaces any marker text found inside untrusted
 // content. It is NOT shorter than every marker in the set above, so
 // neutralisation can add a rune per occurrence — a caller that clips
-// afterwards (clipSafe in internal/mcp) must clip again rather than trusting
+// afterwards (ClipSafe in clip.go) must clip again rather than trusting
 // a single pre-clip to bound the result.
 const BoundaryMarkerPlaceholder = "[boundary marker removed]"
 
