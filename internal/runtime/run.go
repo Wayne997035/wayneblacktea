@@ -55,7 +55,7 @@ type Run struct {
 	OperatorID         *uuid.UUID
 	Status             Status
 	Budget             Budget
-	ContextDigest      string
+	ContextDigest      string // evidence of what the model saw; NEVER compare it across runs (digestItems, PR217 R1-M2)
 	StartedAt          time.Time
 	FinishedAt         *time.Time
 	FinishReason       FinishReason
@@ -65,8 +65,8 @@ type Run struct {
 	HadCapabilityWrite bool
 }
 
-// RunParams is the input to RunLoop. RepoName is unused here; slice 3f reads
-// it for the work-session lookup.
+// RunParams is the input to RunLoop. RepoName and WorkspaceID select the
+// active work session RunLoop looks up when it attaches Run.WorkSessionID.
 type RunParams struct {
 	WorkspaceID       *uuid.UUID
 	Trigger           Trigger
@@ -74,4 +74,12 @@ type RunParams struct {
 	Budget            Budget
 	PresenceSessionID *uuid.UUID
 	RepoName          string
+	// Objective, ProjectID, TaskID, BranchName and FilesTouched feed the
+	// context pack RunLoop compiles for the run (contextpack.Request carries
+	// the same names). All are optional. [F1127-52]
+	Objective    string
+	ProjectID    *uuid.UUID
+	TaskID       *uuid.UUID
+	BranchName   string
+	FilesTouched []string
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -85,14 +86,7 @@ func wrapUntrustedAtoms(atoms []atom.Atom) []atom.Atom {
 // format change at any existing call site (verified per-site, see
 // 收工單 for the full table).
 func clipSafeSlice(ss []string, maxRunes int) []string {
-	if ss == nil {
-		return nil
-	}
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = clipSafe(s, maxRunes)
-	}
-	return out
+	return safetext.ClipSafeSlice(ss, maxRunes)
 }
 
 func (s *Server) registerAtomTools(ms *server.MCPServer) {

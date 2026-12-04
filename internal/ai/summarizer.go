@@ -190,7 +190,8 @@ func (s *Summarizer) Summarize(ctx context.Context, transcript []Message) Summar
 		},
 	})
 	if err != nil {
-		slog.Warn("summarizer: API call failed", "error", err)
+		// [F1127-73] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		slog.Warn("summarizer: API call failed", "error", llm.SanitiseProviderErr(err))
 		return SummaryResult{}
 	}
 	s.costRecorder().Record(ctx, s.workspaceID, aicost.RecordParams{
@@ -242,8 +243,10 @@ func (s *Summarizer) SummarizeSession(ctx context.Context, transcript []Message)
 		},
 	})
 	if err != nil {
-		slog.Warn("summarizer: SummarizeSession API call failed", "error", err)
-		return "", fmt.Errorf("session summary API call: %w", err)
+		// [F1127-74] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		slog.Warn("summarizer: SummarizeSession API call failed", "error", llm.SanitiseProviderErr(err))
+		// [F1127-75] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		return "", fmt.Errorf("session summary API call: %w", llm.SanitiseProviderErr(err))
 	}
 	s.costRecorder().Record(ctx, s.workspaceID, aicost.RecordParams{
 		Caller:           "summarizer.SummarizeSession",

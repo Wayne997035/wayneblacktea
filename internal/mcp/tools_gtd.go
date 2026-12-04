@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
@@ -600,7 +601,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 // touches a legitimate value.
 const (
 	gtdTitleMaxRunes  = 2000
-	gtdBodyMaxRunes   = 20000
+	gtdBodyMaxRunes   = contextpack.ModelFieldMaxRunes // one cap for MCP bodies and context pack fields [PR217 R2-S1] [F1204-07]
 	commitSHAMaxRunes = 200
 )
 

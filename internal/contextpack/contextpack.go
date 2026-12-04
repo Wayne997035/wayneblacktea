@@ -61,6 +61,9 @@ type Item struct {
 	Score       float64           `json:"score"`
 	Reasons     []string          `json:"reasons"`
 	Provenance  map[string]string `json:"provenance"`
+	// ProvenanceInfo is the typed provenance (real timestamps, layer);
+	// Provenance above stays the untouched free-form map. [F1127-51]
+	ProvenanceInfo ItemProvenance `json:"provenance_info"`
 }
 
 // Warning surfaces a non-fatal issue encountered while assembling the pack

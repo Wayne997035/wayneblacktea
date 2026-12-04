@@ -110,7 +110,8 @@ func (r *Reflector) Propose(ctx context.Context, prompt string) ([]KnowledgeProp
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reflection API call: %w", err)
+		// [F1127-78] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		return nil, fmt.Errorf("reflection API call: %w", llm.SanitiseProviderErr(err))
 	}
 	r.costRecorder().Record(ctx, r.workspaceID, aicost.RecordParams{
 		Caller:           "reflector.Propose",

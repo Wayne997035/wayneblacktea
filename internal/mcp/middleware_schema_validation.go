@@ -76,8 +76,9 @@ func (s *Server) schemaValidationMiddleware() server.ToolHandlerMiddleware {
 
 // validateShape checks args against ts in order and returns the first failure
 // (nil when the shape is fine). Not checked here: blank optional strings, UUID
-// format, maxLength, task_id prefixes, numeric ranges; those stay with the
-// handler or seam. Messages carry parameter names only.
+// format, maxLength, task_id prefixes, numeric ranges, array items and
+// minItems / maxItems, nested object properties; those stay with the handler
+// or seam. Messages carry parameter names only. [F1127-81]
 func (ts *toolSpec) validateShape(args map[string]any) *mcpmsg.CallToolResult {
 	if res := ts.checkRequired(args); res != nil {
 		return res

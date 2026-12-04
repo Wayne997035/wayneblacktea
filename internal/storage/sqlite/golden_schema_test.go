@@ -437,6 +437,21 @@ var expectedNewEntries = map[string]bool{
 	// the frozen golden baseline — see the migration file's own header
 	// comment for the full rationale.
 	"index|idx_pending_proposals_workspace_pending_sort": true,
+
+	// migrations/sqlite/000089_runtime_runs.up.sql [F1127-37]: the runtime
+	// run record table and its two indexes. Net-new versus the frozen golden
+	// baseline.
+	"table|runtime_runs":                       true,
+	"index|idx_runtime_runs_workspace_started": true,
+	"index|idx_runtime_runs_started_at":        true,
+
+	// migrations/sqlite/000090_runtime_turns.up.sql [F1127-37]: the per-turn
+	// record table and its (run_id, sequence) index. Net-new versus the
+	// frozen golden baseline.
+	"table|runtime_turns":                  true,
+	"index|idx_runtime_turns_run_sequence": true,
+	// [F1203-01] started_at index serving the runtime_turns 30-day prune.
+	"index|idx_runtime_turns_started_at": true,
 }
 
 // migrations/sqlite/000082_index_parity.up.sql (F0925-15) realigns 3

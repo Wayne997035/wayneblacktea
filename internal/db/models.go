@@ -411,6 +411,41 @@ type ReviewSchedule struct {
 	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
 }
 
+// WBT 3.0 Runtime execution record, one row per run. 30-day TTL via daily-runtime_run-prune (pruned daily by cmd/server wireScheduler runtime_run job).
+type RuntimeRun struct {
+	ID                uuid.UUID          `json:"id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	TriggerType       string             `json:"trigger_type"`
+	TriggerRef        string             `json:"trigger_ref"`
+	PrincipalKind     string             `json:"principal_kind"`
+	PrincipalID       string             `json:"principal_id"`
+	PresenceSessionID pgtype.UUID        `json:"presence_session_id"`
+	WorkSessionID     pgtype.UUID        `json:"work_session_id"`
+	OperatorID        pgtype.UUID        `json:"operator_id"`
+	Status            string             `json:"status"`
+	BudgetJson        []byte             `json:"budget_json"`
+	ContextDigest     string             `json:"context_digest"`
+	StartedAt         pgtype.Timestamptz `json:"started_at"`
+	FinishedAt        pgtype.Timestamptz `json:"finished_at"`
+	FinishReason      pgtype.Text        `json:"finish_reason"`
+	ErrorCode         pgtype.Text        `json:"error_code"`
+}
+
+// WBT 3.0 Runtime per-turn record, one row per model call within a run. Same 30-day TTL tier as runtime_runs.
+type RuntimeTurn struct {
+	ID            uuid.UUID          `json:"id"`
+	RunID         uuid.UUID          `json:"run_id"`
+	Sequence      int32              `json:"sequence"`
+	ModelProvider string             `json:"model_provider"`
+	ModelID       string             `json:"model_id"`
+	InputDigest   string             `json:"input_digest"`
+	OutputDigest  string             `json:"output_digest"`
+	StartedAt     pgtype.Timestamptz `json:"started_at"`
+	FinishedAt    pgtype.Timestamptz `json:"finished_at"`
+	FinishReason  pgtype.Text        `json:"finish_reason"`
+	UsageJson     []byte             `json:"usage_json"`
+}
+
 type SessionHandoff struct {
 	ID                uuid.UUID          `json:"id"`
 	ProjectID         pgtype.UUID        `json:"project_id"`

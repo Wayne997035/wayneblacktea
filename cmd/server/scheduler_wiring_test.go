@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/discord"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
@@ -149,5 +153,121 @@ func TestWireDiscordSender_NonNilClient_PassesThrough(t *testing.T) {
 	if dc == nil {
 		t.Fatal("expected wireDiscordSender to pass a non-nil *discord.Client through as a non-nil " +
 			"DiscordSender")
+	}
+}
+
+// TestWireScheduler_RegistersEveryPgPrunerSpec is a source-level guard: it
+// asserts wireScheduler ranges over pgPrunerSpecs(...) and passes the loop
+// variable to WithPruner. Dropping the loop, the WithPruner call, or swapping
+// in a different list turns it red, with no database needed.
+func TestWireScheduler_RegistersEveryPgPrunerSpec(t *testing.T) {
+	// [F1203-03] wireScheduler must register every pgPrunerSpecs entry via WithPruner.
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse main.go: %v", err)
+	}
+	var fn *ast.FuncDecl
+	for _, d := range file.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "wireScheduler" {
+			fn = fd
+			break
+		}
+	}
+	if fn == nil || fn.Body == nil {
+		t.Fatal("func wireScheduler not found in main.go -- test is stale, update it")
+	}
+
+	registered := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		rs, ok := n.(*ast.RangeStmt)
+		if !ok {
+			return true
+		}
+		call, ok := rs.X.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "pgPrunerSpecs" {
+			return true
+		}
+		v, ok := rs.Value.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		ast.Inspect(rs.Body, func(m ast.Node) bool {
+			c, ok := m.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := c.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "WithPruner" || len(c.Args) == 0 {
+				return true
+			}
+			if arg, ok := c.Args[0].(*ast.Ident); ok && arg.Name == v.Name {
+				registered = true
+			}
+			return true
+		})
+		return true
+	})
+	if !registered {
+		t.Errorf("wireScheduler does not register every pgPrunerSpecs entry via WithPruner")
+	}
+}
+
+// TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger pins the Postgres-only
+// pruner list: names, retention, schedule slot and store type. Expected values
+// come from the requirements, not from the code: ai_cost_ledger keeps 30 days
+// and prunes at 04:15 (docs/retention-policy.md); runtime_run keeps 30 days and
+// prunes at 04:55, the first free slot after 04:50 (WBT 3.0 slice 3d, GTD 55d814f6).
+func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
+	// [F1127-36] runtime_run is registered with 30-day retention at 04:55 and a non-nil store.
+	type want struct {
+		retention    time.Duration
+		hour, minute uint
+	}
+	expected := map[string]want{
+		"ai_cost_ledger": {30 * 24 * time.Hour, 4, 15},
+		"runtime_run":    {30 * 24 * time.Hour, 4, 55},
+	}
+
+	specs := pgPrunerSpecs(nil)
+	if len(specs) != len(expected) {
+		t.Errorf("len(pgPrunerSpecs) = %d, want %d", len(specs), len(expected))
+	}
+	seen := map[string]int{}
+	for _, spec := range specs {
+		seen[spec.Name]++
+		w, ok := expected[spec.Name]
+		if !ok {
+			t.Errorf("unexpected pruner %q", spec.Name)
+			continue
+		}
+		if spec.Retention != w.retention || spec.Hour != w.hour || spec.Minute != w.minute {
+			t.Errorf("pruner %q = retention %v at %02d:%02d, want %v at %02d:%02d",
+				spec.Name, spec.Retention, spec.Hour, spec.Minute, w.retention, w.hour, w.minute)
+		}
+		if spec.Store == nil {
+			t.Errorf("pruner %q has nil Store", spec.Name)
+		}
+		if spec.Name == "runtime_run" {
+			if _, ok := spec.Store.(*wbtruntime.Store); !ok {
+				t.Errorf("pruner %q Store = %T, want *runtime.Store", spec.Name, spec.Store)
+			}
+		}
+		if spec.Name == "ai_cost_ledger" {
+			// [F1203-07] ai_cost_ledger must use its own adapter, never the runtime_run store (decision 81eb1ef6).
+			if _, isRuntime := spec.Store.(*wbtruntime.Store); isRuntime {
+				t.Errorf("pruner %q Store = %T, must not be *runtime.Store", spec.Name, spec.Store)
+			}
+			if got, want := reflect.TypeOf(spec.Store), reflect.TypeOf(scheduler.NewAICostLedgerPrunerAdapter(nil)); got != want {
+				t.Errorf("pruner %q Store type = %v, want %v", spec.Name, got, want)
+			}
+		}
+	}
+	for name := range expected {
+		if seen[name] != 1 {
+			t.Errorf("pruner %q appears %d times, want exactly 1", name, seen[name])
+		}
 	}
 }

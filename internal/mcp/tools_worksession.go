@@ -639,121 +639,21 @@ func parseFinishWorkEvidence(args map[string]any) ([]worksession.EvidenceInput, 
 	return out, nil
 }
 
-// neutralizeProvenanceMap returns a copy of prov with EVERY key and EVERY
-// value boundary-marker-neutralised. nil in, nil out (an empty map and a
-// missing map are different things on the wire and both are meaningful to a
-// reader).
-//
-// [F170-09] Key-side neutralisation is not theatre-for-symmetry: encoding/json
-// emits a map key verbatim into the response text, so a forged marker sitting
-// in a KEY escapes exactly as well as one in a value. Today every key
-// contextpack writes is a server literal (retrieval.go's itemFromX helpers use
-// "source_table"/"recent"/"repo_name"/"task_id"/"project_id"/"files"/
-// "success_count"/"confidence"/"result" and nothing else), so this half is
-// defence in depth against a future itemFromX that derives a key from stored
-// text — the same judgement wrapUntrustedArchSnapshot's FileMap loop
-// (tools_arch.go) already made, and this is deliberately the same shape so the
-// two cannot drift into two different answers for the same problem.
-//
-// Values are neutralised, NOT clipped, for the same reason FileMap's are:
-// clipping a key can collapse two distinct keys into one and silently drop an
-// entry, and the values here are short by construction (UUID strings, a repo
-// name, a joined file list already bounded at write time). Bounding the whole
-// response is the payload-cap layer's job, not this function's.
+// neutralizeProvenanceMap neutralises every key and value of an Item's
+// Provenance map. It delegates to contextpack.NeutralizeProvenance, which owns
+// the one implementation shared with the runtime loop; the reasoning lives in
+// that function's doc. nil in, nil out.
 func neutralizeProvenanceMap(prov map[string]string) map[string]string {
-	if prov == nil {
-		return nil
-	}
-	out := make(map[string]string, len(prov))
-	for k, v := range prov {
-		out[neutralizeBoundaryMarkers(k)] = neutralizeBoundaryMarkers(v)
-	}
-	return out
+	return contextpack.NeutralizeProvenance(prov)
 }
 
-// wrapUntrustedContextPack returns a copy of pack with every caller-reachable
-// free-text field of every Item / Warning / Omitted entry clipSafe'd (bounded
-// + boundary-marker-neutralised) or neutralised — U13 Phase B
-// (tools_worksession.go:365). pack.Items
-// aggregates summaries assembled from decisions/knowledge/procedural/
-// skills/outcomes/reflection/behaviorrule/session read ports (contextpack.
-// Assemble) — none of those source domains neutralise boundary-marker text
-// at write time, so a payload planted in any one of them reaches start_work's
-// response unless neutralised here. Objective is left as-is: it is always the
-// caller's own "goal" argument from THIS SAME call (assembleStartWorkContext
-// passes goal straight through as contextpack.Request.Objective), matching
-// the established same-turn-echo exemption (buildPendingHandoffView,
-// tools_session.go) — unlike Items, which are pulled from other
-// sessions'/domains' stored rows. A nil pack is returned unmodified.
-//
-// [F170-09] (closes GTD [F160-10] "contextpack.Item.Provenance 未消毒", PoC
-// verified) Summary used to be the ONLY field this function touched, and the
-// gap that made that wrong is not hypothetical: itemFromSessionHandoff
-// (retrieval.go:698) copies session_handoffs.repo_name straight into
-// Provenance["repo_name"], and set_session_handoff applies no injection
-// filtering at write time — so a forged fence marker planted there reached the
-// model verbatim through a field nobody was looking at. The same is true of
-// itemFromWorkSession (:527) and itemFromProject (:503). Provenance,
-// Item.Type/SourceTable/Reasons, Warning.Type/Summary and Omitted.Type/Reason
-// are ALL neutralised here now rather than only the ones with a demonstrated
-// path today, because "which of these is reachable" is exactly the
-// per-field judgement call that produced the gap in the first place.
-//
-// Warning.Summary is a server literal since [F170-SEC-R3-02]: warnStoreErr
-// (contextpack/retrieval.go) emits "<source> failed" and keeps the error
-// object in its slog line only. It used to be fmt.Sprintf("%s: %v", source,
-// err), and this paragraph went on saying so after the change — a false
-// statement about a security-relevant field, sitting in the doc comment of
-// the function that is its last line of defence, which is the exact shape
-// F170 exists to remove.
-//
-// The clipSafe below stays, and it is worth being precise about what it does
-// and does not do: it neutralises boundary markers and bounds length. It does
-// NOT redact. Redaction happens at the source, where the error object still
-// exists; if this comment ever reads as though clipSafe is the redacting
-// control, the wrong layer will get "fixed" next time.
-//
-// Omitted.Reason is the literal "budget" at the only site that builds one
-// today (scorer.go trimToBudget); it is neutralised anyway so a future
-// non-literal reason does not silently become a new escape.
+// wrapUntrustedContextPack returns a copy of pack with every free-text field
+// clipped and boundary-marker-neutralised before it goes into a start_work or
+// assemble_context response (U13 Phase B). It delegates to
+// contextpack.NeutralizeForModel, which owns the one implementation shared
+// with the runtime loop; which fields are covered and why is in that doc.
 func wrapUntrustedContextPack(pack *contextpack.Pack) *contextpack.Pack {
-	if pack == nil {
-		return nil
-	}
-	out := *pack
-	if len(pack.Items) > 0 {
-		items := make([]contextpack.Item, len(pack.Items))
-		copy(items, pack.Items)
-		for i := range items {
-			items[i].Summary = clipSafe(items[i].Summary, gtdBodyMaxRunes)
-			items[i].Type = neutralizeBoundaryMarkers(items[i].Type)
-			items[i].SourceTable = neutralizeBoundaryMarkers(items[i].SourceTable)
-			if len(items[i].Reasons) > 0 {
-				items[i].Reasons = clipSafeSlice(items[i].Reasons, gtdBodyMaxRunes)
-			}
-			items[i].Provenance = neutralizeProvenanceMap(items[i].Provenance)
-		}
-		out.Items = items
-	}
-	if len(pack.Warnings) > 0 {
-		warnings := make([]contextpack.Warning, len(pack.Warnings))
-		copy(warnings, pack.Warnings)
-		for i := range warnings {
-			warnings[i].Type = neutralizeBoundaryMarkers(warnings[i].Type)
-			warnings[i].Summary = clipSafe(warnings[i].Summary, gtdBodyMaxRunes)
-		}
-		out.Warnings = warnings
-	}
-	if len(pack.Omitted) > 0 {
-		omitted := make([]contextpack.Omitted, len(pack.Omitted))
-		copy(omitted, pack.Omitted)
-		for i := range omitted {
-			omitted[i].Type = neutralizeBoundaryMarkers(omitted[i].Type)
-			omitted[i].Reason = clipSafe(omitted[i].Reason, gtdBodyMaxRunes)
-		}
-		out.Omitted = omitted
-	}
-	return &out
+	return contextpack.NeutralizeForModel(pack)
 }
 
 // resolveAutoOutcomeTaskID picks the task ID to attach an auto-created

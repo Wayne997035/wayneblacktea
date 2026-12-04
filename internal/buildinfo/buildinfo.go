@@ -62,16 +62,15 @@ func moduleIdentity() (string, string) {
 //	-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Commit=<sha>
 //	-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Date=<iso8601>
 //
-// build/Dockerfile sets Commit/Date for the Railway production image via
-// WBT_COMMIT/WBT_BUILD_DATE build args [F1124-41] (see that file's builder stage); it leaves
-// Version at the sentinel, because a branch build is not a release.
+// build/Dockerfile sets all three for the Railway production image: Commit/Date
+// via WBT_COMMIT/WBT_BUILD_DATE build args [F1124-41] (see that file's builder
+// stage), and Version via WBT_VERSION, which Railway fills from the service
+// variable set at every PR merge (docs/ops.md). With that variable unset the
+// arg keeps its "dev" default, so Version stays at the sentinel.
 //
-// **Nothing sets Version any more.** The binary-release pipeline that used to
-// (goreleaser on a tag push) was removed: this project distributes through the
-// git tag plus the Go module proxy, and `go install <module>@<tag>` injects no
-// ldflags. The version travels inside the build info instead — moduleIdentity()
-// reads it, and EffectiveVersion() prefers it over the pseudo-version. The
-// ldflags path is kept because build/Dockerfile can still use it.
+// `go install <module>@<tag>` injects no ldflags: there the version travels
+// inside the build info instead — moduleIdentity() reads it, and
+// EffectiveVersion() prefers it over the pseudo-version.
 //
 // A plain `go build` / `go test` with no ldflags — every local dev build and
 // every test run — leaves these at their sentinel defaults. The defaults are

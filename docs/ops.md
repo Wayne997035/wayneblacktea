@@ -9,6 +9,26 @@
 **問「線上是什麼狀態」一律走 `railway` CLI,NEVER 用 `lsof -i :PORT` / `curl localhost` 回答。**
 MCP 設定裡寫的是 `http://127.0.0.1:<port>/mcp`,很容易看到就一路追下去 —— 但那是「這台機器怎麼連」,不是「服務跑在哪」。本機沒東西在聽不代表線上沒跑,反之亦然。
 
+**問「線上跑哪個版本 / 哪個 commit」→ 讀 MCP resource `wayneblacktea://system/build-info`**(Claude Code 用 `ReadMcpResourceTool`)。它是 resource 不是 tool,`tools/list` 與 `expand_tools` 的分組都列不到它,只找 tool 會誤以為沒有版本機制。`railway deployment list` 只答部署成功沒,NEVER 拿它或讀碼推線上版本。欄位意思與 `version` / `build_id` 的分工 → README「Checking what's running」。
+
+### 發版:每一支 PR merge 都要一個版號
+
+版號 = `v<世代>.<x>.<PR 號>+<merge 日期 YYYYMMDD,台北時間>`,例 `v2.1.230+20261205`。
+
+- **世代**(第一位)= master 目前的世代,現在是 2;WBT 3.0 全部開發完的那支 PR 才升 3,升了不回頭。Go 規定主版號 ≥2 的 tag 要配 module path 尾巴 `/vN`(https://go.dev/ref/mod#major-version-suffixes),所以升世代的那支 PR 要同時改 module path。
+- **x**(第二位):`feat` PR 讓 x +1;`fix` / `chore` / `docs` / `refactor` 只換 PR 號,x 不動。類型看 PR 標題的 Conventional Commits 前綴(https://www.conventionalcommits.org/)。
+- **第三位 = PR 號**,版號一看就知道是哪支 PR。
+- `+` 後面是 semver 的 build metadata(https://semver.org/#spec-item-10),只給人看、不影響排序。
+
+每支 PR merge 到 master 之後,Lead 在同一輪做完四步:
+
+1. 定版號:上一版讀 `wayneblacktea://system/build-info` 的 `version`;merge 日期取 `gh pr view <N> --json mergedAt`(UTC)換成台北日期。
+2. 在 merge commit 上打 tag `v<世代>.<x>.<PR 號>` 並推到 GitHub。tag 不帶 `+日期` —— Go module 版本不收 build metadata(https://go.dev/ref/mod#versions)。
+3. `railway variable set 'WBT_VERSION=v<世代>.<x>.<PR 號>+<merge 日期>'`(會觸發重新部署)。
+4. 部署完讀 `wayneblacktea://system/build-info`:`version` 等於第 3 步那串、`commit` 等於 merge commit,兩者都對才算發版完成。
+
+只打 tag 不改變數,線上照樣回 `v0.0.0-<建置時間>-<commit12>`;忘了改變數,線上會顯示上一版的號,看起來像真的、比 `v0.0.0` 更容易誤判 —— 所以第 4 步不可省。
+
 **auto-deploy 斷掉時的重連是 maintainer-only 動作** —— Railway 的 GitHub OAuth 重新授權要在瀏覽器裡做,代不了。所以「merge 完自動部署」不成立時,正確反應是回報並請 maintainer 重連,不是反覆 `railway up` 硬推;在重連之前,每次 merge 都要手動 `railway up`。
 
 ### 部署失敗時先查什麼

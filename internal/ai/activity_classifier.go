@@ -241,7 +241,8 @@ func (c *ActivityClassifier) classifyViaSDK(ctx context.Context, prompt string) 
 		},
 	})
 	if err != nil {
-		slog.Warn("activity_classifier: API call failed", "error", err)
+		// [F1127-71] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		slog.Warn("activity_classifier: API call failed", "error", llm.SanitiseProviderErr(err))
 		return ClassifyResult{}
 	}
 	c.costRecorder().Record(ctx, c.workspaceID, aicost.RecordParams{

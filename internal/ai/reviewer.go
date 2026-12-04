@@ -170,7 +170,8 @@ func (r *ConceptReviewer) reviewViaSDK(ctx context.Context, payload []byte) []Re
 		},
 	})
 	if err != nil {
-		slog.Warn("concept reviewer: API call failed", "error", err)
+		// [F1127-72] raw *anthropic.Error carries URL userinfo + response body; sanitise.
+		slog.Warn("concept reviewer: API call failed", "error", llm.SanitiseProviderErr(err))
 		return nil
 	}
 	r.costRecorder().Record(ctx, r.workspaceID, aicost.RecordParams{

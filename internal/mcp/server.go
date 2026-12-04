@@ -518,9 +518,9 @@ upsert_project_arch.
 // neither transport threads a version value in separately, so there is
 // exactly one place that can drift from the other. EffectiveVersion falls
 // back to a synthetic build ID (buildinfo.BuildID) when Version is at its
-// "dev" sentinel — the common case for every Railway production deploy,
-// which sets Commit/Date but never a real Version (no git tag drives those
-// builds). See buildinfo's package doc for the ldflags that populate it.
+// "dev" sentinel — every local build, and a Railway production deploy whose
+// WBT_VERSION service variable was never set (docs/ops.md sets it at every
+// PR merge). See buildinfo's package doc for the ldflags that populate it.
 func (s *Server) MCPServer() *server.MCPServer {
 	opts := []server.ServerOption{
 		server.WithInstructions(mcpInstructions),
@@ -723,9 +723,3 @@ func jsonText(v any) (*mcp.CallToolResult, error) {
 	}
 	return mcp.NewToolResultText(string(out)), nil
 }
-
-// waitBackground blocks until every background audit write tracked in
-// bgWrites has finished. [F1127-08] Test-only by convention: newTestMCPServer
-// calls it before closing the store; no handler or production shutdown path
-// may call it, or a response would wait on its own audit write.
-func (s *Server) waitBackground() { s.bgWrites.Wait() }

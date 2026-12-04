@@ -17,6 +17,7 @@ tasks:
       - task: mod-tidy
       - task: _check-parallel
       - task: build-all
+      - task: test-server
     silent: false
 
   check-go:
@@ -311,6 +312,15 @@ tasks:
       # above builds but never runs it); running the package's unit tests is
       # gate-safe and required for new-function test coverage.
       - go test -short -p 4 ./internal/... ./cmd/doctor/... ./cmd/wbt-context/... ./cmd/wbt-hook/... ./cmd/wbt/... ./cmd/seed/... ./cmd/qa-seed/... ./cmd/discordbot/... ./cmd/wbt-guard/... ./cmd/wbt-eval/...
+    dir: ..
+
+  # [F1203-04] cmd/server embeds web/dist, so its tests cannot sit in `test`; run after the frontend build.
+  test-server:
+    desc: "Run cmd/server unit tests — needs cmd/server/web/dist, so run it after the frontend build (build-all)"
+    deps:
+      - go-cache
+    cmds:
+      - go test -short ./cmd/server/...
     dir: ..
 
   test-race:
