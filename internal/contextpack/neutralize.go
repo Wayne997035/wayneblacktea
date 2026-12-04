@@ -7,8 +7,8 @@ import (
 )
 
 // ModelFieldMaxRunes is the per-field rune cap NeutralizeForModel applies to
-// the free-text fields it clips. It has the same value as internal/mcp's
-// gtdBodyMaxRunes; MCP responses and the runtime loop share this one limit.
+// the free-text fields it clips. internal/mcp's gtdBodyMaxRunes is defined as
+// this constant, so MCP responses and the runtime loop share this one limit.
 const ModelFieldMaxRunes = 20000
 
 // clipMarker is the single-rune (U+2026) marker appended to clipped text. One
@@ -26,11 +26,13 @@ const clipMarker = "…"
 // procedural / skills / outcomes / reflection / behaviorrule / session read
 // ports (Assemble). None of those source domains neutralise boundary-marker
 // text at write time, so a payload planted in any one of them reaches the
-// model unless it is neutralised here. Objective is left as-is: it is the
-// caller's own goal argument from THIS SAME call, the established same-turn
-// echo exemption, unlike Items, which are pulled from other sessions' and
-// domains' stored rows. A nil pack is returned as nil; the input is never
-// mutated.
+// model unless it is neutralised here. Objective is left as-is: for MCP it is
+// the caller's own goal argument from THIS SAME call, the established
+// same-turn echo exemption, unlike Items, which are pulled from other
+// sessions' and domains' stored rows. That exemption holds only for MCP: a
+// runtime objective can come from an event or a delegated analysis, so the
+// runtime loop neutralises Objective itself (internal/runtime compileContext).
+// A nil pack is returned as nil; the input is never mutated.
 //
 // [F170-09] Summary used to be the only field handled, which was wrong:
 // itemFromSessionHandoff copies session_handoffs.repo_name straight into

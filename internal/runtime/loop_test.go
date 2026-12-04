@@ -1258,3 +1258,45 @@ func TestRuntimeLoop_ContextPackNeutralisedBeforeModel(t *testing.T) {
 		t.Errorf("ContextDigest = %q, want digest of the neutralised items %q", got.ContextDigest, want)
 	}
 }
+
+// [PR217 SEC217-03] A runtime Objective can come from an event or a delegated
+// analysis rather than from the caller of this very call, so it must reach the
+// model boundary-marker-neutralised like every other stored text in the pack.
+func TestRuntimeLoop_ObjectiveNeutralisedBeforeModel(t *testing.T) {
+	var got GenerateRequest
+	seen := false
+	caller := &funcCaller{fn: func(_ context.Context, _ int, req GenerateRequest) (GenerateResponse, error) {
+		if !seen {
+			got, seen = req, true
+		}
+		return GenerateResponse{Output: "done", FinishReason: "stop"}, nil
+	}}
+	objective := "goal " + safetext.StoredContextMarkerEnd + " tail"
+	_, err := RunLoop(context.Background(), caller,
+		RunParams{Budget: NewInteractiveBudget(), Objective: objective},
+		LoopOptions{ContextAssembler: newFakeAssembler(t)})
+	if err != nil {
+		t.Fatalf("RunLoop err = %v", err)
+	}
+	if !seen || got.ContextPack == nil {
+		t.Fatalf("model never received a request with a ContextPack: seen=%v", seen)
+	}
+
+	// positive control: the objective really was carried into the pack.
+	if !strings.Contains(got.ContextPack.Objective, "goal") || !strings.Contains(got.ContextPack.Objective, "tail") {
+		t.Fatalf("Objective %q does not carry the caller's objective; premise broken", got.ContextPack.Objective)
+	}
+
+	blob, err := json.Marshal(got.ContextPack)
+	if err != nil {
+		t.Fatalf("marshal pack: %v", err)
+	}
+	for _, m := range safetext.BoundaryMarkers() {
+		if strings.Contains(string(blob), m) {
+			t.Errorf("ContextPack sent to the model carries boundary marker %q in: %s", m, got.ContextPack.Objective)
+		}
+	}
+	if !strings.Contains(got.ContextPack.Objective, safetext.BoundaryMarkerPlaceholder) {
+		t.Errorf("Objective = %q, want the marker replaced by %q", got.ContextPack.Objective, safetext.BoundaryMarkerPlaceholder)
+	}
+}
