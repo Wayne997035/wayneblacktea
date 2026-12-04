@@ -18,6 +18,8 @@ import (
 // the real down file, seeds rows against the pre-000091 schema, then runs the
 // real up file — all inside one transaction (Postgres DDL is transactional)
 // that is rolled back, leaving the shared schema untouched for other tests.
+//
+//nolint:gocyclo // down, seed, up, assert backfill, assert drop: one migration's lifecycle in one transaction
 func TestMigration000091_BackfillsCompletedAtFromUpdatedAt(t *testing.T) {
 	// [F1203-75]
 	if testing.Short() {
