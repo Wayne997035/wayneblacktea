@@ -4,6 +4,7 @@ import { Sidebar } from './Sidebar'
 import { Header } from './Header'
 import { GlobalSearch } from '../GlobalSearch/GlobalSearch'
 import { useUiStore } from '../../stores/uiStore'
+import { LLMHealthBanner } from './LLMHealthBanner'
 
 /** Returns true when the active element is an editable field (input, textarea, contentEditable). */
 function isEditableTarget(el: Element | null): boolean {
@@ -100,6 +101,8 @@ export function PageShell() {
           className="flex-1 overflow-y-auto"
           style={{ background: 'var(--color-bg-base)' }}
         >
+          {/* [F1203-59] */}
+          <LLMHealthBanner />
           <Outlet />
         </main>
       </div>
