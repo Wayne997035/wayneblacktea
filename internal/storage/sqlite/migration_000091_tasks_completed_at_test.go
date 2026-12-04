@@ -14,9 +14,9 @@ import (
 )
 
 // openMigratorBefore91 steps a fresh in-memory DB to the version immediately
-// before 000091 (the newest migration below it). It uses Migrate(88) + Steps
-// rather than Migrate(90) so it keeps working whatever numbers sit between
-// 88 and 91 on the branch it is merged into.
+// before 000091. It migrates up to 91 and then one step down, so it lands on
+// whatever migration precedes 91 on the branch it runs on (88 before PR #217
+// merges, 90 after), and the caller's Steps(1) always applies 000091 itself.
 func openMigratorBefore91(t *testing.T) (*sql.DB, *migrate.Migrate) {
 	t.Helper()
 	conn, err := sql.Open("sqlite", ":memory:")
@@ -36,8 +36,14 @@ func openMigratorBefore91(t *testing.T) (*sql.DB, *migrate.Migrate) {
 	if err != nil {
 		t.Fatalf("init migrate instance: %v", err)
 	}
-	if err := m.Migrate(88); err != nil {
-		t.Fatalf("migrate to 88: %v", err)
+	if err := m.Migrate(91); err != nil {
+		t.Fatalf("migrate to 91: %v", err)
+	}
+	if err := m.Steps(-1); err != nil {
+		t.Fatalf("step down from 91: %v", err)
+	}
+	if tasksHasColumn(t, conn, "completed_at") {
+		t.Fatal("completed_at still present one step below 91; premise broken")
 	}
 	return conn, m
 }
