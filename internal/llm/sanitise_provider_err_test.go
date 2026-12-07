@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -71,6 +72,92 @@ func TestSanitiseProviderErr_StripsURLUserinfoAndBody(t *testing.T) {
 	t.Run("nil_stays_nil", func(t *testing.T) {
 		if got := SanitiseProviderErr(nil); got != nil {
 			t.Errorf("got %v, want nil", got)
+		}
+	})
+}
+
+// TestSanitiseTransportErr_F1207_47_IdentityAndRedaction pins the shared
+// sanitiser: always redact, keep errors.Is identity, offer no Unwrap, return
+// the same pointer when nothing changed.
+func TestSanitiseTransportErr_F1207_47_IdentityAndRedaction(t *testing.T) {
+	const k = "KKKKKKKKKK"
+	t.Run("a lowercase bearer redacted", func(t *testing.T) {
+		in := errors.New("Get x: bearer " + k + " refused")
+		if !strings.Contains(in.Error(), k) {
+			t.Fatal("positive control: input lacks the secret")
+		}
+		if got := sanitiseTransportErr(in).Error(); got != "Get x: bearer [REDACTED] refused" {
+			t.Errorf("got %q", got)
+		}
+	})
+	t.Run("b identity kept and no Unwrap", func(t *testing.T) {
+		in := fmt.Errorf("dial: Authorization: Bearer "+k+": %w", context.DeadlineExceeded)
+		if !strings.Contains(in.Error(), k) {
+			t.Fatal("positive control: input lacks the secret")
+		}
+		r := sanitiseTransportErr(in)
+		if want := "dial: Authorization: Bearer [REDACTED]: context deadline exceeded"; r.Error() != want {
+			t.Errorf("Error() = %q, want %q", r.Error(), want)
+		}
+		if !errors.Is(r, context.DeadlineExceeded) {
+			t.Error("errors.Is(DeadlineExceeded) = false, identity lost")
+		}
+		if errors.Unwrap(r) != nil {
+			t.Error("errors.Unwrap(result) != nil, raw error is reachable")
+		}
+		var wrapped interface{ Unwrap() error }
+		if errors.As(r, &wrapped) {
+			t.Error("errors.As recovered an Unwrap-capable error, raw text is reachable")
+		}
+	})
+	t.Run("c sentinel with nothing to redact is returned as is", func(t *testing.T) {
+		got := sanitiseTransportErr(context.DeadlineExceeded)
+		//nolint:errorlint // pointer identity is the assertion
+		if got != context.DeadlineExceeded {
+			t.Errorf("got %v, want the same sentinel", got)
+		}
+	})
+	t.Run("d clean error returns the same pointer", func(t *testing.T) {
+		in := errors.New("connect: connection refused")
+		if got := sanitiseTransportErr(in); got != in { //nolint:errorlint // pointer identity is the assertion
+			t.Errorf("got a different error value %v", got)
+		}
+	})
+	t.Run("nil stays nil", func(t *testing.T) {
+		if got := sanitiseTransportErr(nil); got != nil {
+			t.Errorf("got %v", got)
+		}
+	})
+}
+
+// TestSanitiseProviderErr_F1207_47_NonSDKRedacted pins the shared sinks that
+// change behaviour without a source edit: SanitiseProviderErr and
+// sanitiseClaudeErr now redact non-SDK errors, and the SDK path is unchanged.
+func TestSanitiseProviderErr_F1207_47_NonSDKRedacted(t *testing.T) {
+	const k = "KKKKKKKKKK"
+	t.Run("a wrapped canceled keeps identity", func(t *testing.T) {
+		in := fmt.Errorf("x: bearer "+k+": %w", context.Canceled)
+		if !strings.Contains(in.Error(), k) {
+			t.Fatal("positive control: input lacks the secret")
+		}
+		got := SanitiseProviderErr(in)
+		if got.Error() != "x: bearer [REDACTED]: context canceled" {
+			t.Errorf("Error() = %q", got.Error())
+		}
+		if !errors.Is(got, context.Canceled) {
+			t.Error("errors.Is(context.Canceled) = false")
+		}
+	})
+	t.Run("c x-api-key without a space", func(t *testing.T) {
+		in := errors.New("x-api-key:" + k)
+		if got := sanitiseClaudeErr(in).Error(); got != "x-api-key:[REDACTED]" {
+			t.Errorf("got %q", got)
+		}
+	})
+	t.Run("d SDK error path unchanged", func(t *testing.T) {
+		got := sanitiseClaudeErr(realSDKError(t))
+		if want := "anthropic API error: status=400 request_id=req_x"; got.Error() != want {
+			t.Errorf("got %q, want %q", got.Error(), want)
 		}
 	})
 }

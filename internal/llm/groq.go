@@ -152,22 +152,29 @@ func (c *GroqClient) completeJSON(ctx context.Context, req JSONRequest, usage *U
 		return "", &Retryable{Provider: c.Name(), Reason: "read_body", Err: readErr}
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
+		// [F1207-32] Retry-After header first; Groq alone falls back to the
+		// body's "try again in" when the header gave nothing usable.
+		// [F1207-39] the body sinks below go through redactedSnippet.
+		retryAfter, _ := parseRetryAfter(resp.Header, time.Now())
+		if retryAfter == 0 {
+			retryAfter = groqBodyRetryAfter(raw)
+		}
 		return "", &Retryable{
-			Provider: c.Name(), Reason: reasonHTTP429,
-			Err: fmt.Errorf("status 429: %s", redactBearer(truncate(raw, 256))),
+			Provider: c.Name(), Reason: reasonHTTP429, RetryAfter: retryAfter,
+			Err: fmt.Errorf("status 429: %s", redactedSnippet(raw, 256)),
 		}
 	}
 	if resp.StatusCode >= 500 {
 		return "", &Retryable{
 			Provider: c.Name(), Reason: reasonHTTP5xx,
-			Err: fmt.Errorf("status %d: %s", resp.StatusCode, redactBearer(truncate(raw, 256))),
+			Err: fmt.Errorf("status %d: %s", resp.StatusCode, redactedSnippet(raw, 256)),
 		}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", &Retryable{
 			Provider: c.Name(),
 			Reason:   fmt.Sprintf("http_%d", resp.StatusCode),
-			Err:      fmt.Errorf("status %d: %s", resp.StatusCode, redactBearer(truncate(raw, 256))),
+			Err:      fmt.Errorf("status %d: %s", resp.StatusCode, redactedSnippet(raw, 256)),
 		}
 	}
 
@@ -177,13 +184,14 @@ func (c *GroqClient) completeJSON(ctx context.Context, req JSONRequest, usage *U
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
-		Usage openAIUsage `json:"usage"`
+		// [F1207-49] raw: usage is parsed apart from the answer.
+		Usage json.RawMessage `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonInvalidJSON, Err: err}
 	}
 	// Tokens were spent even if the content below turns out empty.
-	*usage = parsed.Usage.toUsage()
+	*usage = parseOpenAIUsage(parsed.Usage)
 	if len(parsed.Choices) == 0 {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no choices returned")}
 	}

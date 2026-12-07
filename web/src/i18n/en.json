@@ -505,5 +505,12 @@
       "rejected": "Rejected",
       "auto_applied": "Auto-applied"
     }
+  },
+  "llmHealth": {
+    "unavailable": "LLM unavailable",
+    "unavailableWith": "LLM unavailable — {{failing}}",
+    "degraded": "LLM degraded (fallback in use)",
+    "degradedWith": "LLM degraded — {{failing}} (fallback in use)",
+    "providerFailing": "{{provider}}({{model}}) failing: {{reason}}"
   }
 }

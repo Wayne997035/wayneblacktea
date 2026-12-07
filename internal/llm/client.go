@@ -13,7 +13,13 @@
 //   - never log Authorization headers, prompt bodies, or response bodies.
 package llm
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"math"
+	"time"
+)
 
 // JSONRequest is the provider-neutral input to a single JSON completion call.
 // Task is a short string identifier ("classify", "analyze", "review") used
@@ -54,15 +60,59 @@ type UsageReporter interface {
 	CompleteJSONUsage(ctx context.Context, req JSONRequest) (string, Usage, error)
 }
 
-// openAIUsage is the usage block shared by every OpenAI-compatible chat
-// completion response (Groq, OpenRouter, openai-compatible).
-type openAIUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
+// maxReportedTokens caps a per-direction, per-call token count before it is
+// recorded. [F1207-49] It is an order of magnitude above any single-call
+// context a configured chain model plausibly reports, and low enough that two
+// rows at the cap cannot overflow anything downstream.
+const maxReportedTokens = 10_000_000
+
+// parseOpenAIUsage decodes the usage block shared by every OpenAI-compatible
+// chat completion response (Groq, OpenRouter, openai-compatible).
+// [F1207-49] It is decoded separately from the answer so a usage block of the
+// wrong type or range can never turn a correct answer into invalid_json. Any
+// decode error yields the zero Usage for BOTH fields (all-or-nothing: Go fills
+// the good fields before returning the error, and they are deliberately not
+// kept). An absent or null block is the zero Usage.
+func parseOpenAIUsage(raw json.RawMessage) Usage {
+	if len(raw) == 0 {
+		return Usage{}
+	}
+	var u struct {
+		PromptTokens     float64 `json:"prompt_tokens"`
+		CompletionTokens float64 `json:"completion_tokens"`
+	}
+	if err := json.Unmarshal(raw, &u); err != nil {
+		slog.Debug("llm: usage unparseable")
+		return Usage{}
+	}
+	return Usage{InputTokens: clampTokens(u.PromptTokens), OutputTokens: clampTokens(u.CompletionTokens)}
 }
 
-func (u openAIUsage) toUsage() Usage {
-	return Usage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens}
+// clampTokens converts a provider-reported token count to a safe int.
+// [F1207-49] NaN, values below 1 -> 0; values above maxReportedTokens are
+// capped; fractions truncate. The explicit NaN branch is required because
+// int(NaN) is implementation-defined (Go spec, Conversions).
+func clampTokens(f float64) int {
+	if math.IsNaN(f) || f < 1 {
+		return 0
+	}
+	if f > maxReportedTokens {
+		return maxReportedTokens
+	}
+	return int(f)
+}
+
+// clampInt bounds an already-integer token count to 0..maxReportedTokens.
+// [F1207-49] Used by Chain.recordCost, the single choke point for every
+// provider (including Claude, whose usage is not parsed here).
+func clampInt(n int) int {
+	if n < 0 {
+		return 0
+	}
+	if n > maxReportedTokens {
+		return maxReportedTokens
+	}
+	return n
 }
 
 // Reason labels used by Retryable.Reason. Centralised so the chain log
@@ -92,6 +142,9 @@ type Retryable struct {
 	// provider layer — must not contain Authorization headers, full URLs
 	// with query secrets, or full response bodies.
 	Err error
+	// RetryAfter is the provider's own "do not call me again before" hint,
+	// set on a 429 only. [F1207-32] 0 = no hint (Chain never cools down on it).
+	RetryAfter time.Duration
 }
 
 // Error returns a sanitised description suitable for slog warn/error.

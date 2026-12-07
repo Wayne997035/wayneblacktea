@@ -137,3 +137,32 @@ func TestChain_ProbeGroqModelsSkipsWithoutGroqProvider(t *testing.T) {
 		t.Errorf("requests = %d, want 0", hits.Load())
 	}
 }
+
+// TestProbe_F1207_47_WarnRedacted: a transport error whose text carries a
+// Google-style key in the URL query reaches the probe WARN redacted.
+func TestProbe_F1207_47_WarnRedacted(t *testing.T) {
+	const key = "AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	srv := modelsServer(http.StatusOK, `{"data":[]}`)
+	dead := srv.URL
+	srv.Close() // connection refused on the next dial
+
+	buf := captureLogs(t)
+	g, err := NewGroqClient(GroqConfig{APIKey: "test-key", Model: "m"})
+	if err != nil {
+		t.Fatalf("NewGroqClient: %v", err)
+	}
+	g.setEndpoint(dead + "/x?key=" + key + "/chat/completions")
+	c := NewChain(g)
+	c.ProbeGroqModels(context.Background())
+
+	got := buf.String()
+	if !strings.Contains(got, "probe inconclusive") {
+		t.Fatalf("no probe WARN; log:\n%s", got)
+	}
+	if !strings.Contains(got, "key=[REDACTED]") {
+		t.Errorf("WARN lacks key=[REDACTED]; log:\n%s", got)
+	}
+	if strings.Contains(got, "AIza") {
+		t.Errorf("WARN leaks the key; log:\n%s", got)
+	}
+}

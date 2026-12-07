@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +36,13 @@ type Chain struct {
 	// after construction (SetCostRecorder) because the recorder needs the
 	// storage layer, which is built after the chain.
 	cost atomic.Pointer[costSink]
+	// cooldownMu guards cooldown. [F1207-36] It is NEVER held across a provider
+	// call, c.health, c.dispatch or c.recordCost: every critical section is a
+	// map read/write plus a clock read.
+	cooldownMu sync.Mutex
+	// cooldown maps a provider name to the instant its 429 retry hint expires.
+	// [F1207-33] Created lazily by armCooldown; reading a nil map is safe.
+	cooldown map[string]time.Time
 }
 
 // costSink pairs a recorder with the workspace its rows are attributed to.
@@ -79,10 +87,12 @@ func (c *Chain) recordCost(ctx context.Context, p JSONClient, req JSONRequest, u
 		model = p.Name()
 	}
 	sink.rec.Record(ctx, sink.workspaceID, aicost.RecordParams{
-		Caller:       caller,
-		Model:        model,
-		InputTokens:  int64(usage.InputTokens),
-		OutputTokens: int64(usage.OutputTokens),
+		Caller: caller,
+		Model:  model,
+		// [F1207-49] clamped here once more: this is the single choke point
+		// for Claude and any future UsageReporter.
+		InputTokens:  int64(clampInt(usage.InputTokens)),
+		OutputTokens: int64(clampInt(usage.OutputTokens)),
 	})
 }
 
@@ -110,6 +120,15 @@ func completeWithUsage(ctx context.Context, p JSONClient, req JSONRequest) provi
 // reasonHTTP400 is the Retryable.Reason a provider tags a 400 response with
 // (GroqClient formats it as "http_<status>").
 const reasonHTTP400 = "http_400"
+
+// reasonCoolingDown labels a FailedAttempt for a provider the chain skipped
+// because it answered 429 with a retry time. [F1207-33]
+const reasonCoolingDown = "cooling_down"
+
+// maxProviderCooldown caps how long a provider's retry hint can silence it, so
+// a hostile or wrong header can stop one provider for at most this long.
+// [F1207-31]
+const maxProviderCooldown = 30 * time.Minute
 
 // ErrNoProviders is returned by CompleteJSON when the chain has no providers
 // configured. Callers should treat this the same as "all providers failed":
@@ -194,6 +213,14 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 	}
 	attempts := make([]FailedAttempt, 0, len(c.providers))
 	for _, p := range c.providers {
+		// [F1207-33] A provider that answered 429 with a retry time is skipped
+		// until that time. [F1207-34] A skip is not a call and not a failure:
+		// no health record, no ledger row, no INFO/WARN/ERROR, and it does not
+		// run the ctx check below (nothing was attempted, nothing is lost).
+		if skipped, ok := c.skipIfCooling(req.Task, p.Name()); ok {
+			attempts = append(attempts, skipped)
+			continue
+		}
 		retried := false
 		for {
 			start := c.now()
@@ -227,9 +254,16 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			}
 			var retry *Retryable
 			if errors.As(err, &retry) && retry.Err != nil {
-				warnArgs = append(warnArgs, "detail", retry.Err.Error())
+				// [F1207-39] the log sink redacts again: build_request and
+				// read_body errors are not redacted at provider level.
+				warnArgs = append(warnArgs, "detail", redactSecrets(retry.Err.Error()))
 			}
 			slog.Warn("llm: provider failed, falling through", warnArgs...)
+			// [F1207-33] Arm AFTER the failure was recorded and logged, so the
+			// arming call is still exactly 1 failure, 1 WARN, 1 ledger row.
+			// retry.Reason (not the chain's label) decides: Claude's 429 has no
+			// RetryAfter and never arms.
+			c.armFromErr(req.Task, p.Name(), err)
 			// [F1203-57] http_400 is retried once against the SAME provider
 			// with the same request (json_object mode kept). Every failed
 			// attempt above was already counted, so the retry cannot hide the
@@ -246,14 +280,115 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			return "", fmt.Errorf("llm chain aborted: %w", ctxErr)
 		}
 	}
+	// [F1207-35] Every provider cooling (or cancelled ctx + all cooling) ends
+	// here too: an *ErrAllProvidersFailed whose attempts are all cooling_down.
 	finalErr := &ErrAllProvidersFailed{Attempts: attempts}
-	slog.Error(
+	// [F1207-48] When EVERY attempt was a skip, nothing failed in this call:
+	// the arming WARN + INFO already announced the outage, so an ERROR per call
+	// inside the window would recreate the noise this cooldown removes. Any real
+	// failure keeps ERROR.
+	level := slog.LevelError
+	if allCoolingDown(attempts) {
+		level = slog.LevelDebug
+	}
+	slog.Log(
+		ctx, level,
 		"llm: all providers failed",
 		"task", req.Task,
 		"attempts", len(attempts),
 		"detail", finalErr.Error(),
 	)
 	return "", finalErr
+}
+
+// allCoolingDown reports whether every attempt was a cooldown skip.
+func allCoolingDown(attempts []FailedAttempt) bool {
+	if len(attempts) == 0 {
+		return false
+	}
+	for _, a := range attempts {
+		if a.Reason != reasonCoolingDown {
+			return false
+		}
+	}
+	return true
+}
+
+// coolingRemaining reports whether name is still cooling down and for how
+// long. [F1207-33] An expired entry is deleted inside the same lock hold, so
+// the map does not grow and a stale entry cannot linger; exactly now == until
+// is allowed through.
+func (c *Chain) coolingRemaining(name string) (time.Duration, bool) {
+	c.cooldownMu.Lock()
+	defer c.cooldownMu.Unlock()
+	until, ok := c.cooldown[name]
+	if !ok {
+		return 0, false
+	}
+	now := c.now()
+	if now.Before(until) {
+		return until.Sub(now), true
+	}
+	delete(c.cooldown, name)
+	return 0, false
+}
+
+// skipIfCooling returns the FailedAttempt for a provider that is still cooling
+// down, after logging exactly one Debug line. [F1207-34] It records nothing
+// else: no health, no ledger row, no INFO/WARN/ERROR.
+func (c *Chain) skipIfCooling(task, name string) (FailedAttempt, bool) {
+	remaining, cooling := c.coolingRemaining(name)
+	if !cooling {
+		return FailedAttempt{}, false
+	}
+	slog.Debug(
+		"llm: provider skipped, cooling down",
+		"task", task,
+		"provider", name,
+		"remaining_ms", remaining.Milliseconds(),
+	)
+	return FailedAttempt{
+		Provider: name,
+		Reason:   reasonCoolingDown,
+		Err:      &Retryable{Provider: name, Reason: reasonCoolingDown},
+	}, true
+}
+
+// armFromErr arms the cooldown when err is a 429 Retryable carrying a retry
+// time; anything else (no hint, other status, plain error) never arms.
+// [F1207-33]
+func (c *Chain) armFromErr(task, name string, err error) {
+	var retry *Retryable
+	if errors.As(err, &retry) && retry.Reason == reasonHTTP429 && retry.RetryAfter > 0 {
+		c.armCooldown(task, name, retry.RetryAfter)
+	}
+}
+
+// armCooldown silences name for d (already capped by the provider layer).
+// [F1207-33] The stored instant only moves forward (max of old and new), and
+// the INFO line is logged only when the stored value was newly set or
+// extended, so 50 concurrent 429s log it once. [F1207-36] The lock is released
+// before logging. The INFO line carries no error text.
+func (c *Chain) armCooldown(task, name string, d time.Duration) {
+	until := c.now().Add(d)
+	c.cooldownMu.Lock()
+	existing, ok := c.cooldown[name]
+	changed := !ok || until.After(existing)
+	if changed {
+		if c.cooldown == nil {
+			c.cooldown = make(map[string]time.Time)
+		}
+		c.cooldown[name] = until
+	}
+	c.cooldownMu.Unlock()
+	if changed {
+		slog.Info(
+			"llm: provider cooling down",
+			"task", task,
+			"provider", name,
+			"retry_after_ms", d.Milliseconds(),
+		)
+	}
 }
 
 // classifyChainErr returns a short reason label suitable for the chain log.

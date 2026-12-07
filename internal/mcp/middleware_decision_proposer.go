@@ -54,19 +54,39 @@ const (
 	mcpDecisionProposerWindow       = time.Minute
 )
 
+// mcpDecisionProposerMaxPerDay caps draft attempts per UTC calendar day.
+// [F1207-21] Without a daily cap, background drafting drained the shared
+// daily LLM token quota. 100 is a starting value; whether it stays under half
+// of the provider's daily quota is unverified.
+const mcpDecisionProposerMaxPerDay = 100
+
 // mcpDecisionProposerBudget is a simple token-bucket rate limiter that
-// refills the full quota at the start of each window. Concurrency-safe.
+// refills the full quota at the start of each window, plus a per-UTC-day
+// counter. Concurrency-safe.
 var mcpDecisionProposerBudget = struct {
-	mu      sync.Mutex
-	tokens  int
-	resetAt time.Time
+	mu       sync.Mutex
+	tokens   int
+	resetAt  time.Time
+	day      string // [F1207-21] UTC date (2006-01-02) that dayCount belongs to
+	dayCount int    // [F1207-21] attempts admitted on `day`
 }{tokens: mcpDecisionProposerMaxPerWindow}
 
 // tryAcquireDecisionProposerToken returns true when budget remains in the
-// current window; refills the bucket on rollover. Concurrency-safe.
+// current window AND the UTC-day cap is not reached; refills the bucket on
+// rollover. Concurrency-safe.
 func tryAcquireDecisionProposerToken(now time.Time) bool {
 	mcpDecisionProposerBudget.mu.Lock()
 	defer mcpDecisionProposerBudget.mu.Unlock()
+	// [F1207-21] Daily cap is checked first so a capped call never touches the
+	// per-minute bucket; the day counter only increments once a minute token
+	// was actually taken.
+	if today := now.UTC().Format("2006-01-02"); today != mcpDecisionProposerBudget.day {
+		mcpDecisionProposerBudget.day = today
+		mcpDecisionProposerBudget.dayCount = 0
+	}
+	if mcpDecisionProposerBudget.dayCount >= mcpDecisionProposerMaxPerDay {
+		return false
+	}
 	if now.After(mcpDecisionProposerBudget.resetAt) {
 		mcpDecisionProposerBudget.tokens = mcpDecisionProposerMaxPerWindow
 		mcpDecisionProposerBudget.resetAt = now.Add(mcpDecisionProposerWindow)
@@ -75,7 +95,33 @@ func tryAcquireDecisionProposerToken(now time.Time) bool {
 		return false
 	}
 	mcpDecisionProposerBudget.tokens--
+	mcpDecisionProposerBudget.dayCount++
 	return true
+}
+
+// decisionProposerFailureCooldown is how long drafting pauses after a provider
+// failure. [F1207-23]
+const decisionProposerFailureCooldown = 10 * time.Minute
+
+// decisionProposerPause holds the failure-cooldown deadline. [F1207-23]
+var decisionProposerPause struct {
+	mu    sync.Mutex
+	until time.Time
+}
+
+// pauseDecisionProposer starts the failure cooldown at now. [F1207-23]
+func pauseDecisionProposer(now time.Time) {
+	decisionProposerPause.mu.Lock()
+	defer decisionProposerPause.mu.Unlock()
+	decisionProposerPause.until = now.Add(decisionProposerFailureCooldown)
+}
+
+// decisionProposerPaused reports whether the failure cooldown is active at now.
+// [F1207-23]
+func decisionProposerPaused(now time.Time) bool {
+	decisionProposerPause.mu.Lock()
+	defer decisionProposerPause.mu.Unlock()
+	return now.Before(decisionProposerPause.until)
 }
 
 // decisionProposerEnabled returns true unless the operator has explicitly
@@ -208,6 +254,9 @@ func (s *Server) runDecisionProposer(tool, argSummary, resultSummary, sessionID 
 		}
 		slog.Warn("decisionProposerMiddleware: drafter failed",
 			"err", draftErr, "tool", tool)
+		// [F1207-23] Provider failure (chain exhausted / timeout): stop calling
+		// the provider for the cooldown period.
+		pauseDecisionProposer(time.Now())
 		return
 	}
 	if draft == nil || strings.TrimSpace(draft.Title) == "" {
@@ -268,6 +317,13 @@ func (s *Server) decisionProposerMiddleware() server.ToolHandlerMiddleware {
 			res, err := next(ctx, req)
 			tool := req.Params.Name
 			if !s.shouldRunDecisionProposer(res, err, tool) {
+				return res, err
+			}
+
+			// [F1207-23] Provider-failure cooldown.
+			if decisionProposerPaused(time.Now()) {
+				slog.Debug("decisionProposerMiddleware: failure cooldown active, skipping",
+					"tool", tool)
 				return res, err
 			}
 

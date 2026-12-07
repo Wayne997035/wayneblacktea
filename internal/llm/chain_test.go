@@ -2,12 +2,17 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/google/uuid"
@@ -531,5 +536,976 @@ func TestF1207_08_ChainNilAndNopRecorderRecordNothing(t *testing.T) {
 				t.Errorf("%s recorder left a sink installed", name)
 			}
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// F1207-49: usage parsing never fails the answer; tokens clamped.
+// ---------------------------------------------------------------------------
+
+// usageClient is a provider that is both a JSONClient and a UsageReporter.
+type usageClient interface {
+	JSONClient
+	UsageReporter
+}
+
+// openAIShapedProviders returns the three OpenAI-compatible providers pointed
+// at one httptest server.
+func openAIShapedProviders(t *testing.T, url string) map[string]usageClient {
+	t.Helper()
+	return map[string]usageClient{
+		provGroq:            newTestGroqClient(t, url, ""),
+		"openrouter":        newTestOpenRouterClient(t, url, "x/y", nil),
+		"openai_compatible": newTestOAICompatClient(t, url, "m", ""),
+	}
+}
+
+// usageServer answers every request with 200 and the given body.
+func usageServer(body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+// okBodyWithUsage is a valid answer whose usage member is the given raw JSON;
+// an empty usageJSON omits the member entirely.
+func okBodyWithUsage(usageJSON string) string {
+	if usageJSON == "" {
+		return `{"choices":[{"message":{"content":"{}"}}]}`
+	}
+	return `{"choices":[{"message":{"content":"{}"}}],"usage":` + usageJSON + `}`
+}
+
+// TestClampTokens_F1207_49_Bounds pins clampTokens and clampInt pair by pair.
+func TestClampTokens_F1207_49_Bounds(t *testing.T) {
+	floats := []struct {
+		name string
+		in   float64
+		want int
+	}{
+		{"NaN", math.NaN(), 0},
+		{"-1", -1, 0},
+		{"0", 0, 0},
+		{"0.99", 0.99, 0},
+		{"1", 1, 1},
+		{"12.7", 12.7, 12},
+		{"max", 10_000_000, 10_000_000},
+		{"max+1", 10_000_001, 10_000_000},
+		{"+Inf", math.Inf(1), 10_000_000},
+		{"-Inf", math.Inf(-1), 0},
+		{"MaxFloat64", math.MaxFloat64, 10_000_000},
+	}
+	for _, tc := range floats {
+		t.Run("clampTokens/"+tc.name, func(t *testing.T) {
+			if got := clampTokens(tc.in); got != tc.want {
+				t.Errorf("clampTokens(%v) = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+	ints := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"-5", -5, 0},
+		{"0", 0, 0},
+		{"7", 7, 7},
+		{"max", 10_000_000, 10_000_000},
+		{"max+1", 10_000_001, 10_000_000},
+		{"MaxInt64>>1", math.MaxInt64 >> 1, 10_000_000},
+	}
+	for _, tc := range ints {
+		t.Run("clampInt/"+tc.name, func(t *testing.T) {
+			if got := clampInt(tc.in); got != tc.want {
+				t.Errorf("clampInt(%d) = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+	if maxReportedTokens != 10_000_000 {
+		t.Errorf("maxReportedTokens = %d, want 10_000_000", maxReportedTokens)
+	}
+}
+
+// TestParseOpenAIUsage_F1207_49_AllOrNothing: parseOpenAIUsage unit cases.
+func TestParseOpenAIUsage_F1207_49_AllOrNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want Usage
+	}{
+		{"empty raw", ``, Usage{}},
+		{"null", `null`, Usage{}},
+		{"plain", `{"prompt_tokens":11,"completion_tokens":7}`, Usage{InputTokens: 11, OutputTokens: 7}},
+		{"float form", `{"prompt_tokens":12.0,"completion_tokens":3}`, Usage{InputTokens: 12, OutputTokens: 3}},
+		{"bad field drops the good one", `{"prompt_tokens":1e999,"completion_tokens":3}`, Usage{}},
+		{"string field drops the good one", `{"prompt_tokens":"12","completion_tokens":3}`, Usage{}},
+		{"array", `[1]`, Usage{}},
+		{"string", `"x"`, Usage{}},
+		{"number", `5`, Usage{}},
+		{"extra members ignored", `{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}`, Usage{InputTokens: 1, OutputTokens: 2}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseOpenAIUsage(json.RawMessage(tc.raw)); got != tc.want {
+				t.Errorf("parseOpenAIUsage(%q) = %+v, want %+v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestF1207_49_UsageMalformedNeverFailsAnswer: for each of the three
+// providers, a syntactically valid 200 with a weird usage block still returns
+// the content, and the usage is the clamped / all-or-nothing value.
+func TestF1207_49_UsageMalformedNeverFailsAnswer(t *testing.T) {
+	// oldStrict is the pre-F1207-49 decode: int fields in the same Unmarshal.
+	type oldStrict struct {
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	rows := []struct {
+		name        string
+		usage       string
+		want        Usage
+		oldStrictOK bool // true = the old strict decode of this body really errors
+	}{
+		{"a float 12.0", `{"prompt_tokens":12.0,"completion_tokens":3}`, Usage{12, 3}, true},
+		{"b string number", `{"prompt_tokens":"12","completion_tokens":3}`, Usage{0, 0}, true},
+		{"c negative", `{"prompt_tokens":-5,"completion_tokens":3}`, Usage{0, 3}, false},
+		{"d 1e30", `{"prompt_tokens":1e30,"completion_tokens":3}`, Usage{10_000_000, 3}, true},
+		{"e huge ints", `{"prompt_tokens":9000000000000000000,"completion_tokens":9000000000000000000}`, Usage{10_000_000, 10_000_000}, false},
+		{"f fractions", `{"prompt_tokens":12.7,"completion_tokens":0.9}`, Usage{12, 0}, true},
+		{"g 1e999", `{"prompt_tokens":1e999,"completion_tokens":3}`, Usage{0, 0}, true},
+		{"h null", `null`, Usage{}, false},
+		{"h array", `[]`, Usage{}, false},
+		{"h string", `"x"`, Usage{}, false},
+		{"h number", `5`, Usage{}, false},
+		{"h empty object", `{}`, Usage{}, false},
+		{"h absent", ``, Usage{}, false},
+	}
+	for _, row := range rows {
+		body := okBodyWithUsage(row.usage)
+		if row.oldStrictOK {
+			var old oldStrict
+			if err := json.Unmarshal([]byte(body), &old); err == nil {
+				t.Fatalf("row %q: positive control failed, the old strict decode accepted %s", row.name, row.usage)
+			}
+		}
+		srv := usageServer(body)
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			t.Run(name+"/"+row.name, func(t *testing.T) {
+				out, u, err := p.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+				if err != nil {
+					t.Fatalf("err = %v, want nil (answer must survive a bad usage block)", err)
+				}
+				if out != "{}" {
+					t.Errorf("out = %q, want {}", out)
+				}
+				if u != row.want {
+					t.Errorf("usage = %+v, want %+v", u, row.want)
+				}
+			})
+		}
+		srv.Close()
+	}
+}
+
+// TestF1207_49_EmptyChoicesStillReportsUsage: an empty answer with a float
+// usage is empty_content (not invalid_json) and still reports its tokens.
+func TestF1207_49_EmptyChoicesStillReportsUsage(t *testing.T) {
+	srv := usageServer(`{"choices":[],"usage":{"prompt_tokens":12.0,"completion_tokens":3}}`)
+	defer srv.Close()
+	for name, p := range openAIShapedProviders(t, srv.URL) {
+		t.Run(name, func(t *testing.T) {
+			_, u, err := p.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+			var retry *Retryable
+			if !errors.As(err, &retry) || retry.Reason != reasonEmptyContent {
+				t.Fatalf("err = %v, want Retryable empty_content", err)
+			}
+			if u != (Usage{InputTokens: 12, OutputTokens: 3}) {
+				t.Errorf("usage = %+v, want {12 3}", u)
+			}
+		})
+	}
+}
+
+// TestF1207_49_BadChoicesStillInvalidJSON: leniency stops at the usage block;
+// a broken answer body is still invalid_json with zero usage.
+func TestF1207_49_BadChoicesStillInvalidJSON(t *testing.T) {
+	bodies := map[string]string{
+		"a choices is a string": `{"choices":"oops","usage":{"prompt_tokens":1}}`,
+		"b truncated":           `{"choices":[`,
+		"c trailing comma":      `{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":12,}}`,
+	}
+	for label, body := range bodies {
+		srv := usageServer(body)
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			t.Run(name+"/"+label, func(t *testing.T) {
+				_, u, err := p.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+				var retry *Retryable
+				if !errors.As(err, &retry) || retry.Reason != reasonInvalidJSON {
+					t.Fatalf("err = %v, want Retryable invalid_json", err)
+				}
+				if u != (Usage{}) {
+					t.Errorf("usage = %+v, want zero", u)
+				}
+			})
+		}
+		srv.Close()
+	}
+}
+
+// TestChain_F1207_49_RecordCostClamps: the chain clamps what it records even
+// when the provider hands it out-of-range numbers (Claude shape).
+func TestChain_F1207_49_RecordCostClamps(t *testing.T) {
+	tests := []struct {
+		name  string
+		usage Usage
+		want  [2]int64
+	}{
+		{"negative and huge", Usage{InputTokens: -5, OutputTokens: 2_000_000_000}, [2]int64{0, 10_000_000}},
+		{"claude shaped int64 max", Usage{InputTokens: int(math.MaxInt64 >> 1)}, [2]int64{10_000_000, 0}},
+		{"in range unchanged", Usage{InputTokens: 11, OutputTokens: 7}, [2]int64{11, 7}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &fakeCostRecorder{}
+			c := NewChain(&usageStub{name: "a", model: "m", out: "{}", usage: tc.usage})
+			c.SetCostRecorder(rec, nil)
+			if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"}); err != nil {
+				t.Fatalf("CompleteJSON: %v", err)
+			}
+			got := rec.snapshot()
+			if len(got) != 1 {
+				t.Fatalf("rows = %d, want 1", len(got))
+			}
+			if got[0].params.InputTokens != tc.want[0] || got[0].params.OutputTokens != tc.want[1] {
+				t.Errorf("recorded {%d,%d}, want %v", got[0].params.InputTokens, got[0].params.OutputTokens, tc.want)
+			}
+		})
+	}
+}
+
+// TestChain_F1207_49_RecordCostSumNoOverflow: two calls each reporting
+// MaxInt64>>1 input tokens (above the cap, so only the chain-layer clamp can
+// bring them down) record 10_000_000 each; the sum cannot wrap.
+func TestChain_F1207_49_RecordCostSumNoOverflow(t *testing.T) {
+	rec := &fakeCostRecorder{}
+	c := NewChain(&usageStub{name: "a", model: "m", out: "{}", usage: Usage{InputTokens: int(math.MaxInt64 >> 1)}})
+	c.SetCostRecorder(rec, nil)
+	for i := 0; i < 2; i++ {
+		if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"}); err != nil {
+			t.Fatalf("CompleteJSON #%d: %v", i, err)
+		}
+	}
+	got := rec.snapshot()
+	if len(got) != 2 {
+		t.Fatalf("rows = %d, want 2", len(got))
+	}
+	var sum int64
+	for i, e := range got {
+		if e.params.InputTokens != 10_000_000 {
+			t.Errorf("row %d InputTokens = %d, want 10_000_000", i, e.params.InputTokens)
+		}
+		sum += e.params.InputTokens
+	}
+	if sum != 20_000_000 {
+		t.Errorf("sum = %d, want 20_000_000", sum)
+	}
+}
+
+// TestChain_F1207_49_FloatUsageDoesNotFallThrough: a real Groq client whose
+// usage is `12.0` answers through the chain; the second provider is never
+// called, Groq's health shows no failure, one ledger row {12,3}.
+func TestChain_F1207_49_FloatUsageDoesNotFallThrough(t *testing.T) {
+	srv := usageServer(okBodyWithUsage(`{"prompt_tokens":12.0,"completion_tokens":3}`))
+	defer srv.Close()
+	var secondCalls atomic.Int64
+	second := &countingStub{name: "second", n: &secondCalls}
+	rec := &fakeCostRecorder{}
+	c := NewChain(newTestGroqClient(t, srv.URL, ""), second)
+	c.SetCostRecorder(rec, nil)
+
+	out, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	if err != nil || out != "{}" {
+		t.Fatalf("out=%q err=%v, want {} nil", out, err)
+	}
+	if got := secondCalls.Load(); got != 0 {
+		t.Errorf("second provider calls = %d, want 0", got)
+	}
+	for _, h := range c.Health() {
+		if h.Provider == provGroq && h.Failures != 0 {
+			t.Errorf("groq Failures = %d, want 0", h.Failures)
+		}
+	}
+	rows := rec.snapshot()
+	if len(rows) != 1 || rows[0].params.InputTokens != 12 || rows[0].params.OutputTokens != 3 {
+		t.Errorf("ledger = %+v, want one row {12,3}", rows)
+	}
+}
+
+// countingStub counts calls atomically and always succeeds.
+type countingStub struct {
+	name string
+	n    *atomic.Int64
+}
+
+func (s *countingStub) Name() string { return s.name }
+func (s *countingStub) CompleteJSON(_ context.Context, _ JSONRequest) (string, error) {
+	s.n.Add(1)
+	return "second", nil
+}
+
+// ---------------------------------------------------------------------------
+// F1207-38 / F1207-39: provider body sinks and the chain log sink redact.
+// ---------------------------------------------------------------------------
+
+// statusServer answers every request with the given status and body.
+func statusServer(status int, body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+// retryableFrom runs one provider call and returns the *Retryable it failed with.
+func retryableFrom(t *testing.T, p JSONClient) *Retryable {
+	t.Helper()
+	_, err := p.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	var retry *Retryable
+	if !errors.As(err, &retry) {
+		t.Fatalf("err = %v, want *Retryable", err)
+	}
+	return retry
+}
+
+// TestProviderBody_F1207_38_KeyStraddlesTruncation: the snippet is redacted
+// BEFORE it is cut to 256 bytes, so a key crossing the cut is replaced whole.
+func TestProviderBody_F1207_38_KeyStraddlesTruncation(t *testing.T) {
+	pad := func(n int) string { return strings.Repeat("x", n-1) + " " }
+	const keyPart = `"api_key":"sk-or-v1-KKKKKKKKKKKK"}`
+	cuts := []struct {
+		name, body, wantSnippet string
+	}{
+		{"a fits after redaction", pad(233) + keyPart, pad(233) + `"api_key":"[REDACTED]"}`},
+		{"b cut inside the value", pad(245) + keyPart, pad(245) + `"api_key":"` + "..."},
+		{"c bearer cut", strings.Repeat("x", 248) + " Bearer sk-or-v1-KKKKKKKKKKKK", strings.Repeat("x", 248) + " Bearer " + "..."},
+	}
+	for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests, http.StatusInternalServerError} {
+		for _, cut := range cuts {
+			if !strings.Contains(cut.body, "sk-or-v1-KKKKKKKKKKKK") {
+				t.Fatalf("positive control: body for %s lacks the key", cut.name)
+			}
+			srv := statusServer(status, cut.body)
+			for name, p := range openAIShapedProviders(t, srv.URL) {
+				t.Run(fmt.Sprintf("%s/%d/%s", name, status, cut.name), func(t *testing.T) {
+					retry := retryableFrom(t, p)
+					want := fmt.Sprintf("status %d: %s", status, cut.wantSnippet)
+					if got := retry.Err.Error(); got != want {
+						t.Errorf("Err =\n %q\nwant\n %q", got, want)
+					}
+				})
+			}
+			srv.Close()
+		}
+	}
+	t.Run("clean body unchanged", func(t *testing.T) {
+		srv := statusServer(http.StatusBadRequest, `{"error":"model not found"}`)
+		defer srv.Close()
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			if got := retryableFrom(t, p).Err.Error(); got != `status 400: {"error":"model not found"}` {
+				t.Errorf("%s: Err = %q", name, got)
+			}
+		}
+	})
+	t.Run("chain WARN carries no key text", func(t *testing.T) {
+		srv := statusServer(http.StatusInternalServerError, pad(245)+keyPart)
+		defer srv.Close()
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			buf := captureLogs(t)
+			_, _ = NewChain(p).CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+			if got := buf.String(); strings.Contains(got, "KKKK") || strings.Contains(got, "sk-or-v1") || !strings.Contains(got, "detail=") {
+				t.Errorf("%s: WARN log wrong:\n%s", name, got)
+			}
+		}
+	})
+}
+
+// TestProviderBody_F1207_39_FiveShapesAllProviders: the five key shapes the
+// old exact-case "Bearer " redaction missed are redacted at all 9 body sinks.
+func TestProviderBody_F1207_39_FiveShapesAllProviders(t *testing.T) {
+	shapes := []struct{ name, body, want string }{
+		{"lowercase bearer", "upstream said: bearer " + rK, "status 400: upstream said: bearer [REDACTED]"},
+		{"uppercase bearer", "upstream said: BEARER " + rK, "status 400: upstream said: BEARER [REDACTED]"},
+		{"x-api-key no space", "upstream said: x-api-key:" + rK, "status 400: upstream said: x-api-key:[REDACTED]"},
+		{"json api_key", `{"error":"bad","api_key":"` + rK + `"}`, `status 400: {"error":"bad","api_key":"[REDACTED]"}`},
+		{"bearer tab", "upstream said: Bearer\t" + rK, "status 400: upstream said: Bearer [REDACTED]"},
+	}
+	for _, sh := range shapes {
+		if !strings.Contains(sh.body, rK) {
+			t.Fatalf("positive control: %s body lacks the key", sh.name)
+		}
+		srv := statusServer(http.StatusBadRequest, sh.body)
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			t.Run(name+"/"+sh.name, func(t *testing.T) {
+				if got := retryableFrom(t, p).Err.Error(); got != sh.want {
+					t.Errorf("Err = %q, want %q", got, sh.want)
+				}
+			})
+		}
+		srv.Close()
+	}
+}
+
+// TestChain_F1207_39_DetailRedactedAtLogSink: errors that providers do not
+// redact themselves (build_request, read_body style) are redacted by the chain
+// before they reach the WARN line.
+func TestChain_F1207_39_DetailRedactedAtLogSink(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"plain bearer", errors.New("bearer " + rK), "bearer [REDACTED]"},
+		{"build_request url key", errors.New(`Post "https://h/?key=` + rK + `": x`), "key=[REDACTED]"},
+		{"read_body header", fmt.Errorf("read tcp: x-api-key:%s", rK), "x-api-key:[REDACTED]"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureLogsSafe(t)
+			c := NewChain(&seqStub{name: "p", answers: []seqAnswer{{err: &Retryable{Provider: "p", Reason: "build_request", Err: tc.err}}}})
+			_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+			got := buf.String()
+			if !strings.Contains(tc.err.Error(), rK) {
+				t.Fatal("positive control: input lacks the key")
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("WARN lacks %q; log:\n%s", tc.want, got)
+			}
+			if strings.Contains(got, "KKKK") {
+				t.Errorf("WARN leaks the key; log:\n%s", got)
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// F1207-33..36, F1207-48: 429 retry-after cooldown in the Chain.
+// ---------------------------------------------------------------------------
+
+// fakeClock is an injectable chain clock.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{t: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+}
+
+func (f *fakeClock) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.t
+}
+
+func (f *fakeClock) Advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.t = f.t.Add(d)
+}
+
+// armStub is a goroutine-safe provider. While ok is false it fails with a
+// Retryable of the given reason carrying RetryAfter; calls are counted
+// atomically (stubClient.calls is a plain int).
+type armStub struct {
+	name   string
+	reason string // empty = http_429
+	calls  atomic.Int64
+	ra     atomic.Int64 // RetryAfter in nanoseconds
+	ok     atomic.Bool
+	gate   func()
+}
+
+func newArmStub(name string, ra time.Duration) *armStub {
+	s := &armStub{name: name}
+	s.ra.Store(int64(ra))
+	return s
+}
+
+func (s *armStub) Name() string { return s.name }
+func (s *armStub) CompleteJSON(_ context.Context, _ JSONRequest) (string, error) {
+	s.calls.Add(1)
+	if s.gate != nil {
+		s.gate()
+	}
+	if s.ok.Load() {
+		return "{}", nil
+	}
+	reason := s.reason
+	if reason == "" {
+		reason = reasonHTTP429
+	}
+	return "", &Retryable{
+		Provider: s.name, Reason: reason, RetryAfter: time.Duration(s.ra.Load()),
+		Err: errors.New("status 429: slow down"),
+	}
+}
+
+// okStub always answers and counts calls atomically.
+func newOKStub(name string) *armStub {
+	s := &armStub{name: name}
+	s.ok.Store(true)
+	return s
+}
+
+func clockChain(clk *fakeClock, ps ...JSONClient) *Chain {
+	c := NewChain(ps...)
+	c.now = clk.Now
+	return c
+}
+
+func callOnce(t *testing.T, c *Chain) error {
+	t.Helper()
+	_, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	return err
+}
+
+func countLines(s string, subs ...string) int {
+	n := 0
+	for _, line := range strings.Split(s, "\n") {
+		ok := true
+		for _, sub := range subs {
+			if !strings.Contains(line, sub) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			n++
+		}
+	}
+	return n
+}
+
+// TestChain_F1207_33_SkipsDuringCooldown: A answers 429 + 300s once, then is
+// not called until the hint expires.
+func TestChain_F1207_33_SkipsDuringCooldown(t *testing.T) {
+	captureLogsSafe(t)
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newOKStub("b")
+	c := clockChain(clk, a, b)
+	steps := []struct {
+		advance time.Duration
+		wantA   int64
+		wantB   int64
+	}{{0, 1, 1}, {10 * time.Second, 1, 2}, {289 * time.Second, 1, 3}} // t0, +10s, +299s
+	for _, st := range steps {
+		clk.Advance(st.advance)
+		if err := callOnce(t, c); err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		if a.calls.Load() != st.wantA || b.calls.Load() != st.wantB {
+			t.Errorf("A=%d B=%d, want A=%d B=%d", a.calls.Load(), b.calls.Load(), st.wantA, st.wantB)
+		}
+	}
+}
+
+// TestChain_F1207_33_ExpiryRecoversAndRearms: exactly at the deadline the
+// provider is called again; a fresh 429 re-arms; success leaves no entry.
+func TestChain_F1207_33_ExpiryRecoversAndRearms(t *testing.T) {
+	captureLogsSafe(t)
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newOKStub("b")
+	c := clockChain(clk, a, b)
+	_ = callOnce(t, c) // t0: arms 300s
+	a.ra.Store(int64(60 * time.Second))
+	clk.Advance(300 * time.Second) // exactly the deadline: allowed
+	_ = callOnce(t, c)
+	if a.calls.Load() != 2 {
+		t.Fatalf("A calls at exactly t0+300s = %d, want 2", a.calls.Load())
+	}
+	clk.Advance(10 * time.Second) // +310s: re-armed until +360s
+	_ = callOnce(t, c)
+	if a.calls.Load() != 2 {
+		t.Errorf("A calls at +310s = %d, want 2 (re-armed)", a.calls.Load())
+	}
+	clk.Advance(51 * time.Second) // +361s
+	a.ok.Store(true)
+	_ = callOnce(t, c)
+	if a.calls.Load() != 3 {
+		t.Errorf("A calls at +361s = %d, want 3", a.calls.Load())
+	}
+	c.cooldownMu.Lock()
+	_, lingering := c.cooldown["a"]
+	c.cooldownMu.Unlock()
+	if lingering {
+		t.Error("an expired cooldown entry lingers after A succeeded")
+	}
+}
+
+// TestChain_F1207_33_NoHintNoCooldown: only a 429 WITH a retry time arms.
+func TestChain_F1207_33_NoHintNoCooldown(t *testing.T) {
+	tests := []struct {
+		name   string
+		reason string
+		ra     time.Duration
+	}{
+		{"429 without hint", reasonHTTP429, 0},
+		{"5xx with hint", reasonHTTP5xx, 60 * time.Second},
+		{"claude shaped 429 without hint", reasonHTTP429, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captureLogsSafe(t)
+			clk := newFakeClock()
+			a := newArmStub("a", tc.ra)
+			a.reason = tc.reason
+			c := clockChain(clk, a, newOKStub("b"))
+			for i := 0; i < 3; i++ {
+				clk.Advance(time.Second)
+				_ = callOnce(t, c)
+			}
+			if a.calls.Load() != 3 {
+				t.Errorf("A calls = %d, want 3 (no cooldown)", a.calls.Load())
+			}
+		})
+	}
+}
+
+// TestChain_F1207_33_EndToEndGroqHeader: a real Groq client answering 429 +
+// Retry-After is skipped by the chain; the control without the header is not.
+func TestChain_F1207_33_EndToEndGroqHeader(t *testing.T) {
+	run := func(t *testing.T, header string) (groq, or [3]int64) {
+		t.Helper()
+		captureLogsSafe(t)
+		var gHits, oHits atomic.Int64
+		gs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			gHits.Add(1)
+			if header != "" {
+				w.Header().Set("Retry-After", header)
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+		}))
+		defer gs.Close()
+		os := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			oHits.Add(1)
+			_, _ = w.Write([]byte(makeOpenRouterResponse("{}")))
+		}))
+		defer os.Close()
+		clk := newFakeClock()
+		c := clockChain(clk, newTestGroqClient(t, gs.URL, ""), newTestOpenRouterClient(t, os.URL, "x/y", nil))
+		for i, adv := range []time.Duration{0, 10 * time.Second, 291 * time.Second} { // t0, +10s, +301s
+			clk.Advance(adv)
+			if err := callOnce(t, c); err != nil {
+				t.Fatalf("call %d: %v", i, err)
+			}
+			groq[i], or[i] = gHits.Load(), oHits.Load()
+		}
+		return groq, or
+	}
+	g, o := run(t, "300")
+	if g != [3]int64{1, 1, 2} || o != [3]int64{1, 2, 3} {
+		t.Errorf("with Retry-After: groq %v openrouter %v, want [1 1 2] [1 2 3]", g, o)
+	}
+	g, o = run(t, "")
+	if g != [3]int64{1, 2, 3} || o != [3]int64{1, 2, 3} {
+		t.Errorf("control without header: groq %v openrouter %v, want [1 2 3] [1 2 3]", g, o)
+	}
+}
+
+// primeLogs captures logs race-safely and returns a reader for the buffer.
+func primeLogs(t *testing.T) (*syncBuf, func() string) {
+	t.Helper()
+	buf := captureLogsSafe(t)
+	return buf, func() string { return buf.String() }
+}
+
+// TestChain_F1207_34_SkipIsNotAFailure: AC 10 + 10b. A skip touches no health
+// counter, no window, no notifier event, and logs no WARN.
+func TestChain_F1207_34_SkipIsNotAFailure(t *testing.T) {
+	// Positive control: this wiring observes sustained-failure events at all.
+	t.Run("control notifier observes events", func(t *testing.T) {
+		captureLogsSafe(t)
+		nz := newRecNotifier()
+		z := &patternStub{name: "z", model: "mz"}
+		cz := NewChain(z)
+		cz.SetNotifier(nz)
+		drive(cz, z, sustainedFailureThreshold, func(int) bool { return true })
+		nz.expect(t, 1)
+	})
+
+	buf, logs := primeLogs(t)
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newOKStub("b")
+	n := newRecNotifier()
+	c := clockChain(clk, a, b)
+	c.SetNotifier(n)
+	_ = callOnce(t, c) // priming: A arms, B answers
+	n.expect(t, 0)     // one failure is below the threshold
+	primingLen := len(logs())
+
+	snap := func() (ProviderHealth, int, int) {
+		var ph ProviderHealth
+		for _, h := range c.Health() {
+			if h.Provider == "a" {
+				ph = h
+			}
+		}
+		c.health.mu.Lock()
+		defer c.health.mu.Unlock()
+		w := c.health.windows["a"]
+		return ph, w.n, w.fails
+	}
+	before, wn, wf := snap()
+	for i := 1; i <= 2*sustainedFailureThreshold; i++ {
+		clk.Advance(time.Second)
+		_ = callOnce(t, c)
+	}
+	n.expect(t, 0)
+	after, wn2, wf2 := snap()
+	if after.Calls != before.Calls || after.Failures != before.Failures || after.ConsecutiveFailures != before.ConsecutiveFailures {
+		t.Errorf("A health changed by skips: before %+v after %+v", before, after)
+	}
+	if wn != wn2 || wf != wf2 {
+		t.Errorf("A window changed by skips: n %d->%d fails %d->%d", wn, wn2, wf, wf2)
+	}
+	if a.calls.Load() != 1 {
+		t.Errorf("A calls = %d, want 1", a.calls.Load())
+	}
+	if got := countLines(buf.String()[primingLen:], "level=WARN"); got != 0 {
+		t.Errorf("%d WARN lines after priming, want 0", got)
+	}
+}
+
+// TestChain_F1207_34_ArmingCallCountedOnce: the arming 429 is 1 failure,
+// 1 WARN, 1 INFO; the skipped calls after it add none of those.
+func TestChain_F1207_34_ArmingCallCountedOnce(t *testing.T) {
+	buf := captureLogsSafe(t)
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newOKStub("b")
+	c := clockChain(clk, a, b)
+	_ = callOnce(t, c)
+	text := buf.String()
+	if got := countLines(text, "level=WARN", "provider=a"); got != 1 {
+		t.Errorf("WARN lines for a = %d, want 1", got)
+	}
+	if got := countLines(text, "level=INFO", "llm: provider cooling down"); got != 1 {
+		t.Errorf("INFO cooling down lines = %d, want 1", got)
+	}
+	if countLines(text, "level=INFO", "llm: provider cooling down", "status 429") != 0 {
+		t.Error("INFO line carries error text")
+	}
+	for _, h := range c.Health() {
+		if h.Provider == "a" && h.Failures != 1 {
+			t.Errorf("A Failures = %d, want 1", h.Failures)
+		}
+	}
+	mark := len(text)
+	clk.Advance(time.Second)
+	_ = callOnce(t, c)
+	rest := buf.String()[mark:]
+	if countLines(rest, "level=WARN", "provider=a")+countLines(rest, "cooling down", "level=INFO") != 0 {
+		t.Errorf("skipped call logged WARN/INFO for a:\n%s", rest)
+	}
+}
+
+// bothCooling arms two stubs with one priming call and returns the chain.
+func bothCooling(t *testing.T) (*Chain, *fakeClock, *armStub, *armStub) {
+	t.Helper()
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newArmStub("b", 300*time.Second)
+	c := clockChain(clk, a, b)
+	_ = callOnce(t, c)
+	if a.calls.Load() != 1 || b.calls.Load() != 1 {
+		t.Fatalf("priming: A=%d B=%d, want 1 and 1", a.calls.Load(), b.calls.Load())
+	}
+	return c, clk, a, b
+}
+
+// TestChain_F1207_35_AllCoolingReturnsAllFailed: every provider cooling is an
+// ErrAllProvidersFailed with cooling_down attempts and no provider call.
+func TestChain_F1207_35_AllCoolingReturnsAllFailed(t *testing.T) {
+	captureLogsSafe(t)
+	c, clk, a, b := bothCooling(t)
+	clk.Advance(time.Second)
+	err := callOnce(t, c)
+	var all *ErrAllProvidersFailed
+	if !errors.As(err, &all) {
+		t.Fatalf("err = %v, want *ErrAllProvidersFailed", err)
+	}
+	if len(all.Attempts) != 2 || all.Attempts[0].Reason != reasonCoolingDown || all.Attempts[1].Reason != reasonCoolingDown {
+		t.Errorf("attempts = %+v, want 2 cooling_down", all.Attempts)
+	}
+	if !strings.Contains(err.Error(), "a=cooling_down; b=cooling_down") {
+		t.Errorf("Error() = %q", err.Error())
+	}
+	if a.calls.Load() != 1 || b.calls.Load() != 1 {
+		t.Errorf("providers were called while cooling: A=%d B=%d", a.calls.Load(), b.calls.Load())
+	}
+}
+
+// TestChain_F1207_48_AllCoolingLogLevel: all cooling logs 3 Debug lines and
+// nothing louder; a real failure beside a cooling provider still logs ERROR.
+func TestChain_F1207_48_AllCoolingLogLevel(t *testing.T) {
+	t.Run("all cooling is debug only", func(t *testing.T) {
+		buf := captureLogsSafe(t)
+		c, clk, _, _ := bothCooling(t)
+		mark := len(buf.String())
+		clk.Advance(time.Second)
+		_ = callOnce(t, c)
+		rest := buf.String()[mark:]
+		if got := countLines(rest, "level=DEBUG"); got != 3 {
+			t.Errorf("DEBUG lines = %d, want 3 (2 skips + loop end); log:\n%s", got, rest)
+		}
+		for _, lvl := range []string{"level=INFO", "level=WARN", "level=ERROR"} {
+			if got := countLines(rest, lvl); got != 0 {
+				t.Errorf("%d %s lines, want 0; log:\n%s", got, lvl, rest)
+			}
+		}
+	})
+	t.Run("cooling plus a real failure still errors", func(t *testing.T) {
+		buf := captureLogsSafe(t)
+		clk := newFakeClock()
+		a := newArmStub("a", 300*time.Second)
+		b := newArmStub("b", 0)
+		b.reason = reasonHTTP5xx
+		c := clockChain(clk, a, b)
+		_ = callOnce(t, c) // arms A; B fails with http_5xx
+		mark := len(buf.String())
+		clk.Advance(time.Second)
+		_ = callOnce(t, c)
+		if got := countLines(buf.String()[mark:], "level=ERROR"); got != 1 {
+			t.Errorf("ERROR lines = %d, want 1", got)
+		}
+	})
+	t.Run("cooling plus a healthy provider succeeds", func(t *testing.T) {
+		captureLogsSafe(t)
+		clk := newFakeClock()
+		c := clockChain(clk, newArmStub("a", 300*time.Second), newOKStub("b"))
+		_ = callOnce(t, c)
+		clk.Advance(time.Second)
+		if err := callOnce(t, c); err != nil {
+			t.Errorf("err = %v, want nil", err)
+		}
+	})
+}
+
+// TestChain_F1207_35_CancelledCtxWhileCooling: a cancelled ctx with every
+// provider cooling returns ErrAllProvidersFailed (not the ctx error) and
+// calls nobody.
+func TestChain_F1207_35_CancelledCtxWhileCooling(t *testing.T) {
+	captureLogsSafe(t)
+	clk := newFakeClock()
+	a := newArmStub("a", 300*time.Second)
+	c := clockChain(clk, a)
+	_ = callOnce(t, c)
+	clk.Advance(time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := c.CompleteJSON(ctx, JSONRequest{Task: "t"})
+	var all *ErrAllProvidersFailed
+	if !errors.As(err, &all) || len(all.Attempts) != 1 || all.Attempts[0].Reason != reasonCoolingDown {
+		t.Fatalf("err = %v, want *ErrAllProvidersFailed with one cooling_down attempt", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		t.Error("errors.Is(err, context.Canceled) = true, pinned decision is false")
+	}
+	if a.calls.Load() != 1 {
+		t.Errorf("A calls = %d, want 1", a.calls.Load())
+	}
+}
+
+// TestChain_F1207_36_ConcurrentCooldown: 50 concurrent arms log INFO once and
+// the following 1000 calls never reach A. Run with -race -count=20.
+func TestChain_F1207_36_ConcurrentCooldown(t *testing.T) {
+	buf := captureLogsSafe(t)
+	const workers = 50
+	var inside atomic.Int64
+	release := make(chan struct{})
+	a := newArmStub("a", 300*time.Second)
+	a.gate = func() {
+		if inside.Add(1) == workers {
+			close(release)
+		}
+		<-release
+	}
+	b := newOKStub("b")
+	clk := newFakeClock()
+	c := clockChain(clk, a, b)
+
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+		}()
+	}
+	wg.Wait()
+	if a.calls.Load() != workers {
+		t.Fatalf("phase 1 A calls = %d, want %d", a.calls.Load(), workers)
+	}
+	if got := countLines(buf.String(), "level=INFO", "llm: provider cooling down"); got != 1 {
+		t.Errorf("INFO cooling down lines = %d, want exactly 1", got)
+	}
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+			}
+		}()
+	}
+	wg.Wait()
+	if a.calls.Load() != workers {
+		t.Errorf("phase 2 A calls = %d, want still %d", a.calls.Load(), workers)
+	}
+	if b.calls.Load() != workers+workers*20 {
+		t.Errorf("B calls = %d, want %d", b.calls.Load(), workers+workers*20)
+	}
+}
+
+// TestChain_F1207_33_SkipWritesNoLedgerRow: the arming 429 call is a ledger
+// row (zero tokens); skipped calls write none.
+func TestChain_F1207_33_SkipWritesNoLedgerRow(t *testing.T) {
+	captureLogsSafe(t)
+	clk := newFakeClock()
+	a := newArmStub("a", 300*time.Second)
+	b := &usageStub{name: "b", model: "mb", out: "{}", usage: Usage{InputTokens: 11, OutputTokens: 7}}
+	rec := &fakeCostRecorder{}
+	c := clockChain(clk, a, b)
+	c.SetCostRecorder(rec, nil)
+
+	_ = callOnce(t, c)
+	rows := rec.snapshot()
+	if len(rows) != 2 || rows[0].params.Model != "a" || rows[0].params.InputTokens != 0 ||
+		rows[1].params.Model != "mb" || rows[1].params.InputTokens != 11 || rows[1].params.OutputTokens != 7 {
+		t.Fatalf("after call 1: %+v, want [a zero row, mb {11,7}]", rows)
+	}
+	for _, adv := range []time.Duration{10, 10, 10} {
+		clk.Advance(adv * time.Second)
+		_ = callOnce(t, c)
+	}
+	rows = rec.snapshot()
+	if len(rows) != 5 {
+		t.Fatalf("rows after 4 calls = %d, want 5", len(rows))
+	}
+	for _, r := range rows[2:] {
+		if r.params.Model != "mb" {
+			t.Errorf("skipped call wrote a row for %q", r.params.Model)
+		}
+	}
+	// All-cooling variant: no new rows.
+	c2, clk2, _, _ := bothCooling(t)
+	rec2 := &fakeCostRecorder{}
+	c2.SetCostRecorder(rec2, nil)
+	clk2.Advance(time.Second)
+	_ = callOnce(t, c2)
+	if got := rec2.snapshot(); len(got) != 0 {
+		t.Errorf("all-cooling call wrote %d rows, want 0", len(got))
 	}
 }

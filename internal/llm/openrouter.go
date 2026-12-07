@@ -156,22 +156,24 @@ func (c *OpenRouterClient) completeJSON(ctx context.Context, req JSONRequest, us
 		return "", &Retryable{Provider: c.Name(), Reason: "read_body", Err: readErr}
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
+		// [F1207-32] header only. [F1207-39] body sinks use redactedSnippet.
+		retryAfter, _ := parseRetryAfter(resp.Header, time.Now())
 		return "", &Retryable{
-			Provider: c.Name(), Reason: reasonHTTP429,
-			Err: fmt.Errorf("status 429: %s", redactBearer(truncate(raw, 256))),
+			Provider: c.Name(), Reason: reasonHTTP429, RetryAfter: retryAfter,
+			Err: fmt.Errorf("status 429: %s", redactedSnippet(raw, 256)),
 		}
 	}
 	if resp.StatusCode >= 500 {
 		return "", &Retryable{
 			Provider: c.Name(), Reason: reasonHTTP5xx,
-			Err: fmt.Errorf("status %d: %s", resp.StatusCode, redactBearer(truncate(raw, 256))),
+			Err: fmt.Errorf("status %d: %s", resp.StatusCode, redactedSnippet(raw, 256)),
 		}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", &Retryable{
 			Provider: c.Name(),
 			Reason:   fmt.Sprintf("http_%d", resp.StatusCode),
-			Err:      fmt.Errorf("status %d: %s", resp.StatusCode, redactBearer(truncate(raw, 256))),
+			Err:      fmt.Errorf("status %d: %s", resp.StatusCode, redactedSnippet(raw, 256)),
 		}
 	}
 
@@ -181,14 +183,15 @@ func (c *OpenRouterClient) completeJSON(ctx context.Context, req JSONRequest, us
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
-		Usage openAIUsage `json:"usage"`
-		Model string      `json:"model"`
+		// [F1207-49] raw: usage is parsed apart from the answer.
+		Usage json.RawMessage `json:"usage"`
+		Model string          `json:"model"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonInvalidJSON, Err: err}
 	}
 	// Tokens were spent even if the content below turns out empty.
-	*usage = parsed.Usage.toUsage()
+	*usage = parseOpenAIUsage(parsed.Usage)
 	if len(parsed.Choices) == 0 {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no choices returned")}
 	}
@@ -247,24 +250,20 @@ func classifyTransport(err error) string {
 }
 
 // sanitiseTransportErr strips credential patterns from a transport error
-// message. The Go stdlib already redacts URL credentials in url.Error; we add
-// belt-and-braces filtering for Bearer tokens and common credential header names.
+// message. [F1207-47] It ALWAYS runs redactSecrets (no substring gate). Text
+// that did not change returns the ORIGINAL err (same pointer); text that did
+// change returns a *redactedErr, which keeps errors.Is identity (timeouts stay
+// timeouts) but offers no Unwrap, so errors.As cannot recover the raw text.
 func sanitiseTransportErr(err error) error {
 	if err == nil {
 		return nil
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "Bearer ") ||
-		strings.Contains(msg, "x-api-key:") ||
-		strings.Contains(msg, "Authorization:") ||
-		strings.Contains(msg, "anthropic-organization-id:") {
-		msg = redactBearer(msg)
-		msg = redactHeader(msg, "x-api-key")
-		msg = redactHeader(msg, "Authorization")
-		msg = redactHeader(msg, "anthropic-organization-id")
-		return errors.New(msg)
+	red := redactSecrets(msg)
+	if red == msg {
+		return err
 	}
-	return err
+	return &redactedErr{msg: red, inner: err}
 }
 
 // redactHeader strips "HeaderName: <value>" from error strings, replacing the
@@ -292,48 +291,6 @@ func redactHeader(s, header string) string {
 		i = j
 	}
 	return b.String()
-}
-
-// redactBearer replaces "Bearer <token>" with "Bearer [REDACTED]" wherever
-// the marker appears. Defensive; should rarely fire because Go's http.Client
-// never includes Authorization in transport error text.
-//
-// Implementation note: we walk the string forward, skipping past each
-// processed redaction so the loop always advances even if the inserted
-// "[REDACTED]" sentinel happens to start with "Bearer " (it does not, but
-// we do not rely on that invariant).
-func redactBearer(s string) string {
-	const marker = "Bearer "
-	const sentinel = "[REDACTED]"
-	var b strings.Builder
-	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		idx := strings.Index(s[i:], marker)
-		if idx < 0 {
-			b.WriteString(s[i:])
-			break
-		}
-		// Write everything up to and including the marker.
-		b.WriteString(s[i : i+idx+len(marker)])
-		// Skip the token until whitespace / end-of-string.
-		j := i + idx + len(marker)
-		for j < len(s) && s[j] != ' ' && s[j] != '\n' && s[j] != '\t' {
-			j++
-		}
-		b.WriteString(sentinel)
-		i = j
-	}
-	return b.String()
-}
-
-// truncate returns at most n bytes of b as a string, suffixed with "..." if
-// truncated. Used for snippet inclusion in retryable error reasons.
-func truncate(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
-	}
-	return string(b[:n]) + "..."
 }
 
 // Compile-time assertion that OpenRouterClient satisfies UsageReporter. [F1207-08]
