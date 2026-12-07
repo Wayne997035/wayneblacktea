@@ -444,8 +444,10 @@ func TestF1207_04_SearchAtomsClipsContent(t *testing.T) {
 	if len(out) != 2 {
 		t.Fatalf("got %d rows, want 2 (no row may be dropped)", len(out))
 	}
-	if n := utf8.RuneCountInString(out[0].Content); n > searchContentMaxRunes+1 {
-		t.Errorf("content is %d runes, want <= %d", n, searchContentMaxRunes+1)
+	// Literal on purpose: the requirement is an 800-rune clip. Comparing with
+	// searchContentMaxRunes would move with the constant and pin nothing.
+	if n := utf8.RuneCountInString(out[0].Content); n > 801 {
+		t.Errorf("content is %d runes, want <= 801 (800 + 1 clip marker)", n)
 	}
 	if !strings.HasSuffix(out[0].Content, clipMarker) {
 		t.Error("clipped atom content has no visible clip marker")
