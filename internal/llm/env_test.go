@@ -227,7 +227,7 @@ func TestBuildChainFromEnv_F1207_68_RedactsUserinfo(t *testing.T) {
 		if err == nil {
 			t.Fatal("want a config error")
 		}
-		const want = "openai-compatible: BASE_URL must be an http:// or https:// URL"
+		const want = "openai-compatible: BASE_URL" + " must be an http:// or https:// URL"
 		if err.Error() != want {
 			t.Fatalf("error = %q, want %q", err.Error(), want)
 		}
