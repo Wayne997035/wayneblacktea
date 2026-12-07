@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -681,6 +682,41 @@ func TestStripAuthOnCrossOrigin_MultiHopComparesFirstHop(t *testing.T) {
 			}
 			if got := next.Header.Get("Authorization"); got != tc.wantAuth {
 				t.Errorf("Authorization = %q, want %q", got, tc.wantAuth)
+			}
+		})
+	}
+}
+
+// TestAtOutsideUserinfo pins the F222-05 invariant: after removing userinfo,
+// the URL must not still contain "@".
+func TestAtOutsideUserinfo(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"pw_at_then_slash", "https://user:p@ss/word@gw.example", true},
+		{"pw_at_then_query", "https://u:p@h?PW@gw.example", true},
+		{"pw_at_then_fragment", "https://u:p@h#PW@gw.example", true},
+		{"no_user_slash", "https://TOK/x@gw.example", true},
+		{"no_user_query", "https://gw.example/v1?k=T@x", true},
+		{"pw_at_parsed", "https://u:p@ss@gw.example", false},
+		{"pw_pct40", "https://u:p%40ss@gw.example", false},
+		{"path_pct40", "https://gw.example/a%40b", false},
+		{"plain_userinfo", "https://u:pw@gw.example", false},
+		{"no_at", "https://gw.example/v1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := url.Parse(tc.raw)
+			if err != nil {
+				t.Fatalf("url.Parse(%q): %v", tc.raw, err)
+			}
+			if got := httpguard.AtOutsideUserinfo(u); got != tc.want {
+				t.Errorf("AtOutsideUserinfo(%q) = %v, want %v", tc.raw, got, tc.want)
 			}
 		})
 	}

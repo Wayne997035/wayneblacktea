@@ -377,6 +377,9 @@ func TestBuildChainFromEnv_SE221_01_MalformedBaseURLNoSecret(t *testing.T) {
 		// [F222-01] "@" not parsed as userinfo: non-empty Host, User nil.
 		{"j_slash_in_user_token", "https://TOKENSENTINEL9/x@gw.example"},
 		{"k_port_digits_then_slash", "https://u:1234/PWSENTINEL9@gw.example"},
+		// [F222-05] userinfo parsed, password's unencoded "@" spills into path / query.
+		{"l_pw_at_then_slash", "https://u:p@h/PWSENTINEL9@gw.example"},
+		{"m_pw_at_then_query", "https://u:p@h?PWSENTINEL9@gw.example"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

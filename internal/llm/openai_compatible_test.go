@@ -340,6 +340,12 @@ func TestOpenAICompatible_SE222_01_AtWithoutUserinfo(t *testing.T) {
 		{"fragment_at", "https://gw.example/v1#TOKENSENTINEL9@x", true},
 		{"userinfo_parsed", "https://u:pw@gw.example", false},
 		{"no_at", "https://gw.example/v1", false},
+		// [F222-05] userinfo parsed, but an unencoded "@" in the password spills
+		// into path / query: reject. "@" inside the password with nothing after
+		// it to split on parses cleanly: accept.
+		{"pw_at_then_slash", "https://u:p@h/PWSENTINEL9@gw.example", true},
+		{"pw_at_then_query", "https://u:p@h?PWSENTINEL9@gw.example", true},
+		{"pw_at_parsed", "https://u:p@ss@gw.example", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: tc.baseURL, Model: "m"})

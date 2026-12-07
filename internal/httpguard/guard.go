@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -243,6 +244,16 @@ func StripAuthOnCrossOrigin(base func(*http.Request, []*http.Request) error) fun
 		}
 		return base(req, via)
 	}
+}
+
+// AtOutsideUserinfo reports whether u, with its userinfo removed, still
+// contains "@". [F222-05] A credential with an unencoded "@" followed by
+// / ? or # parses with part of it spilling into the path, query or
+// fragment; the endpoint built from that URL would then carry it.
+func AtOutsideUserinfo(u *url.URL) bool {
+	c := *u
+	c.User = nil
+	return strings.Contains(c.String(), "@")
 }
 
 // SetClientBudget gives c a single, coherent time budget for one request:

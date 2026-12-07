@@ -73,11 +73,11 @@ func NewOpenAICompatibleClient(cfg OpenAICompatibleConfig) (*OpenAICompatibleCli
 	// [F221-11] Shapes such as `https:TOKEN@gw` parse cleanly with an empty
 	// host; the whole string would then land in the endpoint and every call
 	// would echo it. Reject them here with the same fixed, non-echo error.
-	// [F222-01] An "@" that url.Parse did not take as userinfo (a credential
-	// with an unencoded / ? or #) means the credential would land in the
-	// endpoint; reject that too.
+	// [F222-01][F222-05] An "@" left after removing the userinfo (a credential
+	// with an unencoded / ? or #, with or without a parsed userinfo) means the
+	// credential would land in the endpoint; reject that too.
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
-		(parsed.User == nil && strings.Contains(baseURL, "@")) {
+		httpguard.AtOutsideUserinfo(parsed) {
 		return nil, errors.New("openai-compatible: BASE_URL must be an http:// or https:// URL")
 	}
 	if host := parsed.Hostname(); host != "" {
