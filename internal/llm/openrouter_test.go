@@ -308,7 +308,8 @@ func TestNewOpenRouterClient_F1207_56_BlankAndExplicit(t *testing.T) {
 		{"models list", OpenRouterConfig{APIKey: "k", Models: []string{"a:free", "b:free"}}, "a:free|b:free", false},
 		{
 			"blank model with models list",
-			OpenRouterConfig{APIKey: "k", Model: "   ", Models: []string{"a:free", "b:free"}}, "a:free|b:free", false,
+			OpenRouterConfig{APIKey: "k", Model: "   ", Models: []string{"a:free", "b:free"}},
+			"a:free|b:free", false,
 		},
 	}
 	for _, tc := range cases {
