@@ -124,11 +124,15 @@ html.light {
   --color-status-active-bg:    #e8f5e9;
   --color-status-active-text:  #2e7d32;
   --color-status-on-hold-bg:   #fff3e0;
-  --color-status-on-hold-text: #e65100;
+  --color-status-on-hold-text: #b34700;
   --color-status-completed-bg: #e3f2fd;
   --color-status-completed-text: #0277bd;
   --color-status-archived-bg:  #f5f5f5;
   --color-status-archived-text:#546e7a;
+  --color-error-bg:            #fdecea;
+  --color-error:               #c62828;
+  --color-warning:             #b34700;
+  --color-warning-bg:          #fff3e0;
 }
 ```
 
