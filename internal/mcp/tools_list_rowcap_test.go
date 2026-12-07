@@ -144,9 +144,13 @@ func TestF170_04_ListProjectsRowCap(t *testing.T) {
 	if page.Limit != listPageDefaultLimit {
 		t.Errorf("limit = %d, want the default %d", page.Limit, listPageDefaultLimit)
 	}
-	if page.Returned != listPageDefaultLimit {
-		t.Errorf("returned = %d, want %d (a full first page of %d rows)",
-			page.Returned, listPageDefaultLimit, rowCapSeedCount)
+	// [F1207-03] The 8,000-rune budget now trims a default page of full
+	// project rows below the row-count default; the flag must say so.
+	if page.Returned < 1 || page.Returned > listPageDefaultLimit {
+		t.Errorf("returned = %d, want between 1 and %d", page.Returned, listPageDefaultLimit)
+	}
+	if page.Returned < listPageDefaultLimit && !page.TruncatedByBudget {
+		t.Errorf("returned = %d (< default %d) but truncated_by_budget=false", page.Returned, listPageDefaultLimit)
 	}
 	if !page.HasMore {
 		t.Errorf("has_more = false with %d rows behind a %d-row page — the caller is told it has "+
@@ -180,7 +184,7 @@ func TestF170_04_ListProjectsClampsAndPages(t *testing.T) {
 		t.Errorf("limit = %d for a requested 10000, want the clamp %d", clamped.Limit, listPageMaxLimit)
 	}
 	// [F0930-11] returned can now be LESS than the row-count clamp: the
-	// shared 18,000-rune budget is a second, independent ceiling on top of
+	// shared 8,000-rune budget is a second, independent ceiling on top of
 	// listPageMaxLimit, and rowCapSeedCount's 200-row full-record page
 	// (every row carries CreatedAt/UpdatedAt/WorkspaceID/GoalID alongside
 	// Name/Title) exceeds it before 200 rows accumulate. The clamp itself
@@ -222,7 +226,9 @@ func TestF170_04_ListProjectsPagesDoNotOverlap(t *testing.T) {
 	seedProjectsForPaging(t, s, 120)
 
 	seen := map[string]bool{}
-	for offset := 0; offset < 120; offset += 50 {
+	// [F1207-03] Pages can now be budget-trimmed, so a caller advances by
+	// offset+returned (the documented contract), not by the requested limit.
+	for offset := 0; offset < 120; {
 		r := callListProjects(t, s, map[string]any{"limit": float64(50), "offset": float64(offset)})
 		var body struct {
 			Projects []struct {
@@ -239,6 +245,10 @@ func TestF170_04_ListProjectsPagesDoNotOverlap(t *testing.T) {
 			}
 			seen[p.ID] = true
 		}
+		if len(body.Projects) == 0 {
+			t.Fatalf("page at offset %d returned no rows — paging cannot make progress", offset)
+		}
+		offset += len(body.Projects)
 	}
 	if len(seen) != 120 {
 		t.Errorf("paging over 120 rows yielded %d distinct projects — rows were dropped between "+
@@ -259,8 +269,12 @@ func TestF170_05_ListGoalsRowCap(t *testing.T) {
 	if page.Limit != listPageDefaultLimit {
 		t.Errorf("limit = %d, want the default %d", page.Limit, listPageDefaultLimit)
 	}
-	if page.Returned != listPageDefaultLimit {
-		t.Errorf("returned = %d, want %d", page.Returned, listPageDefaultLimit)
+	// [F1207-03] Budget-trimmed default page, see TestF170_04_ListProjectsRowCap.
+	if page.Returned < 1 || page.Returned > listPageDefaultLimit {
+		t.Errorf("returned = %d, want between 1 and %d", page.Returned, listPageDefaultLimit)
+	}
+	if page.Returned < listPageDefaultLimit && !page.TruncatedByBudget {
+		t.Errorf("returned = %d (< default %d) but truncated_by_budget=false", page.Returned, listPageDefaultLimit)
 	}
 	if !page.HasMore {
 		t.Errorf("has_more = false with %d goals behind a %d-row page", rowCapSeedCount, listPageDefaultLimit)
@@ -315,8 +329,12 @@ func TestF170_06_ListPendingProposalsRowCap(t *testing.T) {
 	if page.Limit != listPageDefaultLimit {
 		t.Errorf("limit = %d, want the default %d", page.Limit, listPageDefaultLimit)
 	}
-	if page.Returned != listPageDefaultLimit {
-		t.Errorf("returned = %d, want %d", page.Returned, listPageDefaultLimit)
+	// [F1207-03] Budget-trimmed default page, see TestF170_04_ListProjectsRowCap.
+	if page.Returned < 1 || page.Returned > listPageDefaultLimit {
+		t.Errorf("returned = %d, want between 1 and %d", page.Returned, listPageDefaultLimit)
+	}
+	if page.Returned < listPageDefaultLimit && !page.TruncatedByBudget {
+		t.Errorf("returned = %d (< default %d) but truncated_by_budget=false", page.Returned, listPageDefaultLimit)
 	}
 	if !page.HasMore {
 		t.Errorf("has_more = false with %d pending proposals behind a %d-row page",
@@ -555,5 +573,39 @@ func TestF170_04_ListToolDescriptionsDoNotPromiseEverything(t *testing.T) {
 					name, write, desc)
 			}
 		}
+	}
+}
+
+// TestF1207_03_ListProjectsDefaultPageBudgetFlags pins the accepted behaviour
+// change [F1207-03]: under the 8,000-rune budget a default list_projects page
+// over many full rows is cut short of the 50-row default, and the response
+// must carry truncated_by_budget=true AND has_more=true so the caller keeps
+// paging instead of assuming it saw everything.
+func TestF1207_03_ListProjectsDefaultPageBudgetFlags(t *testing.T) {
+	t.Parallel()
+	s := newTestWorkSessionServer(t)
+	seedProjectsForPaging(t, s, rowCapSeedCount)
+
+	page := decodeListPage(t, callListProjects(t, s, map[string]any{}))
+	if page.Returned >= listPageDefaultLimit {
+		t.Fatalf("returned = %d, want fewer than the %d-row default: the 8,000-rune budget should trim it",
+			page.Returned, listPageDefaultLimit)
+	}
+	if !page.TruncatedByBudget {
+		t.Error("truncated_by_budget = false on a budget-trimmed default page")
+	}
+	if !page.HasMore {
+		t.Error("has_more = false on a budget-trimmed default page")
+	}
+}
+
+// TestF1207_03_ListRuneBudgetValue pins the shared budget constant itself.
+func TestF1207_03_ListRuneBudgetValue(t *testing.T) {
+	t.Parallel()
+	if listRuneBudget != 8000 {
+		t.Errorf("listRuneBudget = %d, want 8000", listRuneBudget)
+	}
+	if recallRuneBudget != listRuneBudget {
+		t.Errorf("recallRuneBudget = %d, want it to follow listRuneBudget (%d)", recallRuneBudget, listRuneBudget)
 	}
 }

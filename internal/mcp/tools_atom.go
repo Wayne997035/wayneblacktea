@@ -194,7 +194,19 @@ func (s *Server) handleSearchAtoms(ctx context.Context, req mcp.CallToolRequest)
 	if atoms == nil {
 		atoms = []atom.Atom{}
 	}
-	return jsonText(wrapUntrustedAtoms(atoms))
+	return jsonText(clipAtomSearchContent(wrapUntrustedAtoms(atoms)))
+}
+
+// clipAtomSearchContent clips each atom's Content to searchContentMaxRunes
+// for list-style search responses — [F1207-04]. Runs after
+// wrapUntrustedAtoms (sanitise first, then clip).
+func clipAtomSearchContent(atoms []atom.Atom) []atom.Atom {
+	out := make([]atom.Atom, len(atoms))
+	for i := range atoms {
+		out[i] = atoms[i]
+		out[i].Content = clipSafe(atoms[i].Content, searchContentMaxRunes)
+	}
+	return out
 }
 
 // atomizeAndPersist calls the LLM atomizer and persists atoms+links.

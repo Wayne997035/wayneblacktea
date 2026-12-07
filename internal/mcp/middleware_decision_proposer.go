@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
 	"github.com/google/uuid"
@@ -125,7 +124,12 @@ func (s *Server) shouldRunDecisionProposer(res *mcpmsg.CallToolResult, err error
 	if err != nil || res == nil || res.IsError {
 		return false
 	}
-	if !discipline.IsMutating(tool) {
+	// [F1207-06] Only tools that can carry a real decision trigger the drafter
+	// (an LLM call per hit). significantTools is the single shared set also
+	// used by the classifier (middleware_classify.go) — do not copy it. Before
+	// this, every discipline.MutatingTools hit (add_task, update_task, ...)
+	// paid a drafter call for a proposal almost nobody confirmed.
+	if !significantTools[tool] {
 		return false
 	}
 	// Skip the very tools we're trying to nudge — emitting a decision

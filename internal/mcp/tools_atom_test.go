@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
@@ -417,5 +418,39 @@ func TestClipSafeSlice_EmptyNonNilStaysEmpty(t *testing.T) {
 	}
 	if string(b) != "[]" {
 		t.Errorf("json.Marshal(clipSafeSlice([]string{}, 10)) = %s, want []", b)
+	}
+}
+
+// TestF1207_04_SearchAtomsClipsContent: an atom with 6000 runes of content
+// comes back clipped to 800 runes plus one visible clip marker, row kept.
+// [F1207-04]
+func TestF1207_04_SearchAtomsClipsContent(t *testing.T) {
+	t.Parallel()
+	rows := []atom.Atom{{ID: uuid.New(), Content: strings.Repeat("原", 6000)}, {ID: uuid.New(), Content: "short"}}
+	s := &Server{atom: recallAtomStub{rows: rows}}
+
+	req := mcpmsg.CallToolRequest{}
+	req.Params.Arguments = map[string]any{"query": "q"}
+	res, err := s.handleSearchAtoms(context.Background(), req)
+	if err != nil {
+		t.Fatalf("handleSearchAtoms: %v", err)
+	}
+	var out []struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(resultText(res)), &out); err != nil {
+		t.Fatalf("unmarshal: %v (%.200s)", err, resultText(res))
+	}
+	if len(out) != 2 {
+		t.Fatalf("got %d rows, want 2 (no row may be dropped)", len(out))
+	}
+	if n := utf8.RuneCountInString(out[0].Content); n > searchContentMaxRunes+1 {
+		t.Errorf("content is %d runes, want <= %d", n, searchContentMaxRunes+1)
+	}
+	if !strings.HasSuffix(out[0].Content, clipMarker) {
+		t.Error("clipped atom content has no visible clip marker")
+	}
+	if out[1].Content != "short" {
+		t.Errorf("short content altered: %q", out[1].Content)
 	}
 }

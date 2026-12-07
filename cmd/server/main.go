@@ -722,20 +722,34 @@ type aiWiring struct {
 	reflector       ai.ReflectorIface
 }
 
+// buildChainFromEnv and newCostRecorder are seams so tests can drive wireAI
+// without real providers or a Postgres pool — [F1207-08].
+var (
+	buildChainFromEnv = llm.BuildChainFromEnv
+	newCostRecorder   = defaultCostRecorder
+)
+
+// defaultCostRecorder is PG-only (ai_cost_ledger table lives in Postgres).
+// When SQLite is the backend the NopRecorder is used so AI calls are never
+// blocked by a missing table.
+func defaultCostRecorder(stores storage.ServerStores) aicost.Recorder {
+	if pool := stores.PgxPool(); pool != nil {
+		return aicost.NewPgRecorder(pool)
+	}
+	return aicost.NopRecorder{}
+}
+
 // wireAI builds the LLM provider chain (Phase 1-4 of docs/openrouter-fallback.md):
 // classifier + concept reviewer go through the provider abstraction so they
 // pick up OpenRouter / Groq fallback automatically. Reflector and Summarizer
 // remain Claude-only this phase (deferred to Phase 5).
 func wireAI(stores storage.ServerStores) aiWiring {
-	chain := llm.BuildChainFromEnv()
+	chain := buildChainFromEnv()
 
-	// costRecorder: PG-only (ai_cost_ledger table lives in Postgres). When
-	// SQLite is the backend the NopRecorder is used so AI calls are never
-	// blocked by a missing table.
-	var costRecorder aicost.Recorder = aicost.NopRecorder{}
-	if pool := stores.PgxPool(); pool != nil {
-		costRecorder = aicost.NewPgRecorder(pool)
-	}
+	costRecorder := newCostRecorder(stores)
+	// [F1207-08] Every chain provider call lands in ai_cost_ledger,
+	// attributed to the same workspace as the WithCostRecorder wiring below.
+	chain.SetCostRecorder(costRecorder, stores.WorkspaceID())
 
 	var sum *ai.Summarizer
 	var conceptReviewer ai.ConceptReviewerIface

@@ -282,13 +282,21 @@ type packAssembler interface {
 	Assemble(ctx context.Context, req contextpack.Request) (*contextpack.Pack, error)
 }
 
+// sessionPackBudgetChars is the opening pack's character budget — [F1207-05].
+// Left unset, contextpack falls back to its 12000 default, which every session
+// start paid in full on top of get_today_context.
+const sessionPackBudgetChars = 6000
+
 // assembleSessionPack calls Assemble() once with an Objective derived from
 // the latest handoff (Intent + ContextSummary — A5a dispatch §6), returning
 // nil on any Assemble error (fail-soft; Assemble() does not currently return
 // a non-nil error on any path, but this stays defensive against future
 // changes rather than assuming that invariant).
 func assembleSessionPack(ctx context.Context, asm packAssembler, handoff *db.SessionHandoff) *contextpack.Pack {
-	pack, err := asm.Assemble(ctx, contextpack.Request{Objective: objectiveFromHandoff(handoff)})
+	pack, err := asm.Assemble(ctx, contextpack.Request{
+		Objective:   objectiveFromHandoff(handoff),
+		BudgetChars: sessionPackBudgetChars,
+	})
 	if err != nil {
 		slog.Warn("wbt-context: Assemble failed", "err", err)
 		return nil

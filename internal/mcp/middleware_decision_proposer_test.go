@@ -17,9 +17,10 @@ import (
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 
-// testTool is the canonical mutating tool name used across test cases.
+// testTool is the canonical tool name used across test cases: a member of
+// significantTools, the only set that triggers the proposer [F1207-06].
 // Constant so a single literal change covers every fireProposer call.
-const testTool = "add_task"
+const testTool = "complete_task"
 
 // stubProposerDisciplineStore is a minimal discipline.Store implementation used by
 // the proposer middleware tests. It only needs RecentDecisionTimes.
@@ -676,4 +677,40 @@ func indexOf(haystack, needle string) int {
 		}
 	}
 	return -1
+}
+
+// TestF1207_06_ProposerTriggersOnlyForSignificantTools: add_task (mutating but
+// not significant) must not reach the drafter at all, while complete_task
+// (significant) reaches it exactly once — the second half is the positive
+// control proving the first half's silence is not a broken harness.
+// [F1207-06]
+func TestF1207_06_ProposerTriggersOnlyForSignificantTools(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		tool          string
+		wantDrafts    int
+		wantProposals int
+	}{
+		{"add_task", 0, 0},
+		{"update_task", 0, 0},
+		{"complete_task", 1, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.tool, func(t *testing.T) {
+			t.Parallel()
+			client := &stubDrafterClient{
+				out: `{"title":"Ship X","decision":"Adopt Y","rationale":"Z","alternatives":["a"]}`,
+			}
+			srv := newProposerServer(&stubProposerDisciplineStore{}, &stubProposalStore{}, ai.NewDecisionDrafter(client))
+
+			got := fireProposer(t, srv, tc.tool)
+
+			if len(got) != tc.wantProposals {
+				t.Errorf("%s: %d proposals, want %d", tc.tool, len(got), tc.wantProposals)
+			}
+			if n := len(client.snapshotRequests()); n != tc.wantDrafts {
+				t.Errorf("%s: drafter called %d times, want %d", tc.tool, n, tc.wantDrafts)
+			}
+		})
+	}
 }

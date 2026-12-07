@@ -181,3 +181,37 @@ func TestOpenAICompatible_EmptyChoices(t *testing.T) {
 		t.Errorf("reason = %q, want %q", retry.Reason, reasonEmptyContent)
 	}
 }
+
+// TestF1207_08_OpenAICompatibleParsesUsage: usage block parsed; absent -> 0.
+// [F1207-08]
+func TestF1207_08_OpenAICompatibleParsesUsage(t *testing.T) {
+	tests := []struct {
+		name         string
+		body         string
+		wantIn, want int
+	}{
+		{"usage present", `{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":11,"completion_tokens":7}}`, 11, 7},
+		{"usage absent", makeOAICompatResponse("{}"), 0, 0},
+		{"usage present but content empty", `{"choices":[{"message":{"content":"  "}}],"usage":{"prompt_tokens":4,"completion_tokens":2}}`, 4, 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			c := newTestOAICompatClient(t, srv.URL, "m", "")
+			_, u, err := c.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+			if tc.name == "usage present but content empty" {
+				if err == nil {
+					t.Fatal("expected empty-content error")
+				}
+			} else if err != nil {
+				t.Fatalf("CompleteJSONUsage: %v", err)
+			}
+			if u.InputTokens != tc.wantIn || u.OutputTokens != tc.want {
+				t.Errorf("usage = %+v, want in %d out %d", u, tc.wantIn, tc.want)
+			}
+		})
+	}
+}

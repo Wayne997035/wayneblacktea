@@ -681,7 +681,9 @@ func TestHandleListDecisions_NeutralizesForgedMarker(t *testing.T) {
 	}
 	s := &Server{decision: dec}
 
-	r := callListDecisions(t, s, map[string]any{})
+	// [F1207-01] summary=false: the forged text is in rationale, which the
+	// default summary projection no longer carries.
+	r := callListDecisions(t, s, map[string]any{"summary": false})
 	if r.IsError {
 		t.Fatalf("list_decisions error: %s", resultText(r))
 	}

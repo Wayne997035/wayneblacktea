@@ -23,7 +23,10 @@ import (
 // past Claude Code's ~25k-token ingestion ceiling and was silently dropped
 // whole (measured this session: list_tasks limit=200 returned 51,765 chars
 // and was rejected outright).
-const listRuneBudget = 18000
+//
+// [F1207-03] Lowered to 8000 runes: the previous ceiling let one
+// default list page cost ~12k chars every call.
+const listRuneBudget = 8000
 
 // truncateListByRuneBudget stops before any row whose JSON-encoded rune
 // count would push the running total over maxRunes. Mirrors

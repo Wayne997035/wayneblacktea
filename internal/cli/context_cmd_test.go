@@ -205,6 +205,27 @@ func (fakeErrAssembler) Assemble(_ context.Context, _ contextpack.Request) (*con
 	return nil, errors.New("assemble exploded")
 }
 
+// captureReqAssembler records the Request it was called with.
+type captureReqAssembler struct{ got contextpack.Request }
+
+func (c *captureReqAssembler) Assemble(_ context.Context, req contextpack.Request) (*contextpack.Pack, error) {
+	c.got = req
+	return &contextpack.Pack{}, nil
+}
+
+// TestF1207_05_AssembleSessionPackSetsBudget6000: the opening pack request
+// carries an explicit BudgetChars of 6000 instead of the contextpack default.
+// [F1207-05]
+func TestF1207_05_AssembleSessionPackSetsBudget6000(t *testing.T) {
+	asm := &captureReqAssembler{}
+
+	assembleSessionPack(context.Background(), asm, nil)
+
+	if asm.got.BudgetChars != 6000 {
+		t.Errorf("Request.BudgetChars = %d, want 6000", asm.got.BudgetChars)
+	}
+}
+
 func TestAssembleSessionPack_AssembleErrorReturnsNilAndWarns(t *testing.T) {
 	buf := captureSlogWarn(t)
 

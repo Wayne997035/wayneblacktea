@@ -58,7 +58,7 @@ func TestListDecisions_DoesNotLeakOtherSessionActorSessionID(t *testing.T) {
 
 	// Bad case: session B lists decisions and must not see session A's
 	// actor_session_id anywhere in the raw response text.
-	listText := callListDecisionsCtx(t, ctxB, s, map[string]any{})
+	listText := callListDecisionsCtx(t, ctxB, s, map[string]any{"summary": false}) // [F1207-01] full rows: the leak surface
 	if strings.Contains(listText, sessionA) {
 		t.Errorf("session B's list_decisions response leaks session A's actor_session_id %q:\n%s", sessionA, listText)
 	}

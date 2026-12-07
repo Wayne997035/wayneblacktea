@@ -102,6 +102,21 @@ func (c *ClaudeClient) Model() string { return c.model }
 // CompleteJSON sends a single Messages.New call and returns the first text
 // block. Errors are wrapped in *Retryable so the chain falls through.
 func (c *ClaudeClient) CompleteJSON(ctx context.Context, req JSONRequest) (string, error) {
+	out, _, err := c.CompleteJSONUsage(ctx, req)
+	return out, err
+}
+
+// CompleteJSONUsage implements UsageReporter — [F1207-08]. Same call as
+// CompleteJSON plus resp.Usage from the Messages response.
+func (c *ClaudeClient) CompleteJSONUsage(ctx context.Context, req JSONRequest) (string, Usage, error) {
+	var usage Usage
+	out, err := c.completeJSON(ctx, req, &usage)
+	// usage is returned even on error: a response that parsed but had empty
+	// content still cost tokens. It stays zero when the failure came first.
+	return out, usage, err
+}
+
+func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage *Usage) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, claudeTimeout)
 	defer cancel()
 
@@ -126,6 +141,8 @@ func (c *ClaudeClient) CompleteJSON(ctx context.Context, req JSONRequest) (strin
 		// them as retryable so the chain falls through.
 		return "", &Retryable{Provider: c.Name(), Reason: classifyClaudeErr(err), Err: sanitiseClaudeErr(err)}
 	}
+	// Tokens were spent even if the content below turns out empty.
+	*usage = Usage{InputTokens: int(resp.Usage.InputTokens), OutputTokens: int(resp.Usage.OutputTokens)}
 	if len(resp.Content) == 0 {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no content blocks")}
 	}
@@ -191,6 +208,9 @@ func SanitiseProviderErr(err error) error {
 
 // Compile-time assertion that ClaudeClient satisfies JSONClient.
 var _ JSONClient = (*ClaudeClient)(nil)
+
+// Compile-time assertion that ClaudeClient satisfies UsageReporter. [F1207-08]
+var _ UsageReporter = (*ClaudeClient)(nil)
 
 // Compile-time assertion that ClaudeClient satisfies GenerateClient. [F1123-50]
 var _ GenerateClient = (*ClaudeClient)(nil)
