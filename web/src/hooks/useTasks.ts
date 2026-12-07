@@ -83,6 +83,8 @@ export function useCreateTask() {
         body: JSON.stringify(data),
       }),
     onSuccess: (_, vars) => {
+      // [F1207-64] useAllTasks keys are ['tasks', 'active'|'all']; prefix match refreshes both.
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
       if (vars.project_id) {
         void queryClient.invalidateQueries({
           queryKey: ['projects', vars.project_id, 'tasks'],

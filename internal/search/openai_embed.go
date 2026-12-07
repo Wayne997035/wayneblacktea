@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -34,6 +35,9 @@ type OpenAICompatibleEmbeddingClient struct {
 	model    string
 	endpoint string // e.g. http://localhost:11434/v1/embeddings
 	http     *http.Client
+	// userinfo comes from BASE_URL and is only sent as Basic auth at request
+	// time; it is never part of endpoint. [SE221-09]
+	userinfo *url.Userinfo
 }
 
 // NewOpenAICompatibleEmbeddingClient builds a client.
@@ -53,7 +57,7 @@ func NewOpenAICompatibleEmbeddingClient(baseURL, model, apiKey string) (*OpenAIC
 	// DNS-rebinding protection is enforced at connect time by SafeDial.
 	parsed, err := url.Parse(baseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("openai-compatible-embed: BASE_URL must be http or https, got %q", baseURL)
+		return nil, errors.New("openai-compatible-embed: BASE_URL must be an http:// or https:// URL")
 	}
 	if host := parsed.Hostname(); host != "" {
 		if ip := net.ParseIP(host); ip != nil {
@@ -70,11 +74,20 @@ func NewOpenAICompatibleEmbeddingClient(baseURL, model, apiKey string) (*OpenAIC
 	safeClient := httpguard.NewSafeHTTPClient()
 	httpguard.SetClientBudget(safeClient, openAIEmbedTimeout)
 
+	endpoint := strings.TrimRight(baseURL, "/") + "/v1/embeddings"
+	var userinfo *url.Userinfo
+	if parsed.User != nil {
+		// [SE221-09] keep the credential out of the URL string net/http echoes.
+		userinfo = parsed.User
+		parsed.User = nil
+		endpoint = strings.TrimRight(parsed.String(), "/") + "/v1/embeddings"
+	}
 	return &OpenAICompatibleEmbeddingClient{
 		apiKey:   apiKey,
 		model:    strings.TrimSpace(model),
-		endpoint: strings.TrimRight(baseURL, "/") + "/v1/embeddings",
+		endpoint: endpoint,
 		http:     safeClient,
+		userinfo: userinfo,
 	}, nil
 }
 
@@ -111,6 +124,10 @@ func (c *OpenAICompatibleEmbeddingClient) Embed(ctx context.Context, text string
 	req.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	} else if c.userinfo != nil {
+		// [SE221-09] same header net/http would have derived from URL userinfo.
+		p, _ := c.userinfo.Password()
+		req.SetBasicAuth(c.userinfo.Username(), p)
 	}
 
 	resp, err := c.http.Do(req)

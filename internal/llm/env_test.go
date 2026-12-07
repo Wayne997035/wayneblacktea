@@ -1,7 +1,12 @@
 package llm
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -105,6 +110,15 @@ func TestBuildChainFromEnv(t *testing.T) {
 			wantNames: []string{"openai-compatible"},
 		},
 		{
+			// [F1207-56] a key with no model is no longer skipped.
+			name: "openrouter_key_without_model_uses_default",
+			env: map[string]string{
+				"AI_PROVIDER":        "openrouter",
+				"OPENROUTER_API_KEY": "k",
+			},
+			wantNames: []string{"openrouter"},
+		},
+		{
 			name: "AI_PROVIDER=openai-compatible with empty BASE_URL → empty chain",
 			env: map[string]string{
 				"AI_PROVIDER": "openai-compatible",
@@ -165,4 +179,222 @@ func TestParseModelsList(t *testing.T) {
 			t.Errorf("parseModelsList(%q) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
+}
+
+// [F1207-56] TestBuildChainFromEnv_F1207_56_DefaultModelDescribe: the chain
+// built from a key alone reports openrouter on openrouter/free.
+func TestBuildChainFromEnv_F1207_56_DefaultModelDescribe(t *testing.T) {
+	for _, k := range []string{
+		"AI_PROVIDER", "AI_FALLBACK_PROVIDERS", "CLAUDE_API_KEY", "OPENROUTER_API_KEY",
+		"OPENROUTER_MODEL", "OPENROUTER_MODELS", "GROQ_API_KEY", "OPENAI_COMPATIBLE_BASE_URL",
+		"OPENAI_COMPATIBLE_MODEL", "OPENAI_COMPATIBLE_API_KEY",
+	} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("AI_PROVIDER", "openrouter")
+	t.Setenv("OPENROUTER_API_KEY", "k")
+	chain := BuildChainFromEnv()
+	if got, want := chain.Names(), []string{"openrouter"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Names = %v, want %v", got, want)
+	}
+	if got, want := chain.Describe(), []string{"openrouter(openrouter/free)"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Describe = %v, want %v", got, want)
+	}
+}
+
+// resetLLMEnv clears every env var BuildChainFromEnv reads for the test.
+func resetLLMEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"AI_PROVIDER", "AI_FALLBACK_PROVIDERS", "CLAUDE_API_KEY",
+		"OPENROUTER_API_KEY", "OPENROUTER_MODEL", "OPENROUTER_MODELS",
+		"GROQ_API_KEY", "GROQ_MODEL",
+		"OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_MODEL", "OPENAI_COMPATIBLE_API_KEY",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+// [F1207-68] TestBuildChainFromEnv_F1207_68_RedactsUserinfo: the startup WARN
+// for a provider-config error no longer carries BASE_URL userinfo, and stays
+// bounded.
+func TestBuildChainFromEnv_F1207_68_RedactsUserinfo(t *testing.T) {
+	const pw = "PWSENTINEL9"
+	const warnMsg = "llm: openai-compatible provider config error, skipping"
+
+	t.Run("control", func(t *testing.T) {
+		_, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: "ftp://u:" + pw + "@public-api.test/", Model: "m"})
+		if err == nil {
+			t.Fatal("want a config error")
+		}
+		const want = "openai-compatible: BASE_URL" + " must be an http:// or https:// URL"
+		if err.Error() != want {
+			t.Fatalf("error = %q, want %q", err.Error(), want)
+		}
+		if strings.Contains(err.Error(), pw) {
+			t.Fatal("control: the constructor error echoes the password")
+		}
+	})
+	t.Run("userinfo", func(t *testing.T) {
+		resetLLMEnv(t)
+		t.Setenv("AI_PROVIDER", "openai-compatible")
+		t.Setenv("OPENAI_COMPATIBLE_BASE_URL", "ftp://u:"+pw+"@public-api.test/")
+		t.Setenv("OPENAI_COMPATIBLE_MODEL", "m")
+		buf := captureLogs(t)
+		chain := BuildChainFromEnv()
+		if chain.Len() != 0 {
+			t.Errorf("chain.Len() = %d, want 0", chain.Len())
+		}
+		out := buf.String()
+		if !strings.Contains(out, warnMsg) {
+			t.Errorf("WARN missing: %s", out)
+		}
+		if strings.Contains(out, pw) {
+			t.Errorf("log leaks the password: %s", out)
+		}
+	})
+	t.Run("bounded", func(t *testing.T) {
+		resetLLMEnv(t)
+		t.Setenv("AI_PROVIDER", "openai-compatible")
+		t.Setenv("OPENAI_COMPATIBLE_BASE_URL", "ftp://u:"+pw+"@"+strings.Repeat("h", 5000)+".test/")
+		t.Setenv("OPENAI_COMPATIBLE_MODEL", "m")
+		buf := captureLogs(t)
+		_ = BuildChainFromEnv()
+		if buf.Len() >= 1024 {
+			t.Errorf("log buffer is %d bytes, want < 1024", buf.Len())
+		}
+		if strings.Contains(buf.String(), pw) {
+			t.Error("log leaks the password")
+		}
+	})
+	t.Run("no_secret_unchanged", func(t *testing.T) {
+		resetLLMEnv(t)
+		t.Setenv("AI_PROVIDER", "openai-compatible")
+		t.Setenv("OPENAI_COMPATIBLE_BASE_URL", "http://public-api.test:11434")
+		buf := captureLogs(t)
+		chain := BuildChainFromEnv()
+		if chain.Len() != 0 {
+			t.Errorf("chain.Len() = %d, want 0", chain.Len())
+		}
+		if !strings.Contains(buf.String(), "OPENAI_COMPATIBLE_MODEL is required") {
+			t.Errorf("WARN text mangled or missing: %s", buf.String())
+		}
+	})
+}
+
+// providerWarnMessage returns the message of a slog.Warn call whose message
+// contains "provider config error, skipping", or "" for any other node.
+func providerWarnMessage(n ast.Node) (*ast.CallExpr, string) {
+	call, ok := n.(*ast.CallExpr)
+	if !ok || len(call.Args) < 1 {
+		return nil, ""
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Warn" {
+		return nil, ""
+	}
+	if pkg, isIdent := sel.X.(*ast.Ident); !isIdent || pkg.Name != "slog" {
+		return nil, ""
+	}
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return nil, ""
+	}
+	msg, err := strconv.Unquote(lit.Value)
+	if err != nil || !strings.Contains(msg, "provider config error, skipping") {
+		return nil, ""
+	}
+	return call, msg
+}
+
+// errAttrValue returns the expression logged under the "err" key.
+func errAttrValue(call *ast.CallExpr) ast.Expr {
+	for i := 1; i+1 < len(call.Args); i++ {
+		if k, ok := call.Args[i].(*ast.BasicLit); ok && k.Value == `"err"` {
+			return call.Args[i+1]
+		}
+	}
+	return nil
+}
+
+// isRedactBoundedCall reports whether e is a call to redactBounded.
+func isRedactBoundedCall(e ast.Expr) bool {
+	inner, ok := e.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := inner.Fun.(*ast.Ident)
+	return ok && fn.Name == "redactBounded"
+}
+
+// [F1207-68] TestBuildChainFromEnv_F1207_68_NoRawErrInWarn is a structural
+// guard: three of the four provider-config WARNs cannot be triggered from env
+// today, so every such slog.Warn in env.go must log redactBounded(...), never
+// the bare err.
+func TestBuildChainFromEnv_F1207_68_NoRawErrInWarn(t *testing.T) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "env.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		call, msg := providerWarnMessage(n)
+		if call == nil {
+			return true
+		}
+		found++
+		val := errAttrValue(call)
+		switch {
+		case val == nil:
+			t.Errorf("%q: no \"err\" attribute", msg)
+		case !isRedactBoundedCall(val):
+			t.Errorf("%q: err value is not redactBounded(...) (raw error logged)", msg)
+		}
+		return true
+	})
+	if found != 4 {
+		t.Errorf("found %d provider-config WARN calls, want 4 (scanner vacuous or code changed)", found)
+	}
+}
+
+// [SE221-01] TestBuildChainFromEnv_SE221_01_MalformedBaseURLNoSecret: a
+// malformed OPENAI_COMPATIBLE_BASE_URL never puts its credentials in the log,
+// whatever shape the malformation takes.
+func TestBuildChainFromEnv_SE221_01_MalformedBaseURLNoSecret(t *testing.T) {
+	const warnMsg = "provider config error, skipping"
+	const leak = "SENTINEL9"
+	cases := []struct{ name, url string }{
+		{"a_slash_in_password", "https://u:PWSENTINEL9/x@public-api.test/"},
+		{"b_space_in_password", "https://u:PW SENTINEL9@public-api.test/"},
+		{"c_bad_percent_escape", "https://u:PWSENTINEL9%zz@public-api.test/"},
+		{"d_missing_scheme", "u:PWSENTINEL9@public-api.test:11434"},
+		{"e_missing_scheme_token_in_user", "PWSENTINEL9@public-api.test"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetLLMEnv(t)
+			t.Setenv("AI_PROVIDER", "openai-compatible")
+			t.Setenv("OPENAI_COMPATIBLE_BASE_URL", tc.url)
+			t.Setenv("OPENAI_COMPATIBLE_MODEL", "m")
+			buf := captureLogs(t)
+			_ = BuildChainFromEnv()
+			if !strings.Contains(buf.String(), warnMsg) {
+				t.Fatalf("WARN missing, row is vacuous: %s", buf.String())
+			}
+			if strings.Contains(buf.String(), leak) {
+				t.Errorf("log leaks the secret: %s", buf.String())
+			}
+		})
+	}
+	t.Run("native_at_parse_succeeds", func(t *testing.T) {
+		resetLLMEnv(t)
+		t.Setenv("AI_PROVIDER", "openai-compatible")
+		t.Setenv("OPENAI_COMPATIBLE_BASE_URL", "https://u:PW@PWSENTINEL9@public-api.test/")
+		t.Setenv("OPENAI_COMPATIBLE_MODEL", "m")
+		buf := captureLogs(t)
+		_ = BuildChainFromEnv()
+		if strings.Contains(buf.String(), leak) {
+			t.Errorf("log leaks the secret: %s", buf.String())
+		}
+	})
 }

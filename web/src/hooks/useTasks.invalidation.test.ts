@@ -95,6 +95,49 @@ describe('useCreateTask invalidations', () => {
     expect(calledKeys).toContain(JSON.stringify(['dashboard', 'stats']))
     expect(calledKeys).toContain(JSON.stringify(['dashboard', 'automation-feed']))
   })
+
+  it("F1207-64 useCreateTask invalidates ['tasks'] so useAllTasks lists refresh", async () => {
+    const { Wrapper, queryClient } = makeWrapper()
+    queryClient.setQueryData(['tasks', 'active'], [])
+    queryClient.setQueryData(['tasks', 'all'], [])
+    queryClient.setQueryData(['knowledge'], [])
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    apiFetchMock.mockResolvedValueOnce({ id: 'new-task', status: 'pending' })
+
+    const { result } = renderHook(() => useCreateTask(), { wrapper: Wrapper })
+
+    await act(async () => {
+      result.current.mutate({ title: 'Test task', priority: 2 })
+    })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(queryClient.getQueryState(['tasks', 'active'])?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(['tasks', 'all'])?.isInvalidated).toBe(true)
+    // An unrelated key must not be touched (a blanket invalidateQueries() would flip it).
+    expect(queryClient.getQueryState(['knowledge'])?.isInvalidated).toBe(false)
+
+    const calledKeys = invalidateSpy.mock.calls.map((c) => JSON.stringify((c[0] as { queryKey: unknown[] }).queryKey))
+    expect(calledKeys).toContain(JSON.stringify(['tasks']))
+  })
+
+  it("F1207-64 useCreateTask does not invalidate ['tasks'] when the POST fails", async () => {
+    const { Wrapper, queryClient } = makeWrapper()
+    queryClient.setQueryData(['tasks', 'active'], [])
+
+    apiFetchMock.mockRejectedValueOnce(new Error('500: server error'))
+
+    const { result } = renderHook(() => useCreateTask(), { wrapper: Wrapper })
+
+    await act(async () => {
+      result.current.mutate({ title: 'Test task', priority: 2 })
+    })
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+
+    expect(queryClient.getQueryState(['tasks', 'active'])?.isInvalidated).toBe(false)
+  })
 })
 
 describe('useCompleteTask onError toast', () => {

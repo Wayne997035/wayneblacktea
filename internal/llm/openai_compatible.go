@@ -34,6 +34,10 @@ type OpenAICompatibleClient struct {
 	model    string
 	http     *http.Client
 	endpoint string // e.g. http://localhost:11434/v1/chat/completions
+	// userinfo comes from BASE_URL and is only sent as Basic auth at request
+	// time; it is never part of endpoint, so no error text can echo it.
+	// [SE221-09]
+	userinfo *url.Userinfo
 }
 
 // OpenAICompatibleConfig holds construction inputs read from env.
@@ -67,7 +71,7 @@ func NewOpenAICompatibleClient(cfg OpenAICompatibleConfig) (*OpenAICompatibleCli
 	// DNS-rebinding protection is enforced at connect time by SafeDial.
 	parsed, err := url.Parse(baseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("openai-compatible: BASE_URL must be http or https, got %q", baseURL)
+		return nil, errors.New("openai-compatible: BASE_URL must be an http:// or https:// URL")
 	}
 	if host := parsed.Hostname(); host != "" {
 		if ip := net.ParseIP(host); ip != nil {
@@ -81,11 +85,19 @@ func NewOpenAICompatibleClient(cfg OpenAICompatibleConfig) (*OpenAICompatibleCli
 	httpguard.SetClientBudget(safeClient, openAICompatibleTimeout)
 
 	endpoint := strings.TrimRight(baseURL, "/") + "/v1/chat/completions"
+	var userinfo *url.Userinfo
+	if parsed.User != nil {
+		// [SE221-09] keep the credential out of the URL string net/http echoes.
+		userinfo = parsed.User
+		parsed.User = nil
+		endpoint = strings.TrimRight(parsed.String(), "/") + "/v1/chat/completions"
+	}
 	return &OpenAICompatibleClient{
 		apiKey:   cfg.APIKey,
 		model:    model,
 		http:     safeClient,
 		endpoint: endpoint,
+		userinfo: userinfo,
 	}, nil
 }
 
@@ -141,6 +153,10 @@ func (c *OpenAICompatibleClient) completeJSON(ctx context.Context, req JSONReque
 	httpReq.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	} else if c.userinfo != nil {
+		// [SE221-09] same header net/http would have derived from URL userinfo.
+		p, _ := c.userinfo.Password()
+		httpReq.SetBasicAuth(c.userinfo.Username(), p)
 	}
 
 	resp, err := c.http.Do(httpReq)

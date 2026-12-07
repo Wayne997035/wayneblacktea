@@ -1,13 +1,16 @@
 package llm
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -158,6 +161,201 @@ func TestSanitiseProviderErr_F1207_47_NonSDKRedacted(t *testing.T) {
 		got := sanitiseClaudeErr(realSDKError(t))
 		if want := "anthropic API error: status=400 request_id=req_x"; got.Error() != want {
 			t.Errorf("got %q, want %q", got.Error(), want)
+		}
+	})
+}
+
+// hostileTransportText is the 4 MiB text net/http builds for a 1 MiB
+// non-printable status line (literal backslash-x-0-1).
+func hostileTransportText() string {
+	return "malformed HTTP response \"" + strings.Repeat("\\x01", 1<<20) + "\""
+}
+
+// [F1207-51] TestSanitiseTransportErr_F1207_51_BoundedOn4MiB: AC 1.
+func TestSanitiseTransportErr_F1207_51_BoundedOn4MiB(t *testing.T) {
+	in := errors.New(hostileTransportText())
+	if len(in.Error()) < 4<<20 {
+		t.Fatalf("positive control: input is %d bytes, want >= 4 MiB", len(in.Error()))
+	}
+	start := time.Now()
+	got := sanitiseTransportErr(in)
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("took %s, bound 1s", d)
+	}
+	var re *redactedErr
+	if !errors.As(got, &re) {
+		t.Fatalf("result is %T, want *redactedErr", got)
+	}
+	msg := got.Error()
+	if len(msg) > 1027 {
+		t.Errorf("len = %d, want <= 1027", len(msg))
+	}
+	if !strings.HasSuffix(msg, "...") || !strings.HasPrefix(msg, "malformed HTTP response \"") {
+		t.Errorf("shape wrong: %q...%q", msg[:30], msg[len(msg)-10:])
+	}
+}
+
+// [F1207-51] TestSanitiseTransportErr_F1207_51_TruncationKeepsIdentity: AC 7.
+func TestSanitiseTransportErr_F1207_51_TruncationKeepsIdentity(t *testing.T) {
+	in := fmt.Errorf("%s: %w", strings.Repeat("x", 1500), context.DeadlineExceeded)
+	r := sanitiseTransportErr(in)
+	if want := strings.Repeat("x", 1024) + "..."; r.Error() != want {
+		t.Errorf("Error() len %d, want %d", len(r.Error()), len(want))
+	}
+	if !errors.Is(r, context.DeadlineExceeded) {
+		t.Error("errors.Is(DeadlineExceeded) = false")
+	}
+	if errors.Unwrap(r) != nil {
+		t.Error("result has Unwrap, raw error reachable")
+	}
+}
+
+// [F1207-51] TestSanitiseTransportErr_F1207_51_Boundary: AC 8.
+func TestSanitiseTransportErr_F1207_51_Boundary(t *testing.T) {
+	in1024 := errors.New(strings.Repeat("x", 1024))
+	if got := sanitiseTransportErr(in1024); got != in1024 {
+		t.Errorf("1024 bytes: got a different error %T", got)
+	}
+	in1025 := errors.New(strings.Repeat("x", 1025))
+	got := sanitiseTransportErr(in1025)
+	var re *redactedErr
+	if !errors.As(got, &re) {
+		t.Fatalf("1025 bytes: result is %T, want *redactedErr", got)
+	}
+	if want := strings.Repeat("x", 1024) + "..."; got.Error() != want {
+		t.Errorf("1025 bytes: Error() len %d, want %d", len(got.Error()), len(want))
+	}
+}
+
+// serveMalformedStatusLine starts a raw TCP server: it reads the request up
+// to the blank line, writes 1 MiB of \x01 plus CRLF, and closes.
+func serveMalformedStatusLine(t *testing.T) string {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }() // throwaway test connection
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				br := bufio.NewReader(c)
+				for {
+					line, rerr := br.ReadString('\n')
+					if rerr != nil || line == "\r\n" {
+						break
+					}
+				}
+				_, _ = c.Write([]byte(strings.Repeat("\x01", 1<<20) + "\r\n")) // client aborts early; write error expected
+			}(conn)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// [F1207-51] TestTransportErr_F1207_51_MalformedStatusLineEndToEnd: AC 3.
+// setEndpoint's client has no header limit (F1207-59 deliberately does not
+// cover it), so this is the user path where the unbounded text arrives.
+func TestTransportErr_F1207_51_MalformedStatusLineEndToEnd(t *testing.T) {
+	addr := serveMalformedStatusLine(t)
+
+	// Positive control: a plain client really gets a > 1 MiB error text.
+	plainReq, rerr := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr, http.NoBody)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	resp, cerr := (&http.Client{Timeout: 10 * time.Second}).Do(plainReq)
+	if cerr == nil {
+		_ = resp.Body.Close()
+		t.Fatal("positive control: plain GET succeeded")
+	}
+	if len(cerr.Error()) <= 1<<20 {
+		t.Fatalf("positive control: plain client error is %d bytes, want > 1 MiB: %.80q", len(cerr.Error()), cerr.Error())
+	}
+
+	buf := captureLogs(t)
+	client, err := NewOpenRouterClient(OpenRouterConfig{APIKey: "k", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.setEndpoint("http://" + addr)
+	chain := NewChain(client)
+
+	start := time.Now()
+	_, err = chain.CompleteJSON(context.Background(), JSONRequest{Task: "t", System: "s", User: "u"})
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("CompleteJSON took %s, bound 1s", d)
+	}
+	var all *ErrAllProvidersFailed
+	if !errors.As(err, &all) || len(all.Attempts) != 1 {
+		t.Fatalf("err = %v, want *ErrAllProvidersFailed with 1 attempt", err)
+	}
+	var retry *Retryable
+	if !errors.As(all.Attempts[0].Err, &retry) {
+		t.Fatalf("attempt err is %T, want *Retryable", all.Attempts[0].Err)
+	}
+	if retry.Reason != "network" {
+		t.Errorf("Reason = %q, want network", retry.Reason)
+	}
+	if n := len(retry.Err.Error()); n > 1027 {
+		t.Errorf("retry.Err.Error() = %d bytes, want <= 1027", n)
+	}
+	if buf.Len() >= 4096 {
+		t.Errorf("log buffer is %d bytes, want < 4096", buf.Len())
+	}
+}
+
+// [F1207-67] TestSanitiseClaudeErr_F1207_67_RequestIDBounded.
+func TestSanitiseClaudeErr_F1207_67_RequestIDBounded(t *testing.T) {
+	mk := func(status int, id string) error {
+		return sanitiseClaudeErr(&anthropic.Error{StatusCode: status, RequestID: id})
+	}
+	pre := func(status int) string { return fmt.Sprintf("anthropic API error: status=%d request_id=", status) }
+	cases := []struct {
+		name   string
+		status int
+		id     string
+		want   string
+	}{
+		{"normal", 429, "req_011CeME4MStM56TRJaC3dWRJ", pre(429) + "req_011CeME4MStM56TRJaC3dWRJ"},
+		{"exactly64", 429, "req_" + strings.Repeat("a", 60), pre(429) + "req_" + strings.Repeat("a", 60)},
+		{"65bytes", 429, "req_" + strings.Repeat("a", 61), pre(429) + "req_" + strings.Repeat("a", 60) + "..."},
+		{"key_shaped", 429, "sk-ant-api03-AAAAAAAAAAAAAAAA", pre(429) + "[REDACTED]"},
+		{"field_shaped", 429, "req_x api_key=SECRETVALUE0123", pre(429) + "req_x api_key=[REDACTED]"},
+		{"straddle", 429, strings.Repeat("x", 50) + " Bearer KKKKKKKKKKKK", pre(429) + strings.Repeat("x", 50) + " Bearer [REDAC..."},
+		// Added beyond the spec rows: the spec's "straddle" row survives a
+		// cut-before-redact mutation because the Bearer rule has no minimum
+		// length. A bare sk- key cut to fewer than 8 key characters does leak.
+		{"straddle_bare_key", 429, strings.Repeat("x", 55) + " sk-KKKKKKKKKKKK", pre(429) + strings.Repeat("x", 55) + " [REDACTE..."},
+		{"empty", 429, "", pre(429)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mk(tc.status, tc.id).Error()
+			if got != tc.want {
+				t.Errorf("got %q\nwant %q", got, tc.want)
+			}
+			var apiErr *anthropic.Error
+			if errors.As(mk(tc.status, tc.id), &apiErr) {
+				t.Error("raw *anthropic.Error reachable")
+			}
+		})
+	}
+	t.Run("4MiB", func(t *testing.T) {
+		id := strings.Repeat("x", 1<<22)
+		start := time.Now()
+		got := mk(500, id).Error()
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("took %s, bound 1s", d)
+		}
+		if want := pre(500) + strings.Repeat("x", 64) + "..."; got != want {
+			t.Errorf("got len %d, want len %d", len(got), len(want))
 		}
 	})
 }

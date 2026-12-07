@@ -22,6 +22,10 @@ const (
 	envOAICompatKey     = "OPENAI_COMPATIBLE_API_KEY"
 )
 
+// envErrMax bounds a provider-config error before it is logged. [F1207-68]
+// The text can carry BASE_URL userinfo, so it goes through redactBounded.
+const envErrMax = 256
+
 // BuildChainFromEnv reads the provider routing env vars and returns a Chain
 // composed of the providers whose keys are actually present.
 //
@@ -37,8 +41,8 @@ const (
 // Providers whose API key is empty are silently skipped — this is NOT a retry
 // attempt; missing-key never reaches the chain.
 //
-// Configuration errors (e.g. OPENROUTER_API_KEY set but neither
-// OPENROUTER_MODEL nor OPENROUTER_MODELS) are logged at WARN and the provider
+// Configuration errors (e.g. OPENAI_COMPATIBLE_BASE_URL set but
+// OPENAI_COMPATIBLE_MODEL empty) are logged at WARN and the provider
 // is skipped — degrading gracefully is preferred over a hard startup failure
 // for an optional feature.
 func BuildChainFromEnv() *Chain {
@@ -49,7 +53,7 @@ func BuildChainFromEnv() *Chain {
 		case "claude":
 			c, err := NewClaudeClient(ClaudeConfig{APIKey: os.Getenv(envClaudeKey)})
 			if err != nil {
-				slog.Warn("llm: claude provider config error, skipping", "err", err)
+				slog.Warn("llm: claude provider config error, skipping", "err", redactBounded(err.Error(), envErrMax))
 				continue
 			}
 			if c != nil {
@@ -62,7 +66,7 @@ func BuildChainFromEnv() *Chain {
 				Models: parseModelsList(os.Getenv(envOpenRouterModels)),
 			})
 			if err != nil {
-				slog.Warn("llm: openrouter provider config error, skipping", "err", err)
+				slog.Warn("llm: openrouter provider config error, skipping", "err", redactBounded(err.Error(), envErrMax))
 				continue
 			}
 			if c != nil {
@@ -74,7 +78,7 @@ func BuildChainFromEnv() *Chain {
 				Model:  os.Getenv(envGroqModel),
 			})
 			if err != nil {
-				slog.Warn("llm: groq provider config error, skipping", "err", err)
+				slog.Warn("llm: groq provider config error, skipping", "err", redactBounded(err.Error(), envErrMax))
 				continue
 			}
 			if c != nil {
@@ -87,7 +91,7 @@ func BuildChainFromEnv() *Chain {
 				APIKey:  os.Getenv(envOAICompatKey),
 			})
 			if err != nil {
-				slog.Warn("llm: openai-compatible provider config error, skipping", "err", err)
+				slog.Warn("llm: openai-compatible provider config error, skipping", "err", redactBounded(err.Error(), envErrMax))
 				continue
 			}
 			if c != nil {

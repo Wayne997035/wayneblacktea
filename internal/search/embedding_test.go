@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -149,5 +151,28 @@ func jsonResponse(status int, body []byte) *http.Response {
 		StatusCode: status,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body:       io.NopCloser(bytes.NewReader(body)),
+	}
+}
+
+// [SE221-01] Defence in depth: the "embedding disabled" WARN carries no
+// BASE_URL secret. (The constructor no longer echoes it; this guards the sink.)
+func TestNewEmbeddingClientFromEnv_SE221_01_WarnRedacted(t *testing.T) {
+	t.Setenv("EMBEDDING_PROVIDER", "openai-compatible")
+	t.Setenv("EMBEDDING_BASE_URL", "https://u:PWSENTINEL9/x@public-api.test/")
+	t.Setenv("EMBEDDING_MODEL", "m")
+	t.Setenv("EMBEDDING_API_KEY", "")
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	if got := NewEmbeddingClientFromEnv(); got != nil {
+		t.Fatalf("NewEmbeddingClientFromEnv() = %v, want nil", got)
+	}
+	if !strings.Contains(buf.String(), "embedding disabled") {
+		t.Fatalf("WARN missing, test is vacuous: %s", buf.String())
+	}
+	if strings.Contains(buf.String(), "SENTINEL9") {
+		t.Errorf("log leaks the secret: %s", buf.String())
 	}
 }

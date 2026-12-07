@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
 )
 
 const geminiEmbedURL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent"
@@ -47,7 +48,7 @@ func NewEmbeddingClientFromEnv() ContextEmbedder {
 			os.Getenv("EMBEDDING_API_KEY"),
 		)
 		if err != nil {
-			slog.Warn("search: openai-compatible embedding client misconfigured, embedding disabled", "err", err)
+			slog.Warn("search: openai-compatible embedding client misconfigured, embedding disabled", "err", redact.ForLLM(err.Error()))
 			return nil
 		}
 		if c == nil {

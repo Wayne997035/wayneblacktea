@@ -124,11 +124,15 @@ html.light {
   --color-status-active-bg:    #e8f5e9;
   --color-status-active-text:  #2e7d32;
   --color-status-on-hold-bg:   #fff3e0;
-  --color-status-on-hold-text: #e65100;
+  --color-status-on-hold-text: #b34700;
   --color-status-completed-bg: #e3f2fd;
   --color-status-completed-text: #0277bd;
   --color-status-archived-bg:  #f5f5f5;
   --color-status-archived-text:#546e7a;
+  --color-error-bg:            #fdecea;
+  --color-error:               #c62828;
+  --color-warning:             #b34700;
+  --color-warning-bg:          #fff3e0;
 }
 ```
 
@@ -1070,13 +1074,10 @@ Cards and borders transition via the CSS variable change — no JS needed. Durat
 
 **Persistence:** `localStorage.setItem('wbt-theme', isDark ? 'dark' : 'light')`. On app init, read before first render to avoid flash:
 ```html
-<!-- in index.html <head>, before any scripts -->
-<script>
-  if (localStorage.getItem('wbt-theme') === 'light') {
-    document.documentElement.classList.add('light');
-  }
-</script>
+<!-- in index.html <head>, before any scripts: classic, synchronous (no module/defer/async) -->
+<script src="/theme-init.js"></script>
 ```
+`web/public/theme-init.js` holds the one-line `localStorage.getItem('wbt-theme') === 'light'` check (wrapped in try/catch) that adds the `light` class. It is a same-origin file, not an inline script, because the server CSP (`script-src 'self'`) forbids inline script. [F1207-65]
 
 ### 5.3 Loading States (Skeleton Screens)
 

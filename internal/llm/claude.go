@@ -182,6 +182,12 @@ func classifyClaudeErr(err error) string {
 	return reasonProviderErr
 }
 
+// claudeRequestIDMax caps the request id echoed in an error. [F1207-67]
+// Documented ids are "req_" + 24 characters (28 bytes); 64 leaves more than 2x
+// headroom and fits a 36-character UUID from a gateway. The documented maximum
+// length is not specified (unverified).
+const claudeRequestIDMax = 64
+
 // sanitiseClaudeErr reduces an Anthropic API error to status + request-id only.
 // *anthropic.Error.Error() embeds the full request URL (which may carry base-URL
 // userinfo such as a proxy password) and the raw response body; client.go forbids
@@ -191,7 +197,10 @@ func classifyClaudeErr(err error) string {
 func sanitiseClaudeErr(err error) error {
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
-		return fmt.Errorf("anthropic API error: status=%d request_id=%s", apiErr.StatusCode, apiErr.RequestID)
+		// [F1207-67] request_id is a response-header value the server controls:
+		// bound it and run it through the same redaction as other error text.
+		return fmt.Errorf("anthropic API error: status=%d request_id=%s", apiErr.StatusCode,
+			redactBounded(apiErr.RequestID, claudeRequestIDMax))
 	}
 	return sanitiseTransportErr(err)
 }

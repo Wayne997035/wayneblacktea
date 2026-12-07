@@ -5,14 +5,11 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Control Room</title>
-    <!-- Anti-FOUC: apply light theme before React hydrates -->
-    <script>
-      try {
-        if (localStorage.getItem('wbt-theme') === 'light') {
-          document.documentElement.classList.add('light')
-        }
-      } catch {}
-    </script>
+    <!-- [F1207-65] Anti-FOUC: apply light theme before React hydrates. Theme init is loaded
+         from a same-origin file because the server CSP (script-src 'self') forbids inline
+         script. It must stay a classic, synchronous tag (no module, defer or async) so the
+         class is set before first paint. -->
+    <script src="/theme-init.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
