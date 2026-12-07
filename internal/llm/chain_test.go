@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/google/uuid"
@@ -986,5 +987,525 @@ func TestChain_F1207_39_DetailRedactedAtLogSink(t *testing.T) {
 				t.Errorf("WARN leaks the key; log:\n%s", got)
 			}
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// F1207-33..36, F1207-48: 429 retry-after cooldown in the Chain.
+// ---------------------------------------------------------------------------
+
+// fakeClock is an injectable chain clock.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{t: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+}
+
+func (f *fakeClock) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.t
+}
+
+func (f *fakeClock) Advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.t = f.t.Add(d)
+}
+
+// armStub is a goroutine-safe provider. While ok is false it fails with a
+// Retryable of the given reason carrying RetryAfter; calls are counted
+// atomically (stubClient.calls is a plain int).
+type armStub struct {
+	name   string
+	reason string // empty = http_429
+	calls  atomic.Int64
+	ra     atomic.Int64 // RetryAfter in nanoseconds
+	ok     atomic.Bool
+	gate   func()
+}
+
+func newArmStub(name string, ra time.Duration) *armStub {
+	s := &armStub{name: name}
+	s.ra.Store(int64(ra))
+	return s
+}
+
+func (s *armStub) Name() string { return s.name }
+func (s *armStub) CompleteJSON(_ context.Context, _ JSONRequest) (string, error) {
+	s.calls.Add(1)
+	if s.gate != nil {
+		s.gate()
+	}
+	if s.ok.Load() {
+		return "{}", nil
+	}
+	reason := s.reason
+	if reason == "" {
+		reason = reasonHTTP429
+	}
+	return "", &Retryable{
+		Provider: s.name, Reason: reason, RetryAfter: time.Duration(s.ra.Load()),
+		Err: errors.New("status 429: slow down"),
+	}
+}
+
+// okStub always answers and counts calls atomically.
+func newOKStub(name string) *armStub {
+	s := &armStub{name: name}
+	s.ok.Store(true)
+	return s
+}
+
+func clockChain(clk *fakeClock, ps ...JSONClient) *Chain {
+	c := NewChain(ps...)
+	c.now = clk.Now
+	return c
+}
+
+func callOnce(t *testing.T, c *Chain) error {
+	t.Helper()
+	_, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	return err
+}
+
+func countLines(s string, subs ...string) int {
+	n := 0
+	for _, line := range strings.Split(s, "\n") {
+		ok := true
+		for _, sub := range subs {
+			if !strings.Contains(line, sub) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			n++
+		}
+	}
+	return n
+}
+
+// TestChain_F1207_33_SkipsDuringCooldown: A answers 429 + 300s once, then is
+// not called until the hint expires.
+func TestChain_F1207_33_SkipsDuringCooldown(t *testing.T) {
+	captureLogsSafe(t)
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newOKStub("b")
+	c := clockChain(clk, a, b)
+	steps := []struct {
+		advance time.Duration
+		wantA   int64
+		wantB   int64
+	}{{0, 1, 1}, {10 * time.Second, 1, 2}, {289 * time.Second, 1, 3}} // t0, +10s, +299s
+	for _, st := range steps {
+		clk.Advance(st.advance)
+		if err := callOnce(t, c); err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		if a.calls.Load() != st.wantA || b.calls.Load() != st.wantB {
+			t.Errorf("A=%d B=%d, want A=%d B=%d", a.calls.Load(), b.calls.Load(), st.wantA, st.wantB)
+		}
+	}
+}
+
+// TestChain_F1207_33_ExpiryRecoversAndRearms: exactly at the deadline the
+// provider is called again; a fresh 429 re-arms; success leaves no entry.
+func TestChain_F1207_33_ExpiryRecoversAndRearms(t *testing.T) {
+	captureLogsSafe(t)
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newOKStub("b")
+	c := clockChain(clk, a, b)
+	_ = callOnce(t, c) // t0: arms 300s
+	a.ra.Store(int64(60 * time.Second))
+	clk.Advance(300 * time.Second) // exactly the deadline: allowed
+	_ = callOnce(t, c)
+	if a.calls.Load() != 2 {
+		t.Fatalf("A calls at exactly t0+300s = %d, want 2", a.calls.Load())
+	}
+	clk.Advance(10 * time.Second) // +310s: re-armed until +360s
+	_ = callOnce(t, c)
+	if a.calls.Load() != 2 {
+		t.Errorf("A calls at +310s = %d, want 2 (re-armed)", a.calls.Load())
+	}
+	clk.Advance(51 * time.Second) // +361s
+	a.ok.Store(true)
+	_ = callOnce(t, c)
+	if a.calls.Load() != 3 {
+		t.Errorf("A calls at +361s = %d, want 3", a.calls.Load())
+	}
+	c.cooldownMu.Lock()
+	_, lingering := c.cooldown["a"]
+	c.cooldownMu.Unlock()
+	if lingering {
+		t.Error("an expired cooldown entry lingers after A succeeded")
+	}
+}
+
+// TestChain_F1207_33_NoHintNoCooldown: only a 429 WITH a retry time arms.
+func TestChain_F1207_33_NoHintNoCooldown(t *testing.T) {
+	tests := []struct {
+		name   string
+		reason string
+		ra     time.Duration
+	}{
+		{"429 without hint", reasonHTTP429, 0},
+		{"5xx with hint", reasonHTTP5xx, 60 * time.Second},
+		{"claude shaped 429 without hint", reasonHTTP429, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captureLogsSafe(t)
+			clk := newFakeClock()
+			a := newArmStub("a", tc.ra)
+			a.reason = tc.reason
+			c := clockChain(clk, a, newOKStub("b"))
+			for i := 0; i < 3; i++ {
+				clk.Advance(time.Second)
+				_ = callOnce(t, c)
+			}
+			if a.calls.Load() != 3 {
+				t.Errorf("A calls = %d, want 3 (no cooldown)", a.calls.Load())
+			}
+		})
+	}
+}
+
+// TestChain_F1207_33_EndToEndGroqHeader: a real Groq client answering 429 +
+// Retry-After is skipped by the chain; the control without the header is not.
+func TestChain_F1207_33_EndToEndGroqHeader(t *testing.T) {
+	run := func(t *testing.T, header string) (groq, or [3]int64) {
+		t.Helper()
+		captureLogsSafe(t)
+		var gHits, oHits atomic.Int64
+		gs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			gHits.Add(1)
+			if header != "" {
+				w.Header().Set("Retry-After", header)
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+		}))
+		defer gs.Close()
+		os := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			oHits.Add(1)
+			_, _ = w.Write([]byte(makeOpenRouterResponse("{}")))
+		}))
+		defer os.Close()
+		clk := newFakeClock()
+		c := clockChain(clk, newTestGroqClient(t, gs.URL, ""), newTestOpenRouterClient(t, os.URL, "x/y", nil))
+		for i, adv := range []time.Duration{0, 10 * time.Second, 291 * time.Second} { // t0, +10s, +301s
+			clk.Advance(adv)
+			if err := callOnce(t, c); err != nil {
+				t.Fatalf("call %d: %v", i, err)
+			}
+			groq[i], or[i] = gHits.Load(), oHits.Load()
+		}
+		return groq, or
+	}
+	g, o := run(t, "300")
+	if g != [3]int64{1, 1, 2} || o != [3]int64{1, 2, 3} {
+		t.Errorf("with Retry-After: groq %v openrouter %v, want [1 1 2] [1 2 3]", g, o)
+	}
+	g, o = run(t, "")
+	if g != [3]int64{1, 2, 3} || o != [3]int64{1, 2, 3} {
+		t.Errorf("control without header: groq %v openrouter %v, want [1 2 3] [1 2 3]", g, o)
+	}
+}
+
+// primeLogs captures logs race-safely and returns a reader for the buffer.
+func primeLogs(t *testing.T) (*syncBuf, func() string) {
+	t.Helper()
+	buf := captureLogsSafe(t)
+	return buf, func() string { return buf.String() }
+}
+
+// TestChain_F1207_34_SkipIsNotAFailure: AC 10 + 10b. A skip touches no health
+// counter, no window, no notifier event, and logs no WARN.
+func TestChain_F1207_34_SkipIsNotAFailure(t *testing.T) {
+	// Positive control: this wiring observes sustained-failure events at all.
+	t.Run("control notifier observes events", func(t *testing.T) {
+		captureLogsSafe(t)
+		nz := newRecNotifier()
+		z := &patternStub{name: "z", model: "mz"}
+		cz := NewChain(z)
+		cz.SetNotifier(nz)
+		drive(cz, z, sustainedFailureThreshold, func(int) bool { return true })
+		nz.expect(t, 1)
+	})
+
+	buf, logs := primeLogs(t)
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newOKStub("b")
+	n := newRecNotifier()
+	c := clockChain(clk, a, b)
+	c.SetNotifier(n)
+	_ = callOnce(t, c) // priming: A arms, B answers
+	n.expect(t, 0)     // one failure is below the threshold
+	primingLen := len(logs())
+
+	snap := func() (ProviderHealth, int, int) {
+		var ph ProviderHealth
+		for _, h := range c.Health() {
+			if h.Provider == "a" {
+				ph = h
+			}
+		}
+		c.health.mu.Lock()
+		defer c.health.mu.Unlock()
+		w := c.health.windows["a"]
+		return ph, w.n, w.fails
+	}
+	before, wn, wf := snap()
+	for i := 1; i <= 2*sustainedFailureThreshold; i++ {
+		clk.Advance(time.Second)
+		_ = callOnce(t, c)
+	}
+	n.expect(t, 0)
+	after, wn2, wf2 := snap()
+	if after.Calls != before.Calls || after.Failures != before.Failures || after.ConsecutiveFailures != before.ConsecutiveFailures {
+		t.Errorf("A health changed by skips: before %+v after %+v", before, after)
+	}
+	if wn != wn2 || wf != wf2 {
+		t.Errorf("A window changed by skips: n %d->%d fails %d->%d", wn, wn2, wf, wf2)
+	}
+	if a.calls.Load() != 1 {
+		t.Errorf("A calls = %d, want 1", a.calls.Load())
+	}
+	if got := countLines(buf.String()[primingLen:], "level=WARN"); got != 0 {
+		t.Errorf("%d WARN lines after priming, want 0", got)
+	}
+}
+
+// TestChain_F1207_34_ArmingCallCountedOnce: the arming 429 is 1 failure,
+// 1 WARN, 1 INFO; the skipped calls after it add none of those.
+func TestChain_F1207_34_ArmingCallCountedOnce(t *testing.T) {
+	buf := captureLogsSafe(t)
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newOKStub("b")
+	c := clockChain(clk, a, b)
+	_ = callOnce(t, c)
+	text := buf.String()
+	if got := countLines(text, "level=WARN", "provider=a"); got != 1 {
+		t.Errorf("WARN lines for a = %d, want 1", got)
+	}
+	if got := countLines(text, "level=INFO", "llm: provider cooling down"); got != 1 {
+		t.Errorf("INFO cooling down lines = %d, want 1", got)
+	}
+	if countLines(text, "level=INFO", "llm: provider cooling down", "status 429") != 0 {
+		t.Error("INFO line carries error text")
+	}
+	for _, h := range c.Health() {
+		if h.Provider == "a" && h.Failures != 1 {
+			t.Errorf("A Failures = %d, want 1", h.Failures)
+		}
+	}
+	mark := len(text)
+	clk.Advance(time.Second)
+	_ = callOnce(t, c)
+	rest := buf.String()[mark:]
+	if countLines(rest, "level=WARN", "provider=a")+countLines(rest, "cooling down", "level=INFO") != 0 {
+		t.Errorf("skipped call logged WARN/INFO for a:\n%s", rest)
+	}
+}
+
+// bothCooling arms two stubs with one priming call and returns the chain.
+func bothCooling(t *testing.T) (*Chain, *fakeClock, *armStub, *armStub) {
+	t.Helper()
+	clk := newFakeClock()
+	a, b := newArmStub("a", 300*time.Second), newArmStub("b", 300*time.Second)
+	c := clockChain(clk, a, b)
+	_ = callOnce(t, c)
+	if a.calls.Load() != 1 || b.calls.Load() != 1 {
+		t.Fatalf("priming: A=%d B=%d, want 1 and 1", a.calls.Load(), b.calls.Load())
+	}
+	return c, clk, a, b
+}
+
+// TestChain_F1207_35_AllCoolingReturnsAllFailed: every provider cooling is an
+// ErrAllProvidersFailed with cooling_down attempts and no provider call.
+func TestChain_F1207_35_AllCoolingReturnsAllFailed(t *testing.T) {
+	captureLogsSafe(t)
+	c, clk, a, b := bothCooling(t)
+	clk.Advance(time.Second)
+	err := callOnce(t, c)
+	var all *ErrAllProvidersFailed
+	if !errors.As(err, &all) {
+		t.Fatalf("err = %v, want *ErrAllProvidersFailed", err)
+	}
+	if len(all.Attempts) != 2 || all.Attempts[0].Reason != reasonCoolingDown || all.Attempts[1].Reason != reasonCoolingDown {
+		t.Errorf("attempts = %+v, want 2 cooling_down", all.Attempts)
+	}
+	if !strings.Contains(err.Error(), "a=cooling_down; b=cooling_down") {
+		t.Errorf("Error() = %q", err.Error())
+	}
+	if a.calls.Load() != 1 || b.calls.Load() != 1 {
+		t.Errorf("providers were called while cooling: A=%d B=%d", a.calls.Load(), b.calls.Load())
+	}
+}
+
+// TestChain_F1207_48_AllCoolingLogLevel: all cooling logs 3 Debug lines and
+// nothing louder; a real failure beside a cooling provider still logs ERROR.
+func TestChain_F1207_48_AllCoolingLogLevel(t *testing.T) {
+	t.Run("all cooling is debug only", func(t *testing.T) {
+		buf := captureLogsSafe(t)
+		c, clk, _, _ := bothCooling(t)
+		mark := len(buf.String())
+		clk.Advance(time.Second)
+		_ = callOnce(t, c)
+		rest := buf.String()[mark:]
+		if got := countLines(rest, "level=DEBUG"); got != 3 {
+			t.Errorf("DEBUG lines = %d, want 3 (2 skips + loop end); log:\n%s", got, rest)
+		}
+		for _, lvl := range []string{"level=INFO", "level=WARN", "level=ERROR"} {
+			if got := countLines(rest, lvl); got != 0 {
+				t.Errorf("%d %s lines, want 0; log:\n%s", got, lvl, rest)
+			}
+		}
+	})
+	t.Run("cooling plus a real failure still errors", func(t *testing.T) {
+		buf := captureLogsSafe(t)
+		clk := newFakeClock()
+		a := newArmStub("a", 300*time.Second)
+		b := newArmStub("b", 0)
+		b.reason = reasonHTTP5xx
+		c := clockChain(clk, a, b)
+		_ = callOnce(t, c) // arms A; B fails with http_5xx
+		mark := len(buf.String())
+		clk.Advance(time.Second)
+		_ = callOnce(t, c)
+		if got := countLines(buf.String()[mark:], "level=ERROR"); got != 1 {
+			t.Errorf("ERROR lines = %d, want 1", got)
+		}
+	})
+	t.Run("cooling plus a healthy provider succeeds", func(t *testing.T) {
+		captureLogsSafe(t)
+		clk := newFakeClock()
+		c := clockChain(clk, newArmStub("a", 300*time.Second), newOKStub("b"))
+		_ = callOnce(t, c)
+		clk.Advance(time.Second)
+		if err := callOnce(t, c); err != nil {
+			t.Errorf("err = %v, want nil", err)
+		}
+	})
+}
+
+// TestChain_F1207_35_CancelledCtxWhileCooling: a cancelled ctx with every
+// provider cooling returns ErrAllProvidersFailed (not the ctx error) and
+// calls nobody.
+func TestChain_F1207_35_CancelledCtxWhileCooling(t *testing.T) {
+	captureLogsSafe(t)
+	clk := newFakeClock()
+	a := newArmStub("a", 300*time.Second)
+	c := clockChain(clk, a)
+	_ = callOnce(t, c)
+	clk.Advance(time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := c.CompleteJSON(ctx, JSONRequest{Task: "t"})
+	var all *ErrAllProvidersFailed
+	if !errors.As(err, &all) || len(all.Attempts) != 1 || all.Attempts[0].Reason != reasonCoolingDown {
+		t.Fatalf("err = %v, want *ErrAllProvidersFailed with one cooling_down attempt", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		t.Error("errors.Is(err, context.Canceled) = true, pinned decision is false")
+	}
+	if a.calls.Load() != 1 {
+		t.Errorf("A calls = %d, want 1", a.calls.Load())
+	}
+}
+
+// TestChain_F1207_36_ConcurrentCooldown: 50 concurrent arms log INFO once and
+// the following 1000 calls never reach A. Run with -race -count=20.
+func TestChain_F1207_36_ConcurrentCooldown(t *testing.T) {
+	buf := captureLogsSafe(t)
+	const workers = 50
+	var inside atomic.Int64
+	release := make(chan struct{})
+	a := newArmStub("a", 300*time.Second)
+	a.gate = func() {
+		if inside.Add(1) == workers {
+			close(release)
+		}
+		<-release
+	}
+	b := newOKStub("b")
+	clk := newFakeClock()
+	c := clockChain(clk, a, b)
+
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+		}()
+	}
+	wg.Wait()
+	if a.calls.Load() != workers {
+		t.Fatalf("phase 1 A calls = %d, want %d", a.calls.Load(), workers)
+	}
+	if got := countLines(buf.String(), "level=INFO", "llm: provider cooling down"); got != 1 {
+		t.Errorf("INFO cooling down lines = %d, want exactly 1", got)
+	}
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+			}
+		}()
+	}
+	wg.Wait()
+	if a.calls.Load() != workers {
+		t.Errorf("phase 2 A calls = %d, want still %d", a.calls.Load(), workers)
+	}
+	if b.calls.Load() != workers+workers*20 {
+		t.Errorf("B calls = %d, want %d", b.calls.Load(), workers+workers*20)
+	}
+}
+
+// TestChain_F1207_33_SkipWritesNoLedgerRow: the arming 429 call is a ledger
+// row (zero tokens); skipped calls write none.
+func TestChain_F1207_33_SkipWritesNoLedgerRow(t *testing.T) {
+	captureLogsSafe(t)
+	clk := newFakeClock()
+	a := newArmStub("a", 300*time.Second)
+	b := &usageStub{name: "b", model: "mb", out: "{}", usage: Usage{InputTokens: 11, OutputTokens: 7}}
+	rec := &fakeCostRecorder{}
+	c := clockChain(clk, a, b)
+	c.SetCostRecorder(rec, nil)
+
+	_ = callOnce(t, c)
+	rows := rec.snapshot()
+	if len(rows) != 2 || rows[0].params.Model != "a" || rows[0].params.InputTokens != 0 ||
+		rows[1].params.Model != "mb" || rows[1].params.InputTokens != 11 || rows[1].params.OutputTokens != 7 {
+		t.Fatalf("after call 1: %+v, want [a zero row, mb {11,7}]", rows)
+	}
+	for _, adv := range []time.Duration{10, 10, 10} {
+		clk.Advance(adv * time.Second)
+		_ = callOnce(t, c)
+	}
+	rows = rec.snapshot()
+	if len(rows) != 5 {
+		t.Fatalf("rows after 4 calls = %d, want 5", len(rows))
+	}
+	for _, r := range rows[2:] {
+		if r.params.Model != "mb" {
+			t.Errorf("skipped call wrote a row for %q", r.params.Model)
+		}
+	}
+	// All-cooling variant: no new rows.
+	c2, clk2, _, _ := bothCooling(t)
+	rec2 := &fakeCostRecorder{}
+	c2.SetCostRecorder(rec2, nil)
+	clk2.Advance(time.Second)
+	_ = callOnce(t, c2)
+	if got := rec2.snapshot(); len(got) != 0 {
+		t.Errorf("all-cooling call wrote %d rows, want 0", len(got))
 	}
 }
