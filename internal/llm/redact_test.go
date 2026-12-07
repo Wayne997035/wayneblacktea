@@ -320,3 +320,97 @@ func TestRedact_F1207_51_NoUnboundedCallers(t *testing.T) {
 		}
 	}
 }
+
+// redactF52Rows is R72-R73 (the shapes F1207-52 now redacts).
+func redactF52Rows() []redactRow {
+	return []redactRow{
+		{"R72a", `{"accessToken":"` + rK + `"}`, `{"accessToken":"[REDACTED]"}`, rK},
+		{"R72b", `{"refreshToken": "` + rK + `"}`, `{"refreshToken": "[REDACTED]"}`, rK},
+		{"R72c", `{"idToken":'` + rK + `'}`, `{"idToken":'[REDACTED]'}`, rK},
+		{"R72d", `{"auth_token":"` + rK + `"}`, `{"auth_token":"[REDACTED]"}`, rK},
+		{"R73", "{\"api_key\":\n\"" + rK + "\"}", "{\"api_key\":\n\"[REDACTED]\"}", rK},
+	}
+}
+
+// redactF52NoCollateralRows is R75a-g: input must equal output.
+func redactF52NoCollateralRows() []redactRow {
+	same := func(id, s string) redactRow { return redactRow{id: id, in: s, want: s} }
+	return []redactRow{
+		same("R75a", `{"idTokens":"x"}`),
+		same("R75b", `{"author":"x"}`),
+		same("R75c", `{"mytokenizer":"x"}`),
+		same("R75d", `{"tokenType":"Bearer"}`),
+		same("R75e", "token=5"),
+		same("R75f", "token: 5"),
+		same("R75g", "prompt_tokens=5"),
+	}
+}
+
+// [F1207-52] TestRedactSecrets_F1207_52_CamelAndNewline: camelCase token keys
+// and colon-then-newline values are redacted.
+func TestRedactSecrets_F1207_52_CamelAndNewline(t *testing.T) {
+	runRedactRows(t, redactF52Rows())
+}
+
+// [F1207-52] TestRedactSecrets_F1207_52_NoCollateral: harmless look-alikes
+// stay byte-identical.
+func TestRedactSecrets_F1207_52_NoCollateral(t *testing.T) {
+	runRedactRows(t, redactF52NoCollateralRows())
+}
+
+// [F1207-52] TestRedactSecrets_F1207_52_KnownResidual pins the residuals and
+// the accepted over-redaction. A later fix turns these red and forces the
+// comment above buildRedactRules to be updated.
+func TestRedactSecrets_F1207_52_KnownResidual(t *testing.T) {
+	t.Run("R76 over-redaction", func(t *testing.T) {
+		in := "secret:\n\"quoted\" is shown"
+		want := "secret:\n\"[REDACTED]\" is shown"
+		if got := redactSecrets(in); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	for _, r := range []struct{ id, in string }{
+		{"R78", "api_key:\n" + rK},
+		{"R78b", `{"sessionToken":"` + rK + `"}`},
+		{"R78c", `{"bearerToken":"` + rK + `"}`},
+		{"R78d", `{"csrfToken":"` + rK + `"}`},
+	} {
+		t.Run(r.id+" secret stays", func(t *testing.T) {
+			if !strings.Contains(r.in, rK) {
+				t.Fatal("positive control: input lacks the secret")
+			}
+			got := redactSecrets(r.in)
+			if got != r.in {
+				t.Errorf("got %q, want unchanged %q", got, r.in)
+			}
+			if !strings.Contains(got, rK) {
+				t.Errorf("residual no longer pinned: %q", got)
+			}
+		})
+	}
+}
+
+// [F1207-52] TestRedactSecrets_F1207_52_Idempotent: F52-79 reruns the existing
+// tables, F52-80 checks the fixed point over every F52 input and output.
+func TestRedactSecrets_F1207_52_Idempotent(t *testing.T) {
+	t.Run("F52-79", func(t *testing.T) {
+		runRedactRows(t, redactSecretRows())
+		runRedactRows(t, redactOverlapRows())
+		runRedactRows(t, redactCollateralRows())
+	})
+	t.Run("F52-80", func(t *testing.T) {
+		all := append(redactF52Rows(), redactF52NoCollateralRows()...)
+		all = append(all,
+			redactRow{id: "R76", in: "secret:\n\"quoted\" is shown"},
+			redactRow{id: "R78", in: "api_key:\n" + rK},
+			redactRow{id: "R78b", in: `{"sessionToken":"` + rK + `"}`})
+		for _, r := range all {
+			for _, x := range []string{r.in, r.want} {
+				once := redactSecrets(x)
+				if twice := redactSecrets(once); twice != once {
+					t.Errorf("%s: not a fixed point for %q: once %q twice %q", r.id, x, once, twice)
+				}
+			}
+		}
+	})
+}

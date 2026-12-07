@@ -21,9 +21,11 @@ const (
 	// S1 and S2. It must NOT contain '[' or ']' (fixed point).
 	redactDelim = `\s"',;}\\&)>:`
 	// redactKeyEnd is the terminal word of a secret-bearing key. `token` only
-	// counts when preceded by '_' or '-', so max_tokens / prompt_tokens /
-	// token_count never match.
-	redactKeyEnd = `(?:api[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?key|secret|password|passwd|[_-]token)`
+	// counts when preceded by '_' or '-', or when it is the tail of
+	// access/auth/api/refresh/id (+ optional '_' or '-') so camelCase
+	// accessToken / refreshToken / idToken match [F1207-52]; max_tokens /
+	// prompt_tokens / token_count never match.
+	redactKeyEnd = `(?:api[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?key|secret|password|passwd|[_-]token|(?:access|auth|api|refresh|id)[_-]?token)`
 	redactKeyPre = `[A-Za-z0-9_-]*`
 	redactMark   = `[REDACTED]`
 )
@@ -49,6 +51,12 @@ type redactRule struct {
 // redactRules is built once at init, in the normative order.
 var redactRules = buildRedactRules()
 
+// Known residuals [F1207-52]: a bare unquoted value on the line after the key
+// (`api_key:<LF>K`); `api_key = ["K"]` is redacted twice
+// (`[REDACTED]"[REDACTED]"]`), safe but ugly; camelCase keys outside
+// access/auth/api/refresh/id (`sessionToken`, `bearerToken`, `csrfToken`) are
+// not redacted (scope is the named shapes only). Known over-redaction:
+// `secret:<LF>"quoted"` is redacted.
 func buildRedactRules() []redactRule {
 	var rules []redactRule
 	add := func(pattern, repl string) {
@@ -68,12 +76,12 @@ func buildRedactRules() []redactRule {
 	// S3a: JSON-style quoted key, quoted value (bare "token" allowed here only).
 	// (?s) lets an escaped newline sit inside a value, so it can only redact more.
 	for _, q := range redactQuotes {
-		add(`(?is)(^|[^A-Za-z0-9_-])(\\?["'](?:`+redactKeyPre+redactKeyEnd+`|authorization|token)\\?["'][ \t]*:[ \t]*)(`+
+		add(`(?is)(^|[^A-Za-z0-9_-])(\\?["'](?:`+redactKeyPre+redactKeyEnd+`|authorization|token)\\?["']\s*:\s*)(`+
 			q.open+`)`+q.body+`(`+q.closer+`)`, `${1}${2}${3}`+redactMark+`${4}`)
 	}
 	// S3b: plain key, quoted value.
 	for _, q := range redactQuotes {
-		add(`(?is)(^|[^A-Za-z0-9_-])(`+redactKeyPre+redactKeyEnd+`|authorization)([ \t]*[=:][ \t]*)(`+
+		add(`(?is)(^|[^A-Za-z0-9_-])(`+redactKeyPre+redactKeyEnd+`|authorization)(\s*[=:]\s*)(`+
 			q.open+`)`+q.body+`(`+q.closer+`)`, `${1}${2}${3}${4}`+redactMark+`${5}`)
 	}
 	// S3u: plain key, bare value. `authorization` is NOT here: S2 owns header style.
