@@ -27,7 +27,8 @@ const (
 	// access/auth/api/refresh/id (+ optional '_' or '-') so camelCase
 	// accessToken / refreshToken / idToken match [F1207-52]; max_tokens /
 	// prompt_tokens / token_count never match.
-	redactKeyEnd = `(?:api[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?key|secret|password|passwd|[_-]token|(?:access|auth|api|refresh|id)[_-]?token)`
+	redactKeyEnd = `(?:api[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?key|secret|password|passwd|[_-]token|` +
+		`(?:access|auth|api|refresh|id)[_-]?token)`
 	redactKeyPre = `[A-Za-z0-9_-]*`
 	redactMark   = `[REDACTED]`
 	// redactSecretHdrNames is the header-name list shared by S2 and the
@@ -60,7 +61,10 @@ type redactRule struct {
 // redactArrStrRe matches one quoted string (escaped-quote, double, single
 // form) with its opener, body and closer captured; the closer group is empty
 // when the string runs to the end of the text. [F1207-58]
-var redactArrStrRe = regexp.MustCompile(`(\\")((?:[^\\]|\\[^"]|\\\z)*)(\\"|\z)|(")((?:[^"\\]|\\.|\\\z)*)("|\z)|(')((?:[^'\\]|\\.|\\\z)*)('|\z)`)
+var redactArrStrRe = regexp.MustCompile(
+	`(\\")((?:[^\\]|\\[^"]|\\\z)*)(\\"|\z)|` +
+		`(")((?:[^"\\]|\\.|\\\z)*)("|\z)|` +
+		`(')((?:[^'\\]|\\.|\\\z)*)('|\z)`)
 
 // redactRules is built once at init, in the normative order.
 var redactRules = buildRedactRules()

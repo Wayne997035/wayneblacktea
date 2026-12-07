@@ -238,96 +238,103 @@ func assertNoWebhookSecret(t *testing.T, err error) {
 	}
 }
 
+// f66SendErr runs Send and fails the test when it unexpectedly succeeds.
+func f66SendErr(ctx context.Context, t *testing.T, hook string) error {
+	t.Helper()
+	err := newTestClient(hook).Send(ctx, "x")
+	if err == nil {
+		t.Fatal("want error, got nil")
+	}
+	return err
+}
+
+// f66ControlRaw proves the raw net/http error really carries the id and the
+// token, so the assertions below are not vacuous.
+func f66ControlRaw(t *testing.T, hook string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, hook, bytes.NewReader([]byte("{}")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, derr := (&http.Client{}).Do(req)
+	if derr == nil {
+		_ = resp.Body.Close()
+		t.Fatal("control: Do succeeded against a closed server")
+	}
+	for _, s := range []string{f66Token, f66ID} {
+		if !strings.Contains(derr.Error(), s) {
+			t.Fatalf("control: raw error lacks %q, test would be vacuous: %q", s, derr.Error())
+		}
+	}
+}
+
+func f66Deadline(t *testing.T, hook string) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	time.Sleep(time.Millisecond)
+	err := f66SendErr(ctx, t, hook)
+	if want := "sending discord webhook: Post: context deadline exceeded"; err.Error() != want {
+		t.Errorf("Error() = %q, want %q", err.Error(), want)
+	}
+	assertNoWebhookSecret(t, err)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Error("errors.Is(DeadlineExceeded) = false")
+	}
+	return err
+}
+
+func f66Refused(t *testing.T, hook string) error {
+	t.Helper()
+	err := f66SendErr(context.Background(), t, hook)
+	if !strings.HasPrefix(err.Error(), "sending discord webhook: Post: dial tcp 127.0.0.1:") ||
+		!strings.HasSuffix(err.Error(), "connection refused") {
+		t.Errorf("Error() = %q", err.Error())
+	}
+	assertNoWebhookSecret(t, err)
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Error("errors.Is(ECONNREFUSED) = false")
+	}
+	return err
+}
+
+func f66BadURL(t *testing.T) error {
+	t.Helper()
+	bad := "http://x/api/webhooks/1/" + f66Token + "\x7f"
+	req, rerr := http.NewRequestWithContext(context.Background(), http.MethodPost, bad, http.NoBody)
+	if rerr == nil || !strings.Contains(rerr.Error(), f66Token) {
+		t.Fatalf("control: raw request error must carry the token, got %v (req %v)", rerr, req)
+	}
+	err := f66SendErr(context.Background(), t, bad)
+	if want := "creating discord request: parse: net/url: invalid control character in URL"; err.Error() != want {
+		t.Errorf("Error() = %q, want %q", err.Error(), want)
+	}
+	if strings.Contains(err.Error(), f66Token) {
+		t.Errorf("error leaks the token: %q", err.Error())
+	}
+	return err
+}
+
 // [F1207-66] TestClient_F1207_66_TransportErrorOmitsWebhookURL: errors returned
 // by Send carry no webhook id or token, and errors.Is keeps the original
 // identity.
 func TestClient_F1207_66_TransportErrorOmitsWebhookURL(t *testing.T) {
-	base := closedServerURL(t)
-	hook := base + "/api/webhooks/" + f66ID + "/" + f66Token
+	hook := closedServerURL(t) + "/api/webhooks/" + f66ID + "/" + f66Token
+	errs := map[string]error{}
 
-	t.Run("control", func(t *testing.T) {
-		req, err := http.NewRequest(http.MethodPost, hook, bytes.NewReader([]byte("{}")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, derr := (&http.Client{}).Do(req)
-		if derr == nil {
-			t.Fatal("control: Do succeeded against a closed server")
-		}
-		for _, s := range []string{f66Token, f66ID} {
-			if !strings.Contains(derr.Error(), s) {
-				t.Fatalf("control: raw error lacks %q, test would be vacuous: %q", s, derr.Error())
-			}
-		}
-	})
-
-	var errs = map[string]error{}
-
-	t.Run("deadline", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
-		defer cancel()
-		time.Sleep(time.Millisecond)
-		err := newTestClient(hook).Send(ctx, "x")
-		if err == nil {
-			t.Fatal("want error")
-		}
-		errs["deadline"] = err
-		if want := "sending discord webhook: Post: context deadline exceeded"; err.Error() != want {
-			t.Errorf("Error() = %q, want %q", err.Error(), want)
-		}
-		assertNoWebhookSecret(t, err)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Error("errors.Is(DeadlineExceeded) = false")
-		}
-	})
-
-	t.Run("refused", func(t *testing.T) {
-		err := newTestClient(hook).Send(context.Background(), "x")
-		if err == nil {
-			t.Fatal("want error")
-		}
-		errs["refused"] = err
-		if !strings.HasPrefix(err.Error(), "sending discord webhook: Post: dial tcp 127.0.0.1:") ||
-			!strings.HasSuffix(err.Error(), "connection refused") {
-			t.Errorf("Error() = %q", err.Error())
-		}
-		assertNoWebhookSecret(t, err)
-		if !errors.Is(err, syscall.ECONNREFUSED) {
-			t.Error("errors.Is(ECONNREFUSED) = false")
-		}
-	})
-
+	t.Run("control", func(t *testing.T) { f66ControlRaw(t, hook) })
+	t.Run("deadline", func(t *testing.T) { errs["deadline"] = f66Deadline(t, hook) })
+	t.Run("refused", func(t *testing.T) { errs["refused"] = f66Refused(t, hook) })
 	t.Run("canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		err := newTestClient(hook).Send(ctx, "x")
-		if err == nil {
-			t.Fatal("want error")
-		}
+		err := f66SendErr(ctx, t, hook)
 		assertNoWebhookSecret(t, err)
 		if !errors.Is(err, context.Canceled) {
 			t.Error("errors.Is(Canceled) = false")
 		}
 	})
-
-	t.Run("bad request URL", func(t *testing.T) {
-		bad := "http://x/api/webhooks/1/" + f66Token + "\x7f"
-		if _, rerr := http.NewRequest(http.MethodPost, bad, nil); rerr == nil || !strings.Contains(rerr.Error(), f66Token) {
-			t.Fatalf("control: raw request error must carry the token, got %v", rerr)
-		}
-		err := newTestClient(bad).Send(context.Background(), "x")
-		if err == nil {
-			t.Fatal("want error")
-		}
-		errs["bad"] = err
-		if want := "creating discord request: parse: net/url: invalid control character in URL"; err.Error() != want {
-			t.Errorf("Error() = %q, want %q", err.Error(), want)
-		}
-		if strings.Contains(err.Error(), f66Token) {
-			t.Errorf("error leaks the token: %q", err.Error())
-		}
-	})
-
+	t.Run("bad request URL", func(t *testing.T) { errs["bad"] = f66BadURL(t) })
 	t.Run("no raw error reachable", func(t *testing.T) {
 		if len(errs) != 3 {
 			t.Fatalf("collected %d errors, want 3 (earlier subtests failed?)", len(errs))
@@ -341,6 +348,29 @@ func TestClient_F1207_66_TransportErrorOmitsWebhookURL(t *testing.T) {
 	})
 }
 
+// f66MidBodyServer answers 200 with Content-Length 100 but sends 5 bytes and
+// closes, so the client's body drain fails with unexpected EOF.
+func f66MidBodyServer(t *testing.T) string {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() }) // throwaway test listener
+	go func() {
+		conn, aerr := ln.Accept()
+		if aerr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }() // throwaway test connection
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		buf := make([]byte, 4096)
+		_, _ = conn.Read(buf)
+		_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabcde"))
+	}()
+	return "http://" + ln.Addr().String()
+}
+
 // [F1207-66] TestClient_F1207_66_OtherErrorPathsCarryNoURL pins the paths that
 // were checked and need no fix: non-2xx status and a body cut mid-stream.
 func TestClient_F1207_66_OtherErrorPathsCarryNoURL(t *testing.T) {
@@ -349,32 +379,16 @@ func TestClient_F1207_66_OtherErrorPathsCarryNoURL(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}))
 		defer srv.Close()
-		err := newTestClient(srv.URL+"/api/webhooks/"+f66ID+"/"+f66Token).Send(context.Background(), "x")
-		if err == nil || err.Error() != "discord webhook returned status 500" {
-			t.Fatalf("err = %v", err)
+		err := f66SendErr(context.Background(), t, srv.URL+"/api/webhooks/"+f66ID+"/"+f66Token)
+		if err.Error() != "discord webhook returned status 500" {
+			t.Errorf("err = %v", err)
 		}
 		assertNoWebhookSecret(t, err)
 	})
 	t.Run("body cut mid-stream", func(t *testing.T) {
-		ln, lerr := net.Listen("tcp", "127.0.0.1:0")
-		if lerr != nil {
-			t.Fatal(lerr)
-		}
-		defer ln.Close()
-		go func() {
-			conn, aerr := ln.Accept()
-			if aerr != nil {
-				return
-			}
-			defer conn.Close()
-			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			buf := make([]byte, 4096)
-			_, _ = conn.Read(buf)
-			_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabcde"))
-		}()
-		err := newTestClient("http://"+ln.Addr().String()+"/api/webhooks/"+f66ID+"/"+f66Token).Send(context.Background(), "x")
-		if err == nil || err.Error() != "draining discord response: unexpected EOF" {
-			t.Fatalf("err = %v, want draining discord response: unexpected EOF", err)
+		err := f66SendErr(context.Background(), t, f66MidBodyServer(t)+"/api/webhooks/"+f66ID+"/"+f66Token)
+		if err.Error() != "draining discord response: unexpected EOF" {
+			t.Errorf("err = %v, want draining discord response: unexpected EOF", err)
 		}
 		assertNoWebhookSecret(t, err)
 	})

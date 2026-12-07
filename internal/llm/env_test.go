@@ -288,6 +288,51 @@ func TestBuildChainFromEnv_F1207_68_RedactsUserinfo(t *testing.T) {
 	})
 }
 
+// providerWarnMessage returns the message of a slog.Warn call whose message
+// contains "provider config error, skipping", or "" for any other node.
+func providerWarnMessage(n ast.Node) (*ast.CallExpr, string) {
+	call, ok := n.(*ast.CallExpr)
+	if !ok || len(call.Args) < 1 {
+		return nil, ""
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Warn" {
+		return nil, ""
+	}
+	if pkg, isIdent := sel.X.(*ast.Ident); !isIdent || pkg.Name != "slog" {
+		return nil, ""
+	}
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return nil, ""
+	}
+	msg, err := strconv.Unquote(lit.Value)
+	if err != nil || !strings.Contains(msg, "provider config error, skipping") {
+		return nil, ""
+	}
+	return call, msg
+}
+
+// errAttrValue returns the expression logged under the "err" key.
+func errAttrValue(call *ast.CallExpr) ast.Expr {
+	for i := 1; i+1 < len(call.Args); i++ {
+		if k, ok := call.Args[i].(*ast.BasicLit); ok && k.Value == `"err"` {
+			return call.Args[i+1]
+		}
+	}
+	return nil
+}
+
+// isRedactBoundedCall reports whether e is a call to redactBounded.
+func isRedactBoundedCall(e ast.Expr) bool {
+	inner, ok := e.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := inner.Fun.(*ast.Ident)
+	return ok && fn.Name == "redactBounded"
+}
+
 // [F1207-68] TestBuildChainFromEnv_F1207_68_NoRawErrInWarn is a structural
 // guard: three of the four provider-config WARNs cannot be triggered from env
 // today, so every such slog.Warn in env.go must log redactBounded(...), never
@@ -299,44 +344,17 @@ func TestBuildChainFromEnv_F1207_68_NoRawErrInWarn(t *testing.T) {
 	}
 	found := 0
 	ast.Inspect(parsed, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) < 1 {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Warn" {
-			return true
-		}
-		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "slog" {
-			return true
-		}
-		lit, ok := call.Args[0].(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			return true
-		}
-		msg, uerr := strconv.Unquote(lit.Value)
-		if uerr != nil || !strings.Contains(msg, "provider config error, skipping") {
+		call, msg := providerWarnMessage(n)
+		if call == nil {
 			return true
 		}
 		found++
-		var val ast.Expr
-		for i := 1; i+1 < len(call.Args); i++ {
-			if k, ok := call.Args[i].(*ast.BasicLit); ok && k.Value == `"err"` {
-				val = call.Args[i+1]
-				break
-			}
-		}
-		if val == nil {
+		val := errAttrValue(call)
+		switch {
+		case val == nil:
 			t.Errorf("%q: no \"err\" attribute", msg)
-			return true
-		}
-		inner, ok := val.(*ast.CallExpr)
-		if !ok {
-			t.Errorf("%q: err value is not a call (raw error logged)", msg)
-			return true
-		}
-		if fn, ok := inner.Fun.(*ast.Ident); !ok || fn.Name != "redactBounded" {
-			t.Errorf("%q: err value is not redactBounded(...)", msg)
+		case !isRedactBoundedCall(val):
+			t.Errorf("%q: err value is not redactBounded(...) (raw error logged)", msg)
 		}
 		return true
 	})

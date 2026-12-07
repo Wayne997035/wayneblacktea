@@ -231,7 +231,7 @@ func TestSanitiseTransportErr_F1207_51_Boundary(t *testing.T) {
 // to the blank line, writes 1 MiB of \x01 plus CRLF, and closes.
 func serveMalformedStatusLine(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func serveMalformedStatusLine(t *testing.T) string {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }() // throwaway test connection
 				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 				br := bufio.NewReader(c)
 				for {
@@ -266,7 +266,11 @@ func TestTransportErr_F1207_51_MalformedStatusLineEndToEnd(t *testing.T) {
 	addr := serveMalformedStatusLine(t)
 
 	// Positive control: a plain client really gets a > 1 MiB error text.
-	resp, cerr := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + addr)
+	plainReq, rerr := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr, http.NoBody)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	resp, cerr := (&http.Client{Timeout: 10 * time.Second}).Do(plainReq)
 	if cerr == nil {
 		_ = resp.Body.Close()
 		t.Fatal("positive control: plain GET succeeded")

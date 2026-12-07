@@ -401,6 +401,15 @@ func headerLimitClient(limit int64, override bool) *http.Client {
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
 }
 
+// getURL is a context-carrying GET (the noctx lint forbids Client.Get).
+func getURL(cl *http.Client, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	return cl.Do(req)
+}
+
 // bigHeaderServer answers 200 "ok" with one X-Big header of n bytes.
 func bigHeaderServer(t *testing.T, n int) *httptest.Server {
 	t.Helper()
@@ -429,7 +438,7 @@ func TestNewSafeHTTPClient_F1207_59_HeaderLimitConfigured(t *testing.T) {
 func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 	t.Run("70KiB rejected", func(t *testing.T) {
 		srv := bigHeaderServer(t, 70<<10)
-		resp, err := headerLimitClient(0, false).Get(srv.URL)
+		resp, err := getURL(headerLimitClient(0, false), srv.URL)
 		if err == nil {
 			_ = resp.Body.Close()
 			t.Fatal("70 KiB header accepted, want error")
@@ -443,7 +452,7 @@ func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 	})
 	t.Run("60KiB ok", func(t *testing.T) {
 		srv := bigHeaderServer(t, 60<<10)
-		resp, err := headerLimitClient(0, false).Get(srv.URL)
+		resp, err := getURL(headerLimitClient(0, false), srv.URL)
 		if err != nil {
 			t.Fatalf("60 KiB header rejected: %v", err)
 		}
@@ -453,7 +462,7 @@ func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 		}
 	})
 	t.Run("1MiB status line", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -463,7 +472,7 @@ func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 			if aerr != nil {
 				return
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }() // throwaway test connection
 			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 			br := bufio.NewReader(conn)
 			for {
@@ -475,7 +484,7 @@ func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 			// The client aborts at 64 KiB, so this write error is expected.
 			_, _ = conn.Write([]byte(strings.Repeat("\x01", 1<<20) + "\r\n"))
 		}()
-		resp, gerr := headerLimitClient(0, false).Get("http://" + ln.Addr().String())
+		resp, gerr := getURL(headerLimitClient(0, false), "http://"+ln.Addr().String())
 		if gerr == nil {
 			_ = resp.Body.Close()
 			t.Fatal("malformed status line accepted")
@@ -486,7 +495,7 @@ func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 	})
 	t.Run("control zero limit", func(t *testing.T) {
 		srv := bigHeaderServer(t, 70<<10)
-		resp, err := headerLimitClient(0, true).Get(srv.URL)
+		resp, err := getURL(headerLimitClient(0, true), srv.URL)
 		if err != nil {
 			t.Fatalf("positive control: limit 0 rejected 70 KiB: %v", err)
 		}

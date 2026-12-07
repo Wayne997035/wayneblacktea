@@ -444,7 +444,10 @@ func redactF58Rows() []redactRow {
 		{"R93", `{"api_key":['` + rK + `\'`, `{"api_key":['[REDACTED]`, rK},
 		{"R74a", `api_key = ["` + rK + `"]`, `api_key = [REDACTED]"[REDACTED]"]`, rK},
 		{"R74b", `api_key = ["` + rK + `","` + rZ + `"]`, `api_key = [REDACTED]"[REDACTED]","[REDACTED]"]`, rK},
-		{"R85", `{"token":["` + rK + `","` + rZ + `"],"api_key":"` + rK + `"}`, `{"token":["[REDACTED]","[REDACTED]"],"api_key":"[REDACTED]"}`, rK},
+		{
+			"R85", `{"token":["` + rK + `","` + rZ + `"],"api_key":"` + rK + `"}`,
+			`{"token":["[REDACTED]","[REDACTED]"],"api_key":"[REDACTED]"}`, rK,
+		},
 		{"R94a", `X-Api-Key: ["` + rK + `","` + rZ + `"]`, `X-Api-Key: [REDACTED]"[REDACTED]","[REDACTED]"]`, rK},
 		{"R94b", `X-Api-Key: ["` + rK + `"]`, `X-Api-Key: [REDACTED]"[REDACTED]"]`, rK},
 		{"R94c", `Authorization: ["Bearer ` + rK + `"]`, `Authorization: [REDACTED]"[REDACTED]"]`, rK},
@@ -572,7 +575,10 @@ func TestDocs_F1207_54_RedactionClaimMatchesCode(t *testing.T) {
 	if strings.Contains(doc, "logged or returned") {
 		t.Error("doc still claims error text is redacted \"logged or returned\"")
 	}
-	for _, want := range []string{"redacted only at the chain's log sink", "1024 bytes", "array values", "Do not log `ErrAllProvidersFailed.Attempts[i].Err` directly"} {
+	for _, want := range []string{
+		"redacted only at the chain's log sink", "1024 bytes", "array values",
+		"Do not log `ErrAllProvidersFailed.Attempts[i].Err` directly",
+	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("doc lacks %q", want)
 		}
