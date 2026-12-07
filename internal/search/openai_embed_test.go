@@ -159,3 +159,25 @@ func TestOpenAIEmbed_CredentialScrubbed(t *testing.T) {
 		t.Errorf("upstream request missing [REDACTED] placeholder: %q", capturedBody)
 	}
 }
+
+// [SE221-01] The constructor error never echoes any part of BASE_URL.
+func TestNewOpenAICompatibleEmbeddingClient_SE221_01_NoEcho(t *testing.T) {
+	cases := []struct{ name, url string }{
+		{"a_slash_in_password", "https://u:PWSENTINEL9/x@public-api.test/"},
+		{"b_space_in_password", "https://u:PW SENTINEL9@public-api.test/"},
+		{"c_bad_percent_escape", "https://u:PWSENTINEL9%zz@public-api.test/"},
+		{"d_missing_scheme", "u:PWSENTINEL9@public-api.test:11434"},
+		{"e_missing_scheme_token_in_user", "PWSENTINEL9@public-api.test"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewOpenAICompatibleEmbeddingClient(tc.url, "m", "")
+			if err == nil {
+				t.Fatalf("want a config error, got client %v", c)
+			}
+			if strings.Contains(err.Error(), "SENTINEL9") {
+				t.Errorf("error echoes the secret: %q", err.Error())
+			}
+		})
+	}
+}

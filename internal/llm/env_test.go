@@ -227,12 +227,12 @@ func TestBuildChainFromEnv_F1207_68_RedactsUserinfo(t *testing.T) {
 		if err == nil {
 			t.Fatal("want a config error")
 		}
-		want := `openai-compatible: BASE_URL must be http or https, got "ftp://u:` + pw + `@public-api.test/"`
+		const want = "openai-compatible: BASE_URL must be an http:// or https:// URL"
 		if err.Error() != want {
 			t.Fatalf("error = %q, want %q", err.Error(), want)
 		}
-		if !strings.Contains(err.Error(), pw) {
-			t.Fatal("control: the raw error lacks the password, the rows below would be vacuous")
+		if strings.Contains(err.Error(), pw) {
+			t.Fatal("control: the constructor error echoes the password")
 		}
 	})
 	t.Run("userinfo", func(t *testing.T) {
@@ -248,9 +248,6 @@ func TestBuildChainFromEnv_F1207_68_RedactsUserinfo(t *testing.T) {
 		out := buf.String()
 		if !strings.Contains(out, warnMsg) {
 			t.Errorf("WARN missing: %s", out)
-		}
-		if !strings.Contains(out, "ftp://[REDACTED]@public-api.test/") {
-			t.Errorf("redacted URL missing: %s", out)
 		}
 		if strings.Contains(out, pw) {
 			t.Errorf("log leaks the password: %s", out)
@@ -268,9 +265,6 @@ func TestBuildChainFromEnv_F1207_68_RedactsUserinfo(t *testing.T) {
 		}
 		if strings.Contains(buf.String(), pw) {
 			t.Error("log leaks the password")
-		}
-		if !strings.Contains(buf.String(), "[REDACTED]") {
-			t.Errorf("no [REDACTED] in log: %s", buf.String())
 		}
 	})
 	t.Run("no_secret_unchanged", func(t *testing.T) {
@@ -361,4 +355,46 @@ func TestBuildChainFromEnv_F1207_68_NoRawErrInWarn(t *testing.T) {
 	if found != 4 {
 		t.Errorf("found %d provider-config WARN calls, want 4 (scanner vacuous or code changed)", found)
 	}
+}
+
+// [SE221-01] TestBuildChainFromEnv_SE221_01_MalformedBaseURLNoSecret: a
+// malformed OPENAI_COMPATIBLE_BASE_URL never puts its credentials in the log,
+// whatever shape the malformation takes.
+func TestBuildChainFromEnv_SE221_01_MalformedBaseURLNoSecret(t *testing.T) {
+	const warnMsg = "provider config error, skipping"
+	const leak = "SENTINEL9"
+	cases := []struct{ name, url string }{
+		{"a_slash_in_password", "https://u:PWSENTINEL9/x@public-api.test/"},
+		{"b_space_in_password", "https://u:PW SENTINEL9@public-api.test/"},
+		{"c_bad_percent_escape", "https://u:PWSENTINEL9%zz@public-api.test/"},
+		{"d_missing_scheme", "u:PWSENTINEL9@public-api.test:11434"},
+		{"e_missing_scheme_token_in_user", "PWSENTINEL9@public-api.test"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetLLMEnv(t)
+			t.Setenv("AI_PROVIDER", "openai-compatible")
+			t.Setenv("OPENAI_COMPATIBLE_BASE_URL", tc.url)
+			t.Setenv("OPENAI_COMPATIBLE_MODEL", "m")
+			buf := captureLogs(t)
+			_ = BuildChainFromEnv()
+			if !strings.Contains(buf.String(), warnMsg) {
+				t.Fatalf("WARN missing, row is vacuous: %s", buf.String())
+			}
+			if strings.Contains(buf.String(), leak) {
+				t.Errorf("log leaks the secret: %s", buf.String())
+			}
+		})
+	}
+	t.Run("native_at_parse_succeeds", func(t *testing.T) {
+		resetLLMEnv(t)
+		t.Setenv("AI_PROVIDER", "openai-compatible")
+		t.Setenv("OPENAI_COMPATIBLE_BASE_URL", "https://u:PW@PWSENTINEL9@public-api.test/")
+		t.Setenv("OPENAI_COMPATIBLE_MODEL", "m")
+		buf := captureLogs(t)
+		_ = BuildChainFromEnv()
+		if strings.Contains(buf.String(), leak) {
+			t.Errorf("log leaks the secret: %s", buf.String())
+		}
+	})
 }

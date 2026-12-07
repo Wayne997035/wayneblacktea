@@ -67,7 +67,7 @@ func NewOpenAICompatibleClient(cfg OpenAICompatibleConfig) (*OpenAICompatibleCli
 	// DNS-rebinding protection is enforced at connect time by SafeDial.
 	parsed, err := url.Parse(baseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("openai-compatible: BASE_URL must be http or https, got %q", baseURL)
+		return nil, errors.New("openai-compatible: BASE_URL must be an http:// or https:// URL")
 	}
 	if host := parsed.Hostname(); host != "" {
 		if ip := net.ParseIP(host); ip != nil {
