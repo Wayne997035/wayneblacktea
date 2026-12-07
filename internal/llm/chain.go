@@ -293,6 +293,8 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			return "", fmt.Errorf("llm chain aborted: %w", ctxErr)
 		}
 	}
+	// [F1207-35] Every provider cooling (or cancelled ctx + all cooling) ends
+	// here too: an *ErrAllProvidersFailed whose attempts are all cooling_down.
 	finalErr := &ErrAllProvidersFailed{Attempts: attempts}
 	// [F1207-48] When EVERY attempt was a skip, nothing failed in this call:
 	// the arming WARN + INFO already announced the outage, so an ERROR per call
