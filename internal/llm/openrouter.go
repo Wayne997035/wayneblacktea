@@ -158,20 +158,20 @@ func (c *OpenRouterClient) completeJSON(ctx context.Context, req JSONRequest, us
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return "", &Retryable{
 			Provider: c.Name(), Reason: reasonHTTP429,
-			Err: fmt.Errorf("status 429: %s", redactBearer(truncate(raw, 256))),
+			Err: fmt.Errorf("status 429: %s", redactedSnippet(raw, 256)),
 		}
 	}
 	if resp.StatusCode >= 500 {
 		return "", &Retryable{
 			Provider: c.Name(), Reason: reasonHTTP5xx,
-			Err: fmt.Errorf("status %d: %s", resp.StatusCode, redactBearer(truncate(raw, 256))),
+			Err: fmt.Errorf("status %d: %s", resp.StatusCode, redactedSnippet(raw, 256)),
 		}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", &Retryable{
 			Provider: c.Name(),
 			Reason:   fmt.Sprintf("http_%d", resp.StatusCode),
-			Err:      fmt.Errorf("status %d: %s", resp.StatusCode, redactBearer(truncate(raw, 256))),
+			Err:      fmt.Errorf("status %d: %s", resp.StatusCode, redactedSnippet(raw, 256)),
 		}
 	}
 
@@ -248,24 +248,20 @@ func classifyTransport(err error) string {
 }
 
 // sanitiseTransportErr strips credential patterns from a transport error
-// message. The Go stdlib already redacts URL credentials in url.Error; we add
-// belt-and-braces filtering for Bearer tokens and common credential header names.
+// message. [F1207-47] It ALWAYS runs redactSecrets (no substring gate). Text
+// that did not change returns the ORIGINAL err (same pointer); text that did
+// change returns a *redactedErr, which keeps errors.Is identity (timeouts stay
+// timeouts) but offers no Unwrap, so errors.As cannot recover the raw text.
 func sanitiseTransportErr(err error) error {
 	if err == nil {
 		return nil
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "Bearer ") ||
-		strings.Contains(msg, "x-api-key:") ||
-		strings.Contains(msg, "Authorization:") ||
-		strings.Contains(msg, "anthropic-organization-id:") {
-		msg = redactBearer(msg)
-		msg = redactHeader(msg, "x-api-key")
-		msg = redactHeader(msg, "Authorization")
-		msg = redactHeader(msg, "anthropic-organization-id")
-		return errors.New(msg)
+	red := redactSecrets(msg)
+	if red == msg {
+		return err
 	}
-	return err
+	return &redactedErr{msg: red, inner: err}
 }
 
 // redactHeader strips "HeaderName: <value>" from error strings, replacing the
@@ -290,39 +286,6 @@ func redactHeader(s, header string) string {
 		for j < len(s) && s[j] != '\n' && s[j] != '\r' && s[j] != ' ' {
 			j++
 		}
-		i = j
-	}
-	return b.String()
-}
-
-// redactBearer replaces "Bearer <token>" with "Bearer [REDACTED]" wherever
-// the marker appears. Defensive; should rarely fire because Go's http.Client
-// never includes Authorization in transport error text.
-//
-// Implementation note: we walk the string forward, skipping past each
-// processed redaction so the loop always advances even if the inserted
-// "[REDACTED]" sentinel happens to start with "Bearer " (it does not, but
-// we do not rely on that invariant).
-func redactBearer(s string) string {
-	const marker = "Bearer "
-	const sentinel = "[REDACTED]"
-	var b strings.Builder
-	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		idx := strings.Index(s[i:], marker)
-		if idx < 0 {
-			b.WriteString(s[i:])
-			break
-		}
-		// Write everything up to and including the marker.
-		b.WriteString(s[i : i+idx+len(marker)])
-		// Skip the token until whitespace / end-of-string.
-		j := i + idx + len(marker)
-		for j < len(s) && s[j] != ' ' && s[j] != '\n' && s[j] != '\t' {
-			j++
-		}
-		b.WriteString(sentinel)
 		i = j
 	}
 	return b.String()

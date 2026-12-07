@@ -229,7 +229,9 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			}
 			var retry *Retryable
 			if errors.As(err, &retry) && retry.Err != nil {
-				warnArgs = append(warnArgs, "detail", retry.Err.Error())
+				// [F1207-39] the log sink redacts again: build_request and
+				// read_body errors are not redacted at provider level.
+				warnArgs = append(warnArgs, "detail", redactSecrets(retry.Err.Error()))
 			}
 			slog.Warn("llm: provider failed, falling through", warnArgs...)
 			// [F1203-57] http_400 is retried once against the SAME provider

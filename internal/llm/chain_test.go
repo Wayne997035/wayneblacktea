@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -853,4 +854,137 @@ func (s *countingStub) Name() string { return s.name }
 func (s *countingStub) CompleteJSON(_ context.Context, _ JSONRequest) (string, error) {
 	s.n.Add(1)
 	return "second", nil
+}
+
+// ---------------------------------------------------------------------------
+// F1207-38 / F1207-39: provider body sinks and the chain log sink redact.
+// ---------------------------------------------------------------------------
+
+// statusServer answers every request with the given status and body.
+func statusServer(status int, body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+// retryableFrom runs one provider call and returns the *Retryable it failed with.
+func retryableFrom(t *testing.T, p JSONClient) *Retryable {
+	t.Helper()
+	_, err := p.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	var retry *Retryable
+	if !errors.As(err, &retry) {
+		t.Fatalf("err = %v, want *Retryable", err)
+	}
+	return retry
+}
+
+// TestProviderBody_F1207_38_KeyStraddlesTruncation: the snippet is redacted
+// BEFORE it is cut to 256 bytes, so a key crossing the cut is replaced whole.
+func TestProviderBody_F1207_38_KeyStraddlesTruncation(t *testing.T) {
+	pad := func(n int) string { return strings.Repeat("x", n-1) + " " }
+	const keyPart = `"api_key":"sk-or-v1-KKKKKKKKKKKK"}`
+	cuts := []struct {
+		name, body, wantSnippet string
+	}{
+		{"a fits after redaction", pad(233) + keyPart, pad(233) + `"api_key":"[REDACTED]"}`},
+		{"b cut inside the value", pad(245) + keyPart, pad(245) + `"api_key":"` + "..."},
+		{"c bearer cut", strings.Repeat("x", 248) + " Bearer sk-or-v1-KKKKKKKKKKKK", strings.Repeat("x", 248) + " Bearer " + "..."},
+	}
+	for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests, http.StatusInternalServerError} {
+		for _, cut := range cuts {
+			if !strings.Contains(cut.body, "sk-or-v1-KKKKKKKKKKKK") {
+				t.Fatalf("positive control: body for %s lacks the key", cut.name)
+			}
+			srv := statusServer(status, cut.body)
+			for name, p := range openAIShapedProviders(t, srv.URL) {
+				t.Run(fmt.Sprintf("%s/%d/%s", name, status, cut.name), func(t *testing.T) {
+					retry := retryableFrom(t, p)
+					want := fmt.Sprintf("status %d: %s", status, cut.wantSnippet)
+					if got := retry.Err.Error(); got != want {
+						t.Errorf("Err =\n %q\nwant\n %q", got, want)
+					}
+				})
+			}
+			srv.Close()
+		}
+	}
+	t.Run("clean body unchanged", func(t *testing.T) {
+		srv := statusServer(http.StatusBadRequest, `{"error":"model not found"}`)
+		defer srv.Close()
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			if got := retryableFrom(t, p).Err.Error(); got != `status 400: {"error":"model not found"}` {
+				t.Errorf("%s: Err = %q", name, got)
+			}
+		}
+	})
+	t.Run("chain WARN carries no key text", func(t *testing.T) {
+		srv := statusServer(http.StatusInternalServerError, pad(245)+keyPart)
+		defer srv.Close()
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			buf := captureLogs(t)
+			_, _ = NewChain(p).CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+			if got := buf.String(); strings.Contains(got, "KKKK") || strings.Contains(got, "sk-or-v1") || !strings.Contains(got, "detail=") {
+				t.Errorf("%s: WARN log wrong:\n%s", name, got)
+			}
+		}
+	})
+}
+
+// TestProviderBody_F1207_39_FiveShapesAllProviders: the five key shapes the
+// old exact-case "Bearer " redaction missed are redacted at all 9 body sinks.
+func TestProviderBody_F1207_39_FiveShapesAllProviders(t *testing.T) {
+	shapes := []struct{ name, body, want string }{
+		{"lowercase bearer", "upstream said: bearer " + rK, "status 400: upstream said: bearer [REDACTED]"},
+		{"uppercase bearer", "upstream said: BEARER " + rK, "status 400: upstream said: BEARER [REDACTED]"},
+		{"x-api-key no space", "upstream said: x-api-key:" + rK, "status 400: upstream said: x-api-key:[REDACTED]"},
+		{"json api_key", `{"error":"bad","api_key":"` + rK + `"}`, `status 400: {"error":"bad","api_key":"[REDACTED]"}`},
+		{"bearer tab", "upstream said: Bearer\t" + rK, "status 400: upstream said: Bearer [REDACTED]"},
+	}
+	for _, sh := range shapes {
+		if !strings.Contains(sh.body, rK) {
+			t.Fatalf("positive control: %s body lacks the key", sh.name)
+		}
+		srv := statusServer(http.StatusBadRequest, sh.body)
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			t.Run(name+"/"+sh.name, func(t *testing.T) {
+				if got := retryableFrom(t, p).Err.Error(); got != sh.want {
+					t.Errorf("Err = %q, want %q", got, sh.want)
+				}
+			})
+		}
+		srv.Close()
+	}
+}
+
+// TestChain_F1207_39_DetailRedactedAtLogSink: errors that providers do not
+// redact themselves (build_request, read_body style) are redacted by the chain
+// before they reach the WARN line.
+func TestChain_F1207_39_DetailRedactedAtLogSink(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"plain bearer", errors.New("bearer " + rK), "bearer [REDACTED]"},
+		{"build_request url key", errors.New(`Post "https://h/?key=` + rK + `": x`), "key=[REDACTED]"},
+		{"read_body header", fmt.Errorf("read tcp: x-api-key:%s", rK), "x-api-key:[REDACTED]"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureLogsSafe(t)
+			c := NewChain(&seqStub{name: "p", answers: []seqAnswer{{err: &Retryable{Provider: "p", Reason: "build_request", Err: tc.err}}}})
+			_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+			got := buf.String()
+			if !strings.Contains(tc.err.Error(), rK) {
+				t.Fatal("positive control: input lacks the key")
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("WARN lacks %q; log:\n%s", tc.want, got)
+			}
+			if strings.Contains(got, "KKKK") {
+				t.Errorf("WARN leaks the key; log:\n%s", got)
+			}
+		})
+	}
 }
