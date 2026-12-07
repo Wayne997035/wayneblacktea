@@ -205,6 +205,10 @@ func resetDecisionProposerPauseForTest(t *testing.T) {
 	t.Cleanup(zero)
 }
 
+// f1207Cap is the daily cap pinned as a literal so a change to
+// mcpDecisionProposerMaxPerDay turns the cap tests red. [F1207-21]
+const f1207Cap = 100
+
 // f1207Base is the fixed UTC day used by the direct budget tests.
 var f1207Base = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 
@@ -780,9 +784,9 @@ func TestF1207_06_ProposerTriggersOnlyForSignificantTools(t *testing.T) {
 func TestF1207_21_DailyCapAllowsExactlyCapThenBlocks(t *testing.T) {
 	// Not parallel: resets the global mcpDecisionProposerBudget.
 	resetDecisionProposerBudgetForTest(t, f1207Base)
-	for i := 0; i <= mcpDecisionProposerMaxPerDay; i++ {
+	for i := 0; i <= f1207Cap; i++ {
 		got := tryAcquireDecisionProposerToken(f1207Base.Add(time.Duration(i) * time.Minute))
-		want := i < mcpDecisionProposerMaxPerDay
+		want := i < f1207Cap
 		if got != want {
 			t.Fatalf("attempt %d: got %v, want %v", i, got, want)
 		}
@@ -792,12 +796,12 @@ func TestF1207_21_DailyCapAllowsExactlyCapThenBlocks(t *testing.T) {
 func TestF1207_21_DailyCapResetsOnNextUTCDay(t *testing.T) {
 	// Not parallel: resets the global mcpDecisionProposerBudget.
 	resetDecisionProposerBudgetForTest(t, f1207Base)
-	for i := 0; i < mcpDecisionProposerMaxPerDay; i++ {
+	for i := 0; i < f1207Cap; i++ {
 		if !tryAcquireDecisionProposerToken(f1207Base.Add(time.Duration(i) * time.Minute)) {
 			t.Fatalf("attempt %d rejected before cap", i)
 		}
 	}
-	if tryAcquireDecisionProposerToken(f1207Base.Add(time.Duration(mcpDecisionProposerMaxPerDay) * time.Minute)) {
+	if tryAcquireDecisionProposerToken(f1207Base.Add(time.Duration(f1207Cap) * time.Minute)) {
 		t.Fatal("attempt past cap accepted")
 	}
 	if !tryAcquireDecisionProposerToken(f1207Base.Add(24 * time.Hour)) {
@@ -810,7 +814,7 @@ func TestF1207_21_UTCMidnightBoundary(t *testing.T) {
 	run := func(t *testing.T, start time.Time, loc *time.Location) {
 		t.Helper()
 		resetDecisionProposerBudgetForTest(t, start)
-		for j := 0; j < mcpDecisionProposerMaxPerDay; j++ {
+		for j := 0; j < f1207Cap; j++ {
 			if !tryAcquireDecisionProposerToken(start.Add(time.Duration(j) * time.Minute)) {
 				t.Fatalf("attempt %d rejected before cap", j)
 			}
@@ -848,7 +852,7 @@ func TestF1207_21_MinuteLimitStillAppliesUnderDailyCap(t *testing.T) {
 func TestF1207_21_DailyCapBlockDoesNotConsumeMinuteToken(t *testing.T) {
 	// Not parallel: resets the global mcpDecisionProposerBudget.
 	resetDecisionProposerBudgetForTest(t, f1207Base)
-	for i := 0; i < mcpDecisionProposerMaxPerDay-1; i++ {
+	for i := 0; i < f1207Cap-1; i++ {
 		if !tryAcquireDecisionProposerToken(f1207Base.Add(time.Duration(i) * time.Minute)) {
 			t.Fatalf("attempt %d rejected before cap", i)
 		}
@@ -898,8 +902,8 @@ func TestF1207_21_ConcurrentAcquireIsCappedDeterministically(t *testing.T) {
 		}
 		total += trues
 	}
-	if total != mcpDecisionProposerMaxPerDay {
-		t.Fatalf("total accepted = %d, want %d", total, mcpDecisionProposerMaxPerDay)
+	if total != f1207Cap {
+		t.Fatalf("total accepted = %d, want %d", total, f1207Cap)
 	}
 }
 
