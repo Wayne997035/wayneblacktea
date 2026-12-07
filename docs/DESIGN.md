@@ -1070,13 +1070,10 @@ Cards and borders transition via the CSS variable change — no JS needed. Durat
 
 **Persistence:** `localStorage.setItem('wbt-theme', isDark ? 'dark' : 'light')`. On app init, read before first render to avoid flash:
 ```html
-<!-- in index.html <head>, before any scripts -->
-<script>
-  if (localStorage.getItem('wbt-theme') === 'light') {
-    document.documentElement.classList.add('light');
-  }
-</script>
+<!-- in index.html <head>, before any scripts: classic, synchronous (no module/defer/async) -->
+<script src="/theme-init.js"></script>
 ```
+`web/public/theme-init.js` holds the one-line `localStorage.getItem('wbt-theme') === 'light'` check (wrapped in try/catch) that adds the `light` class. It is a same-origin file, not an inline script, because the server CSP (`script-src 'self'`) forbids inline script. [F1207-65]
 
 ### 5.3 Loading States (Skeleton Screens)
 
