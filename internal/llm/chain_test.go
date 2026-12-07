@@ -1509,3 +1509,38 @@ func TestChain_F1207_33_SkipWritesNoLedgerRow(t *testing.T) {
 		t.Errorf("all-cooling call wrote %d rows, want 0", len(got))
 	}
 }
+
+// hostileErrProvider fails every call with a Retryable whose inner error text
+// is attacker-sized.
+type hostileErrProvider struct{ text string }
+
+func (h *hostileErrProvider) Name() string { return "hostile" }
+func (h *hostileErrProvider) CompleteJSON(_ context.Context, _ JSONRequest) (string, error) {
+	return "", &Retryable{Provider: "hostile", Reason: "network", Err: errors.New(h.text)}
+}
+
+// [F1207-51] TestChain_F1207_51_LogSinkBoundedOn4MiB: the chain's WARN sink
+// cuts a 4 MiB provider error before running the redaction regex set.
+func TestChain_F1207_51_LogSinkBoundedOn4MiB(t *testing.T) {
+	text := hostileTransportText()
+	if len(text) < 4<<20 {
+		t.Fatalf("positive control: text is %d bytes", len(text))
+	}
+	buf := captureLogs(t)
+	c := NewChain(&hostileErrProvider{text: text})
+	start := time.Now()
+	_, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	if err == nil {
+		t.Fatal("want error")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("CompleteJSON took %s, bound 1s", d)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "detail=") {
+		t.Errorf("WARN lacks detail=: %.200q", out)
+	}
+	if buf.Len() >= 4096 {
+		t.Errorf("log buffer is %d bytes, want < 4096", buf.Len())
+	}
+}

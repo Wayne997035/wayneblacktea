@@ -88,8 +88,8 @@ func buildRedactRules() []redactRule {
 	return rules
 }
 
-// redactSecrets applies every rule in order. It has NO size cap: callers pass
-// bounded text (redactedSnippet's window, transport / stdlib error strings).
+// redactSecrets applies every rule in order. It has NO size cap: it is
+// unexported; call redactBounded unless the input is already bounded.
 func redactSecrets(s string) string {
 	for _, r := range redactRules {
 		s = r.re.ReplaceAllString(s, r.repl)
@@ -111,11 +111,26 @@ func redactedSnippet(raw []byte, n int) string {
 	if len(raw) < window {
 		window = len(raw)
 	}
-	red := redactSecrets(string(raw[:window]))
-	if len(red) <= n {
-		return red
+	return redactBounded(string(raw[:window]), n)
+}
+
+// redactErrMax is the length cap for error text that leaves redaction through
+// a non-snippet sink (transport errors, the chain log sink).
+const redactErrMax = 1024
+
+// redactBounded redacts s and cuts the result to n bytes ("..." appended when
+// cut). [F1207-51] The input is first cut to n+redactSnippetWindowExtra bytes,
+// so regex cost is bounded no matter how long a hostile endpoint's error text
+// is, and a secret that straddles byte n is still seen whole before the cut.
+func redactBounded(s string, n int) string {
+	if len(s) > n+redactSnippetWindowExtra {
+		s = s[:n+redactSnippetWindowExtra]
 	}
-	return red[:n] + "..."
+	red := redactSecrets(s)
+	if len(red) > n {
+		return red[:n] + "..."
+	}
+	return red
 }
 
 // redactedErr is the error sanitiseTransportErr returns when it had to change

@@ -1,6 +1,10 @@
 package llm
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +209,114 @@ func TestRedactSecrets_F1207_37_LargeAndBinary(t *testing.T) {
 				t.Errorf("snippet leaks the key: %q", got)
 			}
 		})
+	}
+}
+
+// [F1207-51] TestRedactBounded_F1207_51_ShortInputUnchangedShape: a short
+// input is redacted but never gets the "..." marker.
+func TestRedactBounded_F1207_51_ShortInputUnchangedShape(t *testing.T) {
+	in := strings.Repeat("x", 1000) + " Bearer KKKKKKKKKK"
+	if !strings.Contains(in, "KKKKKKKKKK") {
+		t.Fatal("positive control: input lacks the secret")
+	}
+	want := strings.Repeat("x", 1000) + " Bearer [REDACTED]"
+	got := redactBounded(in, 1024)
+	if got != want {
+		t.Errorf("got len %d %q, want len %d", len(got), got, len(want))
+	}
+	if len(got) != 1018 {
+		t.Errorf("len = %d, want 1018", len(got))
+	}
+}
+
+// [F1207-51] TestRedactBounded_F1207_51_KeyStraddlesCut: a key that crosses
+// byte n is replaced whole (redact first, cut second).
+func TestRedactBounded_F1207_51_KeyStraddlesCut(t *testing.T) {
+	pad := func(k int) string { return strings.Repeat("x", k-1) + " " }
+	const keyPart = "\"api_key\":\"sk-or-v1-KKKKKKKKKKKK\"}"
+	if len(keyPart) != 34 {
+		t.Fatalf("keyPart len = %d, want 34", len(keyPart))
+	}
+	t.Run("a exact", func(t *testing.T) {
+		in := pad(1001) + keyPart
+		got := redactBounded(in, 1024)
+		want := pad(1001) + "\"api_key\":\"[REDACTED]\"}"
+		if got != want || len(got) != 1024 {
+			t.Errorf("got len %d tail %q, want len 1024 %q", len(got), got[len(got)-30:], want[len(want)-30:])
+		}
+	})
+	t.Run("s1 sweep key field", func(t *testing.T) {
+		for k := 900; k <= 1100; k++ {
+			got := redactBounded(pad(k)+keyPart, 1024)
+			if strings.Contains(got, "KKKK") || len(got) > 1027 {
+				t.Fatalf("k=%d: leak or too long (len %d)", k, len(got))
+			}
+		}
+	})
+	t.Run("s2 sweep bare sk-", func(t *testing.T) {
+		for k := 900; k <= 1100; k++ {
+			got := redactBounded(pad(k)+"sk-KKKKKKKKKKKK", 1024)
+			if strings.Contains(got, "KKKK") || len(got) > 1027 {
+				t.Fatalf("k=%d: leak or too long (len %d): %q", k, len(got), got[len(got)-20:])
+			}
+		}
+	})
+	t.Run("b", func(t *testing.T) {
+		got := redactBounded(pad(1013)+keyPart, 1024)
+		want := pad(1013) + "\"api_key\":\"..."
+		if got != want || len(got) != 1027 {
+			t.Errorf("got len %d, want len 1027 %q", len(got), want[len(want)-20:])
+		}
+	})
+	t.Run("c", func(t *testing.T) {
+		got := redactBounded(strings.Repeat("x", 1016)+" Bearer sk-or-v1-KKKKKKKKKKKK", 1024)
+		want := strings.Repeat("x", 1016) + " Bearer ..."
+		if got != want || len(got) != 1027 {
+			t.Errorf("got len %d, want len 1027", len(got))
+		}
+	})
+	t.Run("d key longer than window", func(t *testing.T) {
+		got := redactBounded(strings.Repeat("x", 1000)+" Bearer "+strings.Repeat("K", 6000), 1024)
+		want := strings.Repeat("x", 1000) + " Bearer [REDACTED]"
+		if got != want {
+			t.Errorf("got len %d, want %d", len(got), len(want))
+		}
+	})
+}
+
+// [F1207-51] TestRedact_F1207_51_NoUnboundedCallers: no non-test file of this
+// package except redact.go calls redactSecrets; redact.go itself does (the
+// scanner is not vacuous).
+func TestRedact_F1207_51_NoUnboundedCallers(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := func(file string) int {
+		f, perr := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if perr != nil {
+			t.Fatalf("parse %s: %v", file, perr)
+		}
+		n := 0
+		ast.Inspect(f, func(node ast.Node) bool {
+			if c, ok := node.(*ast.CallExpr); ok {
+				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "redactSecrets" {
+					n++
+				}
+			}
+			return true
+		})
+		return n
+	}
+	if got := calls("redact.go"); got < 1 {
+		t.Fatalf("positive control: redact.go has %d redactSecrets calls, want >= 1", got)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "redact.go" {
+			continue
+		}
+		if n := calls(f); n != 0 {
+			t.Errorf("%s calls redactSecrets %d time(s); use redactBounded", f, n)
+		}
 	}
 }

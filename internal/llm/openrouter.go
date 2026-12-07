@@ -259,7 +259,8 @@ func sanitiseTransportErr(err error) error {
 		return nil
 	}
 	msg := err.Error()
-	red := redactSecrets(msg)
+	// [F1207-51] bounded: a hostile endpoint controls the text length.
+	red := redactBounded(msg, redactErrMax)
 	if red == msg {
 		return err
 	}

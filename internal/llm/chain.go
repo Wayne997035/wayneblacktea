@@ -256,7 +256,8 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			if errors.As(err, &retry) && retry.Err != nil {
 				// [F1207-39] the log sink redacts again: build_request and
 				// read_body errors are not redacted at provider level.
-				warnArgs = append(warnArgs, "detail", redactSecrets(retry.Err.Error()))
+				// [F1207-51] and cuts to redactErrMax before the regex runs.
+				warnArgs = append(warnArgs, "detail", redactBounded(retry.Err.Error(), redactErrMax))
 			}
 			slog.Warn("llm: provider failed, falling through", warnArgs...)
 			// [F1207-33] Arm AFTER the failure was recorded and logged, so the
