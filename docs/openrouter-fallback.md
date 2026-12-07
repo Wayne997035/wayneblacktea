@@ -251,6 +251,18 @@ OpenRouter-level behavior:
 - Store the returned `model` field in debug logs when available, because
   `openrouter/free` may select different models per request.
 
+429 cooldown and error-text redaction:
+
+- Groq, OpenRouter and openai-compatible read the `Retry-After` header on a 429
+  (seconds or HTTP-date); Groq also falls back to "try again in ..." in the body.
+- The chain then skips that provider until the time passes, capped at 30 minutes.
+  A missing, zero or unparseable value means no cooldown. Claude is not covered.
+- A skip is not a failure: no health count, no cost-ledger row. When every
+  provider is cooling the "all providers failed" log is Debug, not ERROR.
+- Cooldown state is in memory only; a redeploy clears it.
+- Provider error text is redacted before it is logged or returned (bearer tokens,
+  key headers, key-shaped JSON fields, URL query keys, `sk-`/`gsk_`/`AIza` keys).
+
 ## Feature wiring order
 
 Implement in small steps.
