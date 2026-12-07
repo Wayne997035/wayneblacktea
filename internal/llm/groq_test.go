@@ -138,3 +138,48 @@ func TestNewGroqClient_NilOnMissingKey(t *testing.T) {
 		t.Errorf("client = %v, want nil", c)
 	}
 }
+
+// TestF1207_08_GroqParsesUsage: the response's usage block is parsed into
+// input/output tokens; a response without one reports zero. [F1207-08]
+func TestF1207_08_GroqParsesUsage(t *testing.T) {
+	tests := []struct {
+		name         string
+		body         string
+		wantIn, want int
+	}{
+		{"usage present", `{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":11,"completion_tokens":7}}`, 11, 7},
+		{"usage absent", makeGroqResponse("{}"), 0, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			c := newTestGroqClient(t, srv.URL, "")
+			_, u, err := c.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+			if err != nil {
+				t.Fatalf("CompleteJSONUsage: %v", err)
+			}
+			if u.InputTokens != tc.wantIn || u.OutputTokens != tc.want {
+				t.Errorf("usage = %+v, want in %d out %d", u, tc.wantIn, tc.want)
+			}
+		})
+	}
+}
+
+// TestF1207_08_GroqUsageZeroOnError: a failed call reports zero usage.
+func TestF1207_08_GroqUsageZeroOnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"usage":{"prompt_tokens":9,"completion_tokens":9}}`, http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	c := newTestGroqClient(t, srv.URL, "")
+	_, u, err := c.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+	if err == nil {
+		t.Fatal("expected an error for HTTP 500")
+	}
+	if u != (Usage{}) {
+		t.Errorf("usage on error = %+v, want zero", u)
+	}
+}

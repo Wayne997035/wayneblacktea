@@ -42,6 +42,29 @@ type JSONClient interface {
 	CompleteJSON(ctx context.Context, req JSONRequest) (string, error)
 }
 
+// UsageReporter is the optional interface a JSONClient implements to hand its
+// response's token usage (the Usage type in generate.go) to the chain, which
+// records it to the cost ledger — [F1207-08]. Zero values mean "the provider
+// did not report it", never "free".
+// Providers that do not implement it are recorded with zero tokens.
+// CompleteJSONUsage MUST behave exactly like CompleteJSON apart from the extra
+// return value. On error Usage is zero unless the provider had already
+// parsed a usage block (e.g. a response with empty content still cost tokens).
+type UsageReporter interface {
+	CompleteJSONUsage(ctx context.Context, req JSONRequest) (string, Usage, error)
+}
+
+// openAIUsage is the usage block shared by every OpenAI-compatible chat
+// completion response (Groq, OpenRouter, openai-compatible).
+type openAIUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+}
+
+func (u openAIUsage) toUsage() Usage {
+	return Usage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens}
+}
+
 // Reason labels used by Retryable.Reason. Centralised so the chain log
 // vocabulary is stable and grep-able.
 const (

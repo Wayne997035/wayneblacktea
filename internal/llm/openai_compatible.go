@@ -98,6 +98,22 @@ func (c *OpenAICompatibleClient) Model() string { return c.model }
 
 // CompleteJSON sends a chat completion request and returns choices[0] content.
 func (c *OpenAICompatibleClient) CompleteJSON(ctx context.Context, req JSONRequest) (string, error) {
+	out, _, err := c.CompleteJSONUsage(ctx, req)
+	return out, err
+}
+
+// CompleteJSONUsage implements UsageReporter — [F1207-08]. Same call as
+// CompleteJSON plus the response's usage block; a response without one
+// reports zero tokens.
+func (c *OpenAICompatibleClient) CompleteJSONUsage(ctx context.Context, req JSONRequest) (string, Usage, error) {
+	var usage Usage
+	out, err := c.completeJSON(ctx, req, &usage)
+	// usage is returned even on error: a response that parsed but had empty
+	// content still cost tokens. It stays zero when the failure came first.
+	return out, usage, err
+}
+
+func (c *OpenAICompatibleClient) completeJSON(ctx context.Context, req JSONRequest, usage *Usage) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, openAICompatibleTimeout)
 	defer cancel()
 
@@ -163,10 +179,13 @@ func (c *OpenAICompatibleClient) CompleteJSON(ctx context.Context, req JSONReque
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage openAIUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonInvalidJSON, Err: err}
 	}
+	// Tokens were spent even if the content below turns out empty.
+	*usage = parsed.Usage.toUsage()
 	if len(parsed.Choices) == 0 {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no choices returned")}
 	}
@@ -179,3 +198,6 @@ func (c *OpenAICompatibleClient) CompleteJSON(ctx context.Context, req JSONReque
 
 // Compile-time assertion that OpenAICompatibleClient satisfies JSONClient.
 var _ JSONClient = (*OpenAICompatibleClient)(nil)
+
+// Compile-time assertion that OpenAICompatibleClient satisfies UsageReporter. [F1207-08]
+var _ UsageReporter = (*OpenAICompatibleClient)(nil)

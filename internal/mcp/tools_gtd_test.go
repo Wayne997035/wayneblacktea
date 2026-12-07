@@ -236,13 +236,13 @@ func TestListTasks_EmptyDB_ReturnsEmptySlice(t *testing.T) {
 	}
 }
 
-func TestListTasks_LimitZeroDefaultsTo50(t *testing.T) {
+func TestListTasks_LimitZeroDefaultsTo20(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	// Just verify the call succeeds — limit defaulting is internal.
 	r := callListTasks(t, s, map[string]any{"limit": float64(0)})
 	if r.IsError {
-		t.Fatalf("limit=0 should succeed (defaulted to 50), got: %s", resultText(r))
+		t.Fatalf("limit=0 should succeed (defaulted to 20), got: %s", resultText(r))
 	}
 	var out struct {
 		Limit int `json:"limit"`
@@ -250,12 +250,12 @@ func TestListTasks_LimitZeroDefaultsTo50(t *testing.T) {
 	if err := json.Unmarshal([]byte(resultText(r)), &out); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if out.Limit != 50 {
-		t.Errorf("limit=0 should default to 50, got %d", out.Limit)
+	if out.Limit != 20 {
+		t.Errorf("limit=0 should default to 20, got %d", out.Limit)
 	}
 }
 
-func TestListTasks_LimitNegativeDefaultsTo50(t *testing.T) {
+func TestListTasks_LimitNegativeDefaultsTo20(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	r := callListTasks(t, s, map[string]any{"limit": float64(-5)})
@@ -266,8 +266,8 @@ func TestListTasks_LimitNegativeDefaultsTo50(t *testing.T) {
 		Limit int `json:"limit"`
 	}
 	_ = json.Unmarshal([]byte(resultText(r)), &out)
-	if out.Limit != 50 {
-		t.Errorf("limit<0 should default to 50, got %d", out.Limit)
+	if out.Limit != 20 {
+		t.Errorf("limit<0 should default to 20, got %d", out.Limit)
 	}
 }
 
@@ -358,7 +358,7 @@ func TestListTasks_RuneBudgetCJKWorstCase(t *testing.T) {
 
 // TestListTasks_SingleRowExceedsBudget is [F0930-11]'s zero-row edge case:
 // one row's Description alone (gtdBodyMaxRunes=20,000) already exceeds
-// listRuneBudget (18,000). This must be a SUCCESSFUL, empty page — never a
+// listRuneBudget (8,000). This must be a SUCCESSFUL, empty page — never a
 // tool error — per truncateListByRuneBudget's "only whole trailing rows
 // dropped" contract taken to its limit.
 // TestListTasks_SingleRowExceedsBudget is F197-L2's list_tasks acceptance:
@@ -1210,5 +1210,34 @@ func TestF160_03_WrapUntrustedGoalsReturnsNonNilOnNilInput(t *testing.T) {
 	got = wrapUntrustedGoals(in)
 	if len(got) != 1 || got[0].Title != "real goal" {
 		t.Errorf("wrapUntrustedGoals(%+v) = %+v, want the single real goal preserved", in, got)
+	}
+}
+
+// TestF1207_02_ListTasksDefaultLimit20 pins list_tasks' default page size:
+// with 25 tasks seeded and no limit given, exactly 20 come back and has_more
+// is true. [F1207-02]
+func TestF1207_02_ListTasksDefaultLimit20(t *testing.T) {
+	t.Parallel()
+	s := newTestWorkSessionServer(t)
+	for i := 0; i < 25; i++ {
+		seedTaskWithDueDate(t, s, "")
+	}
+	r := callListTasks(t, s, map[string]any{})
+	if r.IsError {
+		t.Fatalf("should succeed, got: %s", resultText(r))
+	}
+	var out struct {
+		Returned int  `json:"returned"`
+		Limit    int  `json:"limit"`
+		HasMore  bool `json:"has_more"`
+	}
+	if err := json.Unmarshal([]byte(resultText(r)), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out.Returned != 20 || out.Limit != 20 {
+		t.Errorf("returned=%d limit=%d for 25 seeded tasks and no limit, want 20/20", out.Returned, out.Limit)
+	}
+	if !out.HasMore {
+		t.Error("has_more should be true with 5 rows left behind the 20-row page")
 	}
 }

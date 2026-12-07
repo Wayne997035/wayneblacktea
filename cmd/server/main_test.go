@@ -5,12 +5,18 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/discordbot"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )
 
@@ -531,4 +537,68 @@ func TestWireDiscordBot_NoTokenReturnsCallableStop(t *testing.T) {
 		t.Fatal("stop = nil, want a callable stop func")
 	}
 	stop()
+}
+
+// recordingCostRecorder captures aicost.Record calls for the wireAI test.
+type recordingCostRecorder struct {
+	mu      sync.Mutex
+	callers []string
+	wsIDs   []*uuid.UUID
+}
+
+func (r *recordingCostRecorder) Record(_ context.Context, ws *uuid.UUID, p aicost.RecordParams) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.callers = append(r.callers, p.Caller)
+	r.wsIDs = append(r.wsIDs, ws)
+}
+
+// okProvider is a minimal llm.JSONClient that always succeeds.
+type okProvider struct{}
+
+func (okProvider) Name() string { return "ok" }
+func (okProvider) CompleteJSON(_ context.Context, _ llm.JSONRequest) (string, error) {
+	return "{}", nil
+}
+
+// TestF1207_08_WireAIInjectsCostRecorderIntoChain proves wireAI hands the
+// chain a non-Nop recorder together with the store's workspace id: a call
+// through the chain wireAI returned reaches the (replaced) recorder with the
+// request Task as caller and stores.WorkspaceID() as workspace. No PG is
+// involved: the recorder and chain constructors are the seams. [F1207-08]
+func TestF1207_08_WireAIInjectsCostRecorderIntoChain(t *testing.T) {
+	// WORKSPACE_ID gives the SQLite bundle a non-nil workspace (t.Setenv: this
+	// test must not run in parallel).
+	t.Setenv("WORKSPACE_ID", uuid.NewString())
+	stores, err := storage.NewServerStores(context.Background(), storage.FactoryConfig{
+		Backend:    storage.BackendSQLite,
+		SQLitePath: filepath.Join(t.TempDir(), "wireai.db"),
+	})
+	if err != nil {
+		t.Fatalf("NewServerStores: %v", err)
+	}
+	t.Cleanup(func() { _ = stores.Close() })
+	if stores.WorkspaceID() == nil {
+		t.Fatal("test fixture: stores.WorkspaceID() is nil, cannot prove the workspace is passed through")
+	}
+
+	rec := &recordingCostRecorder{}
+	origChain, origRec := buildChainFromEnv, newCostRecorder
+	t.Cleanup(func() { buildChainFromEnv, newCostRecorder = origChain, origRec })
+	buildChainFromEnv = func() *llm.Chain { return llm.NewChain(okProvider{}) }
+	newCostRecorder = func(storage.ServerStores) aicost.Recorder { return rec }
+
+	aiw := wireAI(stores)
+	if _, err := aiw.chain.CompleteJSON(context.Background(), llm.JSONRequest{Task: "wire-probe"}); err != nil {
+		t.Fatalf("chain.CompleteJSON: %v", err)
+	}
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.callers) != 1 || rec.callers[0] != "wire-probe" {
+		t.Fatalf("recorded callers = %v, want exactly [wire-probe] (chain not wired to the recorder?)", rec.callers)
+	}
+	if rec.wsIDs[0] == nil || *rec.wsIDs[0] != *stores.WorkspaceID() {
+		t.Errorf("recorded workspace = %v, want stores.WorkspaceID() %v", rec.wsIDs[0], stores.WorkspaceID())
+	}
 }

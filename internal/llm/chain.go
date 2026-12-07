@@ -7,6 +7,9 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"time"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
+	"github.com/google/uuid"
 )
 
 // Chain wires multiple JSONClient providers in priority order.
@@ -28,6 +31,80 @@ type Chain struct {
 	health *healthTracker
 	// notifier receives health events; nil pointer = no notifications.
 	notifier atomic.Pointer[Notifier]
+	// cost receives one ledger entry per provider call — [F1207-08]. Injected
+	// after construction (SetCostRecorder) because the recorder needs the
+	// storage layer, which is built after the chain.
+	cost atomic.Pointer[costSink]
+}
+
+// costSink pairs a recorder with the workspace its rows are attributed to.
+type costSink struct {
+	rec         aicost.Recorder
+	workspaceID *uuid.UUID
+}
+
+// chainCostCaller is the ledger caller used when JSONRequest.Task is empty.
+const chainCostCaller = "llm.chain"
+
+// SetCostRecorder injects the cost-ledger recorder and the workspace the rows
+// are attributed to — [F1207-08]. nil or aicost.NopRecorder disables
+// recording. Safe to call concurrently with CompleteJSON.
+func (c *Chain) SetCostRecorder(rec aicost.Recorder, workspaceID *uuid.UUID) {
+	if rec == nil {
+		c.cost.Store(nil)
+		return
+	}
+	if _, isNop := rec.(aicost.NopRecorder); isNop {
+		c.cost.Store(nil)
+		return
+	}
+	c.cost.Store(&costSink{rec: rec, workspaceID: workspaceID})
+}
+
+// recordCost writes one ledger entry for a single provider call, success or
+// failure. Tokens are whatever the provider reported (zero on failure or when
+// the provider reports no usage). Record is fire-and-forget and never returns
+// an error, so a ledger failure cannot affect the LLM result.
+func (c *Chain) recordCost(ctx context.Context, p JSONClient, req JSONRequest, usage Usage) {
+	sink := c.cost.Load()
+	if sink == nil {
+		return
+	}
+	caller := req.Task
+	if caller == "" {
+		caller = chainCostCaller
+	}
+	model := modelOf(p)
+	if model == "" {
+		model = p.Name()
+	}
+	sink.rec.Record(ctx, sink.workspaceID, aicost.RecordParams{
+		Caller:       caller,
+		Model:        model,
+		InputTokens:  int64(usage.InputTokens),
+		OutputTokens: int64(usage.OutputTokens),
+	})
+}
+
+// providerCall is one provider attempt's outcome. The error is carried in a
+// struct (not returned) because the chain classifies it as-is via errors.As —
+// it must not be wrapped on the way through.
+type providerCall struct {
+	out   string
+	usage Usage
+	err   error
+}
+
+// completeWithUsage calls the provider, using its UsageReporter side when it
+// has one. A provider without it reports zero usage.
+func completeWithUsage(ctx context.Context, p JSONClient, req JSONRequest) providerCall {
+	var r providerCall
+	if ur, ok := p.(UsageReporter); ok {
+		r.out, r.usage, r.err = ur.CompleteJSONUsage(ctx, req)
+		return r
+	}
+	r.out, r.err = p.CompleteJSON(ctx, req)
+	return r
 }
 
 // reasonHTTP400 is the Retryable.Reason a provider tags a 400 response with
@@ -120,8 +197,12 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 		retried := false
 		for {
 			start := c.now()
-			out, err := p.CompleteJSON(ctx, req)
+			call := completeWithUsage(ctx, p, req)
+			out, usage, err := call.out, call.usage, call.err
 			latency := c.now().Sub(start)
+			// [F1207-08] every provider call is recorded — failures and the
+			// http_400 retry included — so the ledger shows what was spent.
+			c.recordCost(ctx, p, req, usage)
 			if err == nil {
 				c.dispatch(ctx, c.health.recordSuccess(p.Name(), modelOf(p), c.now()))
 				slog.Info(

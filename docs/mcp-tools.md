@@ -185,7 +185,7 @@ Returns an **object**, not a bare array: `repos`, `returned`, `limit`, `offset`,
 
 List-view free-text fields are projected down — `description` and `next_planned_step` to 500 runes; `name`, `path`, `language`, `current_branch` and each `known_issues` element to 120 runes; at most 5 `known_issues` entries. Every shortened field carries its own `<field>_truncated: true` flag, so truncation is never silent. To read a row in full, go through `sync_repo` — but note `sync_repo` is a **write** and re-stamps that row's `last_activity`.
 
-`list_tasks` / `list_goals` / `list_projects` / `list_decisions` share one 18,000-rune response-size budget on top of their row-count `limit`: the array is truncated (whole trailing rows dropped, never a partial row) before its marshaled JSON would exceed that budget, and the response carries `truncated_by_budget: true` when that happened. This is independent of `has_more` — a normal-sized page can still trip the budget if its rows are large (long CJK text, long descriptions), so `truncated_by_budget=true` can fire even when `has_more` alone would not have. Re-call with a smaller `limit` (or the same `offset`) to keep paging; never assume the returned rows are the complete result just because `has_more=false`.
+`list_tasks` / `list_goals` / `list_projects` / `list_decisions` share one 8,000-rune response-size budget on top of their row-count `limit`: the array is truncated (whole trailing rows dropped, never a partial row) before its marshaled JSON would exceed that budget, and the response carries `truncated_by_budget: true` when that happened. This is independent of `has_more` — a normal-sized page can still trip the budget if its rows are large (long CJK text, long descriptions), so `truncated_by_budget=true` can fire even when `has_more` alone would not have. Re-call with a smaller `limit` (or the same `offset`) to keep paging; never assume the returned rows are the complete result just because `has_more=false`.
 
 ### `list_projects` / `list_goals`
 Read-only. Optional: `limit` (default 50, max 200), `offset` (default 0).
@@ -195,10 +195,12 @@ Return an **object**, not a bare array: `projects` / `goals`, plus `returned`, `
 `description` is projected down to 500 runes on the list view, with `description_truncated: true` on any row that was cut. `list_goals` has no single-goal read tool today, so a truncated `description` there is NOT recoverable in full elsewhere; `list_projects`' full text is available via `get_project`. Never write a truncated list-view `description` back through `update_project` — it REPLACES the stored value entirely.
 
 ### `list_tasks`
-Optional `project_id` (UUID) filter. `limit` default 50, max 100. `truncated_by_budget` (see below). Optional `q`: case-insensitive substring match on task title (2-200 chars); omit for no filter.
+Optional `project_id` (UUID) filter. `limit` default 20, max 100. `truncated_by_budget` (see below). Optional `q`: case-insensitive substring match on task title (2-200 chars); omit for no filter.
 
 ### `list_decisions`
-Optional: `repo_name` (string), `project_id` (UUID), `limit` (default 10, max 40), `offset` (default 0). Call before scanning code.
+Optional: `repo_name` (string), `project_id` (UUID), `limit` (default 10, max 40), `offset` (default 0), `summary` (bool, default **true**). Call before scanning code.
+
+By default each row carries only `id`, `title`, `decision` (clipped to 300 runes), `repo_name`, `created_at`. Pass `summary=false` for the full record including `context`, `rationale`, `alternatives`.
 
 Returns an **object**, not a bare array: `decisions`, `returned`, `limit`, `offset`, `has_more`, `truncated_by_budget`.
 
@@ -328,7 +330,7 @@ Auto-proposes a concept card; response includes `concept_proposal_id` when propo
 
 ### `search_knowledge`
 
-`query` required. Optional `limit` (default 10). Full-text + vector similarity. Call before fetching a URL.
+`query` required. Optional `limit` (default 10, **max 20**: a larger value is silently clamped to 20 — the response is a bare array with no room for a flag). Each result's `content` is clipped to 800 runes with a visible `…` marker (rows are never dropped); read the single item for the full text. Full-text + vector similarity. Call before fetching a URL.
 
 ### `sync_to_notion`
 
@@ -795,7 +797,7 @@ Traverse the memory atom graph from a starting atom, following links up to depth
 
 Search memory atoms by keyword across content, keywords, and tags. Returns atoms whose content or metadata contains the query string.
 
-`query` required. Optional `limit` (default 10, max 20).
+`query` required. Optional `limit` (default 10, max 20). Each atom's `content` is clipped to 800 runes with a visible `…` marker.
 
 ---
 
@@ -845,7 +847,7 @@ Unified cross-type memory search. Searches episodic (recent session handoffs), s
 
 `query` required. Optional `types` (comma-separated: episodic, semantic, procedural; default all three).
 
-The whole response is capped at 18000 runes. The response always carries `truncated_by_budget` (bool). When rows had to be dropped (whole rows only, never part of a field), it is `true` and a `budget_notice` string states the budget and how many rows were omitted per branch; use `search_knowledge` / `list_decisions` / `search_atoms` / `query_procedural` for the full rows. The notice never contains stored text.
+The whole response is capped at 8000 runes. The response always carries `truncated_by_budget` (bool). When rows had to be dropped (whole rows only, never part of a field), it is `true` and a `budget_notice` string states the budget and how many rows were omitted per branch; use `search_knowledge` / `list_decisions` / `search_atoms` / `query_procedural` for the full rows. The notice never contains stored text.
 
 ---
 

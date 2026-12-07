@@ -143,7 +143,7 @@ func (s *Server) registerProceduralTools(ms *server.MCPServer) {
 		mcp.WithDescription(
 			"Unified cross-type memory search. Searches episodic (recent session handoffs), "+
 				"semantic (knowledge + decisions), and procedural memories simultaneously. "+
-				"Use for broad 'what do I know about X' queries. The response is capped at 18000 runes: "+
+				"Use for broad 'what do I know about X' queries. The response is capped at 8000 runes: "+
 				"it always carries truncated_by_budget, and when rows were dropped a budget_notice "+
 				"says how many per branch.",
 		),

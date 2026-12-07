@@ -39,13 +39,13 @@ func (s *Server) registerKnowledgeTools(ms *server.MCPServer) {
 		mcp.WithDescription(
 			"CALL before fetching/analyzing a URL — check if content is already saved. "+
 				"Searches by full-text and vector similarity. "+
-				"mode='coarse' searches only root-level documents (ignores section children) "+
-				"for a quick overview; mode='fine' (default) searches all rows including "+
-				"sections and returns heading_path in results. "+
-				"include_atoms=true also returns related memory atoms in a separate 'atoms' array.",
+				"mode='coarse' = root documents only (quick overview); mode='fine' (default) = "+
+				"all rows incl. sections, with heading_path. "+
+				"include_atoms=true also returns related memory atoms in a separate 'atoms' array. "+
+				"Content is clipped to 800 runes; max 20 results (larger limit clamps to 20).",
 		),
 		mcp.WithString("query", mcp.Description("Search query"), mcp.Required()),
-		mcp.WithNumber("limit", mcp.Description("Maximum results to return (default 10)")),
+		mcp.WithNumber("limit", mcp.Description("Max results (default 10, max 20)")),
 		mcp.WithString("mode", mcp.Description("Search mode: 'fine' (default, all rows) or 'coarse' (root docs only)")),
 		mcp.WithBoolean("include_atoms", mcp.Description("When true, also search memory atoms and return them in a separate 'atoms' array")),
 	), s.handleSearchKnowledge)
@@ -293,6 +293,24 @@ type searchKnowledgeResult struct {
 	Atoms []atom.Atom        `json:"atoms"`
 }
 
+// searchContentMaxRunes caps each content field in a search_knowledge /
+// search_atoms list row — [F1207-04]. A search hit is a pointer, not the
+// document; callers needing the full body read the single item. The cut is
+// visible (safetext.ClipMarker) and never drops a row.
+const searchContentMaxRunes = 800
+
+// clipKnowledgeSearchContent clips Content on already-sanitised rows. The
+// clip runs AFTER wrapUntrustedKnowledgeItems so sanitisation sees the whole
+// text first. Items are copied by value; the input slice is not mutated.
+func clipKnowledgeSearchContent(items []db.KnowledgeItem) []db.KnowledgeItem {
+	out := make([]db.KnowledgeItem, len(items))
+	for i := range items {
+		out[i] = items[i]
+		out[i].Content = clipSafe(items[i].Content, searchContentMaxRunes)
+	}
+	return out
+}
+
 func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
 	query := stringArg(args, "query")
@@ -304,7 +322,10 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 	if limit <= 0 {
 		limit = 10
 	}
-	const maxKnowledgeSearchLimit = 200
+	// [F1207-04] was 200; the list now carries content, so the row cap drops
+	// with it. The clamp stays silent (bare-array response has no room for a
+	// flag), hence the tool description states the max.
+	const maxKnowledgeSearchLimit = 20
 	if limit > maxKnowledgeSearchLimit {
 		limit = maxKnowledgeSearchLimit
 	}
@@ -330,7 +351,7 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 	}
 
 	if !includeAtoms {
-		return jsonText(wrapUntrustedKnowledgeItems(items))
+		return jsonText(clipKnowledgeSearchContent(wrapUntrustedKnowledgeItems(items)))
 	}
 
 	// include_atoms=true: also search atoms and return separate arrays.
@@ -343,7 +364,12 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 			atoms = []atom.Atom{}
 		}
 	}
-	return jsonText(searchKnowledgeResult{Items: wrapUntrustedKnowledgeItems(items), Atoms: wrapUntrustedAtoms(atoms)})
+	// [F1207-04] items are clipped on this path too: the tool description
+	// promises the 800-rune clip with no exception for include_atoms.
+	return jsonText(searchKnowledgeResult{
+		Items: clipKnowledgeSearchContent(wrapUntrustedKnowledgeItems(items)),
+		Atoms: clipAtomSearchContent(wrapUntrustedAtoms(atoms)),
+	})
 }
 
 func (s *Server) handleListKnowledge(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

@@ -130,3 +130,39 @@ func TestNewClaudeClient_NilOnMissingKey(t *testing.T) {
 		t.Errorf("client = %v, want nil", c)
 	}
 }
+
+// TestF1207_08_ClaudeParsesUsage: resp.Usage input/output tokens are returned;
+// an upstream error reports zero. [F1207-08]
+func TestF1207_08_ClaudeParsesUsage(t *testing.T) {
+	t.Run("usage present", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"msg_t","type":"message","role":"assistant","model":"claude-haiku-4-5",` +
+				`"content":[{"type":"text","text":"{}"}],"stop_reason":"end_turn","stop_sequence":null,` +
+				`"usage":{"input_tokens":11,"output_tokens":7}}`))
+		}))
+		defer srv.Close()
+		c := newTestClaudeClient(srv.URL)
+		_, u, err := c.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t", User: "x"})
+		if err != nil {
+			t.Fatalf("CompleteJSONUsage: %v", err)
+		}
+		if u.InputTokens != 11 || u.OutputTokens != 7 {
+			t.Errorf("usage = %+v, want in 11 out 7", u)
+		}
+	})
+	t.Run("upstream 500 reports zero", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"type":"error"}`, http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+		c := newTestClaudeClient(srv.URL)
+		_, u, err := c.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t", User: "x"})
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		if u != (Usage{}) {
+			t.Errorf("usage on error = %+v, want zero", u)
+		}
+	})
+}

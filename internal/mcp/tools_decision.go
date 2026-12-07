@@ -7,6 +7,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -90,6 +91,40 @@ func wrapUntrustedDecisions(decisions []db.Decision) []db.Decision {
 	return out
 }
 
+// decisionSummaryMaxRunes caps the decision column in a summary-mode
+// list_decisions row — [F1207-01].
+const decisionSummaryMaxRunes = 300
+
+// decisionSummary is list_decisions' default (summary=true) row: exactly five
+// fields — [F1207-01]. context/rationale/alternatives are the heavy fields a
+// caller has to opt into with summary=false.
+type decisionSummary struct {
+	ID        uuid.UUID          `json:"id"`
+	Title     string             `json:"title"`
+	Decision  string             `json:"decision"`
+	RepoName  pgtype.Text        `json:"repo_name"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// toDecisionSummaries projects already-sanitised rows (output of
+// wrapUntrustedDecisions) down to decisionSummary. Order matters: the clip to
+// decisionSummaryMaxRunes MUST run after sanitisation, otherwise a forged
+// boundary marker straddling the 300-rune cut could survive neutralisation
+// — [F1207-01].
+func toDecisionSummaries(wrapped []db.Decision) []decisionSummary {
+	out := make([]decisionSummary, len(wrapped))
+	for i := range wrapped {
+		out[i] = decisionSummary{
+			ID:        wrapped[i].ID,
+			Title:     wrapped[i].Title,
+			Decision:  clipSafe(wrapped[i].Decision, decisionSummaryMaxRunes),
+			RepoName:  wrapped[i].RepoName,
+			CreatedAt: wrapped[i].CreatedAt,
+		}
+	}
+	return out
+}
+
 func (s *Server) registerDecisionTools(ms *server.MCPServer) {
 	// The "CALL when ... confirmed" wording below is calling-convention
 	// guidance for the LLM, not a security control — log_decision has no
@@ -120,17 +155,18 @@ func (s *Server) registerDecisionTools(ms *server.MCPServer) {
 		"list_decisions",
 		mcp.WithDescription(
 			"CALL BEFORE scanning code — check if the answer is already stored. "+
-				"Returns manual decisions by default; set include_auto=true to also include "+
-				"system-inferred decisions. Filtered by repo_name or project (project wins if both given). "+
-				"Response is an object: decisions, returned, limit, offset, has_more, truncated_by_budget. "+
-				"truncated_by_budget=true means this page stopped early due to response size, "+
-				"independent of has_more — re-call with a smaller limit or the same offset to keep "+
-				"paging; do not assume the returned rows are the complete result.",
+				"Manual decisions by default; include_auto=true adds system-inferred ones. "+
+				"Filter by repo_name or project_id (project wins). "+
+				"Returns {decisions, returned, limit, offset, has_more, truncated_by_budget}; "+
+				"truncated_by_budget=true: cut short by size — keep paging by offset. "+
+				"Rows are summaries by default (id, title, decision clipped to 300 runes, repo_name, "+
+				"created_at); summary=false adds context, rationale, alternatives.",
 		),
+		mcp.WithBoolean("summary", mcp.Description("Default true. false = full rows")),
 		mcp.WithString("repo_name", mcp.Description("Filter by repository name")),
 		mcp.WithString("project_id", mcp.Description("Filter by project UUID (wins over repo_name if both given)")),
 		mcp.WithBoolean("include_auto", mcp.Description("Include system-inferred (auto) decisions in addition to manual ones. Default false.")),
-		mcp.WithNumber("limit", mcp.Description("Maximum number of results (default 10, max 40)")),
+		mcp.WithNumber("limit", mcp.Description("Max results (default 10, max 40)")),
 		mcp.WithNumber("offset", mcp.Description("Pagination offset (default 0)")),
 	), s.handleListDecisions)
 }
@@ -256,12 +292,28 @@ func (s *Server) handleListDecisions(ctx context.Context, req mcp.CallToolReques
 	if decisions == nil {
 		decisions = []db.Decision{} // list tools MUST return [] not null — a nil slice serializes to JSON null
 	}
-	// [F0930-11] Rune-budget pass, same as the other three list tools.
-	kept, truncatedByBudget := truncateListByRuneBudget(wrapUntrustedDecisions(decisions), listRuneBudget)
+	// [F1207-01] summary defaults to true; only an explicit false opts into
+	// the full record.
+	summaryMode := true
+	if v, ok := args["summary"].(bool); ok {
+		summaryMode = v
+	}
+	wrapped := wrapUntrustedDecisions(decisions)
+	var kept any
+	var returned int
+	var truncatedByBudget bool
+	if summaryMode {
+		rows, truncated := truncateListByRuneBudget(toDecisionSummaries(wrapped), listRuneBudget)
+		kept, returned, truncatedByBudget = rows, len(rows), truncated
+	} else {
+		// [F0930-11] Rune-budget pass, same as the other three list tools.
+		rows, truncated := truncateListByRuneBudget(wrapped, listRuneBudget)
+		kept, returned, truncatedByBudget = rows, len(rows), truncated
+	}
 	hasMore = hasMore || truncatedByBudget
 	return jsonText(map[string]any{
 		"decisions":           kept,
-		"returned":            len(kept),
+		"returned":            returned,
 		"limit":               limit,
 		"offset":              offset,
 		"has_more":            hasMore,

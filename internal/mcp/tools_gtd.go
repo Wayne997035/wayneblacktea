@@ -210,7 +210,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 			mcp.WithString("status",
 				mcp.Description("Filter by status (default: active = pending + in_progress; all = every status)"),
 				mcp.Enum("active", "all", "pending", "in_progress", "completed", "cancelled")),
-			mcp.WithNumber("limit", mcp.Description("Max results per page (default 50, max 100)")),
+			mcp.WithNumber("limit", mcp.Description("Max results per page (default 20, max 100)")),
 			mcp.WithNumber("offset", mcp.Description("Pagination offset (default 0)")),
 			// No mcp.Enum here: the vocabulary lives in the task_areas table
 			// so that adding one costs an INSERT rather than a redeploy
@@ -770,6 +770,10 @@ const (
 	// the list tools — the same 50 / 200 handleListTasks (:777) inlines.
 	listPageDefaultLimit = 50
 	listPageMaxLimit     = 200
+
+	// listTasksDefaultLimit is list_tasks' own default page size — [F1207-02]
+	// lowered from 50: the 50-row default cost ~12.8k chars per call.
+	listTasksDefaultLimit = 20
 )
 
 // listPageBounds applies that policy to a raw limit/offset pair — [F170-04].
@@ -1101,14 +1105,14 @@ func (s *Server) handleListTasks(ctx context.Context, args ListTasksArgs) (*mcp.
 		rawStatus = "active"
 	}
 
-	// limit: <=0 → 50; clamp to 100 — [F0930-12] tightened from 200 (D5): a
+	// limit: <=0 → 20 ([F1207-02], was 50); clamp to 100 — [F0930-12] tightened from 200 (D5): a
 	// 200-row page of full-size rows was the measured repro for the
 	// rune-budget bug this dispatch fixes, so the
 	// row-count cap moved down alongside the new budget rather than relying
 	// on the budget alone to catch it.
 	limit := int(args.Limit)
 	if limit <= 0 {
-		limit = 50
+		limit = listTasksDefaultLimit
 	}
 	if limit > 100 {
 		limit = 100

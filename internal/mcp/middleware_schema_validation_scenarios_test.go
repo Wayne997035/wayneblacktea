@@ -576,8 +576,8 @@ func TestSchemaValidation_ErrorTextNeverEchoesValues(t *testing.T) {
 			scenWantNoEcho(t, ms, stubs[name], name, field, args)
 		}
 	}
-	if typeRows != 304 || enumRows != 8 {
-		t.Errorf("rows: type=%d enum=%d, want 304 and 8 (a new field or enum must be checked here before the constants move)",
+	if typeRows != 305 || enumRows != 8 {
+		t.Errorf("rows: type=%d enum=%d, want 305 and 8 (a new field or enum must be checked here before the constants move)",
 			typeRows, enumRows)
 	}
 }

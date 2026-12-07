@@ -6,7 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
+	"github.com/google/uuid"
 )
 
 // stubClient is a deterministic JSONClient used by chain tests.
@@ -323,5 +327,209 @@ func TestChain_HTTP400RetryCountsEveryFailedAttempt(t *testing.T) {
 	ev := n.expect(t, 1)[0]
 	if ev.Kind != EventSustained || ev.ConsecutiveFailures != 5 {
 		t.Errorf("event = %+v, want sustained at the 5th attempt", ev)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// [F1207-08] cost ledger recording
+// ---------------------------------------------------------------------------
+
+// costEntry is one recorded ledger call.
+type costEntry struct {
+	workspaceID *uuid.UUID
+	params      aicost.RecordParams
+}
+
+// fakeCostRecorder captures every Record call.
+type fakeCostRecorder struct {
+	mu      sync.Mutex
+	entries []costEntry
+}
+
+func (f *fakeCostRecorder) Record(_ context.Context, ws *uuid.UUID, p aicost.RecordParams) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries = append(f.entries, costEntry{workspaceID: ws, params: p})
+}
+
+func (f *fakeCostRecorder) snapshot() []costEntry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]costEntry(nil), f.entries...)
+}
+
+// usageStub is a provider that reports usage (UsageReporter) and a model.
+type usageStub struct {
+	name  string
+	model string
+	out   string
+	err   error
+	usage Usage
+	// errs, when non-empty, is consumed one per call before out/err apply.
+	errs []error
+}
+
+func (u *usageStub) Name() string  { return u.name }
+func (u *usageStub) Model() string { return u.model }
+func (u *usageStub) CompleteJSON(ctx context.Context, req JSONRequest) (string, error) {
+	out, _, err := u.CompleteJSONUsage(ctx, req)
+	return out, err
+}
+
+func (u *usageStub) CompleteJSONUsage(_ context.Context, _ JSONRequest) (string, Usage, error) {
+	if len(u.errs) > 0 {
+		e := u.errs[0]
+		u.errs = u.errs[1:]
+		return "", Usage{}, e
+	}
+	if u.err != nil {
+		return "", Usage{}, u.err
+	}
+	return u.out, u.usage, nil
+}
+
+// TestF1207_08_ChainRecordsUsageOnSuccess: a provider reporting prompt 11 /
+// completion 7 produces exactly one ledger entry carrying those numbers, the
+// provider's model and the request Task as caller. [F1207-08]
+func TestF1207_08_ChainRecordsUsageOnSuccess(t *testing.T) {
+	rec := &fakeCostRecorder{}
+	p := &usageStub{name: "groq", model: "m-1", out: "{}", usage: Usage{InputTokens: 11, OutputTokens: 7}}
+	c := NewChain(p)
+	c.SetCostRecorder(rec, nil)
+
+	if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "classify"}); err != nil {
+		t.Fatalf("CompleteJSON: %v", err)
+	}
+	got := rec.snapshot()
+	if len(got) != 1 {
+		t.Fatalf("recorded %d entries, want 1", len(got))
+	}
+	e := got[0].params
+	if e.InputTokens != 11 || e.OutputTokens != 7 || e.Model != "m-1" || e.Caller != "classify" {
+		t.Errorf("entry = %+v, want input 11 output 7 model m-1 caller classify", e)
+	}
+}
+
+// TestF1207_08_ChainRecordsEveryAttempt: first provider fails, second
+// succeeds -> two entries (failure with zero tokens, success with usage); an
+// http_400 retry on the same provider is a call too. [F1207-08]
+func TestF1207_08_ChainRecordsEveryAttempt(t *testing.T) {
+	tests := []struct {
+		name      string
+		providers func() []JSONClient
+		wantCalls []costEntryWant
+	}{
+		{
+			name: "first fails second succeeds",
+			providers: func() []JSONClient {
+				return []JSONClient{
+					&usageStub{name: "a", model: "ma", err: &Retryable{Provider: "a", Reason: "http_429"}},
+					&usageStub{name: "b", model: "mb", out: "{}", usage: Usage{InputTokens: 11, OutputTokens: 7}},
+				}
+			},
+			wantCalls: []costEntryWant{{"ma", 0, 0}, {"mb", 11, 7}},
+		},
+		{
+			name: "http_400 retried on same provider",
+			providers: func() []JSONClient {
+				return []JSONClient{
+					&usageStub{
+						name: "a", model: "ma", out: "{}", usage: Usage{InputTokens: 5, OutputTokens: 3},
+						errs: []error{&Retryable{Provider: "a", Reason: "http_400"}},
+					},
+				}
+			},
+			wantCalls: []costEntryWant{{"ma", 0, 0}, {"ma", 5, 3}},
+		},
+		{
+			name: "all fail still records each",
+			providers: func() []JSONClient {
+				return []JSONClient{
+					&usageStub{name: "a", model: "ma", err: &Retryable{Provider: "a", Reason: "http_5xx"}},
+					&usageStub{name: "b", model: "mb", err: &Retryable{Provider: "b", Reason: "timeout"}},
+				}
+			},
+			wantCalls: []costEntryWant{{"ma", 0, 0}, {"mb", 0, 0}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &fakeCostRecorder{}
+			c := NewChain(tc.providers()...)
+			c.SetCostRecorder(rec, nil)
+			_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+			got := rec.snapshot()
+			if len(got) != len(tc.wantCalls) {
+				t.Fatalf("recorded %d entries, want %d: %+v", len(got), len(tc.wantCalls), got)
+			}
+			for i, w := range tc.wantCalls {
+				p := got[i].params
+				if p.Model != w.model || p.InputTokens != w.in || p.OutputTokens != w.out {
+					t.Errorf("entry %d = {%s %d %d}, want {%s %d %d}", i, p.Model, p.InputTokens, p.OutputTokens, w.model, w.in, w.out)
+				}
+			}
+		})
+	}
+}
+
+type costEntryWant struct {
+	model   string
+	in, out int64
+}
+
+// TestF1207_08_ChainRecordsWorkspaceAndCaller: the workspace passed to
+// SetCostRecorder reaches Record unchanged, the caller is the request Task,
+// and an empty Task falls back to "llm.chain". A provider without
+// UsageReporter is recorded with zero tokens and its name as model.
+// [F1207-08]
+func TestF1207_08_ChainRecordsWorkspaceAndCaller(t *testing.T) {
+	ws := uuid.New()
+	tests := []struct {
+		name       string
+		provider   JSONClient
+		task       string
+		wantCaller string
+		wantModel  string
+	}{
+		{"task becomes caller", &usageStub{name: "g", model: "gm", out: "{}"}, "decision_draft", "decision_draft", "gm"},
+		{"empty task falls back", &usageStub{name: "g", model: "gm", out: "{}"}, "", "llm.chain", "gm"},
+		{"no usage reporter, no model", &stubClient{name: "plain", out: "{}"}, "x", "x", "plain"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &fakeCostRecorder{}
+			c := NewChain(tc.provider)
+			c.SetCostRecorder(rec, &ws)
+			if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: tc.task}); err != nil {
+				t.Fatalf("CompleteJSON: %v", err)
+			}
+			got := rec.snapshot()
+			if len(got) != 1 {
+				t.Fatalf("recorded %d entries, want 1", len(got))
+			}
+			if got[0].workspaceID == nil || *got[0].workspaceID != ws {
+				t.Errorf("workspaceID = %v, want %v", got[0].workspaceID, ws)
+			}
+			if got[0].params.Caller != tc.wantCaller || got[0].params.Model != tc.wantModel {
+				t.Errorf("caller/model = %q/%q, want %q/%q", got[0].params.Caller, got[0].params.Model, tc.wantCaller, tc.wantModel)
+			}
+		})
+	}
+}
+
+// TestF1207_08_ChainNilAndNopRecorderRecordNothing: nil and NopRecorder are
+// "do not record" and must not panic. [F1207-08]
+func TestF1207_08_ChainNilAndNopRecorderRecordNothing(t *testing.T) {
+	for name, rec := range map[string]aicost.Recorder{"nil": nil, "nop": aicost.NopRecorder{}} {
+		t.Run(name, func(t *testing.T) {
+			c := NewChain(&usageStub{name: "g", model: "gm", out: "{}"})
+			c.SetCostRecorder(rec, nil)
+			if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"}); err != nil {
+				t.Fatalf("CompleteJSON: %v", err)
+			}
+			if c.cost.Load() != nil {
+				t.Errorf("%s recorder left a sink installed", name)
+			}
+		})
 	}
 }
