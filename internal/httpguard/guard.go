@@ -211,6 +211,33 @@ func NewSafeHTTPClient() *http.Client {
 	}
 }
 
+// StripAuthOnCrossOrigin wraps a CheckRedirect so an explicitly set
+// Authorization header does not follow a redirect that leaves the first
+// request's origin (scheme + host:port).
+//
+// [F221-10] net/http only drops Authorization when the hostname changes to a
+// non-subdomain; a port change, https->http downgrade or subdomain hop keeps
+// it. That is fine for the implicit URL-userinfo Basic net/http derives
+// itself, but not for one set by hand with SetBasicAuth. net/http copies the
+// headers onto the redirect request before calling CheckRedirect, so deleting
+// the header here is what the next hop actually sends.
+//
+// The strip runs BEFORE base on purpose: base (IsSafeURL) may fail on DNS and
+// return early, and the credential must be gone either way. A nil base is
+// treated as "allow". The origin comparison is a raw string compare, so
+// `gw` vs `gw:443` counts as cross-origin (fail-closed: a 401, not a leak).
+func StripAuthOnCrossOrigin(base func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && (req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host) {
+			req.Header.Del("Authorization")
+		}
+		if base == nil {
+			return nil
+		}
+		return base(req, via)
+	}
+}
+
 // SetClientBudget gives c a single, coherent time budget for one request:
 // both the overall Client.Timeout and the Transport's ResponseHeaderTimeout,
 // which otherwise caps time-to-first-header at the NewSafeHTTPClient default

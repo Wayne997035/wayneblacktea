@@ -95,6 +95,12 @@ func NewOpenAICompatibleClient(cfg OpenAICompatibleConfig) (*OpenAICompatibleCli
 		parsed.User = nil
 		endpoint = strings.TrimRight(parsed.String(), "/") + "/v1/chat/completions"
 	}
+	if userinfo != nil && cfg.APIKey == "" {
+		// [F221-10] the Basic credential is set by hand per request, so net/http
+		// would carry it over port / scheme / subdomain redirects. Limit it to
+		// same-origin hops. The Bearer (API key) path is deliberately untouched.
+		safeClient.CheckRedirect = httpguard.StripAuthOnCrossOrigin(safeClient.CheckRedirect)
+	}
 	return &OpenAICompatibleClient{
 		apiKey:   cfg.APIKey,
 		model:    model,
@@ -157,7 +163,8 @@ func (c *OpenAICompatibleClient) completeJSON(ctx context.Context, req JSONReque
 	if c.apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	} else if c.userinfo != nil {
-		// [SE221-09] same header net/http would have derived from URL userinfo.
+		// [SE221-09] same header net/http would have derived from URL userinfo;
+		// [F221-10] limited to same-origin hops by the CheckRedirect wrapper.
 		p, _ := c.userinfo.Password()
 		httpReq.SetBasicAuth(c.userinfo.Username(), p)
 	}

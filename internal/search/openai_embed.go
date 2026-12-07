@@ -85,6 +85,12 @@ func NewOpenAICompatibleEmbeddingClient(baseURL, model, apiKey string) (*OpenAIC
 		parsed.User = nil
 		endpoint = strings.TrimRight(parsed.String(), "/") + "/v1/embeddings"
 	}
+	if userinfo != nil && apiKey == "" {
+		// [F221-10] the Basic credential is set by hand per request, so net/http
+		// would carry it over port / scheme / subdomain redirects. Limit it to
+		// same-origin hops. The Bearer (API key) path is deliberately untouched.
+		safeClient.CheckRedirect = httpguard.StripAuthOnCrossOrigin(safeClient.CheckRedirect)
+	}
 	return &OpenAICompatibleEmbeddingClient{
 		apiKey:   apiKey,
 		model:    strings.TrimSpace(model),
@@ -128,7 +134,8 @@ func (c *OpenAICompatibleEmbeddingClient) Embed(ctx context.Context, text string
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	} else if c.userinfo != nil {
-		// [SE221-09] same header net/http would have derived from URL userinfo.
+		// [SE221-09] same header net/http would have derived from URL userinfo;
+		// [F221-10] limited to same-origin hops by the CheckRedirect wrapper.
 		p, _ := c.userinfo.Password()
 		req.SetBasicAuth(c.userinfo.Username(), p)
 	}
