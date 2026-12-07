@@ -554,7 +554,7 @@ type usageClient interface {
 func openAIShapedProviders(t *testing.T, url string) map[string]usageClient {
 	t.Helper()
 	return map[string]usageClient{
-		"groq":              newTestGroqClient(t, url, ""),
+		provGroq:            newTestGroqClient(t, url, ""),
 		"openrouter":        newTestOpenRouterClient(t, url, "x/y", nil),
 		"openai_compatible": newTestOAICompatClient(t, url, "m", ""),
 	}
@@ -835,7 +835,7 @@ func TestChain_F1207_49_FloatUsageDoesNotFallThrough(t *testing.T) {
 		t.Errorf("second provider calls = %d, want 0", got)
 	}
 	for _, h := range c.Health() {
-		if h.Provider == "groq" && h.Failures != 0 {
+		if h.Provider == provGroq && h.Failures != 0 {
 			t.Errorf("groq Failures = %d, want 0", h.Failures)
 		}
 	}

@@ -111,7 +111,9 @@ func TestSanitiseTransportErr_F1207_47_IdentityAndRedaction(t *testing.T) {
 		}
 	})
 	t.Run("c sentinel with nothing to redact is returned as is", func(t *testing.T) {
-		if got := sanitiseTransportErr(context.DeadlineExceeded); got != context.DeadlineExceeded { //nolint:errorlint // pointer identity is the assertion
+		got := sanitiseTransportErr(context.DeadlineExceeded)
+		//nolint:errorlint // pointer identity is the assertion
+		if got != context.DeadlineExceeded {
 			t.Errorf("got %v, want the same sentinel", got)
 		}
 	})

@@ -217,18 +217,8 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 		// until that time. [F1207-34] A skip is not a call and not a failure:
 		// no health record, no ledger row, no INFO/WARN/ERROR, and it does not
 		// run the ctx check below (nothing was attempted, nothing is lost).
-		if remaining, cooling := c.coolingRemaining(p.Name()); cooling {
-			slog.Debug(
-				"llm: provider skipped, cooling down",
-				"task", req.Task,
-				"provider", p.Name(),
-				"remaining_ms", remaining.Milliseconds(),
-			)
-			attempts = append(attempts, FailedAttempt{
-				Provider: p.Name(),
-				Reason:   reasonCoolingDown,
-				Err:      &Retryable{Provider: p.Name(), Reason: reasonCoolingDown},
-			})
+		if skipped, ok := c.skipIfCooling(req.Task, p.Name()); ok {
+			attempts = append(attempts, skipped)
 			continue
 		}
 		retried := false
@@ -263,8 +253,7 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 				"latency_ms", latency.Milliseconds(),
 			}
 			var retry *Retryable
-			isRetryable := errors.As(err, &retry)
-			if isRetryable && retry.Err != nil {
+			if errors.As(err, &retry) && retry.Err != nil {
 				// [F1207-39] the log sink redacts again: build_request and
 				// read_body errors are not redacted at provider level.
 				warnArgs = append(warnArgs, "detail", redactSecrets(retry.Err.Error()))
@@ -274,9 +263,7 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			// arming call is still exactly 1 failure, 1 WARN, 1 ledger row.
 			// retry.Reason (not the chain's label) decides: Claude's 429 has no
 			// RetryAfter and never arms.
-			if isRetryable && retry.Reason == reasonHTTP429 && retry.RetryAfter > 0 {
-				c.armCooldown(req.Task, p.Name(), retry.RetryAfter)
-			}
+			c.armFromErr(req.Task, p.Name(), err)
 			// [F1203-57] http_400 is retried once against the SAME provider
 			// with the same request (json_object mode kept). Every failed
 			// attempt above was already counted, so the retry cannot hide the
@@ -344,6 +331,37 @@ func (c *Chain) coolingRemaining(name string) (time.Duration, bool) {
 	}
 	delete(c.cooldown, name)
 	return 0, false
+}
+
+// skipIfCooling returns the FailedAttempt for a provider that is still cooling
+// down, after logging exactly one Debug line. [F1207-34] It records nothing
+// else: no health, no ledger row, no INFO/WARN/ERROR.
+func (c *Chain) skipIfCooling(task, name string) (FailedAttempt, bool) {
+	remaining, cooling := c.coolingRemaining(name)
+	if !cooling {
+		return FailedAttempt{}, false
+	}
+	slog.Debug(
+		"llm: provider skipped, cooling down",
+		"task", task,
+		"provider", name,
+		"remaining_ms", remaining.Milliseconds(),
+	)
+	return FailedAttempt{
+		Provider: name,
+		Reason:   reasonCoolingDown,
+		Err:      &Retryable{Provider: name, Reason: reasonCoolingDown},
+	}, true
+}
+
+// armFromErr arms the cooldown when err is a 429 Retryable carrying a retry
+// time; anything else (no hint, other status, plain error) never arms.
+// [F1207-33]
+func (c *Chain) armFromErr(task, name string, err error) {
+	var retry *Retryable
+	if errors.As(err, &retry) && retry.Reason == reasonHTTP429 && retry.RetryAfter > 0 {
+		c.armCooldown(task, name, retry.RetryAfter)
+	}
 }
 
 // armCooldown silences name for d (already capped by the provider layer).

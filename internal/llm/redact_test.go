@@ -74,7 +74,10 @@ func redactSecretRows() []redactRow {
 		{"R48", "a&token=" + rK, "a&token=[REDACTED]", rK},
 		{"R49", `Post "https://h/?key=` + rK + `": x`, `Post "https://h/?key=[REDACTED]": x`, rK},
 		{"R50", "Get x: bearer " + rK + " refused", "Get x: bearer [REDACTED] refused", rK},
-		{"R51", "dial: Authorization: Bearer " + rK + ": context deadline exceeded", "dial: Authorization: Bearer [REDACTED]: context deadline exceeded", rK},
+		{
+			"R51", "dial: Authorization: Bearer " + rK + ": context deadline exceeded",
+			"dial: Authorization: Bearer [REDACTED]: context deadline exceeded", rK,
+		},
 		{"R52", "x: bearer " + rK + ": context canceled", "x: bearer [REDACTED]: context canceled", rK},
 		{"R53", "upstream said: Bearer\t" + rK, "upstream said: Bearer [REDACTED]", rK},
 		{"R54", `{"error":"bad","api_key":"` + rK + `"}`, `{"error":"bad","api_key":"[REDACTED]"}`, rK},

@@ -293,14 +293,5 @@ func redactHeader(s, header string) string {
 	return b.String()
 }
 
-// truncate returns at most n bytes of b as a string, suffixed with "..." if
-// truncated. Used for snippet inclusion in retryable error reasons.
-func truncate(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
-	}
-	return string(b[:n]) + "..."
-}
-
 // Compile-time assertion that OpenRouterClient satisfies UsageReporter. [F1207-08]
 var _ UsageReporter = (*OpenRouterClient)(nil)
