@@ -325,6 +325,46 @@ func TestOpenAICompatible_SE221_11_HostlessBaseURL(t *testing.T) {
 	}
 }
 
+// [F222-01] TestOpenAICompatible_SE222_01_AtWithoutUserinfo pins that an "@"
+// url.Parse did not take as userinfo (credential with an unencoded / ? or #)
+// is refused with the fixed error, while ordinary shapes still build.
+func TestOpenAICompatible_SE222_01_AtWithoutUserinfo(t *testing.T) {
+	const want = "openai-compatible: BASE_URL must be an http:// or https:// URL"
+	for _, tc := range []struct {
+		name, baseURL string
+		reject        bool
+	}{
+		{"slash_in_user_token", "https://TOKENSENTINEL9/x@gw.example", true},
+		{"port_digits_then_slash", "https://u:1234/PWSENTINEL9@gw.example", true},
+		{"query_at", "https://gw.example/v1?k=TOKENSENTINEL9@x", true},
+		{"fragment_at", "https://gw.example/v1#TOKENSENTINEL9@x", true},
+		{"userinfo_parsed", "https://u:pw@gw.example", false},
+		{"no_at", "https://gw.example/v1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: tc.baseURL, Model: "m"})
+			if !tc.reject {
+				if err != nil || c == nil {
+					t.Fatalf("want a client, got c=%v err=%v", c, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("want a config error, got client %v", c)
+			}
+			if err.Error() != want {
+				t.Errorf("error = %q, want %q", err.Error(), want)
+			}
+			if c != nil {
+				t.Errorf("client = %v, want nil", c)
+			}
+			if strings.Contains(err.Error(), "SENTINEL9") {
+				t.Errorf("error echoes the secret: %q", err.Error())
+			}
+		})
+	}
+}
+
 // [F221-10] TestOpenAICompatible_SE221_10_RedirectAuth calls the CheckRedirect of the client the
 // public constructor built (the one net/http invokes while following a
 // redirect) and asserts what happens to Authorization on the next hop.

@@ -374,6 +374,9 @@ func TestBuildChainFromEnv_SE221_01_MalformedBaseURLNoSecret(t *testing.T) {
 		{"g_hostless_one_slash", "https:/TOKENSENTINEL9@gw.example"},
 		{"h_hostless_three_slash", "https:///TOKENSENTINEL9@gw.example"},
 		{"i_hostless_user_pass", "https:u:PWSENTINEL9@gw.example"},
+		// [F222-01] "@" not parsed as userinfo: non-empty Host, User nil.
+		{"j_slash_in_user_token", "https://TOKENSENTINEL9/x@gw.example"},
+		{"k_port_digits_then_slash", "https://u:1234/PWSENTINEL9@gw.example"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

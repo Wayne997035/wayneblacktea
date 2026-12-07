@@ -622,3 +622,66 @@ func TestStripAuthOnCrossOrigin_NilBase(t *testing.T) {
 		t.Errorf("downgrade kept Authorization: %q", next.Header.Get("Authorization"))
 	}
 }
+
+// [F222-03] TestStripAuthOnCrossOrigin_NilBaseStopsAfter10: installing the
+// wrapper makes Client.CheckRedirect non-nil, so net/http no longer applies its
+// default 10-redirect cap; a nil base must keep that cap itself.
+func TestStripAuthOnCrossOrigin_NilBaseStopsAfter10(t *testing.T) {
+	tests := []struct {
+		name    string
+		hops    int
+		wantErr bool
+	}{
+		{"len_10_stops", 10, true},
+		{"len_9_allows", 9, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			via := make([]*http.Request, tc.hops)
+			for i := range via {
+				via[i] = mustReq(t, "https://gw.test/x")
+			}
+			err := httpguard.StripAuthOnCrossOrigin(nil)(mustReq(t, "https://gw.test/y"), via)
+			if tc.wantErr {
+				if err == nil || err.Error() != "stopped after 10 redirects" {
+					t.Fatalf("err = %v, want \"stopped after 10 redirects\"", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// [F222-02] TestStripAuthOnCrossOrigin_MultiHopComparesFirstHop: every hop is
+// compared with via[0], not with the previous hop. Both rows flip under a
+// "compare with the previous hop" implementation, so they pin via[0].
+func TestStripAuthOnCrossOrigin_MultiHopComparesFirstHop(t *testing.T) {
+	tests := []struct {
+		name     string
+		nextURL  string
+		wantAuth string
+	}{
+		{"second_hop_stays_cross_origin", "https://gw.test:9443/end", ""},
+		{"back_to_first_origin_keeps", "https://gw.test:8443/back", testBasicAuth},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			via := []*http.Request{
+				mustReq(t, "https://gw.test:8443/x"),
+				mustReq(t, "https://gw.test:9443/mid"),
+			}
+			next := mustReq(t, tc.nextURL)
+			next.Header.Set("Authorization", testBasicAuth)
+			allow := func(*http.Request, []*http.Request) error { return nil }
+			if err := httpguard.StripAuthOnCrossOrigin(allow)(next, via); err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if got := next.Header.Get("Authorization"); got != tc.wantAuth {
+				t.Errorf("Authorization = %q, want %q", got, tc.wantAuth)
+			}
+		})
+	}
+}

@@ -59,7 +59,11 @@ func NewOpenAICompatibleEmbeddingClient(baseURL, model, apiKey string) (*OpenAIC
 	// [F221-11] Shapes such as `https:TOKEN@gw` parse cleanly with an empty
 	// host; the whole string would then land in the endpoint and every call
 	// would echo it. Reject them here with the same fixed, non-echo error.
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	// [F222-01] An "@" that url.Parse did not take as userinfo (a credential
+	// with an unencoded / ? or #) means the credential would land in the
+	// endpoint; reject that too.
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
+		(parsed.User == nil && strings.Contains(baseURL, "@")) {
 		return nil, errors.New("openai-compatible-embed: BASE_URL must be an http:// or https:// URL")
 	}
 	if host := parsed.Hostname(); host != "" {
