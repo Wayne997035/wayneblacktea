@@ -306,3 +306,52 @@ func TestTransportErr_F1207_51_MalformedStatusLineEndToEnd(t *testing.T) {
 		t.Errorf("log buffer is %d bytes, want < 4096", buf.Len())
 	}
 }
+
+// [F1207-67] TestSanitiseClaudeErr_F1207_67_RequestIDBounded.
+func TestSanitiseClaudeErr_F1207_67_RequestIDBounded(t *testing.T) {
+	mk := func(status int, id string) error {
+		return sanitiseClaudeErr(&anthropic.Error{StatusCode: status, RequestID: id})
+	}
+	pre := func(status int) string { return fmt.Sprintf("anthropic API error: status=%d request_id=", status) }
+	cases := []struct {
+		name   string
+		status int
+		id     string
+		want   string
+	}{
+		{"normal", 429, "req_011CeME4MStM56TRJaC3dWRJ", pre(429) + "req_011CeME4MStM56TRJaC3dWRJ"},
+		{"exactly64", 429, "req_" + strings.Repeat("a", 60), pre(429) + "req_" + strings.Repeat("a", 60)},
+		{"65bytes", 429, "req_" + strings.Repeat("a", 61), pre(429) + "req_" + strings.Repeat("a", 60) + "..."},
+		{"key_shaped", 429, "sk-ant-api03-AAAAAAAAAAAAAAAA", pre(429) + "[REDACTED]"},
+		{"field_shaped", 429, "req_x api_key=SECRETVALUE0123", pre(429) + "req_x api_key=[REDACTED]"},
+		{"straddle", 429, strings.Repeat("x", 50) + " Bearer KKKKKKKKKKKK", pre(429) + strings.Repeat("x", 50) + " Bearer [REDAC..."},
+		// Added beyond the spec rows: the spec's "straddle" row survives a
+		// cut-before-redact mutation because the Bearer rule has no minimum
+		// length. A bare sk- key cut to fewer than 8 key characters does leak.
+		{"straddle_bare_key", 429, strings.Repeat("x", 55) + " sk-KKKKKKKKKKKK", pre(429) + strings.Repeat("x", 55) + " [REDACTE..."},
+		{"empty", 429, "", pre(429)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mk(tc.status, tc.id).Error()
+			if got != tc.want {
+				t.Errorf("got %q\nwant %q", got, tc.want)
+			}
+			var apiErr *anthropic.Error
+			if errors.As(mk(tc.status, tc.id), &apiErr) {
+				t.Error("raw *anthropic.Error reachable")
+			}
+		})
+	}
+	t.Run("4MiB", func(t *testing.T) {
+		id := strings.Repeat("x", 1<<22)
+		start := time.Now()
+		got := mk(500, id).Error()
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("took %s, bound 1s", d)
+		}
+		if want := pre(500) + strings.Repeat("x", 64) + "..."; got != want {
+			t.Errorf("got len %d, want len %d", len(got), len(want))
+		}
+	})
+}
