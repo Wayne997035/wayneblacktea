@@ -29,7 +29,7 @@ describe('PageShell', () => {
         </Routes>
       </MemoryRouter>,
     )
-    const banner = screen.getByRole('status')
+    const banner = screen.getByRole('alert')
     const page = screen.getByTestId('routed-page')
     expect(banner.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })

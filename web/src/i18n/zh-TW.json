@@ -503,5 +503,12 @@
       "rejected": "已拒絕",
       "auto_applied": "自動套用"
     }
+  },
+  "llmHealth": {
+    "unavailable": "LLM 無法使用",
+    "unavailableWith": "LLM 無法使用 — {{failing}}",
+    "degraded": "LLM 服務降級(使用備援中)",
+    "degradedWith": "LLM 服務降級 — {{failing}}(使用備援中)",
+    "providerFailing": "{{provider}}({{model}}) 失敗:{{reason}}"
   }
 }
