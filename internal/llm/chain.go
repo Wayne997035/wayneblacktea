@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,7 +26,13 @@ type Chain struct {
 	// it exists because a chain that fails every call and a chain that fails
 	// one call were previously indistinguishable in the log. See health.go.
 	health *healthTracker
+	// notifier receives health events; nil pointer = no notifications.
+	notifier atomic.Pointer[Notifier]
 }
+
+// reasonHTTP400 is the Retryable.Reason a provider tags a 400 response with
+// (GroqClient formats it as "http_<status>").
+const reasonHTTP400 = "http_400"
 
 // ErrNoProviders is returned by CompleteJSON when the chain has no providers
 // configured. Callers should treat this the same as "all providers failed":
@@ -110,29 +117,49 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 	}
 	attempts := make([]FailedAttempt, 0, len(c.providers))
 	for _, p := range c.providers {
-		start := c.now()
-		out, err := p.CompleteJSON(ctx, req)
-		latency := c.now().Sub(start)
-		if err == nil {
-			c.health.recordSuccess(p.Name(), modelOf(p), c.now())
-			slog.Info(
-				"llm: provider ok",
+		retried := false
+		for {
+			start := c.now()
+			out, err := p.CompleteJSON(ctx, req)
+			latency := c.now().Sub(start)
+			if err == nil {
+				c.dispatch(ctx, c.health.recordSuccess(p.Name(), modelOf(p), c.now()))
+				slog.Info(
+					"llm: provider ok",
+					"task", req.Task,
+					"provider", p.Name(),
+					"latency_ms", latency.Milliseconds(),
+				)
+				return out, nil
+			}
+			reason := classifyChainErr(p.Name(), err)
+			// [F1203-51] events are published after h.mu is released, off-goroutine.
+			c.dispatch(ctx, c.health.recordFailure(p.Name(), modelOf(p), reason, c.now()))
+			// [F1203-55] Carry the provider-layer detail (already truncated to
+			// 256 bytes and Bearer-redacted in the provider) into the log so a
+			// repeating failure has a readable cause.
+			warnArgs := []any{
 				"task", req.Task,
 				"provider", p.Name(),
+				"reason", reason,
 				"latency_ms", latency.Milliseconds(),
-			)
-			return out, nil
+			}
+			var retry *Retryable
+			if errors.As(err, &retry) && retry.Err != nil {
+				warnArgs = append(warnArgs, "detail", retry.Err.Error())
+			}
+			slog.Warn("llm: provider failed, falling through", warnArgs...)
+			// [F1203-57] http_400 is retried once against the SAME provider
+			// with the same request (json_object mode kept). Every failed
+			// attempt above was already counted, so the retry cannot hide the
+			// failure rate. Other reasons are never retried.
+			if reason == reasonHTTP400 && !retried && ctx.Err() == nil {
+				retried = true
+				continue
+			}
+			attempts = append(attempts, FailedAttempt{Provider: p.Name(), Reason: reason, Err: err})
+			break
 		}
-		reason := classifyChainErr(p.Name(), err)
-		c.health.recordFailure(p.Name(), modelOf(p), reason, c.now())
-		attempts = append(attempts, FailedAttempt{Provider: p.Name(), Reason: reason, Err: err})
-		slog.Warn(
-			"llm: provider failed, falling through",
-			"task", req.Task,
-			"provider", p.Name(),
-			"reason", reason,
-			"latency_ms", latency.Milliseconds(),
-		)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// Caller cancelled / deadline exceeded — stop trying to be helpful.
 			return "", fmt.Errorf("llm chain aborted: %w", ctxErr)

@@ -13,12 +13,13 @@ import (
 )
 
 const beginTaskStatus = `-- name: BeginTaskStatus :one
-UPDATE tasks SET status = 'in_progress', updated_at = NOW()
+UPDATE tasks SET status = 'in_progress', updated_at = NOW(),
+  completed_at = NULL -- [F1203-77]
 WHERE id = $1::uuid
   AND workspace_id = $2::uuid
   AND status != 'in_progress'
   AND btrim(COALESCE(assignee, ''), $3::text) <> ''
-RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area
+RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area, completed_at
 `
 
 type BeginTaskStatusParams struct {
@@ -61,15 +62,17 @@ func (q *Queries) BeginTaskStatus(ctx context.Context, arg BeginTaskStatusParams
 		&i.CommitSHAs,
 		&i.VisionItemID,
 		&i.Area,
+		&i.CompletedAt,
 	)
 	return i, err
 }
 
 const completeTask = `-- name: CompleteTask :one
-UPDATE tasks SET status = 'completed', artifact = COALESCE($1, artifact), updated_at = NOW()
+UPDATE tasks SET status = 'completed', artifact = COALESCE($1, artifact), updated_at = NOW(),
+  completed_at = CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END -- [F1203-76]
 WHERE id = $2
   AND ($3::uuid IS NULL OR workspace_id = $3)
-RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area
+RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area, completed_at
 `
 
 type CompleteTaskParams struct {
@@ -83,6 +86,8 @@ type CompleteTaskParams struct {
 // upsert_project_arch.summary/file_map's established convention. Without
 // COALESCE, re-completing a reopened task without re-supplying artifact
 // silently wiped an already-recorded PR/commit link.
+// completed_at keeps the original value when the task is already completed
+// (re-completing only to add an artifact must not move the completion time).
 func (q *Queries) CompleteTask(ctx context.Context, arg CompleteTaskParams) (Task, error) {
 	row := q.db.QueryRow(ctx, completeTask, arg.Artifact, arg.ID, arg.WorkspaceID)
 	var i Task
@@ -108,6 +113,7 @@ func (q *Queries) CompleteTask(ctx context.Context, arg CompleteTaskParams) (Tas
 		&i.CommitSHAs,
 		&i.VisionItemID,
 		&i.Area,
+		&i.CompletedAt,
 	)
 	return i, err
 }
@@ -115,8 +121,8 @@ func (q *Queries) CompleteTask(ctx context.Context, arg CompleteTaskParams) (Tas
 const countCompletedTasksThisWeek = `-- name: CountCompletedTasksThisWeek :one
 SELECT COUNT(*) FROM tasks
 WHERE status = 'completed'
-  AND updated_at >= date_trunc('week', NOW())
-  AND updated_at < date_trunc('week', NOW()) + interval '1 week'
+  AND completed_at >= date_trunc('week', NOW()) -- [F1203-80]
+  AND completed_at < date_trunc('week', NOW()) + interval '1 week'
   AND ($1::uuid IS NULL OR workspace_id = $1)
 `
 
@@ -153,8 +159,8 @@ SELECT COUNT(*) FROM tasks
 WHERE ($1::uuid IS NULL OR workspace_id = $1)
   AND (
     (status = 'completed'
-       AND updated_at >= date_trunc('week', NOW())
-       AND updated_at < date_trunc('week', NOW()) + interval '1 week')
+       AND completed_at >= date_trunc('week', NOW()) -- [F1203-80]
+       AND completed_at < date_trunc('week', NOW()) + interval '1 week')
     OR (status IN ('pending','in_progress')
        AND ((due_date >= date_trunc('week', NOW())
              AND due_date < date_trunc('week', NOW()) + interval '1 week')
@@ -291,7 +297,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 const createTask = `-- name: CreateTask :one
 INSERT INTO tasks (project_id, title, description, priority, assignee, due_date, importance, context, kind, workspace_id, vision_item_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area
+RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area, completed_at
 `
 
 type CreateTaskParams struct {
@@ -345,6 +351,7 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, e
 		&i.CommitSHAs,
 		&i.VisionItemID,
 		&i.Area,
+		&i.CompletedAt,
 	)
 	return i, err
 }
@@ -369,7 +376,7 @@ func (q *Queries) DeleteTask(ctx context.Context, arg DeleteTaskParams) error {
 }
 
 const getAllPendingTasks = `-- name: GetAllPendingTasks :many
-SELECT id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area FROM tasks
+SELECT id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area, completed_at FROM tasks
 WHERE status IN ('pending', 'in_progress')
   AND ($1::uuid IS NULL OR workspace_id = $1)
 ORDER BY priority ASC, created_at ASC
@@ -406,6 +413,7 @@ func (q *Queries) GetAllPendingTasks(ctx context.Context, workspaceID pgtype.UUI
 			&i.CommitSHAs,
 			&i.VisionItemID,
 			&i.Area,
+			&i.CompletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -482,7 +490,7 @@ func (q *Queries) GetProjectByName(ctx context.Context, arg GetProjectByNamePara
 }
 
 const getTasksByProject = `-- name: GetTasksByProject :many
-SELECT id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area FROM tasks
+SELECT id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area, completed_at FROM tasks
 WHERE project_id = $1
   AND status IN ('pending', 'in_progress')
   AND ($2::uuid IS NULL OR workspace_id = $2)
@@ -525,6 +533,7 @@ func (q *Queries) GetTasksByProject(ctx context.Context, arg GetTasksByProjectPa
 			&i.CommitSHAs,
 			&i.VisionItemID,
 			&i.Area,
+			&i.CompletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -646,7 +655,7 @@ func (q *Queries) ListActiveProjects(ctx context.Context, arg ListActiveProjects
 }
 
 const listProjectTasksAllStatuses = `-- name: ListProjectTasksAllStatuses :many
-SELECT id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area FROM tasks
+SELECT id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area, completed_at FROM tasks
 WHERE project_id = $1
   AND ($2::uuid IS NULL OR workspace_id = $2)
 ORDER BY COALESCE(updated_at, created_at) DESC
@@ -693,6 +702,7 @@ func (q *Queries) ListProjectTasksAllStatuses(ctx context.Context, arg ListProje
 			&i.CommitSHAs,
 			&i.VisionItemID,
 			&i.Area,
+			&i.CompletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -840,11 +850,12 @@ func (q *Queries) UpdateProjectStatus(ctx context.Context, arg UpdateProjectStat
 }
 
 const updateTaskStatus = `-- name: UpdateTaskStatus :one
-UPDATE tasks SET status = $1, updated_at = NOW()
+UPDATE tasks SET status = $1, updated_at = NOW(),
+  completed_at = CASE WHEN $1::text = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END) ELSE NULL END -- [F1203-76][F1203-77]
 WHERE id = $2
   AND ($1::text <> 'in_progress' OR btrim(COALESCE(assignee, ''), $3::text) <> '')
   AND ($4::uuid IS NULL OR workspace_id = $4)
-RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area
+RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area, completed_at
 `
 
 type UpdateTaskStatusParams struct {
@@ -893,17 +904,19 @@ func (q *Queries) UpdateTaskStatus(ctx context.Context, arg UpdateTaskStatusPara
 		&i.CommitSHAs,
 		&i.VisionItemID,
 		&i.Area,
+		&i.CompletedAt,
 	)
 	return i, err
 }
 
 const updateTaskStatusGuarded = `-- name: UpdateTaskStatusGuarded :one
-UPDATE tasks SET status = $1, updated_at = NOW()
+UPDATE tasks SET status = $1, updated_at = NOW(),
+  completed_at = CASE WHEN $1::text = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END) ELSE NULL END -- [F1203-76][F1203-77]
 WHERE id = $2
   AND status = $3
   AND ($1::text <> 'in_progress' OR btrim(COALESCE(assignee, ''), $4::text) <> '')
   AND ($5::uuid IS NULL OR workspace_id = $5)
-RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area
+RETURNING id, project_id, title, description, status, priority, assignee, due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind, branch_name, pr_url, commit_shas, vision_item_id, area, completed_at
 `
 
 type UpdateTaskStatusGuardedParams struct {
@@ -958,6 +971,7 @@ func (q *Queries) UpdateTaskStatusGuarded(ctx context.Context, arg UpdateTaskSta
 		&i.CommitSHAs,
 		&i.VisionItemID,
 		&i.Area,
+		&i.CompletedAt,
 	)
 	return i, err
 }

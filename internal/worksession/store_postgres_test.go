@@ -84,7 +84,8 @@ func openTestPgPool(t *testing.T) *pgxpool.Pool {
 // applyWorkSessionSchema creates the minimal schema required by worksession.Store.
 // It mirrors 000021_work_sessions.up.sql + 000022_work_session_tasks.up.sql +
 // 000065_work_sessions_evidence.up.sql + 000066_work_session_evidence.up.sql
-// plus the tasks table (needed for batchMarkTasksInProgress / batchMarkTasksCompleted).
+// plus the tasks table (needed for batchMarkTasksInProgress / batchMarkTasksCompleted),
+// including completed_at from 000091, which batchMarkTasksCompleted writes.
 func applyWorkSessionSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	ddl := `
 	CREATE TABLE IF NOT EXISTS tasks (
@@ -98,7 +99,8 @@ func applyWorkSessionSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	    assignee     TEXT,
 	    artifact     TEXT,
 	    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-	    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	    completed_at TIMESTAMPTZ
 	);
 
 	CREATE TABLE IF NOT EXISTS work_sessions (

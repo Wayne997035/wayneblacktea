@@ -559,7 +559,7 @@ func TestHandleGenerateReflection_NeutralizesMarkerStraddlingTruncationBoundary(
 //     newSafeSessionHandoff, proven by TestRecall_EpisodicHandoff_*
 //     (tools_procedural_test.go). Untouched by this dispatch.
 //   - semantic/knowledge branch (recallKnowledge): NOT wired — returned
-//     raw []db.KnowledgeItem. Fixed by neutralizeRecallKnowledgeItems.
+//     raw []db.KnowledgeItem. Fixed by newRecallKnowledgeItems (recall_safe.go).
 //   - semantic/decisions branch (recallDecisions): NOT wired — appended raw
 //     db.Decision values to the filtered slice. Fixed by reusing the
 //     already-existing wrapUntrustedDecision (tools_decision.go, Phase A).
@@ -568,7 +568,7 @@ func TestHandleGenerateReflection_NeutralizesMarkerStraddlingTruncationBoundary(
 //     Fixed by wrapUntrustedProceduralMemories (same helper add_procedural/
 //     query_procedural/mark_procedural_used now use).
 //   - atoms branch (recallAtoms): NOT wired — returned the raw []atom.Atom.
-//     Fixed by neutralizeRecallAtoms.
+//     Fixed by newRecallAtomItems (recall_safe.go).
 // Each of the four NOT-wired branches gets its own test below, per the
 // dispatch's explicit requirement to cover "what was actually unwired"
 // individually rather than one combined assertion.

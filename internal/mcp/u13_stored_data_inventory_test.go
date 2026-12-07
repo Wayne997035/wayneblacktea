@@ -149,7 +149,7 @@ var storedDataReaders = []storedDataReader{
 	{file: "tools_procedural.go", tool: "add_procedural", status: readerPass},
 	{file: "tools_procedural.go", tool: "query_procedural", status: readerPass},
 	{file: "tools_procedural.go", tool: "mark_procedural_used", status: readerPass},
-	{file: "tools_procedural.go", tool: "recall", status: readerPass}, // partial: episodic branch already safe
+	{file: "tools_procedural.go", tool: "recall", status: readerPass}, // all branches safe-typed (recall_safe.go)
 	// tools_proposal.go
 	{file: "tools_proposal.go", tool: "propose_goal", status: readerPass},
 	{file: "tools_proposal.go", tool: "propose_project", status: readerPass},

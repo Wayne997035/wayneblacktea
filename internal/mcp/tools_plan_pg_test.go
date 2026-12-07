@@ -279,3 +279,60 @@ func TestHandleConfirmPlan_Postgres_ResponseIncludesTaskAndDecisionIDs(t *testin
 		t.Errorf("decision id %s resolves to title %q, want %q", decID, gotTitle, "PG ID Decision 1")
 	}
 }
+
+// TestHandleConfirmPlan_Postgres_UnknownProject_WritesNothing is the Postgres
+// twin of TestHandleConfirmPlan_UnknownProject_WritesNothing: a project_id that
+// names no project of this workspace answers exactly "project not found" and
+// leaves both the tasks and the decisions table without a row for the
+// workspace. The second plan has only an untitled phase, so no CreateTask runs
+// and only the handler's pre-check can keep its decision out. [F1203-68]
+//
+// newPgPlanTestServer leaves s.gtd unset (the existing tests never needed it);
+// the pre-check reads the project through s.gtd, so this test wires the same
+// store production wires there (stores.GTD() and stores.PgGTD() are one store).
+func TestHandleConfirmPlan_Postgres_UnknownProject_WritesNothing(t *testing.T) {
+	s, wsID := newPgPlanTestServer(t)
+	s.gtd = s.pgGTD
+	ctx := context.Background()
+	missing := uuid.New().String()
+
+	plans := []map[string]any{
+		{
+			"phases": `[{"title":"PG Unknown Project A","description":"A","priority":1},` +
+				`{"title":"PG Unknown Project B","description":"B","priority":2}]`,
+			"decisions":  `[{"title":"PG Unknown Project Decision","decision":"Use X"}]`,
+			"project_id": missing,
+		},
+		{
+			"phases":     `[{"title":""}]`,
+			"decisions":  `[{"title":"PG Untitled Phase Decision","decision":"Use Y"}]`,
+			"project_id": missing,
+		},
+	}
+	for i, args := range plans {
+		r := callConfirmPlan(t, s, args)
+		if !r.IsError {
+			t.Fatalf("plan %d: expected error, got success: %s", i, resultText(r))
+		}
+		if got := resultText(r); got != projectNotFoundText {
+			t.Errorf("plan %d: text = %q, want exactly %q", i, got, projectNotFoundText)
+		}
+	}
+
+	for _, table := range []string{"tasks", "decisions"} {
+		var q string
+		switch table {
+		case "tasks":
+			q = `SELECT COUNT(*) FROM tasks WHERE workspace_id = $1`
+		default:
+			q = `SELECT COUNT(*) FROM decisions WHERE workspace_id = $1`
+		}
+		var count int
+		if err := mcpPlanTestPgPool.QueryRow(ctx, q, wsID).Scan(&count); err != nil {
+			t.Fatalf("counting %s: %v", table, err)
+		}
+		if count != 0 {
+			t.Errorf("%s rows for the workspace = %d, want 0", table, count)
+		}
+	}
+}

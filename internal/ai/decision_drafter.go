@@ -73,7 +73,7 @@ type DecisionDraftInput struct {
 const (
 	defaultDrafterModel = "claude-haiku-4-5"
 	drafterTimeout      = 15 * time.Second
-	drafterMaxTokens    = 384
+	drafterMaxTokens    = 1024 // [F1203-58] was 384; reasoning models may spend output tokens on thinking
 
 	// drafterMaxTitleRunes / drafterMaxDecisionRunes / drafterMaxRationaleRunes
 	// match the system-prompt instruction so the model has one canonical

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // [GTD ab472814] These tests exist because of a measured production outage:
@@ -395,7 +396,9 @@ func TestProviderModelAccessors(t *testing.T) {
 // test pinning the exact current string would have to be edited on every
 // legitimate bump and would therefore stop meaning anything.
 func TestNewGroqClient_DefaultModelIsNotTheDecommissionedOne(t *testing.T) {
+	// [F1203-50]
 	const decommissioned = "llama-3.3-70b-versatile"
+	const alsoDelisted = "groq/compound"
 
 	c, err := NewGroqClient(GroqConfig{APIKey: "test-key"})
 	if err != nil {
@@ -408,6 +411,22 @@ func TestNewGroqClient_DefaultModelIsNotTheDecommissionedOne(t *testing.T) {
 		t.Errorf("default model is %q, which Groq decommissioned; every call returns http_404 "+
 			"and all LLM-backed features silently degrade to empty", decommissioned)
 	}
+	if c.Model() == alsoDelisted {
+		t.Errorf("default model is %q, which Groq delisted after llama-3.3-70b-versatile", alsoDelisted)
+	}
+	if c.Model() != "openai/gpt-oss-120b" {
+		t.Errorf("default model = %q, want openai/gpt-oss-120b", c.Model())
+	}
+
+	// An explicitly configured id is never rewritten, even when it is a
+	// delisted one: the override belongs to the operator.
+	keep, err := NewGroqClient(GroqConfig{APIKey: "test-key", Model: alsoDelisted})
+	if err != nil {
+		t.Fatalf("NewGroqClient(groq/compound): %v", err)
+	}
+	if keep.Model() != alsoDelisted {
+		t.Errorf("Model() = %q, an explicit value must be kept verbatim", keep.Model())
+	}
 
 	// Reverse frame: an explicit GROQ_MODEL must still win over the default,
 	// because that env var is the escape hatch operators use when the default
@@ -419,4 +438,242 @@ func TestNewGroqClient_DefaultModelIsNotTheDecommissionedOne(t *testing.T) {
 	if explicit.Model() != "explicit-model" {
 		t.Errorf("Model() = %q, want the explicitly configured value to win", explicit.Model())
 	}
+}
+
+// recNotifier is a fake Notifier that publishes every event to a buffered
+// channel. Notify is called from chain-owned goroutines, so assertions wait
+// for events instead of reading them synchronously.
+type recNotifier struct {
+	ch    chan HealthEvent
+	delay time.Duration
+	err   error
+}
+
+func newRecNotifier() *recNotifier { return &recNotifier{ch: make(chan HealthEvent, 512)} }
+
+func (r *recNotifier) Notify(ctx context.Context, ev HealthEvent) error {
+	if r.delay > 0 {
+		select {
+		case <-time.After(r.delay):
+		case <-ctx.Done():
+		}
+	}
+	r.ch <- ev
+	return r.err
+}
+
+// expect waits up to 2s for n NEW events, then 200ms more to prove there is no
+// (n+1)th, and returns the n events.
+func (r *recNotifier) expect(t *testing.T, n int) []HealthEvent {
+	t.Helper()
+	var got []HealthEvent
+	deadline := time.After(2 * time.Second)
+	for len(got) < n {
+		select {
+		case ev := <-r.ch:
+			got = append(got, ev)
+		case <-deadline:
+			t.Fatalf("got %d events %v, want %d", len(got), got, n)
+		}
+	}
+	select {
+	case ev := <-r.ch:
+		t.Fatalf("unexpected extra event after %d: %+v", n, ev)
+	case <-time.After(200 * time.Millisecond):
+	}
+	return got
+}
+
+// patternStub fails (http_404, never retried) or succeeds per the failNow flag
+// the driver sets before each call.
+type patternStub struct {
+	name, model string
+	failNow     bool
+}
+
+func (p *patternStub) Name() string  { return p.name }
+func (p *patternStub) Model() string { return p.model }
+func (p *patternStub) CompleteJSON(_ context.Context, _ JSONRequest) (string, error) {
+	if p.failNow {
+		return "", &Retryable{Provider: p.name, Reason: "http_404", Err: context.DeadlineExceeded}
+	}
+	return `{}`, nil
+}
+
+// drive makes n calls; failAt(i) says whether call i (0-based within this
+// phase) fails.
+func drive(c *Chain, p *patternStub, n int, failAt func(i int) bool) {
+	for i := range n {
+		p.failNow = failAt(i)
+		_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	}
+}
+
+// script drives one call per rune: 'F' fails, 'S' succeeds.
+func script(c *Chain, p *patternStub, s string) {
+	for _, r := range s {
+		p.failNow = r == 'F'
+		_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	}
+}
+
+func TestChainHealth_NotifierFiresOncePerOutage(t *testing.T) {
+	// [F1203-51]
+	captureLogs(t)
+	n := newRecNotifier()
+	c := NewChain(deadProvider("groq", "no-such-model"))
+	c.SetNotifier(n)
+	call := func(k int) {
+		for range k {
+			_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+		}
+	}
+	call(4)
+	n.expect(t, 0)
+	call(1)
+	ev := n.expect(t, 1)[0]
+	if ev.Kind != EventSustained || ev.Provider != provGroq || ev.Model != "no-such-model" ||
+		ev.Reason != "http_404" || ev.ConsecutiveFailures != 5 {
+		t.Errorf("event = %+v", ev)
+	}
+	call(15) // 20 calls total: still exactly one event in total, failure_rate included
+	n.expect(t, 0)
+}
+
+func TestChainHealth_NotifierRearmsAfterRecovery(t *testing.T) {
+	// [F1203-51]
+	captureLogs(t)
+	n := newRecNotifier()
+	p := &patternStub{name: "groq", model: "m"}
+	c := NewChain(p)
+	c.SetNotifier(n)
+	script(c, p, "FFFFSFFFF")
+	n.expect(t, 0)
+	script(c, p, "FFFFF")
+	if ev := n.expect(t, 1)[0]; ev.Kind != EventSustained {
+		t.Errorf("first = %+v, want sustained", ev)
+	}
+	script(c, p, "S")
+	if ev := n.expect(t, 1)[0]; ev.Kind != EventRecovered {
+		t.Errorf("second = %+v, want recovered", ev)
+	}
+	script(c, p, "FFFFF")
+	if ev := n.expect(t, 1)[0]; ev.Kind != EventSustained {
+		t.Errorf("third = %+v, want a second sustained", ev)
+	}
+}
+
+func TestChainHealth_HealthyProviderNeverNotifies(t *testing.T) {
+	// [F1203-51]
+	captureLogs(t)
+	n := newRecNotifier()
+	p := &patternStub{name: "groq", model: "openai/gpt-oss-120b"}
+	c := NewChain(p)
+	c.SetNotifier(n)
+	drive(c, p, 50, func(int) bool { return false })
+	n.expect(t, 0)
+}
+
+func TestChainHealth_SlowNotifierDoesNotBlockCompleteJSON(t *testing.T) {
+	// [F1203-51]
+	captureLogs(t)
+	n := newRecNotifier()
+	n.delay = 5 * time.Second
+	c := NewChain(deadProvider("groq", "m"))
+	c.SetNotifier(n)
+	for range sustainedFailureThreshold - 1 {
+		_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	}
+	start := time.Now()
+	_, _ = c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("CompleteJSON took %v with a 5s notifier, want < 1s", d)
+	}
+}
+
+func TestChainHealth_FailureRateAlertAt30PctOver20Calls(t *testing.T) {
+	// [F1203-56]
+	captureLogs(t)
+	t.Run("6 of 20 alerts once", func(t *testing.T) {
+		n := newRecNotifier()
+		p := &patternStub{name: "groq", model: "m"}
+		c := NewChain(p)
+		c.SetNotifier(n)
+		drive(c, p, 20, func(i int) bool { return i%10 == 2 || i%10 == 5 || i%10 == 8 })
+		ev := n.expect(t, 1)[0]
+		if ev.Kind != EventFailureRate || ev.FailurePct != 30 || ev.Window != 20 {
+			t.Errorf("event = %+v, want failure_rate 30%% over 20", ev)
+		}
+	})
+	t.Run("5 of 20 stays quiet", func(t *testing.T) {
+		n := newRecNotifier()
+		p := &patternStub{name: "groq", model: "m"}
+		c := NewChain(p)
+		c.SetNotifier(n)
+		drive(c, p, 20, func(i int) bool { return i == 2 || i == 5 || i == 8 || i == 11 || i == 14 })
+		n.expect(t, 0)
+	})
+}
+
+func TestChainHealth_FailureRateRearmsAfterRateDrops(t *testing.T) {
+	// [F1203-56]
+	captureLogs(t)
+	p30 := func(i int) bool { return i%10 == 2 || i%10 == 5 || i%10 == 8 }
+	p15 := func(i int) bool { return i%20 == 4 || i%20 == 11 || i%20 == 18 }
+	// The failing slot is the 4th of every 10 (not the 10th): with the 10th
+	// slot, the window straddling the 30%->10% seam (and the 10%->30% seam)
+	// holds exactly ONE failure, which legitimately re-arms the alert and
+	// would make this subtest test the phase seams instead of the "exactly
+	// 10% does not re-arm" rule. Slot 4 keeps every 20-call window, seams
+	// included, at 2 or more failures (checked by brute force over all slots).
+	p10 := func(i int) bool { return i%10 == 3 }
+	p5 := func(i int) bool { return i%20 == 9 }
+
+	setup := func() (*Chain, *patternStub, *recNotifier) {
+		n := newRecNotifier()
+		p := &patternStub{name: "groq", model: "m"}
+		c := NewChain(p)
+		c.SetNotifier(n)
+		return c, p, n
+	}
+	noSustained := func(t *testing.T, evs []HealthEvent) {
+		t.Helper()
+		for _, ev := range evs {
+			if ev.Kind == EventSustained {
+				t.Errorf("unexpected sustained event %+v: this test must exercise the rate alert", ev)
+			}
+		}
+	}
+
+	t.Run("stays_armed_between_10_and_30", func(t *testing.T) {
+		c, p, n := setup()
+		drive(c, p, 20, p30)
+		noSustained(t, n.expect(t, 1))
+		drive(c, p, 40, p15)
+		n.expect(t, 0)
+		drive(c, p, 20, p30)
+		n.expect(t, 0)
+	})
+	t.Run("exactly_10_pct_does_not_rearm", func(t *testing.T) {
+		c, p, n := setup()
+		drive(c, p, 20, p30)
+		noSustained(t, n.expect(t, 1))
+		drive(c, p, 40, p10)
+		n.expect(t, 0)
+		drive(c, p, 20, p30)
+		n.expect(t, 0)
+	})
+	t.Run("rearms_below_10_pct", func(t *testing.T) {
+		c, p, n := setup()
+		drive(c, p, 20, p30)
+		noSustained(t, n.expect(t, 1))
+		drive(c, p, 40, p5)
+		n.expect(t, 0)
+		drive(c, p, 20, p30)
+		second := n.expect(t, 1)
+		noSustained(t, second)
+		if ev := second[0]; ev.Kind != EventFailureRate || ev.FailurePct != 30 || ev.Window != 20 {
+			t.Errorf("second = %+v, want failure_rate 30%% over 20", ev)
+		}
+	})
 }

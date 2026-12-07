@@ -505,6 +505,7 @@ type Task struct {
 	CommitSHAs   []string           `json:"commit_shas"`
 	VisionItemID pgtype.UUID        `json:"vision_item_id"`
 	Area         string             `json:"area"`
+	CompletedAt  pgtype.Timestamptz `json:"completed_at"`
 }
 
 type TaskArea struct {

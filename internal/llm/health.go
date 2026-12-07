@@ -108,12 +108,18 @@ type healthTracker struct {
 	// outage rather than once per call. Without this the escalation would
 	// reproduce the exact noise problem it exists to solve.
 	escalated map[string]bool
+	// windows and rateAlerted back the failure-rate alert; keyed by provider
+	// Name() like the maps above, so they are bounded the same way.
+	windows     map[string]*rateWindow
+	rateAlerted map[string]bool
 }
 
 func newHealthTracker() *healthTracker {
 	return &healthTracker{
-		byProvider: make(map[string]*ProviderHealth),
-		escalated:  make(map[string]bool),
+		byProvider:  make(map[string]*ProviderHealth),
+		escalated:   make(map[string]bool),
+		windows:     make(map[string]*rateWindow),
+		rateAlerted: make(map[string]bool),
 	}
 }
 
@@ -137,9 +143,11 @@ func (h *healthTracker) entry(name, model string) *ProviderHealth {
 // struct literal rather than NewChain) degrades to "no health tracking"
 // instead of panicking on the request path. Nothing constructs one that way
 // today; "guarded only by convention" is not a guarantee.
-func (h *healthTracker) recordSuccess(name, model string, at time.Time) {
+// The record* methods return the events to publish. They are collected while
+// h.mu is held and handed back so the caller can send them after the unlock.
+func (h *healthTracker) recordSuccess(name, model string, at time.Time) []HealthEvent {
 	if h == nil {
-		return
+		return nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -150,18 +158,23 @@ func (h *healthTracker) recordSuccess(name, model string, at time.Time) {
 	e.LastReason = ""
 	ts := at
 	e.LastSuccessAt = &ts
+	h.windowFor(name).push(false)
+	h.maybeRearmRate(name)
+	events := h.rateAlert(name, model)
 	if h.escalated[name] {
 		// Recovery is worth exactly one line, for the same reason the outage
 		// is: someone reading the log needs to see the outage end, not infer
 		// it from the absence of further errors.
 		slog.Info("llm: provider recovered", "provider", name, "model", model)
 		h.escalated[name] = false
+		events = append(events, HealthEvent{Kind: EventRecovered, Provider: name, Model: model})
 	}
+	return events
 }
 
-func (h *healthTracker) recordFailure(name, model, reason string, at time.Time) {
+func (h *healthTracker) recordFailure(name, model, reason string, at time.Time) []HealthEvent {
 	if h == nil {
-		return
+		return nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -172,22 +185,120 @@ func (h *healthTracker) recordFailure(name, model, reason string, at time.Time) 
 	e.LastReason = reason
 	ts := at
 	e.LastFailureAt = &ts
-	if e.ConsecutiveFailures < sustainedFailureThreshold {
-		return
+	w := h.windowFor(name)
+	w.push(true)
+	w.lastReason = reason
+	h.maybeRearmRate(name)
+
+	var events []HealthEvent
+	if e.ConsecutiveFailures >= sustainedFailureThreshold {
+		e.Sustained = true
+		if !h.escalated[name] {
+			h.escalated[name] = true
+			// One outage = one push: escalation also counts as the failure
+			// rate alert having fired, so the rate alert stays quiet.
+			h.rateAlerted[name] = true
+			slog.Error(
+				"llm: provider sustained failure — this is not transient",
+				"provider", name,
+				"model", model,
+				"consecutive_failures", e.ConsecutiveFailures,
+				"reason", reason,
+				"hint", "a repeating http_404 usually means the model id no longer exists at the vendor",
+			)
+			// [F1203-51]
+			events = append(events, HealthEvent{
+				Kind: EventSustained, Provider: name, Model: model, Reason: reason,
+				ConsecutiveFailures: e.ConsecutiveFailures,
+			})
+		}
 	}
-	e.Sustained = true
-	if h.escalated[name] {
-		return
+	events = append(events, h.rateAlert(name, model)...)
+	return events
+}
+
+// Failure-rate alert tuning (GTD decisions a6de7b8a, 69770489): alert when at
+// least failureRateThresholdPct percent of the last failureRateWindow calls
+// failed; re-arm only when the full window drops below failureRateRearmPct.
+// The gap between the two stops a rate hovering near the threshold from
+// pushing repeatedly.
+const (
+	failureRateWindow       = 20
+	failureRateThresholdPct = 30
+	failureRateRearmPct     = 10
+)
+
+// rateWindow holds the last failureRateWindow outcomes (true = failure).
+type rateWindow struct {
+	buf   [failureRateWindow]bool
+	n     int // outcomes recorded, capped at failureRateWindow
+	next  int
+	fails int
+	// lastReason is the classified reason of the most recent failure, kept
+	// here because ProviderHealth.LastReason is cleared by a success.
+	lastReason string
+}
+
+func (w *rateWindow) push(failed bool) {
+	if w.n == failureRateWindow && w.buf[w.next] {
+		w.fails--
 	}
-	h.escalated[name] = true
+	w.buf[w.next] = failed
+	if failed {
+		w.fails++
+	}
+	w.next = (w.next + 1) % failureRateWindow
+	if w.n < failureRateWindow {
+		w.n++
+	}
+}
+
+// windowFor returns the window for name, creating it on first use. Caller MUST
+// hold h.mu.
+func (h *healthTracker) windowFor(name string) *rateWindow {
+	w, ok := h.windows[name]
+	if !ok {
+		w = &rateWindow{}
+		h.windows[name] = w
+	}
+	return w
+}
+
+// rateAlert returns a failure-rate event when the full window has reached
+// failureRateThresholdPct and the alert has not fired for this episode.
+// It runs after every outcome, success included, because the call that
+// completes the 20-call window can itself be a success.
+// Integer comparison only. Caller MUST hold h.mu.
+func (h *healthTracker) rateAlert(name, model string) []HealthEvent {
+	w := h.windowFor(name)
+	// [F1203-56]
+	if w.n < failureRateWindow || h.rateAlerted[name] ||
+		w.fails*100 < failureRateThresholdPct*failureRateWindow {
+		return nil
+	}
+	h.rateAlerted[name] = true
 	slog.Error(
-		"llm: provider sustained failure — this is not transient",
+		"llm: provider failure rate high",
 		"provider", name,
 		"model", model,
-		"consecutive_failures", e.ConsecutiveFailures,
-		"reason", reason,
-		"hint", "a repeating http_404 usually means the model id no longer exists at the vendor",
+		"failures", w.fails,
+		"window", failureRateWindow,
+		"reason", w.lastReason,
 	)
+	return []HealthEvent{{
+		Kind: EventFailureRate, Provider: name, Model: model, Reason: w.lastReason,
+		FailurePct: w.fails * 100 / failureRateWindow, Window: failureRateWindow,
+	}}
+}
+
+// maybeRearmRate clears the failure-rate alert flag once the full window is
+// strictly below failureRateRearmPct. Caller MUST hold h.mu.
+func (h *healthTracker) maybeRearmRate(name string) {
+	w := h.windowFor(name)
+	if h.rateAlerted[name] && w.n == failureRateWindow &&
+		w.fails*100 < failureRateRearmPct*failureRateWindow {
+		h.rateAlerted[name] = false
+	}
 }
 
 // snapshot returns a copy of every tracked provider, ordered by name so the

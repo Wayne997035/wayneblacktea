@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
@@ -16,6 +17,15 @@ import (
 // newSQLiteTaskBackend opens a fresh :memory: SQLite DB (migrations applied by
 // wbtsqlite.Open) wired to the real sqlite accept adapter.
 func newSQLiteTaskBackend(t *testing.T) taskBackend {
+	t.Helper()
+	be, _ := newSQLiteTaskBackendWithDB(t)
+	return be
+}
+
+// newSQLiteTaskBackendWithDB is newSQLiteTaskBackend that also returns the open
+// database, for a test that has to read a column the taskBackend closures do not
+// expose (tasks.project_id).
+func newSQLiteTaskBackendWithDB(t *testing.T) (taskBackend, *wbtsqlite.DB) {
 	t.Helper()
 	ctx := context.Background()
 	sdb, err := wbtsqlite.Open(ctx, ":memory:", "")
@@ -82,7 +92,7 @@ func newSQLiteTaskBackend(t *testing.T) taskBackend {
 			return scanOneString(t, sdb.QueryRowContext(ctx, "SELECT kind FROM tasks WHERE title = ?", title).Scan)
 		},
 		trackTitle: func(*testing.T, string) {},
-	}
+	}, sdb
 }
 
 func TestConfirmProposal_TypeTask_SQLite_MaterialisesTasksRow(t *testing.T) {
@@ -157,4 +167,39 @@ func TestConfirmBatch_TypeTask_SQLite_BatchAlreadyAccepted_Skipped(t *testing.T)
 
 func TestConfirmBatch_TypeTask_SQLite_BatchResolveFails_RollsBackTask(t *testing.T) {
 	runBatchTaskResolveFails(t, newSQLiteTaskBackend(t))
+}
+
+// TestAcceptTaskProposal_SQLite_PayloadProjectIDIgnored pins today's behaviour of
+// the task accept path: TaskPayload has no project field, so a project_id key in
+// the payload is dropped, the accept succeeds, and the task row's project_id is
+// exactly NULL. A future change that starts reading project_id from the payload
+// without validating it makes this red. [F1203-65]
+func TestAcceptTaskProposal_SQLite_PayloadProjectIDIgnored(t *testing.T) {
+	be, sdb := newSQLiteTaskBackendWithDB(t)
+	t.Setenv("WBT_STRICT_VAGUENESS", taskStrictOff)
+	h := be.newHandler(nil)
+	title := be.uniqueTitle(t, "payload-project")
+	payload := mustMarshal(t, map[string]any{
+		"title":       title,
+		"description": cleanKindTestDescription,
+		"kind":        taskKindGeneral,
+		"project_id":  uuid.NewString(),
+	})
+	id := be.create(t, proposal.TypeTask, payload)
+
+	rec := postConfirm(h, id, acceptBody)
+
+	requireCount(t, "tasks rows", be.taskCount(t, title), 1)
+	requireTaskProposalStatus(t, be, id, proposalAccepted)
+	if rec.Code != 200 {
+		t.Errorf("accept status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var projectID sql.NullString
+	row := sdb.QueryRowContext(context.Background(), "SELECT project_id FROM tasks WHERE title = ?", title)
+	if err := row.Scan(&projectID); err != nil {
+		t.Fatalf("read project_id: %v", err)
+	}
+	if projectID.Valid {
+		t.Errorf("tasks.project_id = %q, want NULL (the payload's project_id must be ignored)", projectID.String)
+	}
 }

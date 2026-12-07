@@ -429,7 +429,12 @@ func TestAnalyzeAgentBehavior_LiveFindings_EmptyWhenAllHaveDueDate(t *testing.T)
 func setTaskUpdatedAt(t *testing.T, db *wbtsqlite.DB, id uuid.UUID, when time.Time) {
 	t.Helper()
 	ts := when.UTC().Format("2006-01-02T15:04:05.000Z07:00")
-	if err := db.ExecContext(context.Background(), "UPDATE tasks SET updated_at = ? WHERE id = ?", ts, id.String()); err != nil {
+	// completed_at follows updated_at for a completed task: since migration
+	// 000091 the watchdog reads completed_at, so a fixture that only moved
+	// updated_at would no longer simulate "completed N days ago".
+	if err := db.ExecContext(context.Background(),
+		"UPDATE tasks SET updated_at = ?1, completed_at = CASE WHEN status = 'completed' THEN ?1 ELSE completed_at END WHERE id = ?2",
+		ts, id.String()); err != nil {
 		t.Fatalf("setTaskUpdatedAt: %v", err)
 	}
 }
@@ -799,4 +804,83 @@ func TestSystemHealthAndDetectUnclosedLoops_ZeroNonAuditWrites(t *testing.T) {
 				tbl, before[tbl], got)
 		}
 	}
+}
+
+// filterRecordingGTD wraps the real GTD store and records every TaskFilter
+// passed to TasksFiltered, so a test can assert which filter field the
+// watchdog pushes into the WHERE clause.
+type filterRecordingGTD struct {
+	gtdPkg.StoreIface
+	filters []gtdPkg.TaskFilter
+}
+
+func (f *filterRecordingGTD) TasksFiltered(ctx context.Context, flt gtdPkg.TaskFilter) ([]db.Task, error) {
+	f.filters = append(f.filters, flt)
+	return f.StoreIface.TasksFiltered(ctx, flt)
+}
+
+// setTaskTimes rewrites updated_at and completed_at independently, so a test
+// can make them disagree (an edited, long-completed task).
+func setTaskTimes(t *testing.T, sdb *wbtsqlite.DB, id uuid.UUID, updated, completed time.Time) {
+	t.Helper()
+	const layout = "2006-01-02T15:04:05.000Z07:00"
+	if err := sdb.ExecContext(context.Background(),
+		"UPDATE tasks SET updated_at = ?1, completed_at = ?2 WHERE id = ?3",
+		updated.UTC().Format(layout), completed.UTC().Format(layout), id.String()); err != nil {
+		t.Fatalf("setTaskTimes: %v", err)
+	}
+}
+
+// TestAnalyzeAgentBehavior_TaskNoOutcome_UsesCompletedAt pins that the 7-day
+// window is judged by completed_at, not updated_at (GTD:850ae3c8, decision
+// 278cb935): editing an old completed task must not make it look freshly
+// completed, and a recently completed task must not be dropped because its
+// updated_at is old.
+func TestAnalyzeAgentBehavior_TaskNoOutcome_UsesCompletedAt(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+
+	t.Run("completed_8_days_ago_edited_now_no_finding", func(t *testing.T) {
+		// [F1203-81]
+		s, sdb := newTestWorkSessionServerWithDB(t)
+		s.disciplineEventStore = &stubDisciplineEventStore{}
+		rec := &filterRecordingGTD{StoreIface: s.gtd}
+		s.gtd = rec
+
+		id := seedTaskWithDueDate(t, s, "completed")
+		setTaskTimes(t, sdb, id, now, now.Add(-8*24*time.Hour))
+
+		for _, f := range s.detectTaskNoOutcome(context.Background(), nil) {
+			if strings.Contains(string(f.Detail), id.String()) {
+				t.Errorf("task %s completed 8 days ago must NOT produce task_no_outcome", id)
+			}
+		}
+		if len(rec.filters) != 1 {
+			t.Fatalf("want 1 TasksFiltered call, got %d", len(rec.filters))
+		}
+		if rec.filters[0].CompletedSince == nil {
+			t.Error("TaskFilter.CompletedSince is nil, want the 7-day cutoff")
+		}
+		if rec.filters[0].UpdatedSince != nil {
+			t.Error("TaskFilter.UpdatedSince must be nil: updated_at is not the completion time")
+		}
+	})
+
+	t.Run("completed_1_day_ago_stale_updated_at_finding", func(t *testing.T) {
+		s, sdb := newTestWorkSessionServerWithDB(t)
+		s.disciplineEventStore = &stubDisciplineEventStore{}
+
+		id := seedTaskWithDueDate(t, s, "completed")
+		setTaskTimes(t, sdb, id, now.Add(-20*24*time.Hour), now.Add(-24*time.Hour))
+
+		found := false
+		for _, f := range s.detectTaskNoOutcome(context.Background(), nil) {
+			if strings.Contains(string(f.Detail), id.String()) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("task %s completed 1 day ago with no outcome must produce task_no_outcome", id)
+		}
+	})
 }

@@ -2,6 +2,8 @@ package timeline_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,7 +189,7 @@ func TestAggregate_AllKinds(t *testing.T) {
 	agg := &timeline.Aggregator{
 		Tasks: &fakeTaskSource{
 			timelineTasks: []db.Task{
-				{ID: taskID, Title: "task", CreatedAt: ts(mid), Status: "completed", UpdatedAt: ts(mid)},
+				{ID: taskID, Title: "task", CreatedAt: ts(mid), Status: "completed", CompletedAt: ts(mid), UpdatedAt: ts(mid)},
 			},
 			dueTasks: []db.Task{
 				{ID: dueTaskID, Title: "due task", Status: "pending", DueDate: ts(future)},
@@ -526,11 +528,12 @@ func TestCollectTasks_BothEventsWhenCreatedAndCompletedInRange(t *testing.T) {
 		Tasks: &fakeTaskSource{
 			timelineTasks: []db.Task{
 				{
-					ID:        taskID,
-					Title:     "ac1-task",
-					Status:    "completed",
-					CreatedAt: ts(created),
-					UpdatedAt: ts(completed),
+					ID:          taskID,
+					Title:       "ac1-task",
+					Status:      "completed",
+					CreatedAt:   ts(created),
+					CompletedAt: ts(completed),
+					UpdatedAt:   ts(completed),
 				},
 			},
 		},
@@ -572,11 +575,12 @@ func TestCollectTasks_OnlyCompletedEventWhenCreatedBeforeRange(t *testing.T) {
 		Tasks: &fakeTaskSource{
 			timelineTasks: []db.Task{
 				{
-					ID:        taskID,
-					Title:     "ac2-task",
-					Status:    "completed",
-					CreatedAt: ts(createdApr),
-					UpdatedAt: ts(completedMay),
+					ID:          taskID,
+					Title:       "ac2-task",
+					Status:      "completed",
+					CreatedAt:   ts(createdApr),
+					CompletedAt: ts(completedMay),
+					UpdatedAt:   ts(completedMay),
 				},
 			},
 		},
@@ -824,4 +828,381 @@ func TestAggregate_VisionOutsideRangeFiltered(t *testing.T) {
 			t.Errorf("vision event outside range should be filtered, got %+v", e)
 		}
 	}
+}
+
+// ----- repo_name on task events (GTD:850ae3c8) -----
+
+// fakeProjectSource mirrors the status semantics of both real backends
+// (internal/gtd/store.go ProjectsFiltered): "" / "active" return only active
+// projects, "all" returns every status.
+type fakeProjectSource struct {
+	projects []db.Project
+	err      error
+	calls    int
+	statuses []string
+}
+
+func (f *fakeProjectSource) ProjectsFiltered(_ context.Context, status string) ([]db.Project, error) {
+	f.calls++
+	f.statuses = append(f.statuses, status)
+	if f.err != nil {
+		return nil, f.err
+	}
+	if status == "all" {
+		return f.projects, nil
+	}
+	var out []db.Project
+	for _, p := range f.projects {
+		if p.Status == "active" {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func pgUUID(id uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: id, Valid: true} }
+
+func repoText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
+
+// repoRange returns an [from, to] window and a timestamp inside it.
+func repoRange() (from, to, mid time.Time) {
+	mid = time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	return mid.Add(-7 * 24 * time.Hour), mid.Add(7 * 24 * time.Hour), mid
+}
+
+func eventsOfKind(events []timeline.Event, kind timeline.Kind) []timeline.Event {
+	var out []timeline.Event
+	for _, e := range events {
+		if e.Kind == kind {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+//nolint:gocyclo // table-driven: one subtest per repo_name case (owner repo, NULL repo, stale string, no project)
+func TestCollectTasks_RepoName(t *testing.T) {
+	from, to, mid := repoRange()
+	before := mid.Add(-3 * 24 * time.Hour)
+	due := mid.Add(2 * 24 * time.Hour)
+
+	t.Run("three_kinds_carry_owner_repo", func(t *testing.T) {
+		// [F1203-60]
+		pID, qID := uuid.New(), uuid.New()
+		t1, t2, t3, tq := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		agg := &timeline.Aggregator{
+			Tasks: &fakeTaskSource{
+				timelineTasks: []db.Task{
+					{ID: t1, Title: "t1", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(pID)},
+					{ID: t2, Title: "t2", Status: "completed", CreatedAt: ts(before), CompletedAt: ts(mid), UpdatedAt: ts(mid), ProjectID: pgUUID(pID)},
+					{ID: tq, Title: "tq", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(qID)},
+				},
+				dueTasks: []db.Task{
+					{ID: t3, Title: "t3", Status: "pending", DueDate: ts(due), ProjectID: pgUUID(pID)},
+				},
+			},
+			Projects: &fakeProjectSource{projects: []db.Project{
+				{ID: pID, Status: "active", RepoName: repoText("X")},
+				{ID: qID, Status: "active", RepoName: repoText("Y")},
+			}},
+		}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		seen := map[string]map[timeline.Kind]bool{}
+		for _, e := range events {
+			want := "X"
+			if e.RefID == tq.String() {
+				want = "Y"
+			}
+			if e.RepoName != want {
+				t.Errorf("event %s/%s RepoName = %q, want %q", e.Kind, e.Title, e.RepoName, want)
+			}
+			if seen[e.RefID] == nil {
+				seen[e.RefID] = map[timeline.Kind]bool{}
+			}
+			seen[e.RefID][e.Kind] = true
+		}
+		if !seen[t1.String()][timeline.KindTaskCreated] || !seen[t2.String()][timeline.KindTaskCompleted] ||
+			!seen[t3.String()][timeline.KindTaskDue] || !seen[tq.String()][timeline.KindTaskCreated] {
+			t.Fatalf("missing expected event kinds: %+v", seen)
+		}
+		for _, e := range events {
+			wantProject := pID.String()
+			if e.RefID == tq.String() {
+				wantProject = qID.String()
+			}
+			if e.ProjectID != wantProject {
+				t.Errorf("event %s ProjectID = %q, want %q", e.Title, e.ProjectID, wantProject)
+			}
+		}
+	})
+
+	t.Run("null_project", func(t *testing.T) {
+		agg := &timeline.Aggregator{
+			Tasks: &fakeTaskSource{
+				timelineTasks: []db.Task{
+					{ID: uuid.New(), Title: "a", Status: "completed", CreatedAt: ts(mid), CompletedAt: ts(mid), UpdatedAt: ts(mid)},
+				},
+				dueTasks: []db.Task{{ID: uuid.New(), Title: "b", Status: "pending", DueDate: ts(due)}},
+			},
+			Projects: &fakeProjectSource{projects: []db.Project{{ID: uuid.New(), Status: "active", RepoName: repoText("X")}}},
+		}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		if len(events) != 3 {
+			t.Fatalf("want 3 events, got %d", len(events))
+		}
+		for _, e := range events {
+			if e.RepoName != "" {
+				t.Errorf("%s RepoName = %q, want empty", e.Kind, e.RepoName)
+			}
+		}
+	})
+
+	t.Run("unknown_project", func(t *testing.T) {
+		agg := &timeline.Aggregator{
+			Tasks: &fakeTaskSource{
+				timelineTasks: []db.Task{{ID: uuid.New(), Title: "a", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(uuid.New())}},
+			},
+			Projects: &fakeProjectSource{projects: []db.Project{{ID: uuid.New(), Status: "active", RepoName: repoText("X")}}},
+		}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		if len(events) != 1 || events[0].RepoName != "" {
+			t.Fatalf("want 1 event with empty RepoName, got %+v", events)
+		}
+	})
+
+	t.Run("null_repo_stale_string", func(t *testing.T) {
+		pID := uuid.New()
+		agg := &timeline.Aggregator{
+			Tasks: &fakeTaskSource{
+				timelineTasks: []db.Task{{ID: uuid.New(), Title: "a", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(pID)}},
+			},
+			Projects: &fakeProjectSource{projects: []db.Project{
+				{ID: pID, Status: "active", RepoName: pgtype.Text{String: "junk", Valid: false}},
+			}},
+		}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		if len(events) != 1 || events[0].RepoName != "" {
+			t.Fatalf("want 1 event with empty RepoName, got %+v", events)
+		}
+	})
+
+	t.Run("completed_project_covered", func(t *testing.T) {
+		pID := uuid.New()
+		agg := &timeline.Aggregator{
+			Tasks: &fakeTaskSource{
+				timelineTasks: []db.Task{{ID: uuid.New(), Title: "a", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(pID)}},
+			},
+			Projects: &fakeProjectSource{projects: []db.Project{
+				{ID: pID, Status: "completed", RepoName: repoText("Z")},
+			}},
+		}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		if len(events) != 1 || events[0].RepoName != "Z" {
+			t.Fatalf("want 1 event with RepoName Z, got %+v", events)
+		}
+	})
+
+	t.Run("partition", func(t *testing.T) {
+		xID, yID := uuid.New(), uuid.New()
+		agg := &timeline.Aggregator{
+			Tasks: &fakeTaskSource{
+				timelineTasks: []db.Task{
+					{
+						ID: uuid.New(), Title: "x1", Status: "completed", CreatedAt: ts(mid), CompletedAt: ts(mid),
+						UpdatedAt: ts(mid), ProjectID: pgUUID(xID),
+					},
+					{ID: uuid.New(), Title: "x2", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(xID)},
+					{ID: uuid.New(), Title: "y1", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(yID)},
+				},
+				dueTasks: []db.Task{{ID: uuid.New(), Title: "x3", Status: "pending", DueDate: ts(due), ProjectID: pgUUID(xID)}},
+			},
+			Projects: &fakeProjectSource{projects: []db.Project{
+				{ID: xID, Status: "active", RepoName: repoText("X")},
+				{ID: yID, Status: "active", RepoName: repoText("Y")},
+			}},
+		}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		var filtered []timeline.Event
+		for _, e := range events {
+			if e.RepoName == "X" {
+				filtered = append(filtered, e)
+			}
+		}
+		// x1: created + completed, x2: created, x3: due = 4 events.
+		if len(filtered) != 4 {
+			t.Fatalf("filtering by X gave %d events, want 4: %+v", len(filtered), filtered)
+		}
+		for _, e := range filtered {
+			if e.Title == "y1" {
+				t.Errorf("Y's event leaked into the X partition: %+v", e)
+			}
+		}
+		if len(eventsOfKind(filtered, timeline.KindTaskDue)) != 1 {
+			t.Errorf("X partition should hold the task_due event")
+		}
+	})
+}
+
+//nolint:gocyclo // table-driven: one subtest per lookup-count and project-status case
+func TestCollectTasks_RepoName_SingleLookupAllStatuses(t *testing.T) {
+	from, to, mid := repoRange()
+
+	t.Run("hundred_tasks_one_lookup", func(t *testing.T) {
+		// [F1203-61]
+		var projects []db.Project
+		for i := 0; i < 10; i++ {
+			projects = append(projects, db.Project{ID: uuid.New(), Status: "active", RepoName: repoText(fmt.Sprintf("repo-%d", i))})
+		}
+		var tasks []db.Task
+		for i := 0; i < 100; i++ {
+			tasks = append(tasks, db.Task{
+				ID: uuid.New(), Title: fmt.Sprintf("t%d", i), Status: "pending",
+				CreatedAt: ts(mid), ProjectID: pgUUID(projects[i%10].ID),
+			})
+		}
+		src := &fakeProjectSource{projects: projects}
+		agg := &timeline.Aggregator{Tasks: &fakeTaskSource{timelineTasks: tasks}, Projects: src}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		if src.calls != 1 {
+			t.Fatalf("ProjectsFiltered calls = %d, want 1", src.calls)
+		}
+		if len(src.statuses) != 1 || src.statuses[0] != "all" {
+			t.Fatalf("statuses = %v, want [all]", src.statuses)
+		}
+		if len(events) != 100 {
+			t.Fatalf("want 100 events, got %d", len(events))
+		}
+		want := map[string]string{}
+		for _, p := range projects {
+			want[p.ID.String()] = p.RepoName.String
+		}
+		for _, e := range events {
+			if e.RepoName != want[e.ProjectID] {
+				t.Errorf("event %s RepoName = %q, want %q", e.Title, e.RepoName, want[e.ProjectID])
+			}
+		}
+	})
+
+	t.Run("no_project_ids_no_lookup", func(t *testing.T) {
+		var tasks []db.Task
+		for i := 0; i < 100; i++ {
+			tasks = append(tasks, db.Task{ID: uuid.New(), Title: "t", Status: "pending", CreatedAt: ts(mid)})
+		}
+		src := &fakeProjectSource{}
+		agg := &timeline.Aggregator{Tasks: &fakeTaskSource{timelineTasks: tasks}, Projects: src}
+		if _, err := agg.Aggregate(context.Background(), from, to); err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		if src.calls != 0 {
+			t.Fatalf("ProjectsFiltered calls = %d, want 0", src.calls)
+		}
+	})
+
+	t.Run("nil_projects_source", func(t *testing.T) {
+		var tasks []db.Task
+		for i := 0; i < 100; i++ {
+			tasks = append(tasks, db.Task{ID: uuid.New(), Title: "t", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(uuid.New())})
+		}
+		agg := &timeline.Aggregator{Tasks: &fakeTaskSource{timelineTasks: tasks}}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		if len(events) != 100 {
+			t.Fatalf("want 100 events, got %d", len(events))
+		}
+		for _, e := range events {
+			if e.RepoName != "" {
+				t.Fatalf("RepoName = %q with nil Projects, want empty", e.RepoName)
+			}
+		}
+	})
+}
+
+func TestCollectTasks_RepoName_ProjectLookupErrorReturned(t *testing.T) {
+	// [F1203-63]
+	from, to, mid := repoRange()
+	pID := uuid.New()
+	agg := &timeline.Aggregator{
+		Tasks: &fakeTaskSource{timelineTasks: []db.Task{
+			{ID: uuid.New(), Title: "a", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(pID)},
+			{ID: uuid.New(), Title: "b", Status: "pending", CreatedAt: ts(mid), ProjectID: pgUUID(pID)},
+		}},
+		Projects: &fakeProjectSource{err: &testError{"projects down"}},
+	}
+	events, err := agg.Aggregate(context.Background(), from, to)
+	if err == nil {
+		t.Fatal("want error from the project lookup, got nil")
+	}
+	if !strings.Contains(err.Error(), "timeline projects") {
+		t.Errorf("error %q does not mention %q", err, "timeline projects")
+	}
+	if len(events) != 2 {
+		t.Fatalf("task events must still be returned, got %d", len(events))
+	}
+	for _, e := range events {
+		if e.RepoName != "" {
+			t.Errorf("RepoName = %q after failed lookup, want empty", e.RepoName)
+		}
+	}
+}
+
+// TestCollectTasks_CompletedEventUsesCompletedAt pins that task_completed is
+// timed by completed_at, not by updated_at (GTD:850ae3c8, decision 42737ab9).
+func TestCollectTasks_CompletedEventUsesCompletedAt(t *testing.T) {
+	from, to, mid := repoRange()
+	after := mid.Add(3 * 24 * time.Hour)
+
+	t.Run("event_time_is_completed_at", func(t *testing.T) {
+		// [F1203-79]
+		id := uuid.New()
+		agg := &timeline.Aggregator{Tasks: &fakeTaskSource{timelineTasks: []db.Task{
+			{ID: id, Title: "a", Status: "completed", CompletedAt: ts(mid), UpdatedAt: ts(after)},
+		}}}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		done := eventsOfKind(events, timeline.KindTaskCompleted)
+		if len(done) != 1 {
+			t.Fatalf("want 1 task_completed event, got %d: %+v", len(done), events)
+		}
+		if !done[0].OccurredAt.Equal(mid) {
+			t.Errorf("OccurredAt = %s, want completed_at %s", done[0].OccurredAt, mid)
+		}
+	})
+
+	t.Run("invalid_completed_at_no_event", func(t *testing.T) {
+		agg := &timeline.Aggregator{Tasks: &fakeTaskSource{timelineTasks: []db.Task{
+			{ID: uuid.New(), Title: "a", Status: "completed", UpdatedAt: ts(mid)},
+		}}}
+		events, err := agg.Aggregate(context.Background(), from, to)
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		if got := eventsOfKind(events, timeline.KindTaskCompleted); len(got) != 0 {
+			t.Fatalf("want no task_completed event, got %+v", got)
+		}
+	})
 }

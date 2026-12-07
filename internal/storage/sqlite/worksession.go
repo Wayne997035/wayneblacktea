@@ -94,11 +94,12 @@ func batchMarkTasksCompletedSQLite(ctx context.Context, conn interface {
 	q := fmt.Sprintf(`UPDATE tasks
 		SET status = 'completed',
 		    artifact = COALESCE(?%d, artifact),
-		    updated_at = ?%d
+		    updated_at = ?%d,
+		    completed_at = CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?%d END -- [F1203-76]
 		WHERE id IN (%s)
 		  AND (?%d IS NULL OR workspace_id = ?%d)
 		  AND status NOT IN ('completed','cancelled')`,
-		n+2, n+3, sqliteInClause(n), n+1, n+1)
+		n+2, n+3, n+3, sqliteInClause(n), n+1, n+1)
 	if _, err := conn.ExecContext(ctx, q, args...); err != nil {
 		return fmt.Errorf("batchMarkTasksCompletedSQLite: %w", err)
 	}

@@ -485,3 +485,17 @@ export const ALLOWED_MODELS = [
 ] as const
 
 export type AllowedModel = (typeof ALLOWED_MODELS)[number]
+
+/** Subset of GET /api/health/llm provider fields used by the dashboard banner. */
+export interface LLMProviderHealth {
+  provider: string
+  model: string
+  sustained: boolean
+  last_reason?: string
+}
+
+/** GET /api/health/llm. `providers` is null when the backend slice is nil. */
+export interface LLMHealth {
+  status: 'ok' | 'degraded' | 'impaired' | 'unknown' | 'unconfigured'
+  providers: LLMProviderHealth[] | null
+}

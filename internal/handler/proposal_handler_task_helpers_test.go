@@ -52,13 +52,13 @@ var taskVagueWarnings = []string{
 // taskBogusKindWarning is what validator.ResolveTaskKind raises for taskBogusKind.
 var taskBogusKindWarning = []string{`kind "bogus" is not a valid task kind; falling back to general`}
 
-// taskJSONKeys are the 21 keys of a serialized db.Task. Both backends must
+// taskJSONKeys are the 22 keys of a serialized db.Task. Both backends must
 // return all of them: a map that only carries the id and title (the shape the
 // SQLite goal/project adapters return) would silently thin the response.
 var taskJSONKeys = []string{
 	"id", "project_id", "title", "description", "status", "priority", "assignee", "due_date",
 	"artifact", "created_at", "updated_at", "workspace_id", "importance", "context", "checklist",
-	"kind", "branch_name", "pr_url", "commit_shas", "vision_item_id", "area",
+	"kind", "branch_name", "pr_url", "commit_shas", "vision_item_id", "area", "completed_at",
 }
 
 // taskBackend is one real DB stack behind a real ProposalHandler.
@@ -126,7 +126,7 @@ type taskWant struct {
 
 // checkTaskAcceptResponse is the ONE helper that asserts the singular accept
 // response on BOTH backends (the cbbbf686 parity comparison): `task` is present
-// and complete (all 21 db.Task keys, id equals the tasks row id, title /
+// and complete (all 22 db.Task keys, id equals the tasks row id, title /
 // description / kind equal the payload, status pending, priority 3, area
 // unsorted, empty checklist, no project, no assignee) and the proposal is
 // accepted. It returns the first problem instead of failing the test so a
@@ -249,7 +249,7 @@ func TestConfirmProposal_TypeTask_ResponseHelper_RejectsIDTitleOnly(t *testing.T
 		"assignee": nil, "due_date": nil, "artifact": nil, "created_at": "2026-10-14T00:00:00Z",
 		"updated_at": "2026-10-14T00:00:00Z", "workspace_id": nil, "importance": nil, "context": nil,
 		"checklist": taskChecklistEmpty, "kind": taskKindGeneral, "branch_name": nil, "pr_url": nil,
-		"commit_shas": nil, "vision_item_id": nil, "area": taskAreaUnsorted,
+		"commit_shas": nil, "vision_item_id": nil, "area": taskAreaUnsorted, "completed_at": nil,
 	}
 	body := func(task any) string {
 		return string(mustMarshal(t, map[string]any{"proposal": map[string]any{"status": "accepted"}, "task": task}))

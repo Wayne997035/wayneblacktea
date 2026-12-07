@@ -2580,3 +2580,67 @@ func TestGTDStore_GetTaskByID(t *testing.T) {
 		}
 	})
 }
+
+// TestCreateTaskTx_UnknownProject_ReturnsErrProjectNotFoundWithoutDeadlock
+// [F1203-66]: CreateTaskTx inside a real transaction refuses a project that does
+// not exist with ErrProjectNotFound (not ErrNotFound) and without wedging. The
+// pool has one connection (db.go SetMaxOpenConns(1)) and the caller's tx holds
+// it, so a lookup through the shared connection would block until the context
+// deadline; the 5 s timeout turns that hang into a failure of this test instead
+// of a stuck test binary. The same tx must stay usable: a valid project in it
+// creates a task, and rolling back leaves nothing committed.
+func TestCreateTaskTx_UnknownProject_ReturnsErrProjectNotFoundWithoutDeadlock(t *testing.T) {
+	t.Parallel() // [F0925-10]
+	s := openMem(t, "")
+	ctx := context.Background()
+
+	proj, err := s.CreateProject(ctx, gtd.CreateProjectParams{Name: "tx-guard-proj", Title: "tx guard"})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+
+	tx, err := s.DB().BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("BeginTx: %v", err)
+	}
+	rolledBack := false
+	defer func() {
+		if !rolledBack {
+			_ = tx.Rollback()
+		}
+	}()
+
+	missing := uuid.New()
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	id, err := s.CreateTaskTx(callCtx, tx, gtd.CreateTaskParams{Title: "tx-guard-rejected", ProjectID: &missing})
+	if !errors.Is(err, gtd.ErrProjectNotFound) {
+		t.Fatalf("CreateTaskTx(unknown project): err = %v, want errors.Is(err, gtd.ErrProjectNotFound)", err)
+	}
+	if errors.Is(err, gtd.ErrNotFound) {
+		t.Errorf("CreateTaskTx(unknown project): err = %v, must not be errors.Is(err, gtd.ErrNotFound)", err)
+	}
+	if id != uuid.Nil {
+		t.Errorf("CreateTaskTx(unknown project) returned id %s, want the zero UUID", id)
+	}
+
+	okID, err := s.CreateTaskTx(callCtx, tx, gtd.CreateTaskParams{Title: "tx-guard-accepted", ProjectID: &proj.ID})
+	if err != nil {
+		t.Fatalf("CreateTaskTx(valid project) in the same tx: %v", err)
+	}
+	if okID == uuid.Nil {
+		t.Error("CreateTaskTx(valid project) returned the zero UUID")
+	}
+
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	rolledBack = true
+	tasks, err := s.Tasks(ctx, nil)
+	if err != nil {
+		t.Fatalf("Tasks: %v", err)
+	}
+	if len(tasks) != 0 {
+		t.Errorf("tasks after rollback = %d, want 0 (nothing committed)", len(tasks))
+	}
+}

@@ -22,28 +22,17 @@ const (
 
 	// defaultGroqModel is the model used when GROQ_MODEL is unset.
 	//
-	// [GTD ab472814] This constant took production down for three days and it
-	// is worth being explicit about why, because the next maintainer will be
-	// tempted to treat a bump as the whole fix. It is not: a vendor model id
-	// frozen in Go source is a dependency on someone else's deprecation
-	// schedule, and it rots on THEIR calendar, not on ours.
+	// [F1203-50] A vendor model id frozen in Go source is a dependency on
+	// someone else's deprecation schedule; it rots on their calendar, not ours.
+	// Two defaults have already been withdrawn by Groq (llama-3.3-70b-versatile,
+	// then groq/compound); each time every call failed while all LLM-backed
+	// features degraded to empty with HTTP 200.
 	//
-	// The previous value was llama-3.3-70b-versatile, inherited from
-	// internal/discordbot/analyzer.go. Groq decommissioned it; every call
-	// returned http_404 and all three LLM-backed features degraded to empty
-	// while still answering HTTP 200.
-	//
-	// groq/compound is chosen because it is Groq's own first-party model, so
-	// it is the entry on the menu least likely to be removed by a third-party
-	// weights provider withdrawing. Verified against GET /v1/models and
-	// exercised with this client's exact request shape (JSON mode on) before
-	// being written here.
-	//
-	// What actually prevents a recurrence is NOT this line — it is
-	// Chain.LogStartup warning about a chain with no fallback, and the
-	// sustained-failure escalation in health.go. Both exist because this
-	// constant is guaranteed to go stale again.
-	defaultGroqModel = "groq/compound"
+	// GROQ_MODEL overrides this value without a rebuild; that is the escape
+	// hatch when the default rots again. Detection of a dead model does not
+	// live on this line: the sustained-failure and failure-rate alerts are in
+	// health.go and notify.go, and the startup model-list probe is in probe.go.
+	defaultGroqModel = "openai/gpt-oss-120b"
 )
 
 // GroqClient is a JSONClient that targets Groq's OpenAI-compatible

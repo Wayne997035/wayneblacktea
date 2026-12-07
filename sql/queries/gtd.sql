@@ -101,7 +101,10 @@ RETURNING *;
 -- upsert_project_arch.summary/file_map's established convention. Without
 -- COALESCE, re-completing a reopened task without re-supplying artifact
 -- silently wiped an already-recorded PR/commit link.
-UPDATE tasks SET status = 'completed', artifact = COALESCE(sqlc.narg('artifact'), artifact), updated_at = NOW()
+-- completed_at keeps the original value when the task is already completed
+-- (re-completing only to add an artifact must not move the completion time).
+UPDATE tasks SET status = 'completed', artifact = COALESCE(sqlc.narg('artifact'), artifact), updated_at = NOW(),
+  completed_at = CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END -- [F1203-76]
 WHERE id = sqlc.arg('id')
   AND (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'))
 RETURNING *;
@@ -114,8 +117,8 @@ RETURNING *;
 -- name: CountCompletedTasksThisWeek :one
 SELECT COUNT(*) FROM tasks
 WHERE status = 'completed'
-  AND updated_at >= date_trunc('week', NOW())
-  AND updated_at < date_trunc('week', NOW()) + interval '1 week'
+  AND completed_at >= date_trunc('week', NOW()) -- [F1203-80]
+  AND completed_at < date_trunc('week', NOW()) + interval '1 week'
   AND (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'));
 
 -- name: UpdateTaskStatus :one
@@ -128,7 +131,8 @@ WHERE status = 'completed'
 -- sqlc.arg('space_chars') is gtd.AssigneeSpaceChars, so btrim's blank
 -- definition matches Go's strings.TrimSpace character-for-character (plain,
 -- no-argument TRIM only strips ASCII space).
-UPDATE tasks SET status = sqlc.arg('status'), updated_at = NOW()
+UPDATE tasks SET status = sqlc.arg('status'), updated_at = NOW(),
+  completed_at = CASE WHEN sqlc.arg('status')::text = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END) ELSE NULL END -- [F1203-76][F1203-77]
 WHERE id = sqlc.arg('id')
   AND (sqlc.arg('status')::text <> 'in_progress' OR btrim(COALESCE(assignee, ''), sqlc.arg('space_chars')::text) <> '')
   AND (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'))
@@ -148,7 +152,8 @@ RETURNING *;
 -- gtd.AssigneeSpaceChars, so btrim's blank definition matches Go's
 -- strings.TrimSpace character-for-character (plain, no-argument TRIM only
 -- strips ASCII space).
-UPDATE tasks SET status = sqlc.arg('status'), updated_at = NOW()
+UPDATE tasks SET status = sqlc.arg('status'), updated_at = NOW(),
+  completed_at = CASE WHEN sqlc.arg('status')::text = 'completed' THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE NOW() END) ELSE NULL END -- [F1203-76][F1203-77]
 WHERE id = sqlc.arg('id')
   AND status = sqlc.arg('expected_status')
   AND (sqlc.arg('status')::text <> 'in_progress' OR btrim(COALESCE(assignee, ''), sqlc.arg('space_chars')::text) <> '')
@@ -165,7 +170,8 @@ RETURNING *;
 -- The target is unconditionally in_progress, so unlike UpdateTaskStatus this
 -- clause is unconditional too. sqlc.arg('space_chars') is
 -- gtd.AssigneeSpaceChars.
-UPDATE tasks SET status = 'in_progress', updated_at = NOW()
+UPDATE tasks SET status = 'in_progress', updated_at = NOW(),
+  completed_at = NULL -- [F1203-77]
 WHERE id = sqlc.arg('id')::uuid
   AND workspace_id = sqlc.arg('workspace_id')::uuid
   AND status != 'in_progress'
@@ -180,8 +186,8 @@ SELECT COUNT(*) FROM tasks
 WHERE (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'))
   AND (
     (status = 'completed'
-       AND updated_at >= date_trunc('week', NOW())
-       AND updated_at < date_trunc('week', NOW()) + interval '1 week')
+       AND completed_at >= date_trunc('week', NOW()) -- [F1203-80]
+       AND completed_at < date_trunc('week', NOW()) + interval '1 week')
     OR (status IN ('pending','in_progress')
        AND ((due_date >= date_trunc('week', NOW())
              AND due_date < date_trunc('week', NOW()) + interval '1 week')

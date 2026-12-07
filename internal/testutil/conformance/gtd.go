@@ -37,7 +37,7 @@ import (
 // [F1011-16] Rows 7-12 (UpdateTask_ProjectID_*) each build their OWN project and
 // task fixtures: the shared fixture task above is asserted by row 5
 // (DeleteProject_CascadesAndNotFound, n == 1), so moving it would break that row.
-func RunGTDSmoke(t *testing.T, store, secondWorkspaceStore gtd.StoreIface, backend string) {
+func RunGTDSmoke(t *testing.T, store, secondWorkspaceStore gtd.StoreIface, backend string, plantForeignTask GTDTaskPlanter) {
 	ctx := context.Background()
 
 	t.Run(backend+"/CreateProject_HappyPath", func(t *testing.T) { gtdSmokeCreateProjectHappyPath(t, ctx, store) })
@@ -58,6 +58,7 @@ func RunGTDSmoke(t *testing.T, store, secondWorkspaceStore gtd.StoreIface, backe
 
 	t.Run(backend+"/UpdateTask_AreaNil_Preserved", func(t *testing.T) { gtdSmokeUpdateTaskAreaNilPreserved(t, ctx, store, task.ID) })
 	t.Run(backend+"/UpdateTask_AreaSet_Applied", func(t *testing.T) { gtdSmokeUpdateTaskAreaSetApplied(t, ctx, store, task.ID) })
+	t.Run(backend+"/UpdateTask_ReturnsCompletedAt", func(t *testing.T) { gtdSmokeUpdateTaskReturnsCompletedAt(t, ctx, store) })
 	t.Run(backend+"/DeleteProject_CascadesAndNotFound", func(t *testing.T) { gtdSmokeDeleteProjectCascades(t, ctx, store, proj.ID) })
 	t.Run(backend+"/DeleteProject_CrossWorkspace_NoOp", func(t *testing.T) {
 		gtdSmokeDeleteProjectCrossWorkspaceNoOp(t, ctx, store, secondWorkspaceStore)
@@ -80,19 +81,44 @@ func RunGTDSmoke(t *testing.T, store, secondWorkspaceStore gtd.StoreIface, backe
 	// Row 14 [F1124-45]: another workspace's task that carries this project's
 	// id is neither previewed, counted nor deleted by this workspace's delete.
 	t.Run(backend+"/DeleteProject_CrossWorkspaceTaskIgnored", func(t *testing.T) {
-		gtdSmokeDeleteProjectCrossWorkspaceTaskIgnored(t, ctx, store, secondWorkspaceStore)
+		gtdSmokeDeleteProjectCrossWorkspaceTaskIgnored(t, ctx, store, secondWorkspaceStore, plantForeignTask)
 	})
+
+	// Rows 15-18 [F1203-65][F1203-66]: CreateTask's project_id contract. The
+	// guard is the same one UpdateTask has (rows 10-11), now on the create side.
+	t.Run(backend+"/CreateTask_ProjectID_Unknown", func(t *testing.T) { gtdSmokeCreateTaskProjectUnknown(t, ctx, store) })
+	t.Run(backend+"/CreateTask_ProjectID_Nil", func(t *testing.T) { gtdSmokeCreateTaskProjectNil(t, ctx, store) })
+	t.Run(backend+"/CreateTask_ProjectID_CrossWorkspace", func(t *testing.T) {
+		gtdSmokeCreateTaskProjectCrossWorkspace(t, ctx, store, secondWorkspaceStore)
+	})
+	t.Run(backend+"/CreateTask_ProjectID_ExistingAndNil", func(t *testing.T) { gtdSmokeCreateTaskProjectExistingAndNil(t, ctx, store) })
 }
 
-// gtdSmokeDeleteProjectCrossWorkspaceTaskIgnored [F1124-45]: CreateTask checks
-// neither backend's project ownership (no FK by repo rule), so workspace B can
-// plant a task whose project_id is workspace A's project. A's delete preview
+// GTDTaskPlanter plants a task in the second workspace that carries projectID
+// (a project of the first workspace) by a backend-specific route that bypasses
+// CreateTask's project guard (SQLite: ImportTask; Postgres: a raw INSERT). It
+// returns the planted task's id. [F1203-66]
+type GTDTaskPlanter func(t *testing.T, ctx context.Context, projectID uuid.UUID, title string) uuid.UUID
+
+// gtdSmokeDeleteProjectCrossWorkspaceTaskIgnored [F1124-45]: CreateTask now
+// rejects another workspace's project, so workspace B's task carrying workspace
+// A's project is planted a backend-specific way (plantForeignTask, bypassing the
+// guard), which is still a state old data can be in. A's delete preview
 // (TaskIDsByProjectAllStatuses) must list only A's own task, DeleteProjectExpecting
 // must count 1, and B's task must still be readable afterwards.
-func gtdSmokeDeleteProjectCrossWorkspaceTaskIgnored(t *testing.T, ctx context.Context, store, secondWorkspaceStore gtd.StoreIface) {
+func gtdSmokeDeleteProjectCrossWorkspaceTaskIgnored(
+	t *testing.T, ctx context.Context, store, secondWorkspaceStore gtd.StoreIface, plantForeignTask GTDTaskPlanter,
+) {
 	proj := gtdSmokeProject(t, ctx, store, "smoke-xws-taskset-proj")
 	own := gtdSmokeTask(t, ctx, store, "smoke-xws-taskset-own", &proj)
-	foreign := gtdSmokeTask(t, ctx, secondWorkspaceStore, "smoke-xws-taskset-foreign", &proj)
+	foreign := plantForeignTask(t, ctx, proj, "smoke-xws-taskset-foreign")
+	// The planted task must really exist (readable from workspace B) before the
+	// delete, otherwise the assertions below prove nothing. [F1203-66]
+	if got, err := secondWorkspaceStore.GetTaskByID(ctx, foreign); err != nil {
+		t.Fatalf("planted foreign task %s not readable from the other workspace: %v", foreign, err)
+	} else if !got.ProjectID.Valid || uuid.UUID(got.ProjectID.Bytes) != proj {
+		t.Fatalf("planted foreign task project_id = %v, want %s", got.ProjectID, proj)
+	}
 
 	ids, err := store.TaskIDsByProjectAllStatuses(ctx, proj)
 	if err != nil {
@@ -235,6 +261,38 @@ func gtdSmokeUpdateTaskAreaSetApplied(t *testing.T, ctx context.Context, store g
 	}
 	if got.Area != "misc" {
 		t.Errorf("Area = %q, want %q", got.Area, "misc")
+	}
+}
+
+// [R1-J2] Both backends return completed_at from UpdateTask and GetTaskByID,
+// and clear it once the task leaves completed. Uses its own project-less task
+// so the shared fixture's cascade count (row 5) is untouched.
+func gtdSmokeUpdateTaskReturnsCompletedAt(t *testing.T, ctx context.Context, store gtd.StoreIface) {
+	task, err := store.CreateTask(ctx, gtd.CreateTaskParams{Title: "smoke-completed-at", Assignee: "claude"})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	completed, pending := string(gtd.TaskStatusCompleted), "pending"
+	upd, err := store.UpdateTask(ctx, task.ID, gtd.UpdateTaskParams{Status: &completed})
+	if err != nil {
+		t.Fatalf("UpdateTask(completed): %v", err)
+	}
+	if !upd.CompletedAt.Valid {
+		t.Errorf("UpdateTask(completed) returned CompletedAt NULL")
+	}
+	got, err := store.GetTaskByID(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if !got.CompletedAt.Valid || !got.CompletedAt.Time.Equal(upd.CompletedAt.Time) {
+		t.Errorf("GetTaskByID CompletedAt = %v, want %v", got.CompletedAt, upd.CompletedAt)
+	}
+	upd, err = store.UpdateTask(ctx, task.ID, gtd.UpdateTaskParams{Status: &pending})
+	if err != nil {
+		t.Fatalf("UpdateTask(pending): %v", err)
+	}
+	if upd.CompletedAt.Valid {
+		t.Errorf("UpdateTask(pending) returned CompletedAt %v, want NULL", upd.CompletedAt.Time)
 	}
 }
 
@@ -457,4 +515,83 @@ func gtdSmokeProjectIDUnknownTask(t *testing.T, ctx context.Context, store gtd.S
 			t.Errorf("%s: err = %v, must not be errors.Is(err, gtd.ErrProjectNotFound) (the task is checked first)", tc.name, err)
 		}
 	}
+}
+
+// gtdSmokeTaskTitleCount counts the pending tasks of s's workspace titled title.
+func gtdSmokeTaskTitleCount(t *testing.T, ctx context.Context, s gtd.StoreIface, title string) int {
+	t.Helper()
+	tasks, err := s.Tasks(ctx, nil)
+	if err != nil {
+		t.Fatalf("Tasks(nil): %v", err)
+	}
+	n := 0
+	for i := range tasks {
+		if tasks[i].Title == title {
+			n++
+		}
+	}
+	return n
+}
+
+// [F1203-65][F1203-66] Row 15: CreateTask with a project that does not exist is
+// ErrProjectNotFound (never ErrNotFound) and no row is written.
+func gtdSmokeCreateTaskProjectUnknown(t *testing.T, ctx context.Context, store gtd.StoreIface) {
+	title := "smoke-create-unknown-project"
+	missing := uuid.New()
+	task, err := store.CreateTask(ctx, gtd.CreateTaskParams{Title: title, ProjectID: &missing})
+	if task != nil {
+		t.Errorf("CreateTask(unknown project) returned a task %v, want nil", task.ID)
+	}
+	gtdSmokeWantProjectNotFound(t, err, "CreateTask(unknown project)")
+	if n := gtdSmokeTaskTitleCount(t, ctx, store, title); n != 0 {
+		t.Errorf("tasks titled %q after rejected create = %d, want 0", title, n)
+	}
+}
+
+// [F1203-65][F1203-66] Row 16: the nil UUID as a non-nil pointer is a set to an
+// id no project has, not "absent": rejected, not written as NULL.
+func gtdSmokeCreateTaskProjectNil(t *testing.T, ctx context.Context, store gtd.StoreIface) {
+	title := "smoke-create-nil-project"
+	missing := uuid.Nil
+	task, err := store.CreateTask(ctx, gtd.CreateTaskParams{Title: title, ProjectID: &missing})
+	if task != nil {
+		t.Errorf("CreateTask(nil-UUID project) returned a task %v, want nil", task.ID)
+	}
+	gtdSmokeWantProjectNotFound(t, err, "CreateTask(nil-UUID project)")
+	if n := gtdSmokeTaskTitleCount(t, ctx, store, title); n != 0 {
+		t.Errorf("tasks titled %q after rejected create = %d, want 0", title, n)
+	}
+}
+
+// [F1203-65][F1203-66] Row 17: a project of another workspace is as good as
+// missing for CreateTask. The project lives in store's workspace; the second
+// workspace's store tries to create a task under it.
+func gtdSmokeCreateTaskProjectCrossWorkspace(t *testing.T, ctx context.Context, store, secondWorkspaceStore gtd.StoreIface) {
+	foreign := gtdSmokeProject(t, ctx, store, "smoke-create-xws-proj")
+	title := "smoke-create-xws-task"
+	task, err := secondWorkspaceStore.CreateTask(ctx, gtd.CreateTaskParams{Title: title, ProjectID: &foreign})
+	if task != nil {
+		t.Errorf("CreateTask(project of another workspace) returned a task %v, want nil", task.ID)
+	}
+	gtdSmokeWantProjectNotFound(t, err, "CreateTask(project of another workspace)")
+	if n := gtdSmokeTaskTitleCount(t, ctx, secondWorkspaceStore, title); n != 0 {
+		t.Errorf("tasks titled %q in the second workspace after rejected create = %d, want 0", title, n)
+	}
+}
+
+// [F1203-65][F1203-66] Row 18: the happy rows. An existing project of the same
+// workspace links; no project_id stays NULL (the guard must not reject nil).
+func gtdSmokeCreateTaskProjectExistingAndNil(t *testing.T, ctx context.Context, store gtd.StoreIface) {
+	proj := gtdSmokeProject(t, ctx, store, "smoke-create-existing-proj")
+	linked, err := store.CreateTask(ctx, gtd.CreateTaskParams{Title: "smoke-create-existing-linked", ProjectID: &proj})
+	if err != nil {
+		t.Fatalf("CreateTask(existing project): %v", err)
+	}
+	gtdSmokeWantProject(t, ctx, store, linked.ID, &proj, "created with an existing project")
+
+	bare, err := store.CreateTask(ctx, gtd.CreateTaskParams{Title: "smoke-create-existing-bare"})
+	if err != nil {
+		t.Fatalf("CreateTask(no project): %v", err)
+	}
+	gtdSmokeWantProject(t, ctx, store, bare.ID, nil, "created without a project")
 }

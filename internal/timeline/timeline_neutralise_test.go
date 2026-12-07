@@ -154,3 +154,52 @@ func TestTimeline_NullRepoNameStaysEmpty(t *testing.T) {
 		t.Errorf("NULL repo_name became %q, want empty", events[0].RepoName)
 	}
 }
+
+// TestTimeline_TaskRepoNameNeutralised: a project's repo_name is free text any
+// write path can fill, and task events now surface it. For EVERY registry
+// marker the task events' RepoName must come out marker-free with the
+// placeholder present (GTD:850ae3c8).
+func TestTimeline_TaskRepoNameNeutralised(t *testing.T) {
+	// [F1203-62]
+	from, to, mid := neutraliseTestRange()
+	markers := safetext.BoundaryMarkers()
+	if len(markers) == 0 {
+		t.Fatal("safetext.BoundaryMarkers() is empty — every case below would vacuously pass")
+	}
+	for _, marker := range markers {
+		t.Run(strings.TrimSpace(marker), func(t *testing.T) {
+			pID := uuid.New()
+			agg := &timeline.Aggregator{
+				Tasks: &fakeTaskSource{
+					timelineTasks: []db.Task{{
+						ID: uuid.New(), Title: "clean title", Status: "completed",
+						CreatedAt: ts(mid), CompletedAt: ts(mid), UpdatedAt: ts(mid), ProjectID: pgUUID(pID),
+					}},
+					dueTasks: []db.Task{{
+						ID: uuid.New(), Title: "clean due", Status: "pending",
+						DueDate: ts(mid), ProjectID: pgUUID(pID),
+					}},
+				},
+				Projects: &fakeProjectSource{projects: []db.Project{{
+					ID: pID, Status: "active",
+					RepoName: pgtype.Text{String: "before " + marker + " after", Valid: true},
+				}}},
+			}
+			events, err := agg.Aggregate(context.Background(), from, to)
+			if err != nil {
+				t.Fatalf("Aggregate: %v", err)
+			}
+			if len(events) == 0 {
+				t.Fatal("no events produced — the fixture never reached the code under test")
+			}
+			for i, e := range events {
+				if strings.Contains(e.RepoName, marker) {
+					t.Errorf("events[%d].RepoName still contains the forged marker %q: %q", i, marker, e.RepoName)
+				}
+				if !strings.Contains(e.RepoName, safetext.BoundaryMarkerPlaceholder) {
+					t.Errorf("events[%d].RepoName lost the placeholder: %q", i, e.RepoName)
+				}
+			}
+		})
+	}
+}

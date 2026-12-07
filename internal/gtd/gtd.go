@@ -64,7 +64,9 @@ var (
 	// ErrNotFound is returned when a requested entity does not exist.
 	ErrNotFound = errors.New("gtd: not found")
 	// ErrProjectNotFound is returned by UpdateTask when UpdateTaskParams.Project
-	// names a project that does not exist or belongs to another workspace.
+	// names a project that does not exist or belongs to another workspace, and
+	// by CreateTask on Postgres (including under WithTx) and by CreateTaskTx on
+	// SQLite when CreateTaskParams.ProjectID does. [F1203-65]
 	// [F1011-11] It is built with errors.New and does NOT wrap ErrNotFound: a
 	// caller that maps errors.Is(err, ErrNotFound) to "task not found" must not
 	// report a missing project as a missing task. Stores MUST return this value,
@@ -605,6 +607,11 @@ type TaskFilter struct {
 	// clause makes the LIMIT apply to the already-filtered set, so rows
 	// inside the recency window are never dropped by row count alone.
 	UpdatedSince *time.Time
+
+	// CompletedSince, when non-nil, adds `completed_at >= *CompletedSince` to
+	// the WHERE clause on both backends (tasks never completed have a NULL
+	// completed_at and are excluded). It can be combined with UpdatedSince.
+	CompletedSince *time.Time // [F1203-81]
 
 	// Area, when non-empty, restricts results to that single task_areas row
 	// (migration 000079). Empty means "every area" and preserves the prior

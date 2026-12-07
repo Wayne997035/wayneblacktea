@@ -15,6 +15,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 	"github.com/google/uuid"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
@@ -892,5 +893,105 @@ func TestHandleConfirmPlan_WorkSessionAlreadyActive_ReportsNotStarted(t *testing
 	if got := queryMCPTaskStatus(t, sdb, taskID); got != taskStatusPending {
 		t.Errorf("second call's task status: got %q, want pending — its work session was never "+
 			"created, so P6.8's in_progress stamp never ran", got)
+	}
+}
+
+// countRowsMCP returns SELECT count(*) for one of two fixed tables through the
+// second handle opened on the same SQLite file, so the number comes from the
+// rows themselves and not from anything the handler said.
+func countRowsMCP(t *testing.T, db *wbtsqlite.DB, table string) int {
+	t.Helper()
+	var q string
+	switch table {
+	case "tasks":
+		q = `SELECT count(*) FROM tasks`
+	case "decisions":
+		q = `SELECT count(*) FROM decisions`
+	default:
+		t.Fatalf("countRowsMCP: unsupported table %q", table)
+	}
+	var n int
+	if err := db.QueryRowContext(context.Background(), q).Scan(&n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
+}
+
+// TestHandleConfirmPlan_UnknownProject_WritesNothing: confirm_plan with a
+// project_id that names no project answers "project not found" and writes no
+// task and no decision, on the SQLite transaction backend and on the sequential
+// fallback (s.sqliteGTD = nil). The last row has phases that are all untitled, so
+// no CreateTask is ever called and the store's own guard cannot fire: only the
+// handler's pre-check keeps the decision from being logged against the missing
+// project.
+func TestHandleConfirmPlan_UnknownProject_WritesNothing(t *testing.T) {
+	t.Parallel()
+	const twoPhases = `[{"title":"Plan A","description":"A","priority":1},{"title":"Plan B","description":"B","priority":2}]`
+	const oneDecision = `[{"title":"Plan decision","context":"c","decision":"d","rationale":"r"}]`
+
+	backends := []struct {
+		name       string
+		sequential bool
+	}{
+		{"sqlite transaction", false},
+		{"sequential", true},
+	}
+	for _, be := range backends {
+		t.Run(be.name+"/unknown project writes nothing", func(t *testing.T) {
+			s, db := newTestWorkSessionServerWithDB(t)
+			if be.sequential {
+				s.sqliteGTD = nil // force materializePlanSequential (see block comment above)
+			}
+			missing := uuid.New().String()
+			r := callConfirmPlan(t, s, map[string]any{
+				"phases": twoPhases, "decisions": oneDecision, "project_id": missing, // [F1203-68]
+			})
+			if !r.IsError {
+				t.Fatalf("expected error, got success: %s", resultText(r))
+			}
+			if got := resultText(r); got != projectNotFoundText {
+				t.Errorf("text = %q, want exactly %q", got, projectNotFoundText)
+			}
+			if got := resultText(r); strings.Contains(got, missing) {
+				t.Errorf("text %q echoes the caller's project_id", got)
+			}
+			if n := countRowsMCP(t, db, "tasks"); n != 0 {
+				t.Errorf("tasks = %d, want 0", n)
+			}
+			if n := countRowsMCP(t, db, "decisions"); n != 0 {
+				t.Errorf("decisions = %d, want 0", n)
+			}
+		})
+
+		t.Run(be.name+"/untitled phases skip every CreateTask", func(t *testing.T) {
+			s, db := newTestWorkSessionServerWithDB(t)
+			if be.sequential {
+				s.sqliteGTD = nil
+			}
+			r := callConfirmPlan(t, s, map[string]any{
+				"phases": `[{"title":""}]`, "decisions": oneDecision, "project_id": uuid.New().String(), // [F1203-68]
+			})
+			if !r.IsError || resultText(r) != projectNotFoundText {
+				t.Errorf("IsError = %v, text = %q, want an error with exactly %q", r.IsError, resultText(r), projectNotFoundText)
+			}
+			if n := countRowsMCP(t, db, "decisions"); n != 0 {
+				t.Errorf("decisions = %d, want 0 (the plan's decision must not be logged against a missing project)", n)
+			}
+		})
+
+		t.Run(be.name+"/existing project creates both tasks", func(t *testing.T) {
+			s, db := newTestWorkSessionServerWithDB(t)
+			if be.sequential {
+				s.sqliteGTD = nil
+			}
+			proj := probeProject(t, s)
+			r := callConfirmPlan(t, s, map[string]any{"phases": twoPhases, "project_id": proj.String()})
+			if r.IsError {
+				t.Fatalf("expected success, got error: %s", resultText(r))
+			}
+			if n := countRowsMCP(t, db, "tasks"); n != 2 {
+				t.Errorf("tasks = %d, want 2", n)
+			}
+		})
 	}
 }

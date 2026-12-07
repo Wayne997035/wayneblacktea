@@ -353,7 +353,7 @@ func appendCompletedCapped(acc []completedTaskItem, tasks []db.Task, max int) []
 		item := completedTaskItem{
 			ID:          t.ID.String(),
 			Title:       t.Title,
-			CompletedAt: formatTS(t.UpdatedAt),
+			CompletedAt: formatTS(t.CompletedAt), // [R1-J1] completion time, not last edit
 		}
 		if t.ProjectID.Valid {
 			item.ProjectID = uuid.UUID(t.ProjectID.Bytes).String()
