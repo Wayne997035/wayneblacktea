@@ -1,7 +1,12 @@
 package llm
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -194,5 +199,148 @@ func TestBuildChainFromEnv_F1207_56_DefaultModelDescribe(t *testing.T) {
 	}
 	if got, want := chain.Describe(), []string{"openrouter(openrouter/free)"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Describe = %v, want %v", got, want)
+	}
+}
+
+// resetLLMEnv clears every env var BuildChainFromEnv reads for the test.
+func resetLLMEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"AI_PROVIDER", "AI_FALLBACK_PROVIDERS", "CLAUDE_API_KEY",
+		"OPENROUTER_API_KEY", "OPENROUTER_MODEL", "OPENROUTER_MODELS",
+		"GROQ_API_KEY", "GROQ_MODEL",
+		"OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_MODEL", "OPENAI_COMPATIBLE_API_KEY",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+// [F1207-68] TestBuildChainFromEnv_F1207_68_RedactsUserinfo: the startup WARN
+// for a provider-config error no longer carries BASE_URL userinfo, and stays
+// bounded.
+func TestBuildChainFromEnv_F1207_68_RedactsUserinfo(t *testing.T) {
+	const pw = "PWSENTINEL9"
+	const warnMsg = "llm: openai-compatible provider config error, skipping"
+
+	t.Run("control", func(t *testing.T) {
+		_, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: "ftp://u:" + pw + "@public-api.test/", Model: "m"})
+		if err == nil {
+			t.Fatal("want a config error")
+		}
+		want := `openai-compatible: BASE_URL must be http or https, got "ftp://u:` + pw + `@public-api.test/"`
+		if err.Error() != want {
+			t.Fatalf("error = %q, want %q", err.Error(), want)
+		}
+		if !strings.Contains(err.Error(), pw) {
+			t.Fatal("control: the raw error lacks the password, the rows below would be vacuous")
+		}
+	})
+	t.Run("userinfo", func(t *testing.T) {
+		resetLLMEnv(t)
+		t.Setenv("AI_PROVIDER", "openai-compatible")
+		t.Setenv("OPENAI_COMPATIBLE_BASE_URL", "ftp://u:"+pw+"@public-api.test/")
+		t.Setenv("OPENAI_COMPATIBLE_MODEL", "m")
+		buf := captureLogs(t)
+		chain := BuildChainFromEnv()
+		if chain.Len() != 0 {
+			t.Errorf("chain.Len() = %d, want 0", chain.Len())
+		}
+		out := buf.String()
+		if !strings.Contains(out, warnMsg) {
+			t.Errorf("WARN missing: %s", out)
+		}
+		if !strings.Contains(out, "ftp://[REDACTED]@public-api.test/") {
+			t.Errorf("redacted URL missing: %s", out)
+		}
+		if strings.Contains(out, pw) {
+			t.Errorf("log leaks the password: %s", out)
+		}
+	})
+	t.Run("bounded", func(t *testing.T) {
+		resetLLMEnv(t)
+		t.Setenv("AI_PROVIDER", "openai-compatible")
+		t.Setenv("OPENAI_COMPATIBLE_BASE_URL", "ftp://u:"+pw+"@"+strings.Repeat("h", 5000)+".test/")
+		t.Setenv("OPENAI_COMPATIBLE_MODEL", "m")
+		buf := captureLogs(t)
+		_ = BuildChainFromEnv()
+		if buf.Len() >= 1024 {
+			t.Errorf("log buffer is %d bytes, want < 1024", buf.Len())
+		}
+		if strings.Contains(buf.String(), pw) {
+			t.Error("log leaks the password")
+		}
+		if !strings.Contains(buf.String(), "[REDACTED]") {
+			t.Errorf("no [REDACTED] in log: %s", buf.String())
+		}
+	})
+	t.Run("no_secret_unchanged", func(t *testing.T) {
+		resetLLMEnv(t)
+		t.Setenv("AI_PROVIDER", "openai-compatible")
+		t.Setenv("OPENAI_COMPATIBLE_BASE_URL", "http://public-api.test:11434")
+		buf := captureLogs(t)
+		chain := BuildChainFromEnv()
+		if chain.Len() != 0 {
+			t.Errorf("chain.Len() = %d, want 0", chain.Len())
+		}
+		if !strings.Contains(buf.String(), "OPENAI_COMPATIBLE_MODEL is required") {
+			t.Errorf("WARN text mangled or missing: %s", buf.String())
+		}
+	})
+}
+
+// [F1207-68] TestBuildChainFromEnv_F1207_68_NoRawErrInWarn is a structural
+// guard: three of the four provider-config WARNs cannot be triggered from env
+// today, so every such slog.Warn in env.go must log redactBounded(...), never
+// the bare err.
+func TestBuildChainFromEnv_F1207_68_NoRawErrInWarn(t *testing.T) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "env.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) < 1 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Warn" {
+			return true
+		}
+		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "slog" {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		msg, uerr := strconv.Unquote(lit.Value)
+		if uerr != nil || !strings.Contains(msg, "provider config error, skipping") {
+			return true
+		}
+		found++
+		var val ast.Expr
+		for i := 1; i+1 < len(call.Args); i++ {
+			if k, ok := call.Args[i].(*ast.BasicLit); ok && k.Value == `"err"` {
+				val = call.Args[i+1]
+				break
+			}
+		}
+		if val == nil {
+			t.Errorf("%q: no \"err\" attribute", msg)
+			return true
+		}
+		inner, ok := val.(*ast.CallExpr)
+		if !ok {
+			t.Errorf("%q: err value is not a call (raw error logged)", msg)
+			return true
+		}
+		if fn, ok := inner.Fun.(*ast.Ident); !ok || fn.Name != "redactBounded" {
+			t.Errorf("%q: err value is not redactBounded(...)", msg)
+		}
+		return true
+	})
+	if found != 4 {
+		t.Errorf("found %d provider-config WARN calls, want 4 (scanner vacuous or code changed)", found)
 	}
 }
