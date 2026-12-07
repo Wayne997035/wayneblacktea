@@ -177,13 +177,14 @@ func (c *GroqClient) completeJSON(ctx context.Context, req JSONRequest, usage *U
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
-		Usage openAIUsage `json:"usage"`
+		// [F1207-49] raw: usage is parsed apart from the answer.
+		Usage json.RawMessage `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonInvalidJSON, Err: err}
 	}
 	// Tokens were spent even if the content below turns out empty.
-	*usage = parsed.Usage.toUsage()
+	*usage = parseOpenAIUsage(parsed.Usage)
 	if len(parsed.Choices) == 0 {
 		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no choices returned")}
 	}

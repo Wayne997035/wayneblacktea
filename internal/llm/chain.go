@@ -79,10 +79,12 @@ func (c *Chain) recordCost(ctx context.Context, p JSONClient, req JSONRequest, u
 		model = p.Name()
 	}
 	sink.rec.Record(ctx, sink.workspaceID, aicost.RecordParams{
-		Caller:       caller,
-		Model:        model,
-		InputTokens:  int64(usage.InputTokens),
-		OutputTokens: int64(usage.OutputTokens),
+		Caller: caller,
+		Model:  model,
+		// [F1207-49] clamped here once more: this is the single choke point
+		// for Claude and any future UsageReporter.
+		InputTokens:  int64(clampInt(usage.InputTokens)),
+		OutputTokens: int64(clampInt(usage.OutputTokens)),
 	})
 }
 

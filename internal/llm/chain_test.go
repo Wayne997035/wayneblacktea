@@ -2,11 +2,14 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
@@ -532,4 +535,322 @@ func TestF1207_08_ChainNilAndNopRecorderRecordNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ---------------------------------------------------------------------------
+// F1207-49: usage parsing never fails the answer; tokens clamped.
+// ---------------------------------------------------------------------------
+
+// usageClient is a provider that is both a JSONClient and a UsageReporter.
+type usageClient interface {
+	JSONClient
+	UsageReporter
+}
+
+// openAIShapedProviders returns the three OpenAI-compatible providers pointed
+// at one httptest server.
+func openAIShapedProviders(t *testing.T, url string) map[string]usageClient {
+	t.Helper()
+	return map[string]usageClient{
+		"groq":              newTestGroqClient(t, url, ""),
+		"openrouter":        newTestOpenRouterClient(t, url, "x/y", nil),
+		"openai_compatible": newTestOAICompatClient(t, url, "m", ""),
+	}
+}
+
+// usageServer answers every request with 200 and the given body.
+func usageServer(body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+// okBodyWithUsage is a valid answer whose usage member is the given raw JSON;
+// an empty usageJSON omits the member entirely.
+func okBodyWithUsage(usageJSON string) string {
+	if usageJSON == "" {
+		return `{"choices":[{"message":{"content":"{}"}}]}`
+	}
+	return `{"choices":[{"message":{"content":"{}"}}],"usage":` + usageJSON + `}`
+}
+
+// TestClampTokens_F1207_49_Bounds pins clampTokens and clampInt pair by pair.
+func TestClampTokens_F1207_49_Bounds(t *testing.T) {
+	floats := []struct {
+		name string
+		in   float64
+		want int
+	}{
+		{"NaN", math.NaN(), 0},
+		{"-1", -1, 0},
+		{"0", 0, 0},
+		{"0.99", 0.99, 0},
+		{"1", 1, 1},
+		{"12.7", 12.7, 12},
+		{"max", 10_000_000, 10_000_000},
+		{"max+1", 10_000_001, 10_000_000},
+		{"+Inf", math.Inf(1), 10_000_000},
+		{"-Inf", math.Inf(-1), 0},
+		{"MaxFloat64", math.MaxFloat64, 10_000_000},
+	}
+	for _, tc := range floats {
+		t.Run("clampTokens/"+tc.name, func(t *testing.T) {
+			if got := clampTokens(tc.in); got != tc.want {
+				t.Errorf("clampTokens(%v) = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+	ints := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"-5", -5, 0},
+		{"0", 0, 0},
+		{"7", 7, 7},
+		{"max", 10_000_000, 10_000_000},
+		{"max+1", 10_000_001, 10_000_000},
+		{"MaxInt64>>1", math.MaxInt64 >> 1, 10_000_000},
+	}
+	for _, tc := range ints {
+		t.Run("clampInt/"+tc.name, func(t *testing.T) {
+			if got := clampInt(tc.in); got != tc.want {
+				t.Errorf("clampInt(%d) = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+	if maxReportedTokens != 10_000_000 {
+		t.Errorf("maxReportedTokens = %d, want 10_000_000", maxReportedTokens)
+	}
+}
+
+// TestParseOpenAIUsage_F1207_49_AllOrNothing: parseOpenAIUsage unit cases.
+func TestParseOpenAIUsage_F1207_49_AllOrNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want Usage
+	}{
+		{"empty raw", ``, Usage{}},
+		{"null", `null`, Usage{}},
+		{"plain", `{"prompt_tokens":11,"completion_tokens":7}`, Usage{InputTokens: 11, OutputTokens: 7}},
+		{"float form", `{"prompt_tokens":12.0,"completion_tokens":3}`, Usage{InputTokens: 12, OutputTokens: 3}},
+		{"bad field drops the good one", `{"prompt_tokens":1e999,"completion_tokens":3}`, Usage{}},
+		{"string field drops the good one", `{"prompt_tokens":"12","completion_tokens":3}`, Usage{}},
+		{"array", `[1]`, Usage{}},
+		{"string", `"x"`, Usage{}},
+		{"number", `5`, Usage{}},
+		{"extra members ignored", `{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}`, Usage{InputTokens: 1, OutputTokens: 2}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseOpenAIUsage(json.RawMessage(tc.raw)); got != tc.want {
+				t.Errorf("parseOpenAIUsage(%q) = %+v, want %+v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestF1207_49_UsageMalformedNeverFailsAnswer: for each of the three
+// providers, a syntactically valid 200 with a weird usage block still returns
+// the content, and the usage is the clamped / all-or-nothing value.
+func TestF1207_49_UsageMalformedNeverFailsAnswer(t *testing.T) {
+	// oldStrict is the pre-F1207-49 decode: int fields in the same Unmarshal.
+	type oldStrict struct {
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	rows := []struct {
+		name        string
+		usage       string
+		want        Usage
+		oldStrictOK bool // true = the old strict decode of this body really errors
+	}{
+		{"a float 12.0", `{"prompt_tokens":12.0,"completion_tokens":3}`, Usage{12, 3}, true},
+		{"b string number", `{"prompt_tokens":"12","completion_tokens":3}`, Usage{0, 0}, true},
+		{"c negative", `{"prompt_tokens":-5,"completion_tokens":3}`, Usage{0, 3}, false},
+		{"d 1e30", `{"prompt_tokens":1e30,"completion_tokens":3}`, Usage{10_000_000, 3}, true},
+		{"e huge ints", `{"prompt_tokens":9000000000000000000,"completion_tokens":9000000000000000000}`, Usage{10_000_000, 10_000_000}, false},
+		{"f fractions", `{"prompt_tokens":12.7,"completion_tokens":0.9}`, Usage{12, 0}, true},
+		{"g 1e999", `{"prompt_tokens":1e999,"completion_tokens":3}`, Usage{0, 0}, true},
+		{"h null", `null`, Usage{}, false},
+		{"h array", `[]`, Usage{}, false},
+		{"h string", `"x"`, Usage{}, false},
+		{"h number", `5`, Usage{}, false},
+		{"h empty object", `{}`, Usage{}, false},
+		{"h absent", ``, Usage{}, false},
+	}
+	for _, row := range rows {
+		body := okBodyWithUsage(row.usage)
+		if row.oldStrictOK {
+			var old oldStrict
+			if err := json.Unmarshal([]byte(body), &old); err == nil {
+				t.Fatalf("row %q: positive control failed, the old strict decode accepted %s", row.name, row.usage)
+			}
+		}
+		srv := usageServer(body)
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			t.Run(name+"/"+row.name, func(t *testing.T) {
+				out, u, err := p.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+				if err != nil {
+					t.Fatalf("err = %v, want nil (answer must survive a bad usage block)", err)
+				}
+				if out != "{}" {
+					t.Errorf("out = %q, want {}", out)
+				}
+				if u != row.want {
+					t.Errorf("usage = %+v, want %+v", u, row.want)
+				}
+			})
+		}
+		srv.Close()
+	}
+}
+
+// TestF1207_49_EmptyChoicesStillReportsUsage: an empty answer with a float
+// usage is empty_content (not invalid_json) and still reports its tokens.
+func TestF1207_49_EmptyChoicesStillReportsUsage(t *testing.T) {
+	srv := usageServer(`{"choices":[],"usage":{"prompt_tokens":12.0,"completion_tokens":3}}`)
+	defer srv.Close()
+	for name, p := range openAIShapedProviders(t, srv.URL) {
+		t.Run(name, func(t *testing.T) {
+			_, u, err := p.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+			var retry *Retryable
+			if !errors.As(err, &retry) || retry.Reason != reasonEmptyContent {
+				t.Fatalf("err = %v, want Retryable empty_content", err)
+			}
+			if u != (Usage{InputTokens: 12, OutputTokens: 3}) {
+				t.Errorf("usage = %+v, want {12 3}", u)
+			}
+		})
+	}
+}
+
+// TestF1207_49_BadChoicesStillInvalidJSON: leniency stops at the usage block;
+// a broken answer body is still invalid_json with zero usage.
+func TestF1207_49_BadChoicesStillInvalidJSON(t *testing.T) {
+	bodies := map[string]string{
+		"a choices is a string": `{"choices":"oops","usage":{"prompt_tokens":1}}`,
+		"b truncated":           `{"choices":[`,
+		"c trailing comma":      `{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":12,}}`,
+	}
+	for label, body := range bodies {
+		srv := usageServer(body)
+		for name, p := range openAIShapedProviders(t, srv.URL) {
+			t.Run(name+"/"+label, func(t *testing.T) {
+				_, u, err := p.CompleteJSONUsage(context.Background(), JSONRequest{Task: "t"})
+				var retry *Retryable
+				if !errors.As(err, &retry) || retry.Reason != reasonInvalidJSON {
+					t.Fatalf("err = %v, want Retryable invalid_json", err)
+				}
+				if u != (Usage{}) {
+					t.Errorf("usage = %+v, want zero", u)
+				}
+			})
+		}
+		srv.Close()
+	}
+}
+
+// TestChain_F1207_49_RecordCostClamps: the chain clamps what it records even
+// when the provider hands it out-of-range numbers (Claude shape).
+func TestChain_F1207_49_RecordCostClamps(t *testing.T) {
+	tests := []struct {
+		name  string
+		usage Usage
+		want  [2]int64
+	}{
+		{"negative and huge", Usage{InputTokens: -5, OutputTokens: 2_000_000_000}, [2]int64{0, 10_000_000}},
+		{"claude shaped int64 max", Usage{InputTokens: int(math.MaxInt64 >> 1)}, [2]int64{10_000_000, 0}},
+		{"in range unchanged", Usage{InputTokens: 11, OutputTokens: 7}, [2]int64{11, 7}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &fakeCostRecorder{}
+			c := NewChain(&usageStub{name: "a", model: "m", out: "{}", usage: tc.usage})
+			c.SetCostRecorder(rec, nil)
+			if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"}); err != nil {
+				t.Fatalf("CompleteJSON: %v", err)
+			}
+			got := rec.snapshot()
+			if len(got) != 1 {
+				t.Fatalf("rows = %d, want 1", len(got))
+			}
+			if got[0].params.InputTokens != tc.want[0] || got[0].params.OutputTokens != tc.want[1] {
+				t.Errorf("recorded {%d,%d}, want %v", got[0].params.InputTokens, got[0].params.OutputTokens, tc.want)
+			}
+		})
+	}
+}
+
+// TestChain_F1207_49_RecordCostSumNoOverflow: two calls each reporting
+// MaxInt64>>1 input tokens (above the cap, so only the chain-layer clamp can
+// bring them down) record 10_000_000 each; the sum cannot wrap.
+func TestChain_F1207_49_RecordCostSumNoOverflow(t *testing.T) {
+	rec := &fakeCostRecorder{}
+	c := NewChain(&usageStub{name: "a", model: "m", out: "{}", usage: Usage{InputTokens: int(math.MaxInt64 >> 1)}})
+	c.SetCostRecorder(rec, nil)
+	for i := 0; i < 2; i++ {
+		if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"}); err != nil {
+			t.Fatalf("CompleteJSON #%d: %v", i, err)
+		}
+	}
+	got := rec.snapshot()
+	if len(got) != 2 {
+		t.Fatalf("rows = %d, want 2", len(got))
+	}
+	var sum int64
+	for i, e := range got {
+		if e.params.InputTokens != 10_000_000 {
+			t.Errorf("row %d InputTokens = %d, want 10_000_000", i, e.params.InputTokens)
+		}
+		sum += e.params.InputTokens
+	}
+	if sum != 20_000_000 {
+		t.Errorf("sum = %d, want 20_000_000", sum)
+	}
+}
+
+// TestChain_F1207_49_FloatUsageDoesNotFallThrough: a real Groq client whose
+// usage is `12.0` answers through the chain; the second provider is never
+// called, Groq's health shows no failure, one ledger row {12,3}.
+func TestChain_F1207_49_FloatUsageDoesNotFallThrough(t *testing.T) {
+	srv := usageServer(okBodyWithUsage(`{"prompt_tokens":12.0,"completion_tokens":3}`))
+	defer srv.Close()
+	var secondCalls atomic.Int64
+	second := &countingStub{name: "second", n: &secondCalls}
+	rec := &fakeCostRecorder{}
+	c := NewChain(newTestGroqClient(t, srv.URL, ""), second)
+	c.SetCostRecorder(rec, nil)
+
+	out, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+	if err != nil || out != "{}" {
+		t.Fatalf("out=%q err=%v, want {} nil", out, err)
+	}
+	if got := secondCalls.Load(); got != 0 {
+		t.Errorf("second provider calls = %d, want 0", got)
+	}
+	for _, h := range c.Health() {
+		if h.Provider == "groq" && h.Failures != 0 {
+			t.Errorf("groq Failures = %d, want 0", h.Failures)
+		}
+	}
+	rows := rec.snapshot()
+	if len(rows) != 1 || rows[0].params.InputTokens != 12 || rows[0].params.OutputTokens != 3 {
+		t.Errorf("ledger = %+v, want one row {12,3}", rows)
+	}
+}
+
+// countingStub counts calls atomically and always succeeds.
+type countingStub struct {
+	name string
+	n    *atomic.Int64
+}
+
+func (s *countingStub) Name() string { return s.name }
+func (s *countingStub) CompleteJSON(_ context.Context, _ JSONRequest) (string, error) {
+	s.n.Add(1)
+	return "second", nil
 }
