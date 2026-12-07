@@ -2,12 +2,14 @@ package llm
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // makeOAICompatResponse wraps content in the choices[0].message envelope.
@@ -213,5 +215,83 @@ func TestF1207_08_OpenAICompatibleParsesUsage(t *testing.T) {
 				t.Errorf("usage = %+v, want in %d out %d", u, tc.wantIn, tc.want)
 			}
 		})
+	}
+}
+
+// [SE221-09] TestOpenAICompatible_SE221_09_UserinfoNotInTransportError builds
+// through the public constructor and fails at the transport; neither the error
+// text nor the endpoint may carry the BASE_URL userinfo.
+func TestOpenAICompatible_SE221_09_UserinfoNotInTransportError(t *testing.T) {
+	for _, tc := range []struct{ name, baseURL string }{
+		{"token-as-user", "http://TOKENSENTINEL9@127.0.0.1:1"},
+		{"user-pass", "http://u:PWSENTINEL9@127.0.0.1:1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: tc.baseURL, Model: "m"})
+			if err != nil || c == nil {
+				t.Fatalf("construct: c=%v err=%v", c, err)
+			}
+			if strings.Contains(c.endpoint, "SENTINEL9") {
+				t.Errorf("endpoint carries userinfo: %q", c.endpoint)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err = c.CompleteJSON(ctx, JSONRequest{Task: "t"})
+			if err == nil {
+				t.Fatal("expected a transport error")
+			}
+			if strings.Contains(err.Error(), "SENTINEL9") {
+				t.Errorf("error text carries userinfo: %q", err.Error())
+			}
+		})
+	}
+}
+
+// [SE221-09] TestOpenAICompatible_SE221_09_BasicAuthFromUserinfo pins that the
+// userinfo still reaches the server as the Basic header net/http used to derive,
+// and that an APIKey keeps priority.
+func TestOpenAICompatible_SE221_09_BasicAuthFromUserinfo(t *testing.T) {
+	basic := func(s string) string { return "Basic " + base64.StdEncoding.EncodeToString([]byte(s)) }
+	for _, tc := range []struct{ name, userinfo, apiKey, want string }{
+		{"token-as-user", "TOKENSENTINEL9@", "", basic("TOKENSENTINEL9:")},
+		{"user-pass", "u:pw@", "", basic("u:pw")},
+		{"apikey-wins", "u:pw@", "k", "Bearer k"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotAuth string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotAuth = r.Header.Get("Authorization")
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(makeOAICompatResponse("hello")))
+			}))
+			defer srv.Close()
+			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
+				BaseURL: "http://" + tc.userinfo + srv.Listener.Addr().String(), Model: "m", APIKey: tc.apiKey,
+			})
+			if err != nil || c == nil {
+				t.Fatalf("construct: c=%v err=%v", c, err)
+			}
+			c.http = &http.Client{Timeout: openAICompatibleTimeout}
+			if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"}); err != nil {
+				t.Fatalf("CompleteJSON: %v", err)
+			}
+			if gotAuth != tc.want {
+				t.Errorf("Authorization = %q, want %q", gotAuth, tc.want)
+			}
+		})
+	}
+}
+
+// [SE221-09] TestOpenAICompatible_SE221_09_NoUserinfoEndpointUnchanged pins that
+// a BASE_URL without userinfo keeps the byte-for-byte pre-fix endpoint.
+func TestOpenAICompatible_SE221_09_NoUserinfoEndpointUnchanged(t *testing.T) {
+	for _, baseURL := range []string{"http://localhost:11434/", "http://10.0.0.5:8000/proxy", "HTTP://localhost:11434"} {
+		c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: baseURL, Model: "m"})
+		if err != nil || c == nil {
+			t.Fatalf("%q: c=%v err=%v", baseURL, c, err)
+		}
+		if want := strings.TrimRight(baseURL, "/") + "/v1/chat/completions"; c.endpoint != want {
+			t.Errorf("%q: endpoint = %q, want %q", baseURL, c.endpoint, want)
+		}
 	}
 }
