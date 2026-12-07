@@ -414,3 +414,148 @@ func TestRedactSecrets_F1207_52_Idempotent(t *testing.T) {
 		}
 	})
 }
+
+const rZ = "ZZZZZZZZZZ"
+
+// redactF58Rows is R71-R98 (every string in a secret-key array is redacted).
+// A row whose input holds rZ and whose output does not also asserts rZ is gone.
+func redactF58Rows() []redactRow {
+	same := func(id, s string) redactRow { return redactRow{id: id, in: s, want: s} }
+	return []redactRow{
+		{"R71", `{"X-Api-Key":["` + rK + `"]}`, `{"X-Api-Key":["[REDACTED]"]}`, rK},
+		{"R77", `{"X-Api-Key":["` + rK + `","` + rZ + `"]}`, `{"X-Api-Key":["[REDACTED]","[REDACTED]"]}`, rK},
+		same("F58-R79", `{"X-Api-Key":[]}`),
+		same("F58-R79b", `{"api_key":[1,2,3]}`),
+		{"F58-R80a", `{"api_key":["` + rK + `",12,"` + rZ + `"]}`, `{"api_key":["[REDACTED]",12,"[REDACTED]"]}`, rK},
+		{"F58-R80b", `{"api_key":[12,"` + rK + `"]}`, `{"api_key":[12,"[REDACTED]"]}`, rK},
+		{"R98a", `{"api_key":[null,true,1.5e3,"` + rK + `"]}`, `{"api_key":[null,true,1.5e3,"[REDACTED]"]}`, rK},
+		same("R98b", `{"api_key":[true,false]}`),
+		{"R73b", `{"X-Api-Key": [ "` + rK + `" ]}`, `{"X-Api-Key": [ "[REDACTED]" ]}`, rK},
+		{"R73d", `{"api_key":[ "` + rK + `" , '` + rZ + `' ]}`, `{"api_key":[ "[REDACTED]" , '[REDACTED]' ]}`, rK},
+		{"R73c", `{"Authorization":["Bearer ` + rK + `"]}`, `{"Authorization":["[REDACTED]"]}`, rK},
+		{"R81", `{"api_key":["a]b","` + rK + `"]}`, `{"api_key":["[REDACTED]","[REDACTED]"]}`, rK},
+		{"R81b", `{"api_key":["x","a]b","` + rK + `"]}`, `{"api_key":["[REDACTED]","[REDACTED]","[REDACTED]"]}`, rK},
+		{"R82", "{\"api_key\":\n[\n\"" + rK + "\",\n\"" + rZ + "\"\n]}", "{\"api_key\":\n[\n\"[REDACTED]\",\n\"[REDACTED]\"\n]}", rK},
+		{"R83", `{\"api_key\":[\"` + rK + `\",\"` + rZ + `\"]}`, `{\"api_key\":[\"[REDACTED]\",\"[REDACTED]\"]}`, rK},
+		{"R84", `{"api_key":["` + rK + `","` + rZ + `"`, `{"api_key":["[REDACTED]","[REDACTED]"`, rK},
+		{"R91", `{"api_key":["` + rK + `\"`, `{"api_key":["[REDACTED]`, rK},
+		{"R92", `{"api_key":["` + rK + `\\"]}`, `{"api_key":["[REDACTED]"]}`, rK},
+		{"R93", `{"api_key":['` + rK + `\'`, `{"api_key":['[REDACTED]`, rK},
+		{"R74a", `api_key = ["` + rK + `"]`, `api_key = [REDACTED]"[REDACTED]"]`, rK},
+		{"R74b", `api_key = ["` + rK + `","` + rZ + `"]`, `api_key = [REDACTED]"[REDACTED]","[REDACTED]"]`, rK},
+		{"R85", `{"token":["` + rK + `","` + rZ + `"],"api_key":"` + rK + `"}`, `{"token":["[REDACTED]","[REDACTED]"],"api_key":"[REDACTED]"}`, rK},
+		{"R94a", `X-Api-Key: ["` + rK + `","` + rZ + `"]`, `X-Api-Key: [REDACTED]"[REDACTED]","[REDACTED]"]`, rK},
+		{"R94b", `X-Api-Key: ["` + rK + `"]`, `X-Api-Key: [REDACTED]"[REDACTED]"]`, rK},
+		{"R94c", `Authorization: ["Bearer ` + rK + `"]`, `Authorization: [REDACTED]"[REDACTED]"]`, rK},
+		{"R94d1", `proxy-authorization: ["` + rK + `"]`, `proxy-authorization: [REDACTED]"[REDACTED]"]`, rK},
+		{"R94d2", `anthropic-organization-id: ["org-` + rK + `"]`, `anthropic-organization-id: [REDACTED]"[REDACTED]"]`, rK},
+		{"R94e", `x-api-key: [` + rK + `]`, `x-api-key: [REDACTED]`, rK},
+	}
+}
+
+// redactF58NoCollateralRows is R86: arrays under non-secret keys stay.
+func redactF58NoCollateralRows() []redactRow {
+	same := func(id, s string) redactRow { return redactRow{id: id, in: s, want: s} }
+	return []redactRow{
+		same("R86a", `{"models":["a","b"]}`),
+		same("R86b", `{"max_tokens":["a"]}`),
+		same("R86c", `{"tokens":["a"]}`),
+		same("R86d", `{"prompt_tokens":["a","b"]}`),
+		{"R86e", `{"X-Api-Key":["` + rK + `"],"models":["m1","m2"]}`, `{"X-Api-Key":["[REDACTED]"],"models":["m1","m2"]}`, rK},
+	}
+}
+
+// [F1207-58] TestRedactSecrets_F1207_58_Arrays: every string in a secret-key
+// array becomes [REDACTED]; numbers and literals stay.
+func TestRedactSecrets_F1207_58_Arrays(t *testing.T) {
+	for _, r := range redactF58Rows() {
+		t.Run(r.id, func(t *testing.T) {
+			if r.secret != "" && !strings.Contains(r.in, r.secret) {
+				t.Fatalf("positive control: input %q lacks secret %q", r.in, r.secret)
+			}
+			got := redactSecrets(r.in)
+			if got != r.want {
+				t.Errorf("redactSecrets(%q)\n got  %q\n want %q", r.in, got, r.want)
+			}
+			if r.secret != "" && strings.Contains(got, r.secret) {
+				t.Errorf("output %q still contains secret %q", got, r.secret)
+			}
+			if strings.Contains(r.in, rZ) && !strings.Contains(r.want, rZ) && strings.Contains(got, rZ) {
+				t.Errorf("output %q still contains second secret %q", got, rZ)
+			}
+		})
+	}
+}
+
+// [F1207-58] TestRedactSecrets_F1207_58_NoCollateral: R86.
+func TestRedactSecrets_F1207_58_NoCollateral(t *testing.T) {
+	runRedactRows(t, redactF58NoCollateralRows())
+}
+
+// [F1207-58] TestRedactSecrets_F1207_58_KnownResidual pins R87, R95, R96 and
+// R97 with their exact output; a later fix turns them red and forces the
+// residual comment above buildRedactRules to be updated.
+func TestRedactSecrets_F1207_58_KnownResidual(t *testing.T) {
+	cases := []struct {
+		id, in, want string
+		stays        string // text that must still be present (the residual)
+	}{
+		{"R87", `{"api_key":[{"v":"` + rK + `"}]}`, `{"api_key":[{"v":"` + rK + `"}]}`, rK},
+		{"R95a", `{"api_key":[["` + rK + `"]]}`, `{"api_key":[["` + rK + `"]]}`, rK},
+		{"R95b", `{"api_key":[["a"],"` + rZ + `"]}`, `{"api_key":[["a"],"` + rZ + `"]}`, rZ},
+		{"R95c", `{"api_key":["a",["` + rK + `"],"` + rZ + `"]}`, `{"api_key":["[REDACTED]",["[REDACTED]"],"` + rZ + `"]}`, rZ},
+		{"R96", `{"api_key":["a",{"v":"` + rK + `"}]}`, `{"api_key":["[REDACTED]",{"[REDACTED]":"[REDACTED]"}]}`, ""},
+		{"R97", `map[X-Api-Key:[` + rK + ` ` + rZ + `]]`, `map[X-Api-Key:[REDACTED] ` + rZ + `]]`, rZ},
+	}
+	for _, c := range cases {
+		t.Run(c.id, func(t *testing.T) {
+			if got := redactSecrets(c.in); got != c.want {
+				t.Errorf("redactSecrets(%q)\n got  %q\n want %q", c.in, got, c.want)
+			}
+			if c.stays != "" && !strings.Contains(redactSecrets(c.in), c.stays) {
+				t.Errorf("residual %q no longer present", c.stays)
+			}
+		})
+	}
+}
+
+// [F1207-58] TestRedactSecrets_F1207_58_Idempotent: row 89, f(f(x)) == f(x)
+// over every input and output of R71-R98 and R86-R97.
+func TestRedactSecrets_F1207_58_Idempotent(t *testing.T) {
+	all := append(redactF58Rows(), redactF58NoCollateralRows()...)
+	for _, x := range []string{
+		`{"api_key":[{"v":"` + rK + `"}]}`, `{"api_key":[["` + rK + `"]]}`,
+		`{"api_key":["a",["` + rK + `"],"` + rZ + `"]}`, `{"api_key":["a",{"v":"` + rK + `"}]}`,
+		`map[X-Api-Key:[` + rK + ` ` + rZ + `]]`,
+	} {
+		all = append(all, redactRow{id: "residual", in: x})
+	}
+	for _, r := range all {
+		for _, x := range []string{r.in, r.want} {
+			once := redactSecrets(x)
+			if twice := redactSecrets(once); twice != once {
+				t.Errorf("%s: not a fixed point for %q: once %q twice %q", r.id, x, once, twice)
+			}
+		}
+	}
+}
+
+// [F1207-58] TestRedactSecrets_F1207_58_Cost is a guard-only timing test
+// (AC 90, 90b): quadratic-looking array shapes stay far under the bound.
+func TestRedactSecrets_F1207_58_Cost(t *testing.T) {
+	cases := map[string]string{
+		"strings":   `{"api_key":[` + strings.Repeat(`"a",`, 4096),
+		"no_string": strings.Repeat(`{"api_key":[1,`, 4096),
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			_ = redactSecrets(in)
+			d := time.Since(start)
+			t.Logf("%s: %d bytes in %s", name, len(in), d)
+			if d > 10*time.Second {
+				t.Errorf("took %s, bound 10s", d)
+			}
+		})
+	}
+}

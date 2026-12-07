@@ -9,8 +9,10 @@ import (
 // text before it reaches a log line or an error returned to a caller.
 //
 // Every rule is RE2 (linear time, no backreferences, no lookaround). Rules run
-// in the fixed order S1, S2, S2c, S3a x3, S3b x3, S3u, S3q, S4, S5, and every
-// replacement is the literal "[REDACTED]".
+// in the fixed order S1, S2a x2 (secret-key arrays, [F1207-58]), S2, S2c,
+// S3a x3, S3b x3, S3u, S3q, S4, S5, and every replacement is the literal
+// "[REDACTED]". The array rules run BEFORE S2 so a header-style array
+// (`X-Api-Key: ["K"]`) is seen whole instead of S2 eating its `[`.
 //
 // Fixed point: redactSecrets(redactSecrets(x)) == redactSecrets(x). It holds
 // because the token delimiter set (redactDelim) contains neither '[' nor ']',
@@ -28,6 +30,10 @@ const (
 	redactKeyEnd = `(?:api[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?key|secret|password|passwd|[_-]token|(?:access|auth|api|refresh|id)[_-]?token)`
 	redactKeyPre = `[A-Za-z0-9_-]*`
 	redactMark   = `[REDACTED]`
+	// redactHeaderNames is the header-name list shared by S2 and the
+	// plain-key array rule. [F1207-58]
+	redactHeaderNames = `authorization|proxy-authorization|x-api-key|api-key|x-goog-api-key|anthropic-organization-id|` +
+		`openai-organization|x-auth-token|x-amz-security-token|ocp-apim-subscription-key`
 )
 
 // redactQuote describes one quoted-value opener for S3a / S3b: the opening
@@ -46,7 +52,15 @@ var redactQuotes = []redactQuote{
 type redactRule struct {
 	re   *regexp.Regexp
 	repl string
+	// fn, when set, replaces the template: sub[0] is the whole match and
+	// sub[1..] its groups. [F1207-58]
+	fn func(sub []string) string
 }
+
+// redactArrStrRe matches one quoted string (escaped-quote, double, single
+// form) with its opener, body and closer captured; the closer group is empty
+// when the string runs to the end of the text. [F1207-58]
+var redactArrStrRe = regexp.MustCompile(`(\\")((?:[^\\]|\\[^"]|\\\z)*)(\\"|\z)|(")((?:[^"\\]|\\.|\\\z)*)("|\z)|(')((?:[^'\\]|\\.|\\\z)*)('|\z)`)
 
 // redactRules is built once at init, in the normative order.
 var redactRules = buildRedactRules()
@@ -56,20 +70,48 @@ var redactRules = buildRedactRules()
 // (`[REDACTED]"[REDACTED]"]`), safe but ugly; camelCase keys outside
 // access/auth/api/refresh/id (`sessionToken`, `bearerToken`, `csrfToken`) are
 // not redacted (scope is the named shapes only). Known over-redaction:
-// `secret:<LF>"quoted"` is redacted.
+// `secret:<LF>"quoted"` is redacted. [F1207-58] Arrays of objects
+// (`{"api_key":[{"v":"K"}]}`), nested arrays (`{"api_key":[["K"]]}`; for
+// `["a",["K"],"Z"]` the inner string is redacted but `"Z"` after the inner `]`
+// is not) and Go `%v` header dumps (`map[X-Api-Key:[K Z]]`, the second value
+// stays) are not fully redacted; an object after a first string has its keys
+// and values redacted (`["a",{"v":"K"}]`).
 func buildRedactRules() []redactRule {
 	var rules []redactRule
 	add := func(pattern, repl string) {
 		rules = append(rules, redactRule{re: regexp.MustCompile(pattern), repl: repl})
 	}
+	addFn := func(pattern string, fn func(sub []string) string) {
+		rules = append(rules, redactRule{re: regexp.MustCompile(pattern), fn: fn})
+	}
 	tok := `[^` + redactDelim + `]+`
 	// S1: bearer <token>. Whitespace between scheme and token collapses to one
 	// space; the token runs to the first delimiter.
 	add(`(?i)\b(bearer)\s+`+tok, `${1} `+redactMark)
+	// S2a: [F1207-58] a secret key followed by an array: every string element
+	// becomes [REDACTED], numbers / true / false / null stay. Must run before S2.
+	arrStr := `\\"(?:[^\\]|\\[^"]|\\\z)*(?:\\"|\z)|"(?:[^"\\]|\\.|\\\z)*(?:"|\z)|'(?:[^'\\]|\\.|\\\z)*(?:'|\z)`
+	arr := `((?:[\s,0-9.eE+-]|null|true|false)*(?:` + arrStr + `)(?:` + arrStr + `|[^\]])*)(\]|\z)`
+	arrFn := func(sub []string) string {
+		body := redactArrStrRe.ReplaceAllStringFunc(sub[3], func(m string) string {
+			g := redactArrStrRe.FindStringSubmatch(m)
+			for _, i := range []int{1, 4, 7} {
+				// A string is terminated only if its closer group captured a
+				// real closing quote (never test HasSuffix: `"K\"` ends in a
+				// quote that is an escape).
+				if g[i] != "" {
+					return g[i] + redactMark + g[i+2]
+				}
+			}
+			return m
+		})
+		return sub[1] + sub[2] + body + sub[4]
+	}
+	addFn(`(?is)(^|[^A-Za-z0-9_-])(\\?["'](?:`+redactKeyPre+redactKeyEnd+`|authorization|token)\\?["']\s*:\s*\[)`+arr, arrFn)
+	addFn(`(?is)(^|[^A-Za-z0-9_-])((?:`+redactKeyPre+redactKeyEnd+`|`+redactHeaderNames+`)\s*[=:]\s*\[)`+arr, arrFn)
 	// S2: header-style "name: [scheme ]value". A scheme word is kept so that
 	// "Authorization: Bearer [REDACTED]" re-emits unchanged.
-	add(`(?i)\b(authorization|proxy-authorization|x-api-key|api-key|x-goog-api-key|anthropic-organization-id|`+
-		`openai-organization|x-auth-token|x-amz-security-token|ocp-apim-subscription-key)`+
+	add(`(?i)\b(`+redactHeaderNames+`)`+
 		`([ \t]*[:=][ \t]*)((?:(?:bearer|basic|token)[ \t]+)?)`+tok, `${1}${2}${3}`+redactMark)
 	// S2c: cookie lines are replaced whole to end of line.
 	add(`(?i)\b(set-cookie|cookie)([ \t]*:[ \t]*)[^\r\n]+`, `${1}${2}`+redactMark)
@@ -100,6 +142,10 @@ func buildRedactRules() []redactRule {
 // unexported; call redactBounded unless the input is already bounded.
 func redactSecrets(s string) string {
 	for _, r := range redactRules {
+		if r.fn != nil {
+			s = r.re.ReplaceAllStringFunc(s, func(m string) string { return r.fn(r.re.FindStringSubmatch(m)) })
+			continue
+		}
 		s = r.re.ReplaceAllString(s, r.repl)
 	}
 	return s
