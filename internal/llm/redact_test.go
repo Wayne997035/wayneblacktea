@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -557,5 +558,23 @@ func TestRedactSecrets_F1207_58_Cost(t *testing.T) {
 				t.Errorf("took %s, bound 10s", d)
 			}
 		})
+	}
+}
+
+// [F1207-54] TestDocs_F1207_54_RedactionClaimMatchesCode ties the doc's claim
+// about where error text is redacted to what the code does.
+func TestDocs_F1207_54_RedactionClaimMatchesCode(t *testing.T) {
+	b, err := os.ReadFile("../../docs/openrouter-fallback.md")
+	if err != nil {
+		t.Fatalf("read doc: %v", err)
+	}
+	doc := string(b)
+	if strings.Contains(doc, "logged or returned") {
+		t.Error("doc still claims error text is redacted \"logged or returned\"")
+	}
+	for _, want := range []string{"redacted only at the chain's log sink", "1024 bytes", "array values", "Do not log `ErrAllProvidersFailed.Attempts[i].Err` directly"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("doc lacks %q", want)
+		}
 	}
 }

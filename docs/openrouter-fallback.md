@@ -262,8 +262,7 @@ OpenRouter-level behavior:
 - A skip is not a failure: no health count, no cost-ledger row. When every
   provider is cooling the "all providers failed" log is Debug, not ERROR.
 - Cooldown state is in memory only; a redeploy clears it.
-- Provider error text is redacted before it is logged or returned (bearer tokens,
-  key headers, key-shaped JSON fields, URL query keys, `sk-`/`gsk_`/`AIza` keys).
+- Provider error text is redacted before it is logged. Response-body errors and transport errors are redacted before they are returned; `Retryable.Err` for `build_request`, `read_body` and `invalid_json` is returned unredacted and is redacted only at the chain's log sink. Transport errors and the chain log sink are cut to 1024 bytes (`...` appended). Redaction covers bearer tokens, key headers, key-shaped JSON fields (including array values and camelCase `accessToken`), URL query keys, and `sk-`/`gsk_`/`AIza` keys. Do not log `ErrAllProvidersFailed.Attempts[i].Err` directly.
 
 ## Feature wiring order
 
