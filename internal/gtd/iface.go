@@ -97,7 +97,7 @@ type StoreIface interface {
 	// also included for the unscheduled_important bucket. Workspace scoped.
 	UpcomingTasks(ctx context.Context, refDate time.Time, days, limit int) ([]db.Task, error)
 	// TasksForTimeline returns all tasks (any status) where created_at OR
-	// (status='completed' AND updated_at) falls inside [from, to] (inclusive).
+	// (status='completed' AND completed_at) falls inside [from, to] (inclusive).
 	// Used by the timeline aggregator to surface task_created and task_completed
 	// historical events from a date-range query instead of scanning every active
 	// task. Results are ordered by COALESCE(updated_at, created_at) DESC,

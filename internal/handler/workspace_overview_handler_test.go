@@ -550,3 +550,40 @@ func TestWorkspaceOverviewHandler_ProjectsByRepoName_StoreError_500(t *testing.T
 		t.Errorf("got status %d, want 500 (body: %s)", rec.Code, rec.Body.String())
 	}
 }
+
+// A completed task edited after completion: the overview's completed_at must
+// be the completion time, not the later edit time. [R1-J1]
+func TestWorkspaceOverviewHandler_GetRepoOverview_CompletedAtIsCompletionTime(t *testing.T) {
+	repoID := uuid.New()
+	projID := uuid.New()
+	completedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	editedAt := completedAt.Add(2 * time.Hour)
+	ws := &fakeOverviewWorkspaceStore{repo: &db.Repo{ID: repoID, Name: testRepoName, Status: "active"}}
+	gtdStore := &fakeOverviewGTDStore{
+		repoProjects: []db.Project{{ID: projID, Name: testRepoName, Title: "P"}},
+		completed: []db.Task{{
+			ID: uuid.New(), Title: "done then edited", Status: "completed",
+			UpdatedAt:   pgtype.Timestamptz{Time: editedAt, Valid: true},
+			CompletedAt: pgtype.Timestamptz{Time: completedAt, Valid: true},
+		}},
+	}
+	e := newEcho()
+	h := handler.NewWorkspaceOverviewHandler(ws, gtdStore, &fakeOverviewDecisionStore{}, &fakeOverviewSessionStore{})
+	e.GET("/api/workspace/repos/:id/overview", h.GetRepoOverview)
+	rec := performRequest(e, http.MethodGet, "/api/workspace/repos/"+repoID.String()+"/overview", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		CompletedTasks []struct {
+			CompletedAt string `json:"completed_at"`
+		} `json:"completed_tasks"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	want := completedAt.Format(time.RFC3339)
+	if len(body.CompletedTasks) != 1 || body.CompletedTasks[0].CompletedAt != want {
+		t.Errorf("completed_tasks = %+v, want one item with completed_at %s", body.CompletedTasks, want)
+	}
+}

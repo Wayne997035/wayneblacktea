@@ -298,10 +298,10 @@ func TestSQLiteImportTask_CopiesCompletedAt(t *testing.T) {
 	ctx := context.Background()
 	e := newCompletedAtEnv(t)
 	when := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	mk := func(completed pgtype.Timestamptz) uuid.UUID {
+	mk := func(status string, completed pgtype.Timestamptz) uuid.UUID {
 		id := uuid.New()
 		err := e.gtd.ImportTask(ctx, db.Task{
-			ID: id, Title: "imported", Status: taskStatusCompleted, Priority: 3,
+			ID: id, Title: "imported", Status: status, Priority: 3,
 			CreatedAt:   pgtype.Timestamptz{Time: when.Add(-time.Hour), Valid: true},
 			UpdatedAt:   pgtype.Timestamptz{Time: when, Valid: true},
 			CompletedAt: completed,
@@ -311,13 +311,20 @@ func TestSQLiteImportTask_CopiesCompletedAt(t *testing.T) {
 		}
 		return id
 	}
-	withID := mk(pgtype.Timestamptz{Time: when, Valid: true})
-	if got := e.get(t, withID).CompletedAt; !got.Valid || !got.Time.Equal(when) {
-		t.Errorf("completed_at = %v, want %v", got, when)
+	completedAt := pgtype.Timestamptz{Time: when.Add(-30 * time.Minute), Valid: true}
+	withID := mk(taskStatusCompleted, completedAt)
+	if got := e.get(t, withID).CompletedAt; !got.Valid || !got.Time.Equal(completedAt.Time) {
+		t.Errorf("completed_at = %v, want %v", got, completedAt.Time)
 	}
-	withoutID := mk(pgtype.Timestamptz{})
-	if got := e.get(t, withoutID).CompletedAt; got.Valid {
-		t.Errorf("completed_at = %v, want NULL", got.Time)
+	// [DB218-02] a completed row with no completed_at gets updated_at, the
+	// 000091 backfill rule; a non-completed row never keeps one.
+	withoutID := mk(taskStatusCompleted, pgtype.Timestamptz{})
+	if got := e.get(t, withoutID).CompletedAt; !got.Valid || !got.Time.Equal(when) {
+		t.Errorf("completed without completed_at: completed_at = %v, want updated_at %v", got, when)
+	}
+	pendingID := mk("pending", completedAt)
+	if got := e.get(t, pendingID).CompletedAt; got.Valid {
+		t.Errorf("pending with completed_at: completed_at = %v, want NULL", got.Time)
 	}
 }
 
@@ -494,5 +501,41 @@ func TestSQLiteStore_CompletedAt_SurvivesDeleteAndRestore(t *testing.T) {
 	}
 	if !got.CompletedAt.Valid || !got.CompletedAt.Time.Equal(c1.Time) {
 		t.Errorf("completed_at after delete+restore = %v, want original %v", got.CompletedAt, c1)
+	}
+}
+
+// A tombstone written before 000091 has no completed_at key; restoring it
+// must still leave the completed row with completed_at set. [DB218-01]
+func TestSQLiteStore_CompletedAt_RestoreOfPre91TombstoneBackfills(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newCompletedAtEnv(t)
+	proj, err := e.gtd.CreateProject(ctx, gtd.CreateProjectParams{Name: "pre91-proj", Title: "P"})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	task, err := e.gtd.CreateTask(ctx, gtd.CreateTaskParams{ProjectID: &proj.ID, Title: "done pre-91", Priority: 3})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if _, err := e.gtd.CompleteTask(ctx, task.ID, nil); err != nil {
+		t.Fatalf("CompleteTask: %v", err)
+	}
+	if _, err := e.gtd.DeleteProject(ctx, proj.ID, "tester"); err != nil {
+		t.Fatalf("DeleteProject: %v", err)
+	}
+	if err := e.d.ExecContext(ctx, `UPDATE deletion_tombstones
+		SET payload = json_remove(payload, '$.completed_at') WHERE entity_kind = 'task'`); err != nil {
+		t.Fatalf("strip completed_at from tombstone: %v", err)
+	}
+	if _, restored, err := e.gtd.RestoreProject(ctx, proj.ID, "tester"); err != nil || restored != 1 {
+		t.Fatalf("RestoreProject: restored=%d err=%v, want 1 task and no error", restored, err)
+	}
+	got := e.get(t, task.ID)
+	if got.Status != taskStatusCompleted {
+		t.Fatalf("status = %q after restore, want completed", got.Status)
+	}
+	if !got.CompletedAt.Valid || !got.CompletedAt.Time.Equal(got.UpdatedAt.Time) {
+		t.Errorf("completed_at = %v, want updated_at %v (000091 backfill rule)", got.CompletedAt, got.UpdatedAt)
 	}
 }

@@ -381,6 +381,46 @@ func TestPGStore_RecentCompletedTasks_OrdersByCompletedAt(t *testing.T) {
 	if len(got) != 2 || got[0].ID != y || got[1].ID != x {
 		t.Fatalf("order = %v, want [Y, X] (completion order, not edit order)", pgTaskIDs(got))
 	}
+	for _, task := range got { // [R1-J1] the overview reads this field
+		if !task.CompletedAt.Valid {
+			t.Errorf("RecentCompletedTasks %s: CompletedAt not returned", task.ID)
+		}
+	}
+}
+
+// A tombstone written before 000091 has no completed_at key; restoring it
+// must still leave the completed row with completed_at set. [DB218-01]
+func TestPGStore_CompletedAt_RestoreOfPre91TombstoneBackfills(t *testing.T) {
+	ctx := context.Background()
+	e := newPGCompletedAtEnv(t)
+	proj, err := e.gtd.CreateProject(ctx, gtd.CreateProjectParams{Name: "pre91-" + uuid.NewString()[:8], Title: "P"})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	task, err := e.gtd.CreateTask(ctx, gtd.CreateTaskParams{ProjectID: &proj.ID, Title: "done pre-91", Priority: 3})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if _, err := e.gtd.CompleteTask(ctx, task.ID, nil); err != nil {
+		t.Fatalf("CompleteTask: %v", err)
+	}
+	if _, err := e.gtd.DeleteProject(ctx, proj.ID, "tester"); err != nil {
+		t.Fatalf("DeleteProject: %v", err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deletion_tombstones SET payload = payload - 'completed_at'
+		WHERE entity_kind = 'task' AND entity_id = $1`, task.ID); err != nil {
+		t.Fatalf("strip completed_at from tombstone: %v", err)
+	}
+	if _, restored, err := e.gtd.RestoreProject(ctx, proj.ID, "tester"); err != nil || restored != 1 {
+		t.Fatalf("RestoreProject: restored=%d err=%v, want 1 task and no error", restored, err)
+	}
+	status, completed, updated := e.row(t, task.ID)
+	if status != statusCompleted {
+		t.Fatalf("status = %q after restore, want completed", status)
+	}
+	if !completed.Valid || !completed.Time.Equal(updated.Time) {
+		t.Errorf("completed_at = %v, want updated_at %v (000091 backfill rule)", completed, updated)
+	}
 }
 
 func pgTaskIDs(ts []db.Task) []uuid.UUID {

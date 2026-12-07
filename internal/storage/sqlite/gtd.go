@@ -509,6 +509,15 @@ func (s *GTDStore) ImportTask(ctx context.Context, t db.Task) error {
 	if area == "" {
 		area = "unsorted"
 	}
+	// [DB218-02] keep completed_at IS NOT NULL <=> status='completed' on the
+	// import path too; a completed row without one gets 000091's backfill rule.
+	completedAt := t.CompletedAt
+	switch {
+	case t.Status != string(gtd.TaskStatusCompleted):
+		completedAt = pgtype.Timestamptz{}
+	case !completedAt.Valid:
+		completedAt = t.UpdatedAt
+	}
 	const q = `INSERT INTO tasks
 		(id, workspace_id, project_id, title, description, status, priority, importance,
 		 context, assignee, due_date, artifact, kind, branch_name, pr_url, commit_shas,
@@ -522,7 +531,7 @@ func (s *GTDStore) ImportTask(ctx context.Context, t db.Task) error {
 		kind, pgTextToNullString(t.BranchName), pgTextToNullString(t.PRUrl), commitSHAsJSON,
 		checklistJSON, pgUUIDToNullString(t.VisionItemID),
 		pgTimestamptzToString(t.CreatedAt), pgTimestamptzToString(t.UpdatedAt), area,
-		pgTimestamptzToNullString(t.CompletedAt)) // [F1203-79]
+		pgTimestamptzToNullString(completedAt)) // [F1203-79][DB218-02]
 	if err != nil {
 		return errWrap("ImportTask", err)
 	}
@@ -1487,6 +1496,17 @@ func (s *GTDStore) RestoreProject(ctx context.Context, id uuid.UUID, actor strin
 		return nil, 0, errWrap("RestoreProject tasks rows affected", err)
 	}
 	tasksRestored := int(tasksRestoredI64)
+
+	// [DB218-01] A tombstone written before 000091 has no completed_at key, so
+	// json_extract restores a completed task with completed_at NULL. Re-apply
+	// 000091's backfill rule to this project's restored rows.
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE tasks SET completed_at = updated_at
+		  WHERE project_id = ?1 AND status = 'completed' AND completed_at IS NULL`, id.String(),
+	); err != nil {
+		return nil, 0, errWrap("RestoreProject backfill completed_at", err)
+	}
 
 	if _, err := tx.ExecContext(
 		ctx,
@@ -2904,7 +2924,7 @@ func (s *GTDStore) TopPendingTask(ctx context.Context) (*db.Task, error) {
 }
 
 // RecentCompletedTasks returns recently-completed tasks for a project,
-// scoped to the configured workspace, ordered by updated_at DESC. SQLite
+// scoped to the configured workspace, ordered by completed_at DESC. SQLite
 // parity with gtd.Store.RecentCompletedTasks.
 func (s *GTDStore) RecentCompletedTasks(ctx context.Context, projectID uuid.UUID, limit int32) ([]db.Task, error) {
 	const q = `SELECT ` + tasksSelectCols + ` FROM tasks

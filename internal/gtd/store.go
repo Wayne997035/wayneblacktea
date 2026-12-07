@@ -352,7 +352,7 @@ func (s *Store) CountTasksByProjectAllStatuses(ctx context.Context, projectID uu
 func (s *Store) TasksByDueDateRange(ctx context.Context, from, to time.Time) ([]db.Task, error) {
 	const q = `SELECT id, project_id, title, description, status, priority, assignee,
 		due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		branch_name, pr_url, commit_shas, area
+		branch_name, pr_url, commit_shas, area, completed_at
 		FROM tasks
 		WHERE status IN ('pending','in_progress')
 		  AND due_date IS NOT NULL
@@ -371,7 +371,7 @@ func (s *Store) TasksByDueDateRange(ctx context.Context, from, to time.Time) ([]
 		if err := rows.Scan(
 			&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 			&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning task by due date: %w", err)
 		}
@@ -618,7 +618,7 @@ func (s *Store) UpcomingTasks(ctx context.Context, refDate time.Time, days, limi
 	}
 	const q = `SELECT id, project_id, title, description, status, priority, assignee,
 		due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		branch_name, pr_url, commit_shas, area
+		branch_name, pr_url, commit_shas, area, completed_at
 		FROM tasks
 		WHERE status IN ('pending','in_progress')
 		  AND ($1::uuid IS NULL OR workspace_id = $1)
@@ -639,7 +639,7 @@ func (s *Store) UpcomingTasks(ctx context.Context, refDate time.Time, days, limi
 		if err := rows.Scan(
 			&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 			&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning upcoming task: %w", err)
 		}
@@ -668,7 +668,7 @@ func (s *Store) PullForwardTasks(ctx context.Context, refDate time.Time) ([]db.T
 	}
 	const q = `SELECT id, project_id, title, description, status, priority, assignee,
 		due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		branch_name, pr_url, commit_shas, area
+		branch_name, pr_url, commit_shas, area, completed_at
 		FROM tasks
 		WHERE status IN ('pending','in_progress')
 		  AND importance = 1
@@ -687,7 +687,7 @@ func (s *Store) PullForwardTasks(ctx context.Context, refDate time.Time) ([]db.T
 		if err := rows.Scan(
 			&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 			&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning pull-forward task: %w", err)
 		}
@@ -1267,7 +1267,7 @@ func (s *Store) GetTaskByID(ctx context.Context, id uuid.UUID) (*db.Task, error)
 func (s *Store) getTaskByID(ctx context.Context, id uuid.UUID) (*db.Task, error) {
 	const q = `SELECT id, project_id, title, description, status, priority, assignee,
 		due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		branch_name, pr_url, commit_shas, area
+		branch_name, pr_url, commit_shas, area, completed_at
 		FROM tasks
 		WHERE id = $1
 		  AND ($2::uuid IS NULL OR workspace_id = $2)
@@ -1287,7 +1287,7 @@ func (s *Store) getTaskByID(ctx context.Context, id uuid.UUID) (*db.Task, error)
 	if err := rows.Scan(
 		&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 		&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-		&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+		&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 	); err != nil {
 		return nil, fmt.Errorf("scanning task %s: %w", id, err)
 	}
@@ -1542,7 +1542,7 @@ func (s *Store) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskParams
 		  AND ($14::uuid IS NULL OR workspace_id = $14)
 		RETURNING id, project_id, title, description, status, priority, assignee,
 		          due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		          branch_name, pr_url, commit_shas, area`
+		          branch_name, pr_url, commit_shas, area, completed_at` // [R1-J2]
 	rows, err := s.dbtx.Query(
 		ctx, q,
 		merged.title, merged.description, merged.priority, merged.importance, assignee,
@@ -1565,7 +1565,7 @@ func (s *Store) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskParams
 	if err := rows.Scan(
 		&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 		&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-		&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+		&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 	); err != nil {
 		return nil, fmt.Errorf("scanning updated task %s: %w", id, err)
 	}
@@ -2634,21 +2634,10 @@ func (s *Store) RestoreProject(ctx context.Context, id uuid.UUID, actor string) 
 		return nil, 0, err
 	}
 
-	taskTag, err := tx.Exec(
-		ctx,
-		`INSERT INTO tasks
-		 SELECT (jsonb_populate_record(NULL::tasks, payload)).*
-		   FROM deletion_tombstones
-		  WHERE deletion_id = $1 AND entity_kind = 'task'`,
-		deletionID,
-	)
+	tasksRestored, err := restoreProjectTasks(ctx, tx, id, deletionID)
 	if err != nil {
-		if isUniqueViolationPG(err) {
-			return nil, 0, ErrConflict
-		}
-		return nil, 0, fmt.Errorf("restoring tasks for project %s: %w", id, err)
+		return nil, 0, err
 	}
-	tasksRestored := int(taskTag.RowsAffected())
 
 	if _, err := tx.Exec(
 		ctx,
@@ -2691,6 +2680,39 @@ func (s *Store) RestoreProject(ctx context.Context, id uuid.UUID, actor string) 
 		return nil, 0, fmt.Errorf("committing restore of project %s: %w", id, err)
 	}
 	return &restored, tasksRestored, nil
+}
+
+// restoreProjectTasks is RestoreProject's task step, extracted to keep
+// RestoreProject under the gocyclo threshold; behaviour and error wrapping of
+// the task insert are unchanged. It runs on RestoreProject's tx and returns the
+// number of task rows written back.
+//
+// [DB218-01] A tombstone written before 000091 has no completed_at key, so
+// jsonb_populate_record restores a completed task with completed_at NULL; the
+// UPDATE re-applies 000091's backfill rule to this project's restored rows.
+func restoreProjectTasks(ctx context.Context, tx pgx.Tx, id, deletionID uuid.UUID) (int, error) {
+	taskTag, err := tx.Exec(
+		ctx,
+		`INSERT INTO tasks
+		 SELECT (jsonb_populate_record(NULL::tasks, payload)).*
+		   FROM deletion_tombstones
+		  WHERE deletion_id = $1 AND entity_kind = 'task'`,
+		deletionID,
+	)
+	if err != nil {
+		if isUniqueViolationPG(err) {
+			return 0, ErrConflict
+		}
+		return 0, fmt.Errorf("restoring tasks for project %s: %w", id, err)
+	}
+	if _, err := tx.Exec(
+		ctx,
+		`UPDATE tasks SET completed_at = updated_at
+		  WHERE project_id = $1 AND status = 'completed' AND completed_at IS NULL`, id,
+	); err != nil {
+		return 0, fmt.Errorf("backfilling completed_at for restored project %s: %w", id, err)
+	}
+	return int(taskTag.RowsAffected()), nil
 }
 
 // clearInvalidRestoredRepoName is RestoreProject's [F0925-30] step, extracted
@@ -2737,7 +2759,7 @@ func (s *Store) PruneDeletionTombstones(ctx context.Context, cutoff time.Time) (
 func (s *Store) TopPendingTask(ctx context.Context) (*db.Task, error) {
 	const q = `SELECT id, project_id, title, description, status, priority, assignee,
 		due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		branch_name, pr_url, commit_shas, area
+		branch_name, pr_url, commit_shas, area, completed_at
 		FROM tasks
 		WHERE status = 'pending'
 		  AND ($1::uuid IS NULL OR workspace_id = $1)
@@ -2758,7 +2780,7 @@ func (s *Store) TopPendingTask(ctx context.Context) (*db.Task, error) {
 	if err := rows.Scan(
 		&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 		&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-		&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+		&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 	); err != nil {
 		return nil, fmt.Errorf("scanning top pending task: %w", err)
 	}
@@ -2771,7 +2793,7 @@ func (s *Store) TopPendingTask(ctx context.Context) (*db.Task, error) {
 func (s *Store) RecentCompletedTasks(ctx context.Context, projectID uuid.UUID, limit int32) ([]db.Task, error) {
 	const q = `SELECT id, project_id, title, description, status, priority, assignee,
 		due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
-		branch_name, pr_url, commit_shas, area
+		branch_name, pr_url, commit_shas, area, completed_at
 		FROM tasks
 		WHERE status = 'completed'
 		  AND project_id = $1
@@ -2789,7 +2811,7 @@ func (s *Store) RecentCompletedTasks(ctx context.Context, projectID uuid.UUID, l
 		if err := rows.Scan(
 			&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Assignee,
 			&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
-			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area,
+			&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.Area, &t.CompletedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning recent completed task: %w", err)
 		}

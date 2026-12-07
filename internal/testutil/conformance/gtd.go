@@ -58,6 +58,7 @@ func RunGTDSmoke(t *testing.T, store, secondWorkspaceStore gtd.StoreIface, backe
 
 	t.Run(backend+"/UpdateTask_AreaNil_Preserved", func(t *testing.T) { gtdSmokeUpdateTaskAreaNilPreserved(t, ctx, store, task.ID) })
 	t.Run(backend+"/UpdateTask_AreaSet_Applied", func(t *testing.T) { gtdSmokeUpdateTaskAreaSetApplied(t, ctx, store, task.ID) })
+	t.Run(backend+"/UpdateTask_ReturnsCompletedAt", func(t *testing.T) { gtdSmokeUpdateTaskReturnsCompletedAt(t, ctx, store) })
 	t.Run(backend+"/DeleteProject_CascadesAndNotFound", func(t *testing.T) { gtdSmokeDeleteProjectCascades(t, ctx, store, proj.ID) })
 	t.Run(backend+"/DeleteProject_CrossWorkspace_NoOp", func(t *testing.T) {
 		gtdSmokeDeleteProjectCrossWorkspaceNoOp(t, ctx, store, secondWorkspaceStore)
@@ -260,6 +261,38 @@ func gtdSmokeUpdateTaskAreaSetApplied(t *testing.T, ctx context.Context, store g
 	}
 	if got.Area != "misc" {
 		t.Errorf("Area = %q, want %q", got.Area, "misc")
+	}
+}
+
+// [R1-J2] Both backends return completed_at from UpdateTask and GetTaskByID,
+// and clear it once the task leaves completed. Uses its own project-less task
+// so the shared fixture's cascade count (row 5) is untouched.
+func gtdSmokeUpdateTaskReturnsCompletedAt(t *testing.T, ctx context.Context, store gtd.StoreIface) {
+	task, err := store.CreateTask(ctx, gtd.CreateTaskParams{Title: "smoke-completed-at", Assignee: "claude"})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	completed, pending := string(gtd.TaskStatusCompleted), "pending"
+	upd, err := store.UpdateTask(ctx, task.ID, gtd.UpdateTaskParams{Status: &completed})
+	if err != nil {
+		t.Fatalf("UpdateTask(completed): %v", err)
+	}
+	if !upd.CompletedAt.Valid {
+		t.Errorf("UpdateTask(completed) returned CompletedAt NULL")
+	}
+	got, err := store.GetTaskByID(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if !got.CompletedAt.Valid || !got.CompletedAt.Time.Equal(upd.CompletedAt.Time) {
+		t.Errorf("GetTaskByID CompletedAt = %v, want %v", got.CompletedAt, upd.CompletedAt)
+	}
+	upd, err = store.UpdateTask(ctx, task.ID, gtd.UpdateTaskParams{Status: &pending})
+	if err != nil {
+		t.Fatalf("UpdateTask(pending): %v", err)
+	}
+	if upd.CompletedAt.Valid {
+		t.Errorf("UpdateTask(pending) returned CompletedAt %v, want NULL", upd.CompletedAt.Time)
 	}
 }
 
