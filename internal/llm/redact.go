@@ -12,8 +12,11 @@ import (
 // Every rule is RE2 (linear time, no backreferences, no lookaround). Rules run
 // in the fixed order S1, S2a x2 (secret-key arrays, [F1207-58]), S2, S2c,
 // S3a x3, S3b x3, S3u, S3q, S4, S5, and every replacement is the literal
-// "[REDACTED]". The array rules run BEFORE S2 so a header-style array
-// (`X-Api-Key: ["K"]`) is seen whole instead of S2 eating its `[`.
+// "[REDACTED]". The array rules run BEFORE S2 and redact each element; S2 then
+// still redacts the leading `[` and what follows it, so a header-style array
+// (`X-Api-Key: ["K"]`) comes out as `X-Api-Key: [REDACTED]"[REDACTED]"]`:
+// doubly redacted and ugly, but nothing leaks and it is a fixed point (pinned
+// by R94a / R94b).
 //
 // Fixed point: redactSecrets(redactSecrets(x)) == redactSecrets(x). It holds
 // because the token delimiter set (redactDelim) contains neither '[' nor ']',
