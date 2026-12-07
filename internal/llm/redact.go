@@ -26,6 +26,12 @@ const (
 	// redactDelim is the character-class body of the token delimiters used by
 	// S1 and S2. It must NOT contain '[' or ']' (fixed point).
 	redactDelim = `\s"',;}\\&)>:`
+	// redactTrimDelims is redactDelim expanded byte for byte (`\s` is
+	// [\t\n\f\r ] in Go RE2): the characters redactBounded treats as a token
+	// boundary when it drops a half token at the input cut. Both lists are pinned
+	// together by TestRedactBounded_SE221_08_TrimDelimsMatchRedactDelim; change
+	// one and the other must change with it.
+	redactTrimDelims = " \t\n\f\r\"',;}\\&)>:"
 	// redactKeyEnd is the terminal word of a secret-bearing key. `token` only
 	// counts when preceded by '_' or '-', or when it is the tail of
 	// access/auth/api/refresh/id (+ optional '_' or '-') so camelCase
@@ -167,9 +173,12 @@ const redactSnippetWindowExtra = 3840
 // redactedSnippet is the body sink for provider error text. [F1207-38] It
 // redacts FIRST and truncates SECOND, so a key that crosses the cut is
 // replaced whole instead of leaking its first half. A cut that lands inside
-// "[REDACTED]" is allowed.
+// "[REDACTED]" is allowed. [SE221-02] The window is one byte wider than the
+// bound redactBounded applies, so redactBounded sees that the body exceeds the
+// window and does the cutting and half-token dropping itself; there is no
+// second truncation logic here.
 func redactedSnippet(raw []byte, n int) string {
-	window := n + redactSnippetWindowExtra
+	window := n + redactSnippetWindowExtra + 1
 	if len(raw) < window {
 		window = len(raw)
 	}
@@ -188,12 +197,19 @@ const redactErrMax = 1024
 // last delimiter past byte n is dropped: its tail was cut off, so no rule can
 // recognise the leading half (S5 lacks its closing '@', S4 its length), and
 // after earlier rules shrink the text that half could land inside the first n
-// output bytes. The cut point stays >= n, so the first n bytes are unchanged.
+// output bytes. The characters that count as a boundary are redactTrimDelims.
+// The cut point stays >= n, so the first n input bytes are not discarded.
+// [SE221-07] The cut can also land inside a userinfo password at a sub-delim
+// (`; , & ' )` are legal there), so after the half token is dropped, a trailing
+// `scheme://` authority that has no '/' or '@' after it is replaced whole.
 func redactBounded(s string, n int) string {
 	if lim := n + redactSnippetWindowExtra; len(s) > lim {
 		s = s[:lim]
-		if i := strings.LastIndexAny(s, " \t\r\n\"',;}&)>"); i >= n {
+		if i := strings.LastIndexAny(s, redactTrimDelims); i >= n {
 			s = s[:i+1]
+		}
+		if j := strings.LastIndex(s, "://"); j >= 0 && !strings.ContainsAny(s[j+3:], "/@ \t\r\n\f") {
+			s = s[:j+3] + redactMark
 		}
 	}
 	red := redactSecrets(s)

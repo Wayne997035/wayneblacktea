@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -595,6 +596,7 @@ func TestRedactBounded_SE221_02_InputCutStraddleSweep(t *testing.T) {
 	// the bare "https://" scheme legitimately survives as "https://[REDACTED]@".
 	cases := []struct{ name, secret, probe string }{
 		{"userinfo", "https://proxyuser:PWSENTINEL9LONGERPASSWORDTAIL@proxy.test/", "https://proxyuser"},
+		{"userinfo_semicolon", "https://proxyuser:PWSENTINEL9;LONGERPASSWORDTAIL@proxy.test/", "https://proxyuser"},
 		{"aiza", "AIzaSyA1234567890abcdefghijklmnopqrstu", "AIzaSyA1"},
 		{"sk", "sk-ABCDEFGHIJKLMNOPQRSTUVWXY", "sk-ABCDE"},
 	}
@@ -617,7 +619,120 @@ func TestRedactBounded_SE221_02_InputCutStraddleSweep(t *testing.T) {
 				if out := redactBounded(in, n); strings.Contains(out, tc.probe) {
 					t.Fatalf("n=%d %s d=%+d: output leaks %q: %.120q", n, tc.name, d, tc.probe, out)
 				}
+				if out := redactedSnippet([]byte(in), n); strings.Contains(out, tc.probe) {
+					t.Fatalf("n=%d %s d=%+d: snippet leaks %q: %.120q", n, tc.name, d, tc.probe, out)
+				}
 			}
+		}
+	}
+}
+
+// [SE221-02] TestRedactedSnippet_SE221_02_MatchesBoundedWhenCut pins that the
+// snippet sink hands redactBounded a body one byte wider than its bound, so a
+// body that was cut is cut (and its half token dropped) by redactBounded.
+func TestRedactedSnippet_SE221_02_MatchesBoundedWhenCut(t *testing.T) {
+	secrets := []string{
+		"https://proxyuser:PWSENTINEL9LONGERPASSWORDTAIL@proxy.test/",
+		"https://proxyuser:PWSENTINEL9;LONGERPASSWORDTAIL@proxy.test/",
+		"AIzaSyA1234567890abcdefghijklmnopqrstu",
+		"sk-ABCDEFGHIJKLMNOPQRSTUVWXY",
+	}
+	prefix := "Bearer " + strings.Repeat("K", 4000) + " "
+	for _, n := range []int{256, 1024} {
+		cut := n + redactSnippetWindowExtra
+		for si, secret := range secrets {
+			for d := -64; d <= 64; d++ {
+				in := prefix + strings.Repeat(" ", cut+d-len(prefix)) + secret + " tail" + strings.Repeat(" z", 200)
+				if len(in) <= cut {
+					t.Fatalf("input %d bytes does not exceed the cut %d", len(in), cut)
+				}
+				if got, want := redactedSnippet([]byte(in), n), redactBounded(in, n); got != want {
+					t.Fatalf("n=%d secret#%d d=%+d: snippet != bounded:\n got %.100q\nwant %.100q", n, si, d, got, want)
+				}
+			}
+		}
+	}
+	for _, extra := range []int{0, 1, 2} {
+		n := 256
+		raw := strings.Repeat("a ", (n+redactSnippetWindowExtra+extra)/2+2)[:n+redactSnippetWindowExtra+extra]
+		if got, want := redactedSnippet([]byte(raw), n), redactBounded(raw, n); got != want {
+			t.Fatalf("len(raw)=n+%d: snippet != bounded:\n got %.100q\nwant %.100q", redactSnippetWindowExtra+extra, got, want)
+		}
+	}
+}
+
+// [SE221-08] TestRedactBounded_SE221_08_TrimDelimsMatchRedactDelim binds the
+// half-token character set to the token delimiter class byte for byte.
+func TestRedactBounded_SE221_08_TrimDelimsMatchRedactDelim(t *testing.T) {
+	re := regexp.MustCompile("[" + redactDelim + "]")
+	for b := 0; b < 128; b++ {
+		in := strings.IndexByte(redactTrimDelims, byte(b)) >= 0
+		if want := re.MatchString(string(rune(b))); in != want {
+			t.Fatalf("byte %d (%q): in redactTrimDelims=%v, matches redactDelim=%v", b, string(rune(b)), in, want)
+		}
+	}
+}
+
+// [SE221-08] TestRedactBounded_SE221_08_ShrinkThenColonOrBackslash puts a ':' or
+// '\' (and, as a control, ' ') between a shrunk Bearer token and a secret that
+// straddles the input cut.
+func TestRedactBounded_SE221_08_ShrinkThenColonOrBackslash(t *testing.T) {
+	cases := []struct{ name, secret, probe string }{
+		{"userinfo", "https://proxyuser:PWSENTINEL9LONGERPASSWORDTAIL@proxy.test/", "https://proxyuser"},
+		{"aiza", "AIzaSyA1234567890abcdefghijklmnopqrstu", "AIzaSyA1"},
+		{"sk", "sk-ABCDEFGHIJKLMNOPQRSTUVWXY", "sk-ABCDE"},
+	}
+	const lead = "x Bearer "
+	for _, sep := range []string{":", "\\", " "} {
+		for _, n := range []int{256, 1024} {
+			cut := n + redactSnippetWindowExtra
+			for _, tc := range cases {
+				for k := 1; k < len(tc.secret); k++ {
+					in := lead + strings.Repeat("K", cut-k-len(lead)-1) + sep + tc.secret + " tail"
+					if out := redactBounded(in, n); strings.Contains(out, tc.probe) {
+						t.Fatalf("sep=%q n=%d %s k=%d: bounded leaks %q: %.120q", sep, n, tc.name, k, tc.probe, out)
+					}
+					if out := redactedSnippet([]byte(in), n); strings.Contains(out, tc.probe) {
+						t.Fatalf("sep=%q n=%d %s k=%d: snippet leaks %q: %.120q", sep, n, tc.name, k, tc.probe, out)
+					}
+				}
+			}
+		}
+	}
+}
+
+// [SE221-07] TestRedactBounded_SE221_07_DelimInPasswordAtWindowEdge cuts the
+// window inside a userinfo password right after a sub-delim that is legal there.
+func TestRedactBounded_SE221_07_DelimInPasswordAtWindowEdge(t *testing.T) {
+	for _, sep := range []string{";", ",", "&", "'", ")"} {
+		for _, n := range []int{256, 1024} {
+			head := "https://proxyuser:PWSENTINEL9LONG"
+			secret := head + sep + "TAIL@proxy.test/v1/" + strings.Repeat("p", 5000)
+			for d := 0; d <= 12; d++ {
+				start := n + d - len(head)
+				in := strings.Repeat("a", start-1) + " " + secret
+				if out := redactBounded(in, n); strings.Contains(out, "proxyuser:PW") {
+					t.Fatalf("sep=%q n=%d d=%d: bounded leaks: %.120q", sep, n, d, out)
+				}
+				if out := redactedSnippet([]byte(in), n); strings.Contains(out, "proxyuser:PW") {
+					t.Fatalf("sep=%q n=%d d=%d: snippet leaks: %.120q", sep, n, d, out)
+				}
+			}
+		}
+	}
+}
+
+// [SE221-07] TestRedactBounded_SE221_07_UncutInputUnchanged pins that the edge
+// masking lives only in the cut branch: short inputs are just redactSecrets.
+func TestRedactBounded_SE221_07_UncutInputUnchanged(t *testing.T) {
+	for _, in := range []string{
+		"see https://example.test/docs for details",
+		"https://user:pw@host/ path",
+		"no url here",
+		"go to https://example.test",
+	} {
+		if got, want := redactBounded(in, 256), redactSecrets(in); got != want {
+			t.Fatalf("%q: got %q, want %q", in, got, want)
 		}
 	}
 }
