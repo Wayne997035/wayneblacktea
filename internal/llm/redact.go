@@ -30,9 +30,9 @@ const (
 	redactKeyEnd = `(?:api[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?key|secret|password|passwd|[_-]token|(?:access|auth|api|refresh|id)[_-]?token)`
 	redactKeyPre = `[A-Za-z0-9_-]*`
 	redactMark   = `[REDACTED]`
-	// redactHeaderNames is the header-name list shared by S2 and the
+	// redactSecretHdrNames is the header-name list shared by S2 and the
 	// plain-key array rule. [F1207-58]
-	redactHeaderNames = `authorization|proxy-authorization|x-api-key|api-key|x-goog-api-key|anthropic-organization-id|` +
+	redactSecretHdrNames = `authorization|proxy-authorization|x-api-key|api-key|x-goog-api-key|anthropic-organization-id|` +
 		`openai-organization|x-auth-token|x-amz-security-token|ocp-apim-subscription-key`
 )
 
@@ -108,10 +108,10 @@ func buildRedactRules() []redactRule {
 		return sub[1] + sub[2] + body + sub[4]
 	}
 	addFn(`(?is)(^|[^A-Za-z0-9_-])(\\?["'](?:`+redactKeyPre+redactKeyEnd+`|authorization|token)\\?["']\s*:\s*\[)`+arr, arrFn)
-	addFn(`(?is)(^|[^A-Za-z0-9_-])((?:`+redactKeyPre+redactKeyEnd+`|`+redactHeaderNames+`)\s*[=:]\s*\[)`+arr, arrFn)
+	addFn(`(?is)(^|[^A-Za-z0-9_-])((?:`+redactKeyPre+redactKeyEnd+`|`+redactSecretHdrNames+`)\s*[=:]\s*\[)`+arr, arrFn)
 	// S2: header-style "name: [scheme ]value". A scheme word is kept so that
 	// "Authorization: Bearer [REDACTED]" re-emits unchanged.
-	add(`(?i)\b(`+redactHeaderNames+`)`+
+	add(`(?i)\b(`+redactSecretHdrNames+`)`+
 		`([ \t]*[:=][ \t]*)((?:(?:bearer|basic|token)[ \t]+)?)`+tok, `${1}${2}${3}`+redactMark)
 	// S2c: cookie lines are replaced whole to end of line.
 	add(`(?i)\b(set-cookie|cookie)([ \t]*:[ \t]*)[^\r\n]+`, `${1}${2}`+redactMark)

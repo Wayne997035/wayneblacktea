@@ -267,32 +267,5 @@ func sanitiseTransportErr(err error) error {
 	return &redactedErr{msg: red, inner: err}
 }
 
-// redactHeader strips "HeaderName: <value>" from error strings, replacing the
-// value with "[REDACTED]". The value is considered to end at the next
-// whitespace, carriage return, or newline character.
-func redactHeader(s, header string) string {
-	marker := header + ": "
-	var b strings.Builder
-	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		idx := strings.Index(s[i:], marker)
-		if idx < 0 {
-			b.WriteString(s[i:])
-			break
-		}
-		// Write everything up to and including the marker.
-		b.WriteString(s[i : i+idx+len(marker)])
-		b.WriteString("[REDACTED]")
-		// Skip the header value until whitespace or end-of-string.
-		j := i + idx + len(marker)
-		for j < len(s) && s[j] != '\n' && s[j] != '\r' && s[j] != ' ' {
-			j++
-		}
-		i = j
-	}
-	return b.String()
-}
-
 // Compile-time assertion that OpenRouterClient satisfies UsageReporter. [F1207-08]
 var _ UsageReporter = (*OpenRouterClient)(nil)
