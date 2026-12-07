@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -40,6 +41,30 @@ func NewClient() *Client {
 		webhookURL: url,
 		http:       safeClient,
 	}
+}
+
+// scrubbedError is a transport error with the request URL removed. [F1207-66]
+// net/http wraps failures in *url.Error, whose text embeds the full URL, and
+// a Discord webhook URL IS the credential (id + token). The type answers
+// errors.Is for the original error (timeouts, cancellations, ECONNREFUSED stay
+// classifiable) and deliberately has NO Unwrap, so errors.As cannot hand back
+// the *url.Error and its URL.
+type scrubbedError struct {
+	msg   string
+	inner error
+}
+
+func (e *scrubbedError) Error() string        { return e.msg }
+func (e *scrubbedError) Is(target error) bool { return errors.Is(e.inner, target) }
+
+// scrubURLError drops the URL from a *url.Error; any other error passes
+// through unchanged.
+func scrubURLError(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	return &scrubbedError{msg: ue.Op + ": " + ue.Err.Error(), inner: err}
 }
 
 type webhookPayload struct {
@@ -92,13 +117,13 @@ func (c *Client) post(ctx context.Context, payload webhookPayload) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.webhookURL, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("creating discord request: %w", err)
+		return fmt.Errorf("creating discord request: %w", scrubURLError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("sending discord webhook: %w", err)
+		return fmt.Errorf("sending discord webhook: %w", scrubURLError(err))
 	}
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
