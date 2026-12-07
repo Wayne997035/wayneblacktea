@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -54,13 +55,18 @@ type OpenRouterClient struct {
 }
 
 // OpenRouterConfig holds construction inputs read from env. Empty Models is
-// fine; the client falls back to Model. Empty Model AND Models is rejected by
-// NewOpenRouterClient because the upstream API requires one of them.
+// fine; the client falls back to Model. Empty Model AND Models falls back to
+// defaultOpenRouterModel in NewOpenRouterClient (the upstream API requires
+// one of them). [F1207-56]
 type OpenRouterConfig struct {
 	APIKey string
 	Model  string
 	Models []string
 }
+
+// defaultOpenRouterModel is used when neither OPENROUTER_MODEL nor
+// OPENROUTER_MODELS is set. [F1207-56] It is OpenRouter's zero-cost router.
+const defaultOpenRouterModel = "openrouter/free"
 
 // NewOpenRouterClient builds an OpenRouterClient from config. Returns
 // (nil, nil) when APIKey is empty so the caller can `if c == nil { skip }`
@@ -70,8 +76,13 @@ func NewOpenRouterClient(cfg OpenRouterConfig) (*OpenRouterClient, error) {
 	if cfg.APIKey == "" {
 		return nil, nil //nolint:nilnil // documented "missing key, skip" sentinel
 	}
-	if cfg.Model == "" && len(cfg.Models) == 0 {
-		return nil, errors.New("openrouter: OPENROUTER_MODEL or OPENROUTER_MODELS must be set")
+	// [F1207-56] A key with no model used to skip the provider silently, and
+	// production lost its fallback that way. The zero-cost router is the safe
+	// default; Models (even with a blank Model) and an explicit Model win.
+	if strings.TrimSpace(cfg.Model) == "" && len(cfg.Models) == 0 {
+		cfg.Model = defaultOpenRouterModel
+		slog.Info("llm: openrouter model not set, using default",
+			"provider", "openrouter", "model", defaultOpenRouterModel)
 	}
 	safeClient := httpguard.NewSafeHTTPClient()
 	httpguard.SetClientBudget(safeClient, openRouterTimeout)

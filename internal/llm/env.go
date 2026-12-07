@@ -37,8 +37,8 @@ const (
 // Providers whose API key is empty are silently skipped — this is NOT a retry
 // attempt; missing-key never reaches the chain.
 //
-// Configuration errors (e.g. OPENROUTER_API_KEY set but neither
-// OPENROUTER_MODEL nor OPENROUTER_MODELS) are logged at WARN and the provider
+// Configuration errors (e.g. OPENAI_COMPATIBLE_BASE_URL set but
+// OPENAI_COMPATIBLE_MODEL empty) are logged at WARN and the provider
 // is skipped — degrading gracefully is preferred over a hard startup failure
 // for an optional feature.
 func BuildChainFromEnv() *Chain {

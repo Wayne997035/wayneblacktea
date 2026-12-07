@@ -143,6 +143,8 @@ OPENROUTER_API_KEY=...
 OPENROUTER_MODEL=openrouter/free
 ```
 
+If neither `OPENROUTER_MODEL` nor `OPENROUTER_MODELS` is set, the client uses `openrouter/free` and logs one INFO line.
+
 Candidate free models for analysis fallback, verified from OpenRouter on
 2026-05-03:
 

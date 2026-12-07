@@ -239,16 +239,99 @@ func TestOpenRouter_AuthRedactedFromTransportErrors(t *testing.T) {
 	}
 }
 
-// TestNewOpenRouterClient_RejectsMissingModel verifies that an empty Model
-// AND empty Models is rejected at construction (cannot send a valid request).
-func TestNewOpenRouterClient_RejectsMissingModel(t *testing.T) {
-	c, err := NewOpenRouterClient(OpenRouterConfig{APIKey: "k"})
-	if err == nil {
-		t.Fatal("expected error when neither Model nor Models is set")
+// [F1207-56] TestNewOpenRouterClient_F1207_56_DefaultsToFreeRouter: a key with
+// neither Model nor Models builds a client on openrouter/free and logs one INFO.
+// It replaces TestNewOpenRouterClient_RejectsMissingModel.
+func TestNewOpenRouterClient_F1207_56_DefaultsToFreeRouter(t *testing.T) {
+	buf := captureLogs(t)
+	c, err := NewOpenRouterClient(OpenRouterConfig{APIKey: "sk-test-KEYSENTINEL-1234567890"})
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
 	}
-	if c != nil {
-		t.Errorf("expected nil client on error, got %v", c)
+	if c == nil {
+		t.Fatal("client is nil")
 	}
+	if c.Model() != "openrouter/free" {
+		t.Errorf("Model() = %q, want openrouter/free", c.Model())
+	}
+	// White-box: the default lives in model, not in a one-element models list.
+	if c.model != "openrouter/free" || len(c.models) != 0 {
+		t.Errorf("model = %q, models = %v, want openrouter/free and none", c.model, c.models)
+	}
+	if n := countLines(buf.String(), "level=INFO", "llm: openrouter model not set, using default", "model=openrouter/free"); n != 1 {
+		t.Errorf("%d matching INFO lines, want 1\n%s", n, buf.String())
+	}
+	if strings.Contains(buf.String(), "KEYSENTINEL") {
+		t.Errorf("log leaks the API key: %s", buf.String())
+	}
+
+	t.Run("request body", func(t *testing.T) {
+		var body map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode: %v", err)
+			}
+			_, _ = w.Write([]byte(makeOpenRouterResponse(`{"ok":true}`)))
+		}))
+		defer srv.Close()
+		c.setEndpoint(srv.URL)
+		if _, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t", System: "s", User: "u", MaxTokens: 10, JSONMode: true}); err != nil {
+			t.Fatalf("CompleteJSON: %v", err)
+		}
+		if body["model"] != "openrouter/free" {
+			t.Errorf("body model = %v, want openrouter/free", body["model"])
+		}
+		if _, has := body["models"]; has {
+			t.Errorf("body has models = %v, want absent", body["models"])
+		}
+	})
+}
+
+// [F1207-56] TestNewOpenRouterClient_F1207_56_BlankAndExplicit: blank Model is
+// unset; an explicit Model or any Models list gets no default and no INFO.
+func TestNewOpenRouterClient_F1207_56_BlankAndExplicit(t *testing.T) {
+	const infoMsg = "llm: openrouter model not set, using default"
+	cases := []struct {
+		name      string
+		cfg       OpenRouterConfig
+		wantModel string
+		wantInfo  bool
+	}{
+		{"blank model uses default", OpenRouterConfig{APIKey: "k", Model: "   "}, "openrouter/free", true},
+		{"explicit model", OpenRouterConfig{APIKey: "k", Model: "m"}, "m", false},
+		{"models list", OpenRouterConfig{APIKey: "k", Models: []string{"a:free", "b:free"}}, "a:free|b:free", false},
+		{"blank model with models list", OpenRouterConfig{APIKey: "k", Model: "   ", Models: []string{"a:free", "b:free"}}, "a:free|b:free", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureLogs(t)
+			c, err := NewOpenRouterClient(tc.cfg)
+			if err != nil || c == nil {
+				t.Fatalf("c = %v, err = %v", c, err)
+			}
+			if c.Model() != tc.wantModel {
+				t.Errorf("Model() = %q, want %q", c.Model(), tc.wantModel)
+			}
+			if got := strings.Contains(buf.String(), infoMsg); got != tc.wantInfo {
+				t.Errorf("INFO present = %v, want %v\n%s", got, tc.wantInfo, buf.String())
+			}
+			if !tc.wantInfo && strings.Contains(c.Model(), "openrouter/free") {
+				t.Errorf("default applied anyway: Model() = %q", c.Model())
+			}
+		})
+	}
+	t.Run("missing key stays nil without INFO", func(t *testing.T) {
+		for _, cfg := range []OpenRouterConfig{{Model: "openrouter/free"}, {}} {
+			buf := captureLogs(t)
+			c, err := NewOpenRouterClient(cfg)
+			if c != nil || err != nil {
+				t.Errorf("cfg %+v: c = %v, err = %v, want nil, nil", cfg, c, err)
+			}
+			if strings.Contains(buf.String(), infoMsg) {
+				t.Errorf("cfg %+v: INFO logged for an empty key", cfg)
+			}
+		}
+	})
 }
 
 // TestNewOpenRouterClient_NilOnMissingKey covers the "missing key, skip"

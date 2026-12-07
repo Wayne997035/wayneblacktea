@@ -105,6 +105,15 @@ func TestBuildChainFromEnv(t *testing.T) {
 			wantNames: []string{"openai-compatible"},
 		},
 		{
+			// [F1207-56] a key with no model is no longer skipped.
+			name: "openrouter_key_without_model_uses_default",
+			env: map[string]string{
+				"AI_PROVIDER":        "openrouter",
+				"OPENROUTER_API_KEY": "k",
+			},
+			wantNames: []string{"openrouter"},
+		},
+		{
 			name: "AI_PROVIDER=openai-compatible with empty BASE_URL → empty chain",
 			env: map[string]string{
 				"AI_PROVIDER": "openai-compatible",
@@ -164,5 +173,26 @@ func TestParseModelsList(t *testing.T) {
 		if !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("parseModelsList(%q) = %v, want %v", tc.in, got, tc.want)
 		}
+	}
+}
+
+// [F1207-56] TestBuildChainFromEnv_F1207_56_DefaultModelDescribe: the chain
+// built from a key alone reports openrouter on openrouter/free.
+func TestBuildChainFromEnv_F1207_56_DefaultModelDescribe(t *testing.T) {
+	for _, k := range []string{
+		"AI_PROVIDER", "AI_FALLBACK_PROVIDERS", "CLAUDE_API_KEY", "OPENROUTER_API_KEY",
+		"OPENROUTER_MODEL", "OPENROUTER_MODELS", "GROQ_API_KEY", "OPENAI_COMPATIBLE_BASE_URL",
+		"OPENAI_COMPATIBLE_MODEL", "OPENAI_COMPATIBLE_API_KEY",
+	} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("AI_PROVIDER", "openrouter")
+	t.Setenv("OPENROUTER_API_KEY", "k")
+	chain := BuildChainFromEnv()
+	if got, want := chain.Names(), []string{"openrouter"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Names = %v, want %v", got, want)
+	}
+	if got, want := chain.Describe(), []string{"openrouter(openrouter/free)"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Describe = %v, want %v", got, want)
 	}
 }
