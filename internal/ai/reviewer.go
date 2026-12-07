@@ -129,11 +129,11 @@ func (r *ConceptReviewer) ReviewConcepts(ctx context.Context, concepts []ReviewI
 
 // reviewViaLLM uses the provider-neutral abstraction.
 //
-// NOTE: this path does NOT record aicost. llm.JSONClient.CompleteJSON returns
-// only (string, error) — no token usage is surfaced — so the ai_cost_ledger
-// undercounts when the OpenRouter/provider-chain path handles the call instead
-// of the direct Anthropic SDK path (reviewViaSDK). A future provider-interface
-// extension to return token metadata would close this gap.
+// NOTE: in production wiring (cmd/server/main.go wireAI) the client here is
+// an llm.Chain with a cost recorder, so every provider call on this path is
+// already recorded in ai_cost_ledger by the chain (caller = JSONRequest.Task).
+// NEVER record it again here — that double-counts. A non-Chain JSONClient
+// (tests, other wiring) records nothing.
 func (r *ConceptReviewer) reviewViaLLM(ctx context.Context, payload []byte) []ReviewResult {
 	out, err := r.llm.CompleteJSON(ctx, llm.JSONRequest{
 		Task:        "review",

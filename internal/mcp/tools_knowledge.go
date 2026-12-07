@@ -364,7 +364,12 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 			atoms = []atom.Atom{}
 		}
 	}
-	return jsonText(searchKnowledgeResult{Items: wrapUntrustedKnowledgeItems(items), Atoms: clipAtomSearchContent(wrapUntrustedAtoms(atoms))})
+	// [F1207-04] items are clipped on this path too: the tool description
+	// promises the 800-rune clip with no exception for include_atoms.
+	return jsonText(searchKnowledgeResult{
+		Items: clipKnowledgeSearchContent(wrapUntrustedKnowledgeItems(items)),
+		Atoms: clipAtomSearchContent(wrapUntrustedAtoms(atoms)),
+	})
 }
 
 func (s *Server) handleListKnowledge(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

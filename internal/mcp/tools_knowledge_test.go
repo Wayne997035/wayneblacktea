@@ -183,6 +183,43 @@ func TestF1207_04_SearchKnowledgeClipsContentKeepsRows(t *testing.T) {
 	}
 }
 
+// TestF1207_04_SearchKnowledgeIncludeAtomsClipsItems: the include_atoms=true
+// response clips knowledge content too — the tool description promises the
+// 800-rune clip with no exception. [F1207-04] (PR #219 r1 R1-01)
+func TestF1207_04_SearchKnowledgeIncludeAtomsClipsItems(t *testing.T) {
+	t.Parallel()
+	rows := make([]db.KnowledgeItem, 5)
+	for i := range rows {
+		rows[i] = db.KnowledgeItem{ID: uuid.New(), Type: "article", Title: "t", Content: strings.Repeat("知", 6000)}
+	}
+	s := &Server{knowledge: &limitHonoringKnowledgeStub{rows: rows}}
+
+	res := callSearchKnowledge(t, s, map[string]any{"query": "q", "include_atoms": true})
+	if res.IsError {
+		t.Fatalf("unexpected error: %s", resultText(res))
+	}
+	var out struct {
+		Items []struct {
+			Content string `json:"content"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(resultText(res)), &out); err != nil {
+		t.Fatalf("include_atoms response must be {items, atoms}: %v (%.200s)", err, resultText(res))
+	}
+	if len(out.Items) != 5 {
+		t.Fatalf("got %d items, want all 5 (search must never drop rows)", len(out.Items))
+	}
+	for i, o := range out.Items {
+		n := utf8.RuneCountInString(o.Content)
+		if n > searchContentMaxRunes+1 {
+			t.Errorf("item %d content is %d runes, want <= %d (800 + 1 clip marker)", i, n, searchContentMaxRunes+1)
+		}
+		if !strings.HasSuffix(o.Content, clipMarker) {
+			t.Errorf("item %d content has no visible clip marker", i)
+		}
+	}
+}
+
 // TestF1207_04_SearchKnowledgeLimitCappedAt20: limit=50 reaches the store as
 // 20 and the response has at most 20 rows. [F1207-04]
 func TestF1207_04_SearchKnowledgeLimitCappedAt20(t *testing.T) {

@@ -141,8 +141,10 @@ func TestF170_04_ListProjectsRowCap(t *testing.T) {
 
 	r := callListProjects(t, s, map[string]any{})
 	page := decodeListPage(t, r)
-	if page.Limit != listPageDefaultLimit {
-		t.Errorf("limit = %d, want the default %d", page.Limit, listPageDefaultLimit)
+	// Literal on purpose: the requirement is a 50-row default. Comparing with
+	// listPageDefaultLimit would move with the constant and pin nothing.
+	if page.Limit != 50 {
+		t.Errorf("limit = %d, want the default 50", page.Limit)
 	}
 	// [F1207-03] The 8,000-rune budget now trims a default page of full
 	// project rows below the row-count default; the flag must say so.
@@ -266,8 +268,10 @@ func TestF170_05_ListGoalsRowCap(t *testing.T) {
 
 	r := callListGoals(t, s, map[string]any{})
 	page := decodeListPage(t, r)
-	if page.Limit != listPageDefaultLimit {
-		t.Errorf("limit = %d, want the default %d", page.Limit, listPageDefaultLimit)
+	// Literal on purpose: the requirement is a 50-row default. Comparing with
+	// listPageDefaultLimit would move with the constant and pin nothing.
+	if page.Limit != 50 {
+		t.Errorf("limit = %d, want the default 50", page.Limit)
 	}
 	// [F1207-03] Budget-trimmed default page, see TestF170_04_ListProjectsRowCap.
 	if page.Returned < 1 || page.Returned > listPageDefaultLimit {
@@ -326,8 +330,10 @@ func TestF170_06_ListPendingProposalsRowCap(t *testing.T) {
 
 	r := callListPendingProposalsContract(t, s)
 	page := decodeListPage(t, r)
-	if page.Limit != listPageDefaultLimit {
-		t.Errorf("limit = %d, want the default %d", page.Limit, listPageDefaultLimit)
+	// Literal on purpose: the requirement is a 50-row default. Comparing with
+	// listPageDefaultLimit would move with the constant and pin nothing.
+	if page.Limit != 50 {
+		t.Errorf("limit = %d, want the default 50", page.Limit)
 	}
 	// [F1207-03] Budget-trimmed default page, see TestF170_04_ListProjectsRowCap.
 	if page.Returned < 1 || page.Returned > listPageDefaultLimit {
