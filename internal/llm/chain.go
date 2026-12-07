@@ -365,12 +365,18 @@ func (c *Chain) armFromErr(task, name string, err error) {
 	}
 }
 
-// armCooldown silences name for d (already capped by the provider layer).
+// armCooldown silences name for d, never longer than maxProviderCooldown.
+// [F1207-53] The chain caps again here: it must not trust a provider to have
+// capped Retryable.RetryAfter, or one hostile Retry-After silences a provider
+// for days.
 // [F1207-33] The stored instant only moves forward (max of old and new), and
 // the INFO line is logged only when the stored value was newly set or
 // extended, so 50 concurrent 429s log it once. [F1207-36] The lock is released
 // before logging. The INFO line carries no error text.
 func (c *Chain) armCooldown(task, name string, d time.Duration) {
+	if d > maxProviderCooldown {
+		d = maxProviderCooldown
+	}
 	until := c.now().Add(d)
 	c.cooldownMu.Lock()
 	existing, ok := c.cooldown[name]

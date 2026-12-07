@@ -1544,3 +1544,50 @@ func TestChain_F1207_51_LogSinkBoundedOn4MiB(t *testing.T) {
 		t.Errorf("log buffer is %d bytes, want < 4096", buf.Len())
 	}
 }
+
+// [F1207-53] TestChain_F1207_53_ClampsHintTo30Min: a RetryAfter above 30
+// minutes silences the provider for exactly 30 minutes.
+func TestChain_F1207_53_ClampsHintTo30Min(t *testing.T) {
+	for _, hint := range []time.Duration{24 * time.Hour, 45 * time.Minute} {
+		t.Run(hint.String(), func(t *testing.T) {
+			buf := captureLogsSafe(t)
+			clk := newFakeClock()
+			a, b := newArmStub("a", hint), newOKStub("b")
+			c := clockChain(clk, a, b)
+			wantLine := "retry_after_ms=1800000"
+
+			if err := callOnce(t, c); err != nil {
+				t.Fatalf("call 1: %v", err)
+			}
+			if a.calls.Load() != 1 || b.calls.Load() != 1 {
+				t.Fatalf("after call 1: a=%d b=%d, want 1,1", a.calls.Load(), b.calls.Load())
+			}
+			// Read the buffer between call 1 and call 2.
+			if n := countLines(buf.String(), "llm: provider cooling down", wantLine); n != 1 {
+				t.Errorf("after call 1: %d cooling-down lines with %s, want 1\n%s", n, wantLine, buf.String())
+			}
+
+			clk.Advance(30*time.Minute - time.Second)
+			if err := callOnce(t, c); err != nil {
+				t.Fatalf("call 2: %v", err)
+			}
+			if a.calls.Load() != 1 || b.calls.Load() != 2 {
+				t.Errorf("after call 2 (t0+29m59s): a=%d b=%d, want 1,2", a.calls.Load(), b.calls.Load())
+			}
+
+			clk.Advance(time.Second)
+			if err := callOnce(t, c); err != nil {
+				t.Fatalf("call 3: %v", err)
+			}
+			if a.calls.Load() != 2 || b.calls.Load() != 3 {
+				t.Errorf("after call 3 (t0+30m): a=%d b=%d, want 2,3", a.calls.Load(), b.calls.Load())
+			}
+			if n := countLines(buf.String(), "llm: provider cooling down", wantLine); n != 2 {
+				t.Errorf("after call 3: %d cooling-down lines with %s, want 2\n%s", n, wantLine, buf.String())
+			}
+			if strings.Contains(buf.String(), "86400000") || strings.Contains(buf.String(), "2700000") {
+				t.Errorf("unclamped retry_after_ms in log:\n%s", buf.String())
+			}
+		})
+	}
+}
