@@ -89,3 +89,36 @@ func TestProviderClients_HeaderBudgetMatchesTheDeclaredBudget(t *testing.T) {
 		})
 	}
 }
+
+// [F1207-59] TestProviders_F1207_59_ConstructedClientsCarryHeaderLimit: every
+// provider client built from the real constructors keeps the 64 KiB response
+// header cap of httpguard.NewSafeHTTPClient.
+func TestProviders_F1207_59_ConstructedClientsCarryHeaderLimit(t *testing.T) {
+	groq, err := NewGroqClient(GroqConfig{APIKey: "k", Model: "m"})
+	if err != nil {
+		t.Fatalf("NewGroqClient: %v", err)
+	}
+	openrouter, err := NewOpenRouterClient(OpenRouterConfig{APIKey: "k", Model: "m"})
+	if err != nil {
+		t.Fatalf("NewOpenRouterClient: %v", err)
+	}
+	oai, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: "http://public-api.test:11434", Model: "m"})
+	if err != nil {
+		t.Fatalf("NewOpenAICompatibleClient: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		client *http.Client
+	}{
+		{"groq", groq.http},
+		{"openrouter", openrouter.http},
+		{"openai-compatible", oai.http},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := transportOf(t, tc.name, tc.client)
+			if tr.MaxResponseHeaderBytes != 65536 {
+				t.Errorf("%s: MaxResponseHeaderBytes = %d, want 65536", tc.name, tr.MaxResponseHeaderBytes)
+			}
+		})
+	}
+}

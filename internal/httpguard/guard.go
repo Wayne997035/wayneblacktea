@@ -166,6 +166,10 @@ func SafeDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	return conn, nil
 }
 
+// maxResponseHeaderBytes caps the response status line plus headers for every
+// client built by NewSafeHTTPClient. [F1207-59]
+const maxResponseHeaderBytes = 64 << 10
+
 // NewSafeHTTPClient returns an *http.Client whose Transport uses SafeDial,
 // enforcing SSRF protection at the TCP dial layer (DNS rebinding mitigation).
 //
@@ -184,6 +188,10 @@ func NewSafeHTTPClient() *http.Client {
 		DialContext:           SafeDial,
 		ResponseHeaderTimeout: 5 * time.Second,
 		IdleConnTimeout:       15 * time.Second,
+		// [F1207-59] net/http defaults this to 10 MiB, and a hostile status
+		// line then inflates the error text to MiB scale. 64 KiB is far above
+		// any real header block.
+		MaxResponseHeaderBytes: maxResponseHeaderBytes,
 	}
 	return &http.Client{
 		Timeout:   10 * time.Second,

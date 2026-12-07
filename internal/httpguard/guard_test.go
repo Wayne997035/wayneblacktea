@@ -1,12 +1,15 @@
 package httpguard_test
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
 )
@@ -383,5 +386,110 @@ func TestIsBlockedIP_NAT64Prefix(t *testing.T) {
 		if blocked {
 			t.Errorf("IsBlockedIP(64:ff9c::7f00:1) = true (reason=%q), want false — outside the /96", reason)
 		}
+	})
+}
+
+// headerLimitClient returns a client with the real NewSafeHTTPClient
+// transport (cloned, so MaxResponseHeaderBytes comes along) but a plain
+// dialer: SafeDial would block the loopback test server.
+func headerLimitClient(limit int64, override bool) *http.Client {
+	tr := httpguard.NewSafeHTTPClient().Transport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{}).DialContext
+	if override {
+		tr.MaxResponseHeaderBytes = limit
+	}
+	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
+}
+
+// bigHeaderServer answers 200 "ok" with one X-Big header of n bytes.
+func bigHeaderServer(t *testing.T, n int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Big", strings.Repeat("a", n))
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// [F1207-59] TestNewSafeHTTPClient_F1207_59_HeaderLimitConfigured: AC 1.
+func TestNewSafeHTTPClient_F1207_59_HeaderLimitConfigured(t *testing.T) {
+	c := httpguard.NewSafeHTTPClient()
+	get := func() int64 { return c.Transport.(*http.Transport).MaxResponseHeaderBytes }
+	if got := get(); got != 65536 {
+		t.Errorf("after NewSafeHTTPClient: MaxResponseHeaderBytes = %d, want 65536", got)
+	}
+	httpguard.SetClientBudget(c, 30*time.Second)
+	if got := get(); got != 65536 {
+		t.Errorf("after SetClientBudget: MaxResponseHeaderBytes = %d, want 65536", got)
+	}
+}
+
+// [F1207-59] TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders: AC 2-5.
+func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
+	t.Run("70KiB rejected", func(t *testing.T) {
+		srv := bigHeaderServer(t, 70<<10)
+		resp, err := headerLimitClient(0, false).Get(srv.URL)
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatal("70 KiB header accepted, want error")
+		}
+		if !strings.Contains(err.Error(), "server response headers exceeded 65536 bytes") {
+			t.Errorf("error text = %q", err.Error())
+		}
+		if len(err.Error()) > 300 {
+			t.Errorf("error is %d bytes, want <= 300", len(err.Error()))
+		}
+	})
+	t.Run("60KiB ok", func(t *testing.T) {
+		srv := bigHeaderServer(t, 60<<10)
+		resp, err := headerLimitClient(0, false).Get(srv.URL)
+		if err != nil {
+			t.Fatalf("60 KiB header rejected: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("status = %d", resp.StatusCode)
+		}
+	})
+	t.Run("1MiB status line", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			br := bufio.NewReader(conn)
+			for {
+				line, rerr := br.ReadString('\n')
+				if rerr != nil || line == "\r\n" {
+					break
+				}
+			}
+			// The client aborts at 64 KiB, so this write error is expected.
+			_, _ = conn.Write([]byte(strings.Repeat("\x01", 1<<20) + "\r\n"))
+		}()
+		resp, gerr := headerLimitClient(0, false).Get("http://" + ln.Addr().String())
+		if gerr == nil {
+			_ = resp.Body.Close()
+			t.Fatal("malformed status line accepted")
+		}
+		if len(gerr.Error()) > 300 {
+			t.Errorf("error is %d bytes, want <= 300: %.100q", len(gerr.Error()), gerr.Error())
+		}
+	})
+	t.Run("control zero limit", func(t *testing.T) {
+		srv := bigHeaderServer(t, 70<<10)
+		resp, err := headerLimitClient(0, true).Get(srv.URL)
+		if err != nil {
+			t.Fatalf("positive control: limit 0 rejected 70 KiB: %v", err)
+		}
+		_ = resp.Body.Close()
 	})
 }
