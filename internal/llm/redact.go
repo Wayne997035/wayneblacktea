@@ -3,6 +3,7 @@ package llm
 import (
 	"errors"
 	"regexp"
+	"strings"
 )
 
 // [F1207-37] redactSecrets removes credential-shaped text from provider error
@@ -180,9 +181,17 @@ const redactErrMax = 1024
 // cut). [F1207-51] The input is first cut to n+redactSnippetWindowExtra bytes,
 // so regex cost is bounded no matter how long a hostile endpoint's error text
 // is, and a secret that straddles byte n is still seen whole before the cut.
+// [SE221-02] When the input cut lands inside a token, the half token after the
+// last delimiter past byte n is dropped: its tail was cut off, so no rule can
+// recognise the leading half (S5 lacks its closing '@', S4 its length), and
+// after earlier rules shrink the text that half could land inside the first n
+// output bytes. The cut point stays >= n, so the first n bytes are unchanged.
 func redactBounded(s string, n int) string {
-	if len(s) > n+redactSnippetWindowExtra {
-		s = s[:n+redactSnippetWindowExtra]
+	if lim := n + redactSnippetWindowExtra; len(s) > lim {
+		s = s[:lim]
+		if i := strings.LastIndexAny(s, " \t\r\n\"',;}&)>"); i >= n {
+			s = s[:i+1]
+		}
 	}
 	red := redactSecrets(s)
 	if len(red) > n {

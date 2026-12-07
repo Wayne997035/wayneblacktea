@@ -584,3 +584,40 @@ func TestDocs_F1207_54_RedactionClaimMatchesCode(t *testing.T) {
 		}
 	}
 }
+
+// [SE221-02] TestRedactBounded_SE221_02_InputCutStraddleSweep slides a secret's
+// start across the input cut (n + redactSnippetWindowExtra, +-64 bytes) behind
+// a long Bearer token that redaction shrinks by ~4000 bytes, and requires that
+// no part of the secret reaches the output.
+func TestRedactBounded_SE221_02_InputCutStraddleSweep(t *testing.T) {
+	// probe is a literal prefix (>= 8 bytes) of the secret that includes the
+	// secret material itself. For the URL it covers "https://proxyuser" because
+	// the bare "https://" scheme legitimately survives as "https://[REDACTED]@".
+	cases := []struct{ name, secret, probe string }{
+		{"userinfo", "https://proxyuser:PWSENTINEL9LONGERPASSWORDTAIL@proxy.test/", "https://proxyuser"},
+		{"aiza", "AIzaSyA1234567890abcdefghijklmnopqrstu", "AIzaSyA1"},
+		{"sk", "sk-ABCDEFGHIJKLMNOPQRSTUVWXY", "sk-ABCDE"},
+	}
+	prefix := "Bearer " + strings.Repeat("K", 4000) + " "
+	for _, n := range []int{256, 1024} {
+		cut := n + redactSnippetWindowExtra
+		for _, tc := range cases {
+			if len(tc.probe) < 8 || !strings.HasPrefix(tc.secret, tc.probe) {
+				t.Fatalf("%s: probe %q is not a >=8 byte prefix of the secret", tc.name, tc.probe)
+			}
+			for d := -64; d <= 64; d++ {
+				pos := cut + d
+				if pos < len(prefix) {
+					t.Fatalf("offset %d is inside the Bearer prefix", pos)
+				}
+				in := prefix + strings.Repeat(" ", pos-len(prefix)) + tc.secret + " tail" + strings.Repeat(" z", 200)
+				if len(in) <= cut {
+					t.Fatalf("input %d bytes does not exceed the cut %d", len(in), cut)
+				}
+				if out := redactBounded(in, n); strings.Contains(out, tc.probe) {
+					t.Fatalf("n=%d %s d=%+d: output leaks %q: %.120q", n, tc.name, d, tc.probe, out)
+				}
+			}
+		}
+	}
+}
