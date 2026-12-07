@@ -124,34 +124,6 @@ func decisionProposerPaused(now time.Time) bool {
 	return now.Before(decisionProposerPause.until)
 }
 
-// isRoutineDecisionTrigger reports whether a tool call is routine activity the
-// drafter would decline anyway (empty title), so drafting is skipped without
-// spending budget. [F1207-22]
-func isRoutineDecisionTrigger(tool string, args map[string]any) bool {
-	switch tool {
-	case "complete_task", "begin_task", "task_checklist_toggle",
-		"task_checklist_complete", "log_activity":
-		return true
-	case "update_task", "set_task_status":
-		for k := range args {
-			if k != "task_id" && k != "status" {
-				return false
-			}
-		}
-		raw, ok := args["status"]
-		if !ok {
-			return true
-		}
-		status, isStr := raw.(string)
-		if !isStr {
-			return false
-		}
-		return status == "pending" || status == "in_progress" || status == "completed"
-	default:
-		return false
-	}
-}
-
 // decisionProposerEnabled returns true unless the operator has explicitly
 // opted out via WBT_DISABLE_AUTO_DECISIONS set to a TRUTHY value. Default is
 // ENABLED — empty string + any unrecognised value leave the proposer ON.
@@ -348,11 +320,6 @@ func (s *Server) decisionProposerMiddleware() server.ToolHandlerMiddleware {
 				return res, err
 			}
 
-			// [F1207-22] Routine operations never draft and never spend budget.
-			args := req.GetArguments()
-			if isRoutineDecisionTrigger(tool, args) {
-				return res, err
-			}
 			// [F1207-23] Provider-failure cooldown.
 			if decisionProposerPaused(time.Now()) {
 				slog.Debug("decisionProposerMiddleware: failure cooldown active, skipping",
@@ -380,6 +347,7 @@ func (s *Server) decisionProposerMiddleware() server.ToolHandlerMiddleware {
 			// non-deterministic key order, which makes the resulting prompt
 			// (and any test fixtures) flaky. Truncate AFTER marshal so the
 			// rune cap applies to the canonical JSON form.
+			args := req.GetArguments()
 			argSummary := redact.ForLLM(truncateRunes(marshalArgsDeterministic(args), mcpArgSummaryMaxRunes))
 			resultSummary := redact.ForLLM(extractResultText(res, mcpResultSummaryMaxRunes))
 			sessionID := s.sessionID
