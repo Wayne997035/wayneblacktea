@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // makeGroqResponse mirrors the Groq chat completion envelope.
@@ -181,5 +182,49 @@ func TestF1207_08_GroqUsageZeroOnError(t *testing.T) {
 	}
 	if u != (Usage{}) {
 		t.Errorf("usage on error = %+v, want zero", u)
+	}
+}
+
+// groq429 serves a 429 with an optional Retry-After header and the given body.
+func groq429(header, body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if header != "" {
+			w.Header().Set("Retry-After", header)
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+// TestGroq429_F1207_32_RetryAfterSources: header wins; body "try again in" is
+// the fallback whenever the header gave nothing usable.
+func TestGroq429_F1207_32_RetryAfterSources(t *testing.T) {
+	const phrase = `{"error":{"message":"tokens per day (TPD): Please try again in 5m12.336s."}}`
+	tests := []struct {
+		name, header, body string
+		want               time.Duration
+	}{
+		{"a header wins over body", "300", phrase, 300 * time.Second},
+		{"b bad header falls back to body", "banana", phrase, 312336 * time.Millisecond},
+		{"c zero header falls back to body", "0", phrase, 312336 * time.Millisecond},
+		{"d unparseable body phrase", "", `try again in banana`, 0},
+		{"e no header no phrase", "", `{"error":{"message":"rate limited"}}`, 0},
+		{"f case-insensitive ms", "", `Try Again In 850ms.`, 850 * time.Millisecond},
+		{"g body hint capped", "", `try again in 99h`, 30 * time.Minute},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := groq429(tc.header, tc.body)
+			defer srv.Close()
+			c := newTestGroqClient(t, srv.URL, "")
+			_, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+			var retry *Retryable
+			if !errors.As(err, &retry) {
+				t.Fatalf("err = %v, want *Retryable", err)
+			}
+			if retry.Reason != reasonHTTP429 || retry.RetryAfter != tc.want {
+				t.Errorf("Reason=%q RetryAfter=%v, want http_429 and %v", retry.Reason, retry.RetryAfter, tc.want)
+			}
+		})
 	}
 }

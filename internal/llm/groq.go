@@ -152,8 +152,15 @@ func (c *GroqClient) completeJSON(ctx context.Context, req JSONRequest, usage *U
 		return "", &Retryable{Provider: c.Name(), Reason: "read_body", Err: readErr}
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
+		// [F1207-32] Retry-After header first; Groq alone falls back to the
+		// body's "try again in" when the header gave nothing usable.
+		// [F1207-39] the body sinks below go through redactedSnippet.
+		retryAfter, _ := parseRetryAfter(resp.Header, time.Now())
+		if retryAfter == 0 {
+			retryAfter = groqBodyRetryAfter(raw)
+		}
 		return "", &Retryable{
-			Provider: c.Name(), Reason: reasonHTTP429,
+			Provider: c.Name(), Reason: reasonHTTP429, RetryAfter: retryAfter,
 			Err: fmt.Errorf("status 429: %s", redactedSnippet(raw, 256)),
 		}
 	}

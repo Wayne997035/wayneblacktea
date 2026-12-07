@@ -89,6 +89,11 @@ func redactOverlapRows() []redactRow {
 		{"R57", "x-api-key: " + rK, "x-api-key: [REDACTED]", rK},
 		{"R58", `{"api_key":"` + rK + `"}`, `{"api_key":"[REDACTED]"}`, rK},
 		{"R59", `"api_key":"sk-or-v1-KK`, `"api_key":"[REDACTED]`, "sk-or-v1-KK"},
+		// R59b: unterminated and NOT a shape S4 knows, so only the `\z` closer redacts it.
+		{"R59b", `"api_key":"abc`, `"api_key":"[REDACTED]`, "abc"},
+		// R59c (addition, not in v4): a backslash before a line feed inside a quoted value.
+		// Needs (?s) so `\\.` can consume the LF; without it the value is not matched and leaks.
+		{"R59c", "\"api_key\":\"ab\\\ncd\"", `"api_key":"[REDACTED]"`, "ab"},
 		{"R60", "Authorization: Bearer [REDACTED]", "Authorization: Bearer [REDACTED]", ""},
 	}
 }

@@ -154,8 +154,10 @@ func (c *OpenAICompatibleClient) completeJSON(ctx context.Context, req JSONReque
 		return "", &Retryable{Provider: c.Name(), Reason: "read_body", Err: readErr}
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
+		// [F1207-32] header only. [F1207-39] body sinks use redactedSnippet.
+		retryAfter, _ := parseRetryAfter(resp.Header, time.Now())
 		return "", &Retryable{
-			Provider: c.Name(), Reason: reasonHTTP429,
+			Provider: c.Name(), Reason: reasonHTTP429, RetryAfter: retryAfter,
 			Err: fmt.Errorf("status 429: %s", redactedSnippet(raw, 256)),
 		}
 	}

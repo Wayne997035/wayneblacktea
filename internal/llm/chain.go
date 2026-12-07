@@ -113,6 +113,15 @@ func completeWithUsage(ctx context.Context, p JSONClient, req JSONRequest) provi
 // (GroqClient formats it as "http_<status>").
 const reasonHTTP400 = "http_400"
 
+// reasonCoolingDown labels a FailedAttempt for a provider the chain skipped
+// because it answered 429 with a retry time. [F1207-33]
+const reasonCoolingDown = "cooling_down"
+
+// maxProviderCooldown caps how long a provider's retry hint can silence it, so
+// a hostile or wrong header can stop one provider for at most this long.
+// [F1207-31]
+const maxProviderCooldown = 30 * time.Minute
+
 // ErrNoProviders is returned by CompleteJSON when the chain has no providers
 // configured. Callers should treat this the same as "all providers failed":
 // log a warn and degrade gracefully.

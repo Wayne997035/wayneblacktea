@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // makeOpenRouterResponse wraps content in the choices[0].message envelope.
@@ -399,5 +400,53 @@ func TestF1207_08_OpenRouterParsesUsage(t *testing.T) {
 				t.Errorf("usage = %+v, want in %d out %d", u, tc.wantIn, tc.want)
 			}
 		})
+	}
+}
+
+// TestProviders429_F1207_32_HeaderOnly: OpenRouter and openai-compatible read
+// Retry-After on 429 only and never parse the body.
+func TestProviders429_F1207_32_HeaderOnly(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		header string
+		body   string
+		want   time.Duration
+	}{
+		{"429 with header", http.StatusTooManyRequests, "60", `{"error":"slow down"}`, 60 * time.Second},
+		{"500 ignores header", http.StatusInternalServerError, "60", `x`, 0},
+		{"400 ignores header", http.StatusBadRequest, "60", `x`, 0},
+		{"429 body phrase is not parsed", http.StatusTooManyRequests, "", `try again in 5m`, 0},
+		{"429 bad header", http.StatusTooManyRequests, "banana", `x`, 0},
+	}
+	for _, tc := range tests {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if tc.header != "" {
+				w.Header().Set("Retry-After", tc.header)
+			}
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		for name, p := range map[string]JSONClient{
+			"openrouter":        newTestOpenRouterClient(t, srv.URL, "x/y", nil),
+			"openai_compatible": newTestOAICompatClient(t, srv.URL, "m", ""),
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				_, err := p.CompleteJSON(context.Background(), JSONRequest{Task: "t"})
+				var retry *Retryable
+				if !errors.As(err, &retry) {
+					t.Fatalf("err = %v, want *Retryable", err)
+				}
+				if retry.RetryAfter != tc.want {
+					t.Errorf("RetryAfter = %v, want %v", retry.RetryAfter, tc.want)
+				}
+				if tc.status == http.StatusTooManyRequests {
+					if retry.Reason != reasonHTTP429 || !strings.HasPrefix(retry.Err.Error(), "status 429: ") {
+						t.Errorf("Reason=%q Err=%q, want http_429 and status 429: prefix", retry.Reason, retry.Err)
+					}
+				}
+			})
+		}
+		srv.Close()
 	}
 }
