@@ -295,3 +295,121 @@ func TestOpenAICompatible_SE221_09_NoUserinfoEndpointUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// [F221-11] TestOpenAICompatible_SE221_11_HostlessBaseURL pins that BASE_URL
+// shapes which parse cleanly but carry no host are refused at construction
+// with the fixed error, and the credential never appears in it.
+func TestOpenAICompatible_SE221_11_HostlessBaseURL(t *testing.T) {
+	const want = "openai-compatible: BASE_URL must be an http:// or https:// URL"
+	for _, tc := range []struct{ name, baseURL string }{
+		{"opaque", "https:TOKENSENTINEL9@gw.example"},
+		{"one_slash", "https:/TOKENSENTINEL9@gw.example"},
+		{"three_slash", "https:///TOKENSENTINEL9@gw.example"},
+		{"user_pass", "https:u:PWSENTINEL9@gw.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: tc.baseURL, Model: "m"})
+			if err == nil {
+				t.Fatalf("want a config error, got client %v", c)
+			}
+			if err.Error() != want {
+				t.Errorf("error = %q, want %q", err.Error(), want)
+			}
+			if c != nil {
+				t.Errorf("client = %v, want nil", c)
+			}
+			if strings.Contains(err.Error(), "SENTINEL9") {
+				t.Errorf("error echoes the secret: %q", err.Error())
+			}
+		})
+	}
+}
+
+// [F222-01] TestOpenAICompatible_SE222_01_AtWithoutUserinfo pins that an "@"
+// url.Parse did not take as userinfo (credential with an unencoded / ? or #)
+// is refused with the fixed error, while ordinary shapes still build.
+func TestOpenAICompatible_SE222_01_AtWithoutUserinfo(t *testing.T) {
+	const want = "openai-compatible: BASE_URL must be an http:// or https:// URL"
+	for _, tc := range []struct {
+		name, baseURL string
+		reject        bool
+	}{
+		{"slash_in_user_token", "https://TOKENSENTINEL9/x@gw.example", true},
+		{"port_digits_then_slash", "https://u:1234/PWSENTINEL9@gw.example", true},
+		{"query_at", "https://gw.example/v1?k=TOKENSENTINEL9@x", true},
+		{"fragment_at", "https://gw.example/v1#TOKENSENTINEL9@x", true},
+		{"userinfo_parsed", "https://u:pw@gw.example", false},
+		{"no_at", "https://gw.example/v1", false},
+		// [F222-05] userinfo parsed, but an unencoded "@" in the password spills
+		// into path / query: reject. "@" inside the password with nothing after
+		// it to split on parses cleanly: accept.
+		{"pw_at_then_slash", "https://u:p@h/PWSENTINEL9@gw.example", true},
+		{"pw_at_then_query", "https://u:p@h?PWSENTINEL9@gw.example", true},
+		{"pw_at_parsed", "https://u:p@ss@gw.example", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: tc.baseURL, Model: "m"})
+			if !tc.reject {
+				if err != nil || c == nil {
+					t.Fatalf("want a client, got c=%v err=%v", c, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("want a config error, got client %v", c)
+			}
+			if err.Error() != want {
+				t.Errorf("error = %q, want %q", err.Error(), want)
+			}
+			if c != nil {
+				t.Errorf("client = %v, want nil", c)
+			}
+			if strings.Contains(err.Error(), "SENTINEL9") {
+				t.Errorf("error echoes the secret: %q", err.Error())
+			}
+		})
+	}
+}
+
+// [F221-10] TestOpenAICompatible_SE221_10_RedirectAuth calls the CheckRedirect of the client the
+// public constructor built (the one net/http invokes while following a
+// redirect) and asserts what happens to Authorization on the next hop.
+// CheckRedirect's own return value is ignored: IsSafeURL may need DNS, and
+// the header strip runs before it.
+func TestOpenAICompatible_SE221_10_RedirectAuth(t *testing.T) {
+	const basic = "Basic dTpwdw=="
+	for _, tc := range []struct {
+		name, baseURL, apiKey, target, nextAuth, want string
+	}{
+		{"port_change", "https://u:pw@93.184.216.34:8443", "", "https://93.184.216.34:9443/x", basic, ""},
+		{"https_to_http_downgrade", "https://u:pw@93.184.216.34", "", "http://93.184.216.34/x", basic, ""},
+		{"subdomain", "https://u:pw@gw.test", "", "https://evil.gw.test/x", basic, ""},
+		{"same_origin_keeps_basic", "https://u:pw@93.184.216.34:8443", "", "https://93.184.216.34:8443/other/path", basic, basic},
+		{"api_key_keeps_bearer", "https://u:pw@93.184.216.34:8443", "k", "https://93.184.216.34:9443/x", "Bearer k", "Bearer k"},
+		{"no_userinfo_untouched", "https://93.184.216.34:8443", "", "https://93.184.216.34:9443/x", "Bearer k", "Bearer k"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: tc.baseURL, Model: "m", APIKey: tc.apiKey})
+			if err != nil || c == nil {
+				t.Fatalf("construct: c=%v err=%v", c, err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			first, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, nil)
+			if err != nil {
+				t.Fatalf("first request: %v", err)
+			}
+			next, err := http.NewRequestWithContext(ctx, http.MethodPost, tc.target, nil)
+			if err != nil {
+				t.Fatalf("next request: %v", err)
+			}
+			// net/http copies the first request's headers onto the redirect
+			// request before it calls CheckRedirect; mimic that by hand.
+			next.Header.Set("Authorization", tc.nextAuth)
+			_ = c.http.CheckRedirect(next, []*http.Request{first})
+			if got := next.Header.Get("Authorization"); got != tc.want {
+				t.Errorf("Authorization on next hop = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

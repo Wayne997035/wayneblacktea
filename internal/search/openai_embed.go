@@ -56,7 +56,14 @@ func NewOpenAICompatibleEmbeddingClient(baseURL, model, apiKey string) (*OpenAIC
 	// construction time so Ollama/vLLM on localhost or a private network work.
 	// DNS-rebinding protection is enforced at connect time by SafeDial.
 	parsed, err := url.Parse(baseURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	// [F221-11] Shapes such as `https:TOKEN@gw` parse cleanly with an empty
+	// host; the whole string would then land in the endpoint and every call
+	// would echo it. Reject them here with the same fixed, non-echo error.
+	// [F222-01][F222-05] An "@" left after removing the userinfo (a credential
+	// with an unencoded / ? or #, with or without a parsed userinfo) means the
+	// credential would land in the endpoint; reject that too.
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
+		httpguard.AtOutsideUserinfo(parsed) {
 		return nil, errors.New("openai-compatible-embed: BASE_URL must be an http:// or https:// URL")
 	}
 	if host := parsed.Hostname(); host != "" {
@@ -81,6 +88,12 @@ func NewOpenAICompatibleEmbeddingClient(baseURL, model, apiKey string) (*OpenAIC
 		userinfo = parsed.User
 		parsed.User = nil
 		endpoint = strings.TrimRight(parsed.String(), "/") + "/v1/embeddings"
+	}
+	if userinfo != nil && apiKey == "" {
+		// [F221-10] the Basic credential is set by hand per request, so net/http
+		// would carry it over port / scheme / subdomain redirects. Limit it to
+		// same-origin hops. The Bearer (API key) path is deliberately untouched.
+		safeClient.CheckRedirect = httpguard.StripAuthOnCrossOrigin(safeClient.CheckRedirect)
 	}
 	return &OpenAICompatibleEmbeddingClient{
 		apiKey:   apiKey,
@@ -125,7 +138,8 @@ func (c *OpenAICompatibleEmbeddingClient) Embed(ctx context.Context, text string
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	} else if c.userinfo != nil {
-		// [SE221-09] same header net/http would have derived from URL userinfo.
+		// [SE221-09] same header net/http would have derived from URL userinfo;
+		// [F221-10] limited to same-origin hops by the CheckRedirect wrapper.
 		p, _ := c.userinfo.Password()
 		req.SetBasicAuth(c.userinfo.Username(), p)
 	}

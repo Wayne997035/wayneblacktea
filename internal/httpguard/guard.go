@@ -8,10 +8,12 @@ package httpguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -209,6 +211,49 @@ func NewSafeHTTPClient() *http.Client {
 			return nil
 		},
 	}
+}
+
+// StripAuthOnCrossOrigin wraps a CheckRedirect so an explicitly set
+// Authorization header does not follow a redirect that leaves the first
+// request's origin (scheme + host:port).
+//
+// [F221-10] net/http only drops Authorization when the hostname changes to a
+// non-subdomain; a port change, https->http downgrade or subdomain hop keeps
+// it. That is fine for the implicit URL-userinfo Basic net/http derives
+// itself, but not for one set by hand with SetBasicAuth. net/http copies the
+// headers onto the redirect request before calling CheckRedirect, so deleting
+// the header here is what the next hop actually sends.
+//
+// The strip runs BEFORE base on purpose: base (IsSafeURL) may fail on DNS and
+// return early, and the credential must be gone either way. A nil base falls
+// back to net/http's default limit of 10 redirects ([F222-03]), because
+// installing this wrapper makes Client.CheckRedirect non-nil and net/http then
+// no longer applies its own default. The origin comparison is a raw string
+// compare, so `gw` vs `gw:443` counts as cross-origin (fail-closed: a 401,
+// not a leak).
+func StripAuthOnCrossOrigin(base func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && (req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host) {
+			req.Header.Del("Authorization")
+		}
+		if base == nil {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		}
+		return base(req, via)
+	}
+}
+
+// AtOutsideUserinfo reports whether u, with its userinfo removed, still
+// contains "@". [F222-05] A credential with an unencoded "@" followed by
+// / ? or # parses with part of it spilling into the path, query or
+// fragment; the endpoint built from that URL would then carry it.
+func AtOutsideUserinfo(u *url.URL) bool {
+	c := *u
+	c.User = nil
+	return strings.Contains(c.String(), "@")
 }
 
 // SetClientBudget gives c a single, coherent time budget for one request:

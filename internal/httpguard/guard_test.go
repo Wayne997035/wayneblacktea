@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -501,4 +502,222 @@ func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 	})
+}
+
+// [F221-10] testBasicAuth is the Authorization value the redirect tests carry.
+const testBasicAuth = "Basic x"
+
+// [F221-10] redirectAuthFlow sends a request carrying `Authorization: Basic x`
+// to srvA, which answers 307 to dest(srvB.URL, srvA.URL); it returns the
+// Authorization value the redirect target saw.
+func redirectAuthFlow(t *testing.T, client *http.Client, sameServer bool) string {
+	t.Helper()
+	var seen string
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Get("Authorization")
+	}))
+	defer srvB.Close()
+	var srvAURL string
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/dest" {
+			seen = r.Header.Get("Authorization")
+			return
+		}
+		target := srvB.URL
+		if sameServer {
+			target = srvAURL + "/dest"
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+	}))
+	defer srvA.Close()
+	srvAURL = srvA.URL
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srvA.URL, nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", testBasicAuth)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	_ = resp.Body.Close()
+	return seen
+}
+
+// [F221-10] TestStripAuthOnCrossOrigin_CrossPortDropsAuth drives a real
+// cross-port 307 (same hostname) through two httptest servers. The plain
+// client row is the control: net/http itself keeps the header there.
+func TestStripAuthOnCrossOrigin_CrossPortDropsAuth(t *testing.T) {
+	allow := func(*http.Request, []*http.Request) error { return nil }
+	t.Run("control_plain_client_keeps_auth", func(t *testing.T) {
+		if got := redirectAuthFlow(t, &http.Client{}, false); got != testBasicAuth {
+			t.Fatalf("control: plain client sent %q, want %q (control row is vacuous otherwise)", got, testBasicAuth)
+		}
+	})
+	t.Run("wrapped_client_drops_auth", func(t *testing.T) {
+		c := &http.Client{CheckRedirect: httpguard.StripAuthOnCrossOrigin(allow)}
+		if got := redirectAuthFlow(t, c, false); got != "" {
+			t.Errorf("cross-port redirect carried Authorization %q", got)
+		}
+	})
+	t.Run("wrapped_client_same_origin_keeps_auth", func(t *testing.T) {
+		c := &http.Client{CheckRedirect: httpguard.StripAuthOnCrossOrigin(allow)}
+		if got := redirectAuthFlow(t, c, true); got != testBasicAuth {
+			t.Errorf("same-origin redirect sent %q, want %q", got, testBasicAuth)
+		}
+	})
+}
+
+func mustReq(t *testing.T, rawURL string) *http.Request {
+	t.Helper()
+	r, err := http.NewRequestWithContext(context.Background(), http.MethodPost, rawURL, nil)
+	if err != nil {
+		t.Fatalf("new request %q: %v", rawURL, err)
+	}
+	return r
+}
+
+// [F221-10] TestStripAuthOnCrossOrigin_EmptyVia: no hop history means nothing
+// to compare against; must not panic and must hand back base's result.
+func TestStripAuthOnCrossOrigin_EmptyVia(t *testing.T) {
+	sentinel := errors.New("base-result")
+	req := mustReq(t, "https://gw.test/x")
+	req.Header.Set("Authorization", testBasicAuth)
+	got := httpguard.StripAuthOnCrossOrigin(func(*http.Request, []*http.Request) error { return sentinel })(req, nil)
+	if !errors.Is(got, sentinel) {
+		t.Errorf("err = %v, want base result", got)
+	}
+	if req.Header.Get("Authorization") != testBasicAuth {
+		t.Errorf("header touched with empty via: %q", req.Header.Get("Authorization"))
+	}
+}
+
+// [F221-10] TestStripAuthOnCrossOrigin_BaseErrorStillStrips: the strip happens
+// before base, so base failing (e.g. DNS in IsSafeURL) cannot leave it behind.
+func TestStripAuthOnCrossOrigin_BaseErrorStillStrips(t *testing.T) {
+	sentinel := errors.New("base-failed")
+	first := mustReq(t, "https://gw.test:8443/x")
+	next := mustReq(t, "https://gw.test:9443/x")
+	next.Header.Set("Authorization", testBasicAuth)
+	got := httpguard.StripAuthOnCrossOrigin(func(*http.Request, []*http.Request) error { return sentinel })(next, []*http.Request{first})
+	if !errors.Is(got, sentinel) {
+		t.Errorf("err = %v, want base error", got)
+	}
+	if next.Header.Get("Authorization") != "" {
+		t.Errorf("Authorization survived a failing base: %q", next.Header.Get("Authorization"))
+	}
+}
+
+// [F221-10] TestStripAuthOnCrossOrigin_NilBase: a nil base must not panic.
+func TestStripAuthOnCrossOrigin_NilBase(t *testing.T) {
+	first := mustReq(t, "https://gw.test/x")
+	next := mustReq(t, "http://gw.test/x")
+	next.Header.Set("Authorization", testBasicAuth)
+	if err := httpguard.StripAuthOnCrossOrigin(nil)(next, []*http.Request{first}); err != nil {
+		t.Errorf("err = %v, want nil", err)
+	}
+	if next.Header.Get("Authorization") != "" {
+		t.Errorf("downgrade kept Authorization: %q", next.Header.Get("Authorization"))
+	}
+}
+
+// [F222-03] TestStripAuthOnCrossOrigin_NilBaseStopsAfter10: installing the
+// wrapper makes Client.CheckRedirect non-nil, so net/http no longer applies its
+// default 10-redirect cap; a nil base must keep that cap itself.
+func TestStripAuthOnCrossOrigin_NilBaseStopsAfter10(t *testing.T) {
+	tests := []struct {
+		name    string
+		hops    int
+		wantErr bool
+	}{
+		{"len_10_stops", 10, true},
+		{"len_9_allows", 9, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			via := make([]*http.Request, tc.hops)
+			for i := range via {
+				via[i] = mustReq(t, "https://gw.test/x")
+			}
+			err := httpguard.StripAuthOnCrossOrigin(nil)(mustReq(t, "https://gw.test/y"), via)
+			if tc.wantErr {
+				if err == nil || err.Error() != "stopped after 10 redirects" {
+					t.Fatalf("err = %v, want \"stopped after 10 redirects\"", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// [F222-02] TestStripAuthOnCrossOrigin_MultiHopComparesFirstHop: every hop is
+// compared with via[0], not with the previous hop. Both rows flip under a
+// "compare with the previous hop" implementation, so they pin via[0].
+func TestStripAuthOnCrossOrigin_MultiHopComparesFirstHop(t *testing.T) {
+	tests := []struct {
+		name     string
+		nextURL  string
+		wantAuth string
+	}{
+		{"second_hop_stays_cross_origin", "https://gw.test:9443/end", ""},
+		{"back_to_first_origin_keeps", "https://gw.test:8443/back", testBasicAuth},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			via := []*http.Request{
+				mustReq(t, "https://gw.test:8443/x"),
+				mustReq(t, "https://gw.test:9443/mid"),
+			}
+			next := mustReq(t, tc.nextURL)
+			next.Header.Set("Authorization", testBasicAuth)
+			allow := func(*http.Request, []*http.Request) error { return nil }
+			if err := httpguard.StripAuthOnCrossOrigin(allow)(next, via); err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if got := next.Header.Get("Authorization"); got != tc.wantAuth {
+				t.Errorf("Authorization = %q, want %q", got, tc.wantAuth)
+			}
+		})
+	}
+}
+
+// TestAtOutsideUserinfo pins the F222-05 invariant: after removing userinfo,
+// the URL must not still contain "@".
+func TestAtOutsideUserinfo(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"pw_at_then_slash", "https://user:p@ss/word@gw.example", true},
+		{"pw_at_then_query", "https://u:p@h?PW@gw.example", true},
+		{"pw_at_then_fragment", "https://u:p@h#PW@gw.example", true},
+		{"no_user_slash", "https://TOK/x@gw.example", true},
+		{"no_user_query", "https://gw.example/v1?k=T@x", true},
+		{"pw_at_parsed", "https://u:p@ss@gw.example", false},
+		{"pw_pct40", "https://u:p%40ss@gw.example", false},
+		{"path_pct40", "https://gw.example/a%40b", false},
+		{"plain_userinfo", "https://u:pw@gw.example", false},
+		{"no_at", "https://gw.example/v1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := url.Parse(tc.raw)
+			if err != nil {
+				t.Fatalf("url.Parse(%q): %v", tc.raw, err)
+			}
+			if got := httpguard.AtOutsideUserinfo(u); got != tc.want {
+				t.Errorf("AtOutsideUserinfo(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
 }
