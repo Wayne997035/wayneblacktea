@@ -16,6 +16,11 @@ import (
 	"time"
 )
 
+// wantFreeRouter is literal on purpose: the requirement (decision 98eebdbd) is
+// this exact string. Comparing with defaultOpenRouterModel would move with the
+// code and pin nothing.
+const wantFreeRouter = "openrouter/free"
+
 // makeOpenRouterResponse wraps content in the choices[0].message envelope.
 func makeOpenRouterResponse(content string) string {
 	resp := map[string]any{
@@ -94,7 +99,7 @@ func TestOpenRouter_JSONModeAndModelField(t *testing.T) {
 		t.Fatalf("CompleteJSON: %v", err)
 	}
 
-	if got, _ := captured["model"].(string); got != defaultOpenRouterModel {
+	if got, _ := captured["model"].(string); got != wantFreeRouter {
 		t.Errorf("model = %v, want openrouter/free", captured["model"])
 	}
 	if _, hasModels := captured["models"]; hasModels {
@@ -256,14 +261,14 @@ func TestNewOpenRouterClient_F1207_56_DefaultsToFreeRouter(t *testing.T) {
 	if c == nil {
 		t.Fatal("client is nil")
 	}
-	if c.Model() != defaultOpenRouterModel {
-		t.Errorf("Model() = %q, want %s", c.Model(), defaultOpenRouterModel)
+	if c.Model() != wantFreeRouter {
+		t.Errorf("Model() = %q, want %s", c.Model(), wantFreeRouter)
 	}
 	// White-box: the default lives in model, not in a one-element models list.
-	if c.model != defaultOpenRouterModel || len(c.models) != 0 {
-		t.Errorf("model = %q, models = %v, want %s and none", c.model, c.models, defaultOpenRouterModel)
+	if c.model != wantFreeRouter || len(c.models) != 0 {
+		t.Errorf("model = %q, models = %v, want %s and none", c.model, c.models, wantFreeRouter)
 	}
-	if n := countLines(buf.String(), "level=INFO", "llm: openrouter model not set, using default", "model="+defaultOpenRouterModel); n != 1 {
+	if n := countLines(buf.String(), "level=INFO", "llm: openrouter model not set, using default", "model="+wantFreeRouter); n != 1 {
 		t.Errorf("%d matching INFO lines, want 1\n%s", n, buf.String())
 	}
 	if strings.Contains(buf.String(), "KEYSENTINEL") {
@@ -284,8 +289,8 @@ func TestNewOpenRouterClient_F1207_56_DefaultsToFreeRouter(t *testing.T) {
 		if _, err := c.CompleteJSON(context.Background(), req); err != nil {
 			t.Fatalf("CompleteJSON: %v", err)
 		}
-		if body["model"] != defaultOpenRouterModel {
-			t.Errorf("body model = %v, want %s", body["model"], defaultOpenRouterModel)
+		if body["model"] != wantFreeRouter {
+			t.Errorf("body model = %v, want %s", body["model"], wantFreeRouter)
 		}
 		if _, has := body["models"]; has {
 			t.Errorf("body has models = %v, want absent", body["models"])
@@ -303,7 +308,7 @@ func TestNewOpenRouterClient_F1207_56_BlankAndExplicit(t *testing.T) {
 		wantModel string
 		wantInfo  bool
 	}{
-		{"blank model uses default", OpenRouterConfig{APIKey: "k", Model: "   "}, defaultOpenRouterModel, true},
+		{"blank model uses default", OpenRouterConfig{APIKey: "k", Model: "   "}, wantFreeRouter, true},
 		{"explicit model", OpenRouterConfig{APIKey: "k", Model: "m"}, "m", false},
 		{"models list", OpenRouterConfig{APIKey: "k", Models: []string{"a:free", "b:free"}}, "a:free|b:free", false},
 		{
@@ -325,13 +330,13 @@ func TestNewOpenRouterClient_F1207_56_BlankAndExplicit(t *testing.T) {
 			if got := strings.Contains(buf.String(), infoMsg); got != tc.wantInfo {
 				t.Errorf("INFO present = %v, want %v\n%s", got, tc.wantInfo, buf.String())
 			}
-			if !tc.wantInfo && strings.Contains(c.Model(), defaultOpenRouterModel) {
+			if !tc.wantInfo && strings.Contains(c.Model(), wantFreeRouter) {
 				t.Errorf("default applied anyway: Model() = %q", c.Model())
 			}
 		})
 	}
 	t.Run("missing key stays nil without INFO", func(t *testing.T) {
-		for _, cfg := range []OpenRouterConfig{{Model: defaultOpenRouterModel}, {}} {
+		for _, cfg := range []OpenRouterConfig{{Model: wantFreeRouter}, {}} {
 			buf := captureLogs(t)
 			c, err := NewOpenRouterClient(cfg)
 			if c != nil || err != nil {
