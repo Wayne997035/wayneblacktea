@@ -170,6 +170,11 @@ func TestNewOpenAICompatibleEmbeddingClient_SE221_01_NoEcho(t *testing.T) {
 		{"c_bad_percent_escape", "https://u:PWSENTINEL9%zz@public-api.test/"},
 		{"d_missing_scheme", "u:PWSENTINEL9@public-api.test:11434"},
 		{"e_missing_scheme_token_in_user", "PWSENTINEL9@public-api.test"},
+		// [F221-11] hostless shapes: parse OK, empty Host.
+		{"f_hostless_opaque", "https:TOKENSENTINEL9@gw.example"},
+		{"g_hostless_one_slash", "https:/TOKENSENTINEL9@gw.example"},
+		{"h_hostless_three_slash", "https:///TOKENSENTINEL9@gw.example"},
+		{"i_hostless_user_pass", "https:u:PWSENTINEL9@gw.example"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,5 +262,34 @@ func TestOpenAICompatibleEmbedding_SE221_09_NoUserinfoEndpointUnchanged(t *testi
 		if want := strings.TrimRight(baseURL, "/") + "/v1/embeddings"; c.endpoint != want {
 			t.Errorf("%q: endpoint = %q, want %q", baseURL, c.endpoint, want)
 		}
+	}
+}
+
+// [F221-11] TestOpenAICompatibleEmbedding_SE221_11_HostlessBaseURL pins that
+// BASE_URL shapes which parse cleanly but carry no host are refused at
+// construction with the fixed error, and the credential never appears in it.
+func TestOpenAICompatibleEmbedding_SE221_11_HostlessBaseURL(t *testing.T) {
+	const want = "openai-compatible-embed: BASE_URL must be an http:// or https:// URL"
+	for _, tc := range []struct{ name, baseURL string }{
+		{"opaque", "https:TOKENSENTINEL9@gw.example"},
+		{"one_slash", "https:/TOKENSENTINEL9@gw.example"},
+		{"three_slash", "https:///TOKENSENTINEL9@gw.example"},
+		{"user_pass", "https:u:PWSENTINEL9@gw.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewOpenAICompatibleEmbeddingClient(tc.baseURL, "m", "")
+			if err == nil {
+				t.Fatalf("want a config error, got client %v", c)
+			}
+			if err.Error() != want {
+				t.Errorf("error = %q, want %q", err.Error(), want)
+			}
+			if c != nil {
+				t.Errorf("client = %v, want nil", c)
+			}
+			if strings.Contains(err.Error(), "SENTINEL9") {
+				t.Errorf("error echoes the secret: %q", err.Error())
+			}
+		})
 	}
 }

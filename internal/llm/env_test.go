@@ -369,6 +369,11 @@ func TestBuildChainFromEnv_SE221_01_MalformedBaseURLNoSecret(t *testing.T) {
 		{"c_bad_percent_escape", "https://u:PWSENTINEL9%zz@public-api.test/"},
 		{"d_missing_scheme", "u:PWSENTINEL9@public-api.test:11434"},
 		{"e_missing_scheme_token_in_user", "PWSENTINEL9@public-api.test"},
+		// [F221-11] hostless shapes: parse OK, empty Host.
+		{"f_hostless_opaque", "https:TOKENSENTINEL9@gw.example"},
+		{"g_hostless_one_slash", "https:/TOKENSENTINEL9@gw.example"},
+		{"h_hostless_three_slash", "https:///TOKENSENTINEL9@gw.example"},
+		{"i_hostless_user_pass", "https:u:PWSENTINEL9@gw.example"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -56,7 +56,10 @@ func NewOpenAICompatibleEmbeddingClient(baseURL, model, apiKey string) (*OpenAIC
 	// construction time so Ollama/vLLM on localhost or a private network work.
 	// DNS-rebinding protection is enforced at connect time by SafeDial.
 	parsed, err := url.Parse(baseURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	// [F221-11] Shapes such as `https:TOKEN@gw` parse cleanly with an empty
+	// host; the whole string would then land in the endpoint and every call
+	// would echo it. Reject them here with the same fixed, non-echo error.
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, errors.New("openai-compatible-embed: BASE_URL must be an http:// or https:// URL")
 	}
 	if host := parsed.Hostname(); host != "" {

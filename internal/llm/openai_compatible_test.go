@@ -295,3 +295,32 @@ func TestOpenAICompatible_SE221_09_NoUserinfoEndpointUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// [F221-11] TestOpenAICompatible_SE221_11_HostlessBaseURL pins that BASE_URL
+// shapes which parse cleanly but carry no host are refused at construction
+// with the fixed error, and the credential never appears in it.
+func TestOpenAICompatible_SE221_11_HostlessBaseURL(t *testing.T) {
+	const want = "openai-compatible: BASE_URL must be an http:// or https:// URL"
+	for _, tc := range []struct{ name, baseURL string }{
+		{"opaque", "https:TOKENSENTINEL9@gw.example"},
+		{"one_slash", "https:/TOKENSENTINEL9@gw.example"},
+		{"three_slash", "https:///TOKENSENTINEL9@gw.example"},
+		{"user_pass", "https:u:PWSENTINEL9@gw.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: tc.baseURL, Model: "m"})
+			if err == nil {
+				t.Fatalf("want a config error, got client %v", c)
+			}
+			if err.Error() != want {
+				t.Errorf("error = %q, want %q", err.Error(), want)
+			}
+			if c != nil {
+				t.Errorf("client = %v, want nil", c)
+			}
+			if strings.Contains(err.Error(), "SENTINEL9") {
+				t.Errorf("error echoes the secret: %q", err.Error())
+			}
+		})
+	}
+}
