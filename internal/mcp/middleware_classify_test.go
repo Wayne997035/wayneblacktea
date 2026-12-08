@@ -1040,50 +1040,9 @@ func TestMaybeClassifyToolCall_NilGuardReturnsInstant(t *testing.T) {
 
 // --- helpers ---
 
-// mockDecisionStoreWithAll supports returning existing decisions for dedup testing.
-type mockDecisionStoreWithAll struct {
-	mu       sync.Mutex
-	existing []db.Decision
-	logs     []decisionLog
-}
-
-func (m *mockDecisionStoreWithAll) Log(_ context.Context, p decision.LogParams) (*db.Decision, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.logs = append(m.logs, decisionLog{params: p})
-	return &db.Decision{}, nil
-}
-
-func (m *mockDecisionStoreWithAll) All(_ context.Context, _ int32) ([]db.Decision, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.existing, nil
-}
-
-func (m *mockDecisionStoreWithAll) ByRepo(_ context.Context, _ string, _, _ int32) ([]db.Decision, error) {
-	return nil, nil
-}
-
-func (m *mockDecisionStoreWithAll) ByProject(_ context.Context, _ uuid.UUID, _, _ int32) ([]db.Decision, error) {
-	return nil, nil
-}
-
-func (m *mockDecisionStoreWithAll) ByTask(_ context.Context, _ uuid.UUID, _ int32) ([]db.Decision, error) {
-	return nil, nil
-}
-
-func (m *mockDecisionStoreWithAll) SearchByCosine(_ context.Context, _ []float32, _ int) ([]db.Decision, error) {
-	return nil, nil
-}
-
-func (m *mockDecisionStoreWithAll) List(_ context.Context, _ decision.ListParams) ([]db.Decision, error) {
-	return nil, nil
-}
-
 // Compile-time interface assertions.
 var (
 	_ decision.StoreIface = (*mockDecisionStore)(nil)
-	_ decision.StoreIface = (*mockDecisionStoreWithAll)(nil)
 	_ gtd.StoreIface      = (*mockClassifyGTDStore)(nil)
 	_ proposal.StoreIface = (*mockProposalStore)(nil)
 )

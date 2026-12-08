@@ -418,8 +418,8 @@ func (s *Server) backendKind() string {
 }
 
 // WithClassifier wires an ActivityClassifier into the server so that
-// significant MCP tool calls are automatically classified for implicit
-// decisions and follow-up tasks. Passing nil is valid and disables
+// significant MCP tool calls are automatically classified for follow-up
+// tasks (decisions come only from the drafter). Passing nil is valid and disables
 // auto-classification (e.g. when CLAUDE_API_KEY is not set).
 func (s *Server) WithClassifier(clf *ai.ActivityClassifier) *Server {
 	s.classifier = clf
