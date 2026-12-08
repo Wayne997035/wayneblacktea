@@ -110,8 +110,8 @@ const drafterMaxAlternativeBytes = 100
 const drafterSystemPrompt = "You draft decision-record proposals from MCP tool activity. " +
 	"Only emit a non-empty title for activities that imply an architectural, " +
 	"design, scope, or process decision with trade-offs " +
-	"(e.g. add_task introducing a new feature direction, complete_task " +
-	"shipping a redesigned API, confirm_plan adopting a new approach). " +
+	"(e.g. upsert_project_arch recording a redesigned API or a new " +
+	"architecture, update_project_status pausing or closing a project). " +
 	"For routine flips (status updates, marking a procedural memory used, " +
 	"incremental progress), return an empty title — the middleware drops " +
 	"empty drafts. " +

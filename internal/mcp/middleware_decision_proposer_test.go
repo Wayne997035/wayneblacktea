@@ -18,9 +18,11 @@ import (
 )
 
 // testTool is the canonical tool name used across test cases: a member of
-// significantTools, the only set that triggers the proposer [F1207-06].
-// Constant so a single literal change covers every fireProposer call.
-const testTool = "complete_task"
+// significantTools, the only set that triggers the proposer [F1207-06], and
+// not in drafterSkipTools. [F1208-40] moved it off complete_task, which no
+// longer drafts. Constant so a single literal change covers every
+// fireProposer call.
+const testTool = "upsert_project_arch"
 
 // stubProposerDisciplineStore is a minimal discipline.Store implementation used by
 // the proposer middleware tests. It only needs RecentDecisionTimes.
@@ -741,10 +743,11 @@ func indexOf(haystack, needle string) int {
 }
 
 // TestF1207_06_ProposerTriggersOnlyForSignificantTools: add_task (mutating but
-// not significant) must not reach the drafter at all, while complete_task
+// not significant) must not reach the drafter at all, while upsert_project_arch
 // (significant) reaches it exactly once — the second half is the positive
 // control proving the first half's silence is not a broken harness.
-// [F1207-06]
+// [F1207-06] [F1208-40] [F1208-41] complete_task is no longer significant (and
+// is also in drafterSkipTools), so its row expects no draft.
 func TestF1207_06_ProposerTriggersOnlyForSignificantTools(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -754,7 +757,8 @@ func TestF1207_06_ProposerTriggersOnlyForSignificantTools(t *testing.T) {
 	}{
 		{"add_task", 0, 0},
 		{"update_task", 0, 0},
-		{"complete_task", 1, 1},
+		{"complete_task", 0, 0},
+		{"upsert_project_arch", 1, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {
@@ -773,6 +777,73 @@ func TestF1207_06_ProposerTriggersOnlyForSignificantTools(t *testing.T) {
 				t.Errorf("%s: drafter called %d times, want %d", tc.tool, n, tc.wantDrafts)
 			}
 		})
+	}
+}
+
+// TestF1208_40_CompleteTaskDoesNotDraft: complete_task is a pure status update
+// and must not reach the drafter (user decision e0cd4956), while scope-type
+// significant tools still draft. upsert_project_arch and update_project_status
+// are the positive controls: their drafts prove complete_task's silence comes
+// from the gates (significantTools, then drafterSkipTools), not from a broken
+// harness. [F1208-40]
+func TestF1208_40_CompleteTaskDoesNotDraft(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		tool       string
+		wantDrafts int
+	}{
+		{"complete_task", 0},
+		{"upsert_project_arch", 1},
+		{"update_project_status", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.tool, func(t *testing.T) {
+			t.Parallel()
+			client := &stubDrafterClient{
+				out: `{"title":"Ship X","decision":"Adopt Y","rationale":"Z","alternatives":["a"]}`,
+			}
+			srv := newProposerServer(&stubProposerDisciplineStore{}, &stubProposalStore{}, ai.NewDecisionDrafter(client))
+
+			got := fireProposer(t, srv, tc.tool)
+
+			if len(got) != tc.wantDrafts {
+				t.Errorf("%s: %d proposals, want %d", tc.tool, len(got), tc.wantDrafts)
+			}
+			if n := len(client.snapshotRequests()); n != tc.wantDrafts {
+				t.Errorf("%s: drafter called %d times, want %d", tc.tool, n, tc.wantDrafts)
+			}
+		})
+	}
+}
+
+// TestF1208_40_SkipToolsNeverDraft walks every entry of drafterSkipTools so the
+// map rewrite of the old || chain cannot silently drop one. The membership and
+// length checks are the guard: most entries are not in significantTools, so
+// shouldRunDecisionProposer stops them before the skip map. testTool passing
+// every gate is the positive control for that harness. [F1208-40]
+func TestF1208_40_SkipToolsNeverDraft(t *testing.T) {
+	t.Parallel()
+	want := []string{
+		"log_decision", "confirm_plan", "confirm_proposal", "confirm_proposals",
+		"detect_completion_candidates", "reconcile_dashboard", "closeout_session_check",
+		"complete_task",
+	}
+	if len(drafterSkipTools) != len(want) {
+		t.Fatalf("drafterSkipTools has %d entries, want %d", len(drafterSkipTools), len(want))
+	}
+	srv := newProposerServer(&stubProposerDisciplineStore{}, &stubProposalStore{},
+		ai.NewDecisionDrafter(&stubDrafterClient{out: `{"title":"t","decision":"d"}`}))
+	ok := &mcpmsg.CallToolResult{Content: []mcpmsg.Content{mcpmsg.TextContent{Type: "text", Text: "ok"}}}
+	if !srv.shouldRunDecisionProposer(ok, nil, testTool) {
+		t.Fatalf("positive control: shouldRunDecisionProposer(%s) = false, want true", testTool)
+	}
+	for _, tool := range want {
+		if !drafterSkipTools[tool] {
+			t.Errorf("%s missing from drafterSkipTools", tool)
+		}
+		if srv.shouldRunDecisionProposer(ok, nil, tool) {
+			t.Errorf("%s: shouldRunDecisionProposer = true, want false", tool)
+		}
 	}
 }
 

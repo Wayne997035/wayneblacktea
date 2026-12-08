@@ -52,7 +52,7 @@ tools can be invoked by name at any time, expanded or not — pinned by
 | `list_tasks` | GTD | R | No | No |
 | `add_task` | GTD | W | No | No |
 | `update_task` | GTD | W | No | No |
-| `complete_task` | GTD | W | Yes | No |
+| `complete_task` | GTD | W | No | No |
 | `delete_task` | GTD | W | No | No |
 | `get_task` | GTD | R | No | No |
 | `set_task_status` | GTD | W | No | No |
@@ -283,7 +283,7 @@ Updates one or more mutable fields of a task. All params except `task_id` are op
 
 ### `complete_task`
 
-`task_id` (UUID, or an 8+ char unique prefix of one) required. Optional `artifact` (PR URL / SHA). **Significant.**
+`task_id` (UUID, or an 8+ char unique prefix of one) required. Optional `artifact` (PR URL / SHA). Not significant: a pure status update triggers no classifier or decision-draft LLM call.
 
 > "Call `complete_task` with task_id=TASK_UUID, artifact='https://github.com/.../pull/42'."
 
@@ -435,7 +435,7 @@ If `last_discussed_at` is not supplied the server sets it to the current time au
 
 ### `promote_vision_to_task`
 
-Atomically creates a GTD task and marks the vision item `status=promoted`. **Significant.**
+Atomically creates a GTD task and marks the vision item `status=promoted`.
 
 `id` (vision item UUID) required.
 
