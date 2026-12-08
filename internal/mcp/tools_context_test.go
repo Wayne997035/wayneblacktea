@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ const todayContextAdversarialBudgetRunes = 10_245
 
 // todayContextTestGTDStore embeds noopGTDStore (tools_contextpack_fakes_test.go)
 // and overrides exactly the four lookups handleGetTodayContext performs, so a
-// test can hand each of them a fixture, an error, or an artificial latency
+// test can hand each of them a fixture, an error, or a shared lookupBarrier
 // (the latter backs the concurrency proof).
 type todayContextTestGTDStore struct {
 	noopGTDStore
@@ -74,26 +75,26 @@ type todayContextTestGTDStore struct {
 	progressErr error
 	tasks       []db.Task
 	tasksErr    error
-	delay       time.Duration
+	barrier     *lookupBarrier
 }
 
 func (s todayContextTestGTDStore) ActiveGoals(context.Context) ([]db.Goal, error) {
-	time.Sleep(s.delay)
+	s.barrier.arrive()
 	return s.goals, s.goalsErr
 }
 
 func (s todayContextTestGTDStore) ListActiveProjects(context.Context) ([]db.Project, error) {
-	time.Sleep(s.delay)
+	s.barrier.arrive()
 	return s.projects, s.projectsErr
 }
 
 func (s todayContextTestGTDStore) WeeklyProgress(context.Context) (int64, int64, error) {
-	time.Sleep(s.delay)
+	s.barrier.arrive()
 	return s.completed, s.total, s.progressErr
 }
 
 func (s todayContextTestGTDStore) PullForwardTasks(context.Context, time.Time) ([]db.Task, error) {
-	time.Sleep(s.delay)
+	s.barrier.arrive()
 	return s.tasks, s.tasksErr
 }
 
@@ -104,11 +105,11 @@ type todayContextTestSessionStore struct {
 	noopSessionStore
 	handoff *db.SessionHandoff
 	err     error
-	delay   time.Duration
+	barrier *lookupBarrier
 }
 
 func (s todayContextTestSessionStore) LatestHandoff(context.Context) (*db.SessionHandoff, error) {
-	time.Sleep(s.delay)
+	s.barrier.arrive()
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -121,9 +122,9 @@ func (s todayContextTestSessionStore) LatestHandoff(context.Context) (*db.Sessio
 // todayContextTestSnapshotStore is a snapshot.StoreIface fake for the
 // best-effort latest_status_snapshot lookup.
 type todayContextTestSnapshotStore struct {
-	snap  *snapshot.Snapshot
-	err   error
-	delay time.Duration
+	snap    *snapshot.Snapshot
+	err     error
+	barrier *lookupBarrier
 }
 
 var _ snapshot.StoreIface = todayContextTestSnapshotStore{}
@@ -137,7 +138,7 @@ func (s todayContextTestSnapshotStore) Write(
 func (s todayContextTestSnapshotStore) LatestFresh(
 	context.Context, string, time.Duration,
 ) (*snapshot.Snapshot, error) {
-	time.Sleep(s.delay)
+	s.barrier.arrive()
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -1419,38 +1420,91 @@ func TestHandleGetTodayContext_PullForwardStoreError(t *testing.T) {
 // concurrency
 // ---------------------------------------------------------------------------
 
+// lookupBarrier is the concurrency proof's rendezvous. Every fake lookup that
+// carries it calls arrive(), which records how many lookups are in flight at
+// once and holds each one until all `want` have arrived — or until `timeout`
+// passes, so a serial implementation finishes slowly instead of hanging.
+// maxInFlight == want is only reachable when every lookup ran at the same
+// time, however busy the machine is; a wall-clock bound is not (a 200 ms
+// bound went red on a loaded CI runner at 287 ms with the lookups parallel).
+type lookupBarrier struct {
+	want    int
+	timeout time.Duration
+	release chan struct{}
+
+	mu          sync.Mutex
+	released    bool
+	arrivals    int
+	inFlight    int
+	maxInFlight int
+}
+
+func newLookupBarrier(want int, timeout time.Duration) *lookupBarrier {
+	return &lookupBarrier{want: want, timeout: timeout, release: make(chan struct{})}
+}
+
+// arrive is a no-op on a nil barrier, so fixtures that do not exercise
+// concurrency return immediately.
+func (b *lookupBarrier) arrive() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.arrivals++
+	b.inFlight++
+	b.maxInFlight = max(b.maxInFlight, b.inFlight)
+	if !b.released && b.inFlight == b.want {
+		b.released = true
+		close(b.release)
+	}
+	b.mu.Unlock()
+
+	select {
+	case <-b.release:
+	case <-time.After(b.timeout):
+	}
+
+	b.mu.Lock()
+	b.inFlight--
+	b.mu.Unlock()
+}
+
+func (b *lookupBarrier) stats() (arrivals, maxInFlight int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.arrivals, b.maxInFlight
+}
+
 // TestHandleGetTodayContext_FetchesConcurrently proves the six store lookups
-// overlap. Each of them sleeps 60 ms, so a serial implementation needs
-// >= 360 ms while a parallel one needs ~60 ms; the 200 ms bound sits far from
-// both, leaving room for scheduler noise without going flaky.
+// overlap: each one waits at a shared barrier until all six are in flight.
+// Only a concurrent implementation can get all six there at once; a serial
+// one never has more than one in flight (each lookup then gives up after the
+// timeout), so the assertion does not depend on how fast the machine is.
+// [F1208-90]
 func TestHandleGetTodayContext_FetchesConcurrently(t *testing.T) {
 	t.Parallel()
-	const (
-		perCall  = 60 * time.Millisecond
-		serial   = 6 * perCall
-		maxTotal = 200 * time.Millisecond
-	)
+	// ActiveGoals, ListActiveProjects, WeeklyProgress, PullForwardTasks,
+	// LatestHandoff, LatestFresh.
+	const lookups = 6
+	b := newLookupBarrier(lookups, time.Second)
 
 	s := &Server{
-		gtd:           todayContextTestGTDStore{delay: perCall},
-		session:       todayContextTestSessionStore{delay: perCall},
-		snapshotStore: todayContextTestSnapshotStore{delay: perCall},
+		gtd:           todayContextTestGTDStore{barrier: b},
+		session:       todayContextTestSessionStore{barrier: b},
+		snapshotStore: todayContextTestSnapshotStore{barrier: b},
 	}
-
-	start := time.Now()
 	_ = getTodayContextText(t, s)
-	elapsed := time.Since(start)
 
-	t.Logf("6 lookups × %v took %v (serial would be %v)", perCall, elapsed, serial)
-	if elapsed >= maxTotal {
-		t.Errorf("get_today_context took %v, want < %v — the lookups are not running concurrently",
-			elapsed, maxTotal)
+	arrivals, maxInFlight := b.stats()
+	// Guard against a fixture silently not being called, which would make the
+	// in-flight check below meaningless.
+	if arrivals != lookups {
+		t.Fatalf("barrier saw %d lookups, want %d — the fake stores are not all being called",
+			arrivals, lookups)
 	}
-	// Guard against the fixture silently losing its delays, which would make
-	// the bound above meaningless.
-	if elapsed < perCall {
-		t.Errorf("took %v, less than a single lookup (%v) — the fake stores are not being called",
-			elapsed, perCall)
+	if maxInFlight != lookups {
+		t.Errorf("at most %d of %d lookups were in flight at once, want all %d — the lookups are not running concurrently",
+			maxInFlight, lookups, lookups)
 	}
 }
 
