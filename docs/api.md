@@ -41,7 +41,7 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/learning/suggestions` | Yes | — | Learning suggestions |
 | POST | `/api/learning/from-knowledge` | Yes | — | Create concept from knowledge item |
 | POST | `/api/activity` | Yes | 30/min | Log activity entry |
-| POST | `/api/auto-handoff` | Yes | 5/min | Create session handoff (Stop hook) |
+| POST | `/api/auto-handoff` | Yes | 5/min | Create session handoff (for a Stop hook you write yourself; the bundled `wbt doctor` hook does not call it) |
 | GET | `/api/workspace/repos` | Yes | — | Tracked repositories |
 | POST | `/api/workspace/repos` | Yes | — | Create/update repository |
 | GET | `/api/vision` | Yes | — | List vision items (`?status=`, `?initiative=`) |
