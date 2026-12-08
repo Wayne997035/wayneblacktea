@@ -229,6 +229,8 @@ Read-only: causes zero DB writes. In `discipline.DeliberatelyExcludedTools` — 
 | `name` | Yes — unique repo name |
 | `path` `description` `language` `current_branch` `next_planned_step` | No |
 
+**Significant.**
+
 ---
 
 ### `assemble_context`
