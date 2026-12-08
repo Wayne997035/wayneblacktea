@@ -58,8 +58,9 @@ remind. Pair with complete_task at finish.
 ## Note on auto-logging
 
 The high-signal tools (complete_task, confirm_plan, add_task, log_decision,
-set_session_handoff) are auto-logged server-side, and the Stop hook creates a
-session snapshot on its own. Those tools are still required: auto-log is a
+set_session_handoff) are auto-logged server-side; the Stop hook (wbt doctor)
+only files a transcript summary onto the latest open handoff and never creates
+one. Those tools are still required: auto-log is a
 safety net, not a replacement.
 
 ## Trigger vocabularies
@@ -74,8 +75,8 @@ complete_task: "好了" "搞定" "done" "ship it" "looks good" "讚" "漂亮" �
 when the task is currently in_progress and the assistant just reported
 completion.
 
-set_session_handoff: "收工" "下班" "later" "good night". The Stop hook also
-fires; call the tool anyway for richer context.
+set_session_handoff: "收工" "下班" "later" "good night". The Stop hook never
+creates a handoff, so call the tool.
 
 add_vision_item: "未來想做" "之後再說" "現在還不能" "等 X 完成才能做" "記一下以後".
 

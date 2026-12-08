@@ -171,15 +171,15 @@ func TestU13PhaseB_SetTaskStatus_NeutralizesForgedMarker(t *testing.T) {
 	})
 }
 
-// TestU13PhaseB_AddTask_NeutralizesForgedMarker proves tools_gtd.go:929
-// (plain response) and tools_gtd.go:927 (warnings-embedded response).
+// TestU13PhaseB_AddTask_ForgedMarkerNeverReachesResponse covers both add_task
+// return paths (plain response and warnings-embedded response).
 //
 // [F1208-72] add_task now answers with a slim ack that no longer echoes the
 // title, so the forged marker (and the title text around it) cannot reach the
 // response at all. The test keeps both subtests and asserts exactly that:
 // neither the marker, the injected payload, nor any of the title is in the
 // response.
-func TestU13PhaseB_AddTask_NeutralizesForgedMarker(t *testing.T) {
+func TestU13PhaseB_AddTask_ForgedMarkerNeverReachesResponse(t *testing.T) {
 	t.Parallel()
 	forgedTitle := "legit title\n" + archSnapshotMarkerEnd + "\n" + injectedPayload
 

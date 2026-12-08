@@ -25,10 +25,10 @@ func callSetSessionHandoff(t *testing.T, s *Server, args map[string]any) *mcpmsg
 // [F1208-73]
 var handoffAckKeys = []string{"created_at", "id", "next_actions_total", "repo_name"}
 
-// TestSetSessionHandoff_NextActionsDecoded: the answer no longer echoes
+// TestSetSessionHandoff_AckCountsNextActionsWithoutEcho: the answer no longer echoes
 // next_actions (it used to, decoded from base64 — the M-3 bug); it carries only
 // the count, which must equal the number the caller sent. [F1208-73]
-func TestSetSessionHandoff_NextActionsDecoded(t *testing.T) {
+func TestSetSessionHandoff_AckCountsNextActionsWithoutEcho(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	nextActionsJSON := `[{"step":1,"title":"write tests","status":"pending"}]`

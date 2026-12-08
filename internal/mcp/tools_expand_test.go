@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -388,6 +389,30 @@ func TestExpandTools_RevealsGroupNamesOnly(t *testing.T) {
 	}
 	if n := srv.toolExpansions().size(); n != 1 {
 		t.Errorf("store holds %d sessions after two calls from one session, want 1", n)
+	}
+}
+
+// TestExpandTools_OutcomeGroupRevealsEvaluateOutcome walks the path
+// mcpInstructions now gives for evaluate_outcome (hidden since F1208-81):
+// expand_tools {"group":"outcome"} through the real handler must reveal it.
+// Table membership alone (toolgroups_test.go) cannot catch a handler that
+// fails to resolve the group.
+func TestExpandTools_OutcomeGroupRevealsEvaluateOutcome(t *testing.T) {
+	t.Parallel()
+	_, ms := newTestMCPServer(t)
+	sess := newFakeSession("sess-expand-outcome")
+	ctx := ms.WithContext(context.Background(), sess)
+
+	text := rpcCallToolText(t, ms, ctx, expandToolsName, `{"group":"outcome"}`)
+	var got expandResultResponse
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatalf("decode expand result: %v", err)
+	}
+	if got.Mode != "expanded" || got.Group != "outcome" {
+		t.Errorf("mode/group = %q/%q, want expanded/outcome", got.Mode, got.Group)
+	}
+	if !slices.Contains(got.RevealedTools, "evaluate_outcome") {
+		t.Errorf("expand_tools outcome revealed %v, want it to include evaluate_outcome", got.RevealedTools)
 	}
 }
 

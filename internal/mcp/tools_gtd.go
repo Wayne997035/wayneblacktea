@@ -1396,14 +1396,13 @@ func (s *Server) handleAddTask(ctx context.Context, args AddTaskArgs) (*mcp.Call
 		return storeErrorResult("creating task", err), nil
 	}
 
-	// Embed warnings in the result body when present. U13 Phase B
-	// (tools_gtd.go:927/929): both return paths echo the just-created task
-	// back to the caller — wrapUntrustedTask, not a same-turn-echo exemption,
-	// because Description/Context/Title are free text the caller supplied
-	// this same call, so the exemption would apply here too EXCEPT this same
-	// task row is also read back later by list_tasks/get_task from a
-	// different session (matches the sync_repo/list_active_repos reasoning
-	// in the U13 inventory) — wire it here for consistency.
+	// Embed warnings in the result body when present. Both return paths
+	// answer with ackAddTask — id, status, kind, assignee, priority, no free
+	// text — so the caller's Title/Description/Context never come back here
+	// [F1208-72]. The ack is still projected from wrapUntrustedTask's row so
+	// it stays neutralised if a text field is ever added to it; today the
+	// wrap has no visible effect on this response (U13 Phase B keeps it for
+	// the list_tasks/get_task read-back path).
 	if len(allWarnings) > 0 {
 		// [F1124-13] [F1208-72]
 		return jsonText(map[string]any{"task": ackAddTask(wrapUntrustedTask(task)), "warnings": warningsForWire(allWarnings)})

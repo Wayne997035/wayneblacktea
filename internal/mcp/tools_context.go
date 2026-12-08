@@ -725,8 +725,8 @@ const (
 //
 // Both list_active_repos and sync_repo route through this (Phase A
 // inventory corrected the dispatch's original "already wired" assumption
-// for this file): sync_repo's own echo of the caller's just-written value is
-// deliberately NOT given buildPendingHandoffView's echo exemption here —
+// for this file): sync_repo's own echo of the caller's just-written value
+// gets no same-turn echo exemption here —
 // the repo row is workspace-shared and re-read later by list_active_repos in
 // a different, possibly untrusted session, so wiring both call sites the
 // same way avoids a silent asymmetry between them.

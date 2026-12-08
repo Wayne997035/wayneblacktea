@@ -132,13 +132,14 @@ func TestTaskWriteAck_NilIn(t *testing.T) {
 	}
 }
 
-// TestAddTaskAck_StillNeutralises pins what add_task's ack still guarantees.
+// TestAddTaskAck_NormalisesKindAssigneeAndDropsTitle pins what add_task's ack
+// still guarantees.
 // wrapUntrustedTask does not change any field the ack keeps (id, status, kind,
 // assignee, priority), so this does NOT claim to pin the wrap — the title is
 // simply gone from the answer. What it pins is that kind and assignee come
 // back as the server-normalised values, not the caller's spelling, and that
 // the forged title is absent. [F1208-72]
-func TestAddTaskAck_StillNeutralises(t *testing.T) {
+func TestAddTaskAck_NormalisesKindAssigneeAndDropsTitle(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	const callerSpelling = "  CLAUDE "
