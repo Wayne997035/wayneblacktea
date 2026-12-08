@@ -122,10 +122,10 @@ The GTD/calendar starts empty — you populate it through the MCP tools from a C
 Beyond what you explicitly create, the server persists work for you — all server-side, so it survives a misbehaving client:
 
 - **Activity audit log** — these high-signal tools write an `activity_log` entry on success, regardless of client: `add_task` / `update_task` / `begin_task` / `complete_task`, `log_decision`, `confirm_plan`, `set_session_handoff`, `start_work` / `finish_work` / `checkpoint_work`, `reconcile_dashboard`. (Read-only tools such as `get_active_work` are not logged.)
-- **Implicit decisions** — when you invoke a *significant* tool (`confirm_proposal`, `upsert_project_arch`, `update_project_status`, `resolve_handoff`, `sync_repo`), a classifier observes the call, auto-logs any implicit decision, and proposes follow-up tasks. Separately, a drafter **drafts a pending decision proposal** for you to confirm or reject later — so a decision isn't lost just because you forgot to call `log_decision`. The drafter is on by default; set `WBT_DISABLE_AUTO_DECISIONS=1` to turn it off (this does not stop the classifier). `complete_task` is not significant: a pure status update triggers neither. The classifier is rate-limited (60 classify calls/minute) and needs `ANTHROPIC_API_KEY`.
+- **Implicit decisions** — when you invoke a *significant* tool (`confirm_proposal`, `upsert_project_arch`, `update_project_status`, `resolve_handoff`, `sync_repo`), a classifier observes the call, auto-logs any implicit decision, and proposes follow-up tasks. Separately, a drafter **drafts a pending decision proposal** for you to confirm or reject later — so a decision isn't lost just because you forgot to call `log_decision`. The drafter is on by default; set `WBT_DISABLE_AUTO_DECISIONS=1` to turn it off (this does not stop the classifier). `complete_task` is not significant: a pure status update triggers neither. The classifier is rate-limited (60 classify calls/minute). Both run on the LLM provider chain, so they need at least one provider key (see **AI provider keys** below).
 - **Session handoff on stop** — the Stop hook auto-fires `set_session_handoff` at session end, capturing where you left off.
 
-A *decision* itself is committed when you call `log_decision` / `confirm_plan`, or when you confirm an auto-drafted proposal — the middleware drafts and audits, it does not silently commit decisions without a confirm step.
+A *decision* you make explicitly is committed when you call `log_decision` / `confirm_plan`, or when you confirm a drafted proposal. The exception is the classifier: implicit decisions it extracts are written directly, tagged `source=auto`, without a confirm step.
 
 ## API keys
 
@@ -148,15 +148,19 @@ claude mcp get wayneblacktea    # should show ✔ Connected
 
 **Do not** paste, commit, or screenshot `config.yaml` — the key is plaintext.
 
-**A `Claude API key not configured` line in `server.log` refers to the OPTIONAL Anthropic key below**, not this shared secret. MCP connectivity is not affected.
+**A `Claude API key not configured` line in `server.log` refers to the OPTIONAL AI provider keys below**, not this shared secret. MCP connectivity is not affected.
 
-### Anthropic API key (optional — for AI features only)
+### AI provider keys (optional — for AI features only)
 
-**Not required for core MCP features**: GTD, decisions, knowledge search, session handoff, vision items, and proposals all work without it.
+**Not required for core MCP features**: GTD, decisions, knowledge search, session handoff, vision items, and proposals all work without them.
 
-**Required for**: weekly reflection summarizer, AI knowledge atomization, and embedding generation (semantic vector search over knowledge).
+**Which key powers what**:
 
-Set via `ANTHROPIC_API_KEY` in your shell environment or in `config.yaml`. After updating, run `wbt restart`.
+- `CLAUDE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` — the provider chain behind the classifier, the decision drafter and the concept reviewer. `AI_FALLBACK_PROVIDERS` (for example `openrouter,groq`) sets the order; a provider without a key is skipped. Details: `docs/openrouter-fallback.md`.
+- `CLAUDE_API_KEY` also powers the weekly reflection and the summarizer, which are Claude-only for now.
+- `GEMINI_API_KEY` — knowledge embeddings (semantic vector search over knowledge).
+
+Set them in your shell environment, or in a `.env` file in the directory you start the server from; variables already set in the environment win. After updating, run `wbt restart`. The server does not read `ANTHROPIC_API_KEY`; only the Stop-hook session summary (`wbt doctor`) uses it.
 
 ## MCP client compatibility
 
@@ -189,7 +193,7 @@ Earlier versions documented `wbt init` as the install entry point. `wbt init` no
 
 - All data lives on your machine: SQLite file at `~/.local/share/wayneblacktea/wbt.db` (unless you configure Postgres).
 - The server listens on `127.0.0.1` only — not `0.0.0.0`. No LAN or internet exposure.
-- Anthropic API calls are made only when `ANTHROPIC_API_KEY` is set and an AI feature (reflection, atomization, embedding) is triggered.
+- LLM calls are made only when an AI provider key is set (see **AI provider keys** above). With a key set, the classifier and the decision drafter call the provider in the background after significant tool calls, without an explicit request from you.
 - No telemetry, no analytics, no auto-update phone-home.
 - `~/.local/state/wayneblacktea/server.log` is mode 0600 and may contain task titles and decision text from your sessions.
 
