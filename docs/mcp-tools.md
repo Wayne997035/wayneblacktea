@@ -132,7 +132,7 @@ tools can be invoked by name at any time, expanded or not — pinned by
 | `mark_procedural_used` | Procedural | W | No | No |
 | `recall` | Procedural | R | No | No |
 
-**Significant:** triggers background classify middleware (auto-log implicit decisions/tasks, rate-limited to 60/window).
+**Significant:** triggers background classify middleware (auto-propose follow-up tasks, rate-limited to 60/window).
 **Confirm gate:** `propose_*` creates a pending proposal not materialised until `confirm_proposal(action=accept)`.
 
 ---
@@ -855,7 +855,7 @@ The whole response is capped at 8000 runes. The response always carries `truncat
 
 ## Automatic trigger mechanisms
 
-**Classify middleware:** After each significant tool call, a background goroutine may auto-log implicit decisions or follow-up tasks (AI-powered, rate-limited to 60 calls/rolling window).
+**Classify middleware:** After each significant tool call, a background goroutine may auto-create or propose follow-up tasks only (AI-powered, rate-limited to 60 calls/rolling window).
 
 **Stop hook:** the Claude Code Stop hook calls `POST /api/auto-handoff` and `POST /api/activity` when Claude Code exits.
 

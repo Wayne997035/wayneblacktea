@@ -11,7 +11,6 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
@@ -30,13 +29,13 @@ var mcpClassifySem = make(chan struct{}, 20)
 const toolNameCompleteTask = "complete_task"
 
 // significantTools is the set of MCP tool names whose invocations are worth
-// classifying for implicit decisions and follow-up tasks. It also gates the
+// classifying for follow-up tasks. It also gates the
 // decision drafter (shouldRunDecisionProposer).
 //
 // [F1208-41] complete_task is deliberately absent. It only flips a task to
 // done, so a classifier call on it could never yield a follow-up task (the
-// F184-08 guard drops those) and paid an LLM call for at most an implicit
-// decision (user decision e0cd4956). Leaving it out stops both the classifier
+// F184-08 guard drops those) and paid an LLM call for at most a decision
+// verdict (user decision e0cd4956). Leaving it out stops both the classifier
 // and the drafter from calling an LLM on it.
 var significantTools = map[string]bool{
 	"confirm_proposal":      true,
@@ -50,7 +49,6 @@ const (
 	mcpArgSummaryMaxRunes    = 500
 	mcpResultSummaryMaxRunes = 300
 	mcpClassifyTimeout       = 15 * time.Second
-	mcpDecisionMaxTitle      = 500
 	mcpTaskMaxTitle          = 500
 
 	// mcpClassifyMaxPerWindow caps Haiku classify calls per rolling window to
@@ -86,18 +84,15 @@ func tryAcquireClassifyToken(now time.Time) bool {
 }
 
 // maybeClassifyToolCall tries to acquire mcpClassifySem and, if successful,
-// spawns a goroutine that classifies the tool call and auto-captures any
-// implied decision or task. When the semaphore is full it logs a warning and
-// returns immediately without blocking the tool response.
+// spawns a goroutine that classifies the tool call and proposes any follow-up
+// task. It never writes a decision: an IsDecision verdict is ignored
+// [F1208-60]. When the semaphore is full it logs a warning and returns
+// immediately without blocking the tool response.
 //
 // All DB writes use context.Background() so they survive request-context
 // cancellation — the tool response is already delivered by the time the
-// goroutine commits to the DB. actorSessionID is the ONE piece of request
-// state that must be captured before that handoff (U15): it is the caller's
-// resolved Server.auditSessionID, passed in by autoLogMiddleware from the
-// still-live request ctx, and threaded through to logMCPDecision so the
-// implicit decision this call may produce still records who triggered it.
-func (s *Server) maybeClassifyToolCall(toolName, argSummary, resultSummary, actorSessionID string) {
+// goroutine commits to the DB.
+func (s *Server) maybeClassifyToolCall(toolName, argSummary, resultSummary string) {
 	if s.classifier == nil || !significantTools[toolName] {
 		return
 	}
@@ -127,17 +122,9 @@ func (s *Server) maybeClassifyToolCall(toolName, argSummary, resultSummary, acto
 			actor := "mcp:" + toolName
 			result := s.classifier.Classify(context.Background(), actor, argSummary, resultSummary)
 
-			if result.IsDecision && result.Title != "" {
-				bgCtx, cancel := context.WithTimeout(context.Background(), mcpClassifyTimeout)
-				defer cancel()
-				if err := s.logMCPDecision(bgCtx, result.Title, toolName, actorSessionID); err != nil {
-					slog.Warn(
-						"maybeClassifyToolCall: log decision failed",
-						"tool", toolName,
-						"err", err,
-					)
-				}
-			}
+			// [F1208-60] result.IsDecision is deliberately ignored: automation
+			// never writes decisions directly (decision 6a0c8d60). Decisions
+			// come only from the drafter as proposals the user confirms.
 
 			if result.IsTask && result.TaskTitle != "" {
 				bgCtx, cancel := context.WithTimeout(context.Background(), mcpClassifyTimeout)
@@ -162,44 +149,6 @@ func (s *Server) maybeClassifyToolCall(toolName, argSummary, resultSummary, acto
 	default:
 		slog.Warn("maybeClassifyToolCall: goroutine cap reached, skipping", "tool", toolName)
 	}
-}
-
-// logMCPDecision persists an implicit decision extracted from a MCP tool call.
-// Dedup: if a decision with the same title (case-insensitive) exists in the
-// last 10, it is skipped to prevent flooding. actorSessionID identifies which
-// MCP client session's tool call the classifier was reacting to — an "auto"
-// decision still has a real triggering identity, it's just not the same as a
-// hand-typed log_decision call (U15).
-func (s *Server) logMCPDecision(ctx context.Context, title, toolName, actorSessionID string) error {
-	runes := []rune(title)
-	if len(runes) > mcpDecisionMaxTitle {
-		title = string(runes[:mcpDecisionMaxTitle])
-	}
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return nil
-	}
-
-	if recent, err := s.decision.All(ctx, 10); err == nil {
-		for _, d := range recent {
-			if strings.EqualFold(d.Title, title) {
-				return nil
-			}
-		}
-	}
-
-	_, err := s.decision.Log(ctx, decision.LogParams{
-		Title:          title,
-		Context:        "auto-extracted from MCP tool call: " + toolName,
-		Decision:       title,
-		Rationale:      "implicitly decided via tool invocation",
-		Source:         decision.SourceAuto,
-		ActorSessionID: actorSessionID,
-	})
-	if err != nil {
-		return fmt.Errorf("log mcp decision: %w", err)
-	}
-	return nil
 }
 
 // autoCaptureMCPTask routes an LLM classifier's IsTask=true verdict into the

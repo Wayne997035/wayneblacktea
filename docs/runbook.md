@@ -356,5 +356,5 @@ cd build && task pending-proposals-prune
 ```
 
 The `WBT_DISABLE_AUTO_DECISIONS` env var (truthy values: `1`/`true`/`yes`/`on`)
-disables the proposer if it produces too much queue noise; the prune still
+disables the proposer if it produces too much queue noise. It now turns off all automatic decision capture, because the classifier and the HTTP `/api/activity` and `/api/auto-handoff` paths no longer produce decisions at all; the prune still
 runs and cleans up pre-existing rows.

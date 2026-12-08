@@ -20,7 +20,7 @@ import (
 // to prevent the DB write being cancelled when the request ends.
 //
 // For tools in significantTools, it also fires maybeClassifyToolCall so
-// that implicit decisions and follow-up tasks are captured automatically.
+// that follow-up tasks are proposed automatically.
 func (s *Server) autoLogMiddleware() server.ToolHandlerMiddleware {
 	return func(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 		return func(ctx context.Context, req mcpmsg.CallToolRequest) (*mcpmsg.CallToolResult, error) {
@@ -44,13 +44,7 @@ func (s *Server) autoLogMiddleware() server.ToolHandlerMiddleware {
 			// payload design upstream of this middleware.
 			argSummary := redact.ForLLM(truncateRunes(marshalArgsDeterministic(args), mcpArgSummaryMaxRunes))
 			resultSummary := redact.ForLLM(extractResultText(res, mcpResultSummaryMaxRunes))
-			// Captured from the request ctx HERE, before maybeClassifyToolCall's
-			// goroutine switches to context.Background() — a background
-			// context carries no server.ClientSessionFromContext value, so
-			// the actor identity must be resolved on the request goroutine
-			// or it is lost (U15).
-			actorSessionID := s.auditSessionID(ctx)
-			s.maybeClassifyToolCall(tool, argSummary, resultSummary, actorSessionID)
+			s.maybeClassifyToolCall(tool, argSummary, resultSummary)
 
 			action, notes, ok := autoLogEntry(tool, args)
 			if !ok {

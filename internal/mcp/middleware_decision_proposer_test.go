@@ -448,6 +448,50 @@ func TestDecisionProposer_OptOutEnvDisables(t *testing.T) {
 	}
 }
 
+// TestF1208_61_DisableEnvZeroAutoDecisions: WBT_DISABLE_AUTO_DECISIONS=1 now
+// disables ALL automatic decision capture, i.e. both the classifier entry
+// (maybeClassifyToolCall) and the drafter entry (fireProposer) leave decisions
+// rows and decision proposals at 0. With the env at 0 the drafter produces one
+// decision proposal and decisions stay 0, so the switch is the only difference.
+// Not parallel: t.Setenv. [F1208-61]
+func TestF1208_61_DisableEnvZeroAutoDecisions(t *testing.T) {
+	cases := []struct {
+		name          string
+		env           string
+		wantProposals int
+	}{
+		{"disabled", "1", 0},
+		{"enabled control", "0", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(disableAutoDecisionsEnvVar, tc.env)
+
+			cls := &stubDrafterClient{out: `{"is_decision":true,"title":"Use X"}`}
+			dec := &mockDecisionStore{}
+			prop := &stubProposalStore{}
+			drafter := ai.NewDecisionDrafter(&stubDrafterClient{out: `{"title":"Use X","decision":"d","rationale":"r"}`})
+			srv := newProposerServer(&stubProposerDisciplineStore{}, prop, drafter)
+			srv.decision = dec
+			srv.gtd = &mockClassifyGTDStore{}
+			srv.classifier = ai.NewActivityClassifierFromLLM(cls)
+
+			srv.maybeClassifyToolCall("upsert_project_arch", "slug=x", "ok")
+			if n := awaitClassifierCall(cls); n != 1 {
+				t.Fatalf("classifier LLM called %d times, want 1", n)
+			}
+			creates := fireProposer(t, srv, testTool)
+
+			if got := countDecisionProposals(creates); got != tc.wantProposals {
+				t.Errorf("decision proposals = %d, want %d", got, tc.wantProposals)
+			}
+			if got := len(dec.recordedLogs()); got != 0 {
+				t.Errorf("decisions written = %d, want 0", got)
+			}
+		})
+	}
+}
+
 func TestDecisionProposer_EnabledByDefault(t *testing.T) {
 	// Not parallel: uses t.Setenv(WBT_DISABLE_AUTO_DECISIONS), which panics in parallel tests.
 	// No env set → enabled.

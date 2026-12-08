@@ -402,7 +402,7 @@ func TestMaybeClassifyToolCall_NilClassifier(t *testing.T) {
 	s := &Server{gtd: g, decision: dec, classifier: nil}
 
 	// Should return immediately without panicking.
-	s.maybeClassifyToolCall("complete_task", "task_id=abc", "ok", "actor-session-1")
+	s.maybeClassifyToolCall("complete_task", "task_id=abc", "ok")
 
 	time.Sleep(50 * time.Millisecond)
 	if len(dec.recordedLogs()) != 0 {
@@ -427,7 +427,7 @@ func TestMaybeClassifyToolCall_NonSignificantTool(t *testing.T) {
 	// it must be skipped (classifier nil path is tested above).
 	// Here we test the significantTools gate with a non-nil classifier by
 	// directly calling the internal gate check.
-	s.maybeClassifyToolCall("list_tasks", "args", "result", "actor-session-1")
+	s.maybeClassifyToolCall("list_tasks", "args", "result")
 
 	time.Sleep(50 * time.Millisecond)
 	if len(dec.recordedLogs()) != 0 {
@@ -475,8 +475,8 @@ func TestF1208_41_CompleteTaskSkipsClassifier(t *testing.T) {
 		classifier: ai.NewActivityClassifierFromLLM(client),
 	}
 
-	s.maybeClassifyToolCall(toolNameCompleteTask, "task_id=abc", "ok", "actor-session-1")
-	s.maybeClassifyToolCall("upsert_project_arch", "slug=x", "ok", "actor-session-1")
+	s.maybeClassifyToolCall(toolNameCompleteTask, "task_id=abc", "ok")
+	s.maybeClassifyToolCall("upsert_project_arch", "slug=x", "ok")
 
 	deadline := time.Now().Add(2 * time.Second)
 	for len(client.snapshotRequests()) == 0 && time.Now().Before(deadline) {
@@ -493,81 +493,132 @@ func TestF1208_41_CompleteTaskSkipsClassifier(t *testing.T) {
 	}
 }
 
-// TestLogMCPDecision_Dedup verifies that a duplicate title is skipped.
-func TestLogMCPDecision_Dedup(t *testing.T) {
-	t.Parallel()
-	dec := &mockDecisionStore{}
-	s := &Server{decision: dec}
-
-	ctx := context.Background()
-	// First log should succeed.
-	if err := s.logMCPDecision(ctx, "Use SQLite for local dev", "complete_task", "actor-session-1"); err != nil {
-		t.Fatalf("first logMCPDecision: %v", err)
+// awaitClassifierCall polls until the stub LLM has seen at least one request,
+// then sleeps a short settle window so the classifier goroutine finishes any
+// store writes that follow the LLM call. Returns the request count.
+func awaitClassifierCall(client *stubDrafterClient) int {
+	deadline := time.Now().Add(2 * time.Second)
+	for len(client.snapshotRequests()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
 	}
-	// U15: actorSessionID is threaded through to the persisted LogParams
-	// unchanged — an "auto" decision still records who triggered it.
-	logs := dec.recordedLogs()
-	if len(logs) != 1 {
-		t.Fatalf("expected 1 log, got %d", len(logs))
-	}
-	if logs[0].params.ActorSessionID != "actor-session-1" {
-		t.Errorf("ActorSessionID = %q, want %q", logs[0].params.ActorSessionID, "actor-session-1")
-	}
-
-	// For dedup we need All() to return an existing decision — use the dedicated mock.
-	dedupDec := &mockDecisionStoreWithAll{
-		existing: []db.Decision{{Title: "Use SQLite for local dev"}},
-	}
-	s2 := &Server{decision: dedupDec}
-	if err := s2.logMCPDecision(ctx, "use sqlite for local dev", "complete_task", "actor-session-2"); err != nil {
-		t.Fatalf("dedup logMCPDecision: %v", err)
-	}
-	if len(dedupDec.logs) != 0 {
-		t.Errorf("expected 0 logs after dedup, got %d", len(dedupDec.logs))
-	}
+	time.Sleep(200 * time.Millisecond)
+	return len(client.snapshotRequests())
 }
 
-// TestLogMCPDecision_TruncatesTitle verifies rune-safe truncation of long titles.
-func TestLogMCPDecision_TruncatesTitle(t *testing.T) {
-	t.Parallel()
-	dec := &mockDecisionStore{}
-	s := &Server{decision: dec}
-
-	// Construct a title longer than mcpDecisionMaxTitle runes using multi-byte chars.
-	longTitle := make([]rune, mcpDecisionMaxTitle+50)
-	for i := range longTitle {
-		longTitle[i] = '你' // 3-byte UTF-8
-	}
-	title := string(longTitle)
-
-	if err := s.logMCPDecision(context.Background(), title, "upsert_project_arch", "actor-session-1"); err != nil {
-		t.Fatalf("logMCPDecision with long title: %v", err)
-	}
-	logs := dec.recordedLogs()
-	if len(logs) != 1 {
-		t.Fatalf("expected 1 log, got %d", len(logs))
-	}
-	got := []rune(logs[0].params.Title)
-	if len(got) > mcpDecisionMaxTitle {
-		t.Errorf("title rune length = %d, want ≤ %d", len(got), mcpDecisionMaxTitle)
-	}
-}
-
-// TestLogMCPDecision_EmptyTitle verifies empty/whitespace titles are skipped.
-func TestLogMCPDecision_EmptyTitle(t *testing.T) {
-	t.Parallel()
-	dec := &mockDecisionStore{}
-	s := &Server{decision: dec}
-
-	cases := []string{"", "   ", "\t\n"}
-	for _, title := range cases {
-		if err := s.logMCPDecision(context.Background(), title, "complete_task", "actor-session-1"); err != nil {
-			t.Errorf("logMCPDecision(%q): unexpected error: %v", title, err)
+// countDecisionProposals returns how many captured proposal Creates are decisions.
+func countDecisionProposals(creates []proposal.CreateParams) int {
+	n := 0
+	for _, c := range creates {
+		if c.Type == proposal.TypeDecision {
+			n++
 		}
 	}
-	if len(dec.recordedLogs()) != 0 {
-		t.Errorf("expected 0 logs for empty titles, got %d", len(dec.recordedLogs()))
-	}
+	return n
+}
+
+// TestF1208_60_ClassifierIsDecisionWritesNoDecision: a classifier IsDecision
+// verdict on confirm_proposal must never create a decisions row (decision
+// 6a0c8d60: automation does not write decisions directly). The is_task:true
+// control proves the harness reaches the LLM and the classifier still
+// proposes follow-up tasks. [F1208-60]
+func TestF1208_60_ClassifierIsDecisionWritesNoDecision(t *testing.T) {
+	t.Parallel()
+
+	t.Run("is_decision writes no decision", func(t *testing.T) {
+		t.Parallel()
+		client := &stubDrafterClient{out: `{"is_decision":true,"title":"D"}`}
+		dec := &mockDecisionStore{}
+		s := &Server{
+			gtd:        &mockClassifyGTDStore{},
+			decision:   dec,
+			proposal:   &mockProposalStore{},
+			classifier: ai.NewActivityClassifierFromLLM(client),
+		}
+		s.maybeClassifyToolCall("confirm_proposal", "proposal_id=p1", "accepted")
+		if n := awaitClassifierCall(client); n != 1 {
+			t.Fatalf("classifier LLM called %d times, want 1 (harness must reach the LLM)", n)
+		}
+		if got := len(dec.recordedLogs()); got != 0 {
+			t.Errorf("decisions written by classifier = %d, want 0", got)
+		}
+	})
+
+	t.Run("is_task control still proposes a task", func(t *testing.T) {
+		t.Parallel()
+		client := &stubDrafterClient{out: `{"is_task":true,"task_title":"Follow up on proposal","confidence":0.1}`}
+		dec := &mockDecisionStore{}
+		prop := &mockProposalStore{}
+		s := &Server{
+			gtd:        &mockClassifyGTDStore{},
+			decision:   dec,
+			proposal:   prop,
+			classifier: ai.NewActivityClassifierFromLLM(client),
+		}
+		s.maybeClassifyToolCall("confirm_proposal", "proposal_id=p2", "accepted")
+		if n := awaitClassifierCall(client); n != 1 {
+			t.Fatalf("classifier LLM called %d times, want 1", n)
+		}
+		if got := len(prop.recordedCreates()); got != 1 {
+			t.Errorf("task proposals = %d, want 1", got)
+		}
+		if got := len(dec.recordedLogs()); got != 0 {
+			t.Errorf("decisions written = %d, want 0", got)
+		}
+	})
+}
+
+// TestF1208_60_DrafterNilWritesNoDecision: with no drafter wired, a classifier
+// IsDecision verdict on upsert_project_arch yields neither a decisions row nor
+// a decision proposal; with the drafter wired and enabled, only a proposal
+// appears and decisions stay at 0. Not parallel: t.Setenv. [F1208-60]
+func TestF1208_60_DrafterNilWritesNoDecision(t *testing.T) {
+	t.Setenv(disableAutoDecisionsEnvVar, "0")
+
+	t.Run("drafter nil", func(t *testing.T) {
+		client := &stubDrafterClient{out: `{"is_decision":true,"title":"Use X"}`}
+		dec := &mockDecisionStore{}
+		prop := &stubProposalStore{}
+		s := &Server{
+			gtd:        &mockClassifyGTDStore{},
+			decision:   dec,
+			proposal:   prop,
+			drafter:    nil,
+			classifier: ai.NewActivityClassifierFromLLM(client),
+		}
+		s.maybeClassifyToolCall("upsert_project_arch", "slug=x", "ok")
+		if n := awaitClassifierCall(client); n != 1 {
+			t.Fatalf("classifier LLM called %d times, want 1", n)
+		}
+		if got := len(dec.recordedLogs()); got != 0 {
+			t.Errorf("decisions written = %d, want 0", got)
+		}
+		if got := countDecisionProposals(prop.snapshotCreated()); got != 0 {
+			t.Errorf("decision proposals = %d, want 0 (drafter nil)", got)
+		}
+	})
+
+	t.Run("drafter wired and enabled", func(t *testing.T) {
+		client := &stubDrafterClient{out: `{"is_decision":true,"title":"Use X"}`}
+		dec := &mockDecisionStore{}
+		prop := &stubProposalStore{}
+		drafter := ai.NewDecisionDrafter(&stubDrafterClient{out: `{"title":"Use X","decision":"d","rationale":"r"}`})
+		s := newProposerServer(&stubProposerDisciplineStore{}, prop, drafter)
+		s.decision = dec
+		s.gtd = &mockClassifyGTDStore{}
+		s.classifier = ai.NewActivityClassifierFromLLM(client)
+
+		s.maybeClassifyToolCall("upsert_project_arch", "slug=x", "ok")
+		if n := awaitClassifierCall(client); n != 1 {
+			t.Fatalf("classifier LLM called %d times, want 1", n)
+		}
+		creates := fireProposer(t, s, "upsert_project_arch")
+		if got := countDecisionProposals(creates); got != 1 {
+			t.Errorf("decision proposals = %d, want 1 (drafter enabled)", got)
+		}
+		if got := len(dec.recordedLogs()); got != 0 {
+			t.Errorf("decisions written = %d, want 0 even with drafter enabled", got)
+		}
+	})
 }
 
 // TestAutoCaptureMCPTask_Dedup verifies that an existing pending TypeTask
@@ -980,7 +1031,7 @@ func TestMaybeClassifyToolCall_NilGuardReturnsInstant(t *testing.T) {
 	t.Parallel()
 	s := &Server{classifier: nil}
 	start := time.Now()
-	s.maybeClassifyToolCall("complete_task", "args", "result", "actor-session-1")
+	s.maybeClassifyToolCall("complete_task", "args", "result")
 	elapsed := time.Since(start)
 	if elapsed > 10*time.Millisecond {
 		t.Errorf("nil-classifier guard took %v; want instant return", elapsed)
