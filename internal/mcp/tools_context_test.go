@@ -61,7 +61,7 @@ const todayContextAdversarialBudgetRunes = 10_245
 // ---------------------------------------------------------------------------
 
 // todayContextTestGTDStore embeds noopGTDStore (tools_contextpack_fakes_test.go)
-// and overrides exactly the four lookups handleGetTodayContext performs, so a
+// and overrides exactly the five lookups handleGetTodayContext performs, so a
 // test can hand each of them a fixture, an error, or a shared lookupBarrier
 // (the latter backs the concurrency proof).
 type todayContextTestGTDStore struct {
@@ -96,6 +96,13 @@ func (s todayContextTestGTDStore) WeeklyProgress(context.Context) (int64, int64,
 func (s todayContextTestGTDStore) PullForwardTasks(context.Context, time.Time) ([]db.Task, error) {
 	s.barrier.arrive()
 	return s.tasks, s.tasksErr
+}
+
+// TaskAreaCounts keeps noopGTDStore's empty answer; it is overridden only so
+// the area lookup joins the barrier like the other six.
+func (s todayContextTestGTDStore) TaskAreaCounts(context.Context) ([]gtd.AreaCount, error) {
+	s.barrier.arrive()
+	return nil, nil
 }
 
 // todayContextTestSessionStore overrides LatestHandoff only; a nil handoff with
@@ -1475,18 +1482,22 @@ func (b *lookupBarrier) stats() (arrivals, maxInFlight int) {
 	return b.arrivals, b.maxInFlight
 }
 
-// TestHandleGetTodayContext_FetchesConcurrently proves the six store lookups
-// overlap: each one waits at a shared barrier until all six are in flight.
-// Only a concurrent implementation can get all six there at once; a serial
+// TestHandleGetTodayContext_FetchesConcurrently proves the seven store lookups
+// overlap: each one waits at a shared barrier until all seven are in flight.
+// Only a concurrent implementation can get all seven there at once; a serial
 // one never has more than one in flight (each lookup then gives up after the
 // timeout), so the assertion does not depend on how fast the machine is.
+// Running the last one to start synchronously still overlaps the others and
+// costs no extra latency, so this test deliberately does not tell it apart.
 // [F1208-90]
 func TestHandleGetTodayContext_FetchesConcurrently(t *testing.T) {
 	t.Parallel()
-	// ActiveGoals, ListActiveProjects, WeeklyProgress, PullForwardTasks,
-	// LatestHandoff, LatestFresh.
-	const lookups = 6
-	b := newLookupBarrier(lookups, time.Second)
+	// TaskAreaCounts, ActiveGoals, ListActiveProjects, WeeklyProgress,
+	// LatestHandoff, PullForwardTasks, LatestFresh.
+	const lookups = 7
+	// The passing path releases as soon as the seventh lookup arrives; the
+	// timeout is only paid on a regression, so it is generous against stalls.
+	b := newLookupBarrier(lookups, 5*time.Second)
 
 	s := &Server{
 		gtd:           todayContextTestGTDStore{barrier: b},
