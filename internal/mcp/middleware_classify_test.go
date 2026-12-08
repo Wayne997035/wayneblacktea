@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
@@ -457,6 +458,38 @@ func TestSignificantTools_Map(t *testing.T) {
 		if significantTools[tool] {
 			t.Errorf("significantTools[%q] = true, want false", tool)
 		}
+	}
+}
+
+// TestF1208_41_CompleteTaskSkipsClassifier: complete_task is a pure status
+// update and must not reach the classifier's LLM call (decision def1ba37).
+// Unlike the nil-classifier tests above, the classifier here is real, so only
+// the significantTools gate can keep complete_task out. upsert_project_arch is
+// the positive control: its call proves the harness reaches the LLM. [F1208-41]
+func TestF1208_41_CompleteTaskSkipsClassifier(t *testing.T) {
+	t.Parallel()
+	client := &stubDrafterClient{out: `{}`} // zero ClassifyResult: no store writes
+	s := &Server{
+		gtd:        &mockClassifyGTDStore{},
+		decision:   &mockDecisionStore{},
+		classifier: ai.NewActivityClassifierFromLLM(client),
+	}
+
+	s.maybeClassifyToolCall(toolNameCompleteTask, "task_id=abc", "ok", "actor-session-1")
+	s.maybeClassifyToolCall("upsert_project_arch", "slug=x", "ok", "actor-session-1")
+
+	deadline := time.Now().Add(2 * time.Second)
+	for len(client.snapshotRequests()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // let a stray complete_task call land
+
+	reqs := client.snapshotRequests()
+	if len(reqs) != 1 {
+		t.Fatalf("classifier LLM called %d times, want 1 (upsert_project_arch only)", len(reqs))
+	}
+	if !strings.Contains(reqs[0].User, "actor: mcp:upsert_project_arch") {
+		t.Errorf("classifier call was for %q, want upsert_project_arch", reqs[0].User)
 	}
 }
 
