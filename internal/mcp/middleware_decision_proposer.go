@@ -162,6 +162,37 @@ func logDecisionProposerStartup() {
 	})
 }
 
+// drafterSkipTools are tools that must never trigger an auto-decision draft,
+// even when they are mutating or in significantTools.
+//
+// Skip the very tools we're trying to nudge — emitting a decision
+// proposal in response to a log_decision is silly recursion. This
+// includes confirm_proposals (plural, bulk accept/reject) alongside its
+// singular counterpart: both are in discipline.MutatingTools, and both
+// would otherwise trigger a redundant auto-decision draft in response
+// to a proposal confirmation.
+//
+// detect_completion_candidates, reconcile_dashboard and
+// closeout_session_check are also in discipline.MutatingTools, but only
+// so their writes count toward drift_count_24h visibility — that
+// classification is not a signal that a user decision happened, so they
+// must not trigger an auto-decision draft either. [SEC-196-01]
+//
+// [F1208-40] complete_task only flips a task to done — a pure status update
+// that pays an LLM drafter call for nothing (user decision e0cd4956). It stays
+// in significantTools because the classifier still reads it for follow-up
+// tasks; only the drafter skips it.
+var drafterSkipTools = map[string]bool{
+	"log_decision":                 true,
+	"confirm_plan":                 true,
+	"confirm_proposal":             true,
+	"confirm_proposals":            true,
+	"detect_completion_candidates": true,
+	"reconcile_dashboard":          true,
+	"closeout_session_check":       true,
+	toolNameCompleteTask:           true,
+}
+
 // shouldRunDecisionProposer returns true when the middleware MUST proceed
 // past the early-exit guards (successful mutating tool, opt-out unset, deps
 // wired). Extracted to keep decisionProposerMiddleware below the gocyclo
@@ -178,20 +209,7 @@ func (s *Server) shouldRunDecisionProposer(res *mcpmsg.CallToolResult, err error
 	if !significantTools[tool] {
 		return false
 	}
-	// Skip the very tools we're trying to nudge — emitting a decision
-	// proposal in response to a log_decision is silly recursion. This
-	// includes confirm_proposals (plural, bulk accept/reject) alongside its
-	// singular counterpart: both are in discipline.MutatingTools, and both
-	// would otherwise trigger a redundant auto-decision draft in response
-	// to a proposal confirmation.
-	//
-	// detect_completion_candidates, reconcile_dashboard and
-	// closeout_session_check are also in discipline.MutatingTools, but only
-	// so their writes count toward drift_count_24h visibility — that
-	// classification is not a signal that a user decision happened, so they
-	// must not trigger an auto-decision draft either.
-	if tool == "log_decision" || tool == "confirm_plan" || tool == "confirm_proposal" || tool == "confirm_proposals" ||
-		tool == "detect_completion_candidates" || tool == "reconcile_dashboard" || tool == "closeout_session_check" { // [SEC-196-01]
+	if drafterSkipTools[tool] {
 		return false
 	}
 	if !decisionProposerEnabled() {
