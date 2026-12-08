@@ -435,7 +435,7 @@ If `last_discussed_at` is not supplied the server sets it to the current time au
 
 ### `promote_vision_to_task`
 
-Atomically creates a GTD task and marks the vision item `status=promoted`. **Significant.**
+Atomically creates a GTD task and marks the vision item `status=promoted`.
 
 `id` (vision item UUID) required.
 

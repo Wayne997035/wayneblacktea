@@ -817,7 +817,10 @@ func TestF1208_40_CompleteTaskDoesNotDraft(t *testing.T) {
 }
 
 // TestF1208_40_SkipToolsNeverDraft walks every entry of drafterSkipTools so the
-// map rewrite of the old || chain cannot silently drop one. [F1208-40]
+// map rewrite of the old || chain cannot silently drop one. The membership and
+// length checks are the guard: most entries are not in significantTools, so
+// shouldRunDecisionProposer stops them before the skip map. testTool passing
+// every gate is the positive control for that harness. [F1208-40]
 func TestF1208_40_SkipToolsNeverDraft(t *testing.T) {
 	t.Parallel()
 	want := []string{
@@ -831,6 +834,9 @@ func TestF1208_40_SkipToolsNeverDraft(t *testing.T) {
 	srv := newProposerServer(&stubProposerDisciplineStore{}, &stubProposalStore{},
 		ai.NewDecisionDrafter(&stubDrafterClient{out: `{"title":"t","decision":"d"}`}))
 	ok := &mcpmsg.CallToolResult{Content: []mcpmsg.Content{mcpmsg.TextContent{Type: "text", Text: "ok"}}}
+	if !srv.shouldRunDecisionProposer(ok, nil, testTool) {
+		t.Fatalf("positive control: shouldRunDecisionProposer(%s) = false, want true", testTool)
+	}
 	for _, tool := range want {
 		if !drafterSkipTools[tool] {
 			t.Errorf("%s missing from drafterSkipTools", tool)
