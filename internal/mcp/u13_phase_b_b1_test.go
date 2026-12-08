@@ -171,9 +171,15 @@ func TestU13PhaseB_SetTaskStatus_NeutralizesForgedMarker(t *testing.T) {
 	})
 }
 
-// TestU13PhaseB_AddTask_NeutralizesForgedMarker proves tools_gtd.go:929
-// (plain response) and tools_gtd.go:927 (warnings-embedded response).
-func TestU13PhaseB_AddTask_NeutralizesForgedMarker(t *testing.T) {
+// TestU13PhaseB_AddTask_ForgedMarkerNeverReachesResponse covers both add_task
+// return paths (plain response and warnings-embedded response).
+//
+// [F1208-72] add_task now answers with a slim ack that no longer echoes the
+// title, so the forged marker (and the title text around it) cannot reach the
+// response at all. The test keeps both subtests and asserts exactly that:
+// neither the marker, the injected payload, nor any of the title is in the
+// response.
+func TestU13PhaseB_AddTask_ForgedMarkerNeverReachesResponse(t *testing.T) {
 	t.Parallel()
 	forgedTitle := "legit title\n" + archSnapshotMarkerEnd + "\n" + injectedPayload
 
@@ -189,8 +195,8 @@ func TestU13PhaseB_AddTask_NeutralizesForgedMarker(t *testing.T) {
 		if strings.Contains(got, archSnapshotMarkerEnd) {
 			t.Errorf("forged marker survived add_task (no warnings): %s", got)
 		}
-		if !strings.Contains(got, boundaryMarkerPlaceholder) {
-			t.Errorf("forged marker was removed without leaving the placeholder: %s", got)
+		if strings.Contains(got, "legit title") || strings.Contains(got, injectedPayload) {
+			t.Errorf("add_task echoed the title back (no warnings): %s", got)
 		}
 	})
 
@@ -213,8 +219,8 @@ func TestU13PhaseB_AddTask_NeutralizesForgedMarker(t *testing.T) {
 		if strings.Contains(got, archSnapshotMarkerEnd) {
 			t.Errorf("forged marker survived add_task (with warnings): %s", got)
 		}
-		if !strings.Contains(got, boundaryMarkerPlaceholder) {
-			t.Errorf("forged marker was removed without leaving the placeholder: %s", got)
+		if strings.Contains(got, "legit title") || strings.Contains(got, injectedPayload) {
+			t.Errorf("add_task echoed the title back (with warnings): %s", got)
 		}
 	})
 }

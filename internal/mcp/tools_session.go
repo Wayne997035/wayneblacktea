@@ -17,7 +17,7 @@ import (
 func (s *Server) registerSessionTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"set_session_handoff",
-		mcp.WithDescription("CALL when user says tomorrow/next time/later. Records what to continue in next session."),
+		mcp.WithDescription("Records what to continue in next session."),
 		mcp.WithString("intent", mcp.Description("What to continue next session"), mcp.Required()),
 		mcp.WithString("repo_name", mcp.Description("Repository being worked on")),
 		mcp.WithString("context_summary", mcp.Description("Current state and relevant context")),
@@ -99,7 +99,12 @@ func (s *Server) handleSetSessionHandoff(ctx context.Context, req mcp.CallToolRe
 	if err != nil {
 		return storeErrorResult("setting handoff", err), nil
 	}
-	return jsonText(buildPendingHandoffView(h))
+	// [F1208-73] token diet R6: answer with the ack only — id, repo_name,
+	// created_at, next_actions_total. The text the caller just wrote is not
+	// echoed back; the full, fenced record is one read away at the resource
+	// wayneblacktea://session/handoff/latest. buildPendingHandoffSummary is the
+	// same projection get_today_context uses (repo_name clipSafe'd, count only).
+	return jsonText(buildPendingHandoffSummary(h))
 }
 
 func (s *Server) handleResolveHandoff(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -157,11 +162,10 @@ func (s *Server) handleMarkNextActionDone(ctx context.Context, req mcp.CallToolR
 // file already defines, not a newly chosen number.
 //
 // handleMarkNextActionDone is the only caller. Its caller supplies only
-// handoff_id + step — unlike handleSetSessionHandoff, which echoes back the
-// text the SAME turn just wrote (buildPendingHandoffView's doc comment,
-// tools_context.go), mark_next_action_done's content was written by a
-// possibly earlier, possibly untrusted session, so it gets no more trust than
-// the read-only resource does.
+// handoff_id + step, and the content it returns was written by a possibly
+// earlier, possibly untrusted session, so it gets no more trust than the
+// read-only resource does. (set_session_handoff returns none of that text: it
+// answers with a count-only ack [F1208-73].)
 //
 // h must be non-nil — handleMarkNextActionDone has already returned on
 // session.ErrNotFound before reaching this call.

@@ -186,32 +186,26 @@ sqlite3 /path/to/data.db < /tmp/applied-sqlite-000015.up.sql
 
 ## 5. Session hook config
 
-Add to `~/.claude/settings.json` (or `.claude/settings.json` in the project):
+The bundled Stop hook is `wbt doctor` (the `wbt-doctor` shim keeps old absolute-path entries working). Add to `~/.claude/settings.json` (or `.claude/settings.json` in the project):
 
 ```json
 {
   "hooks": {
     "Stop": [{
       "matcher": "",
-      "hooks": [{"type": "command", "command": "/abs/path/to/scripts/wbt-stop-hook.sh"}]
+      "hooks": [{"type": "command", "command": "wbt doctor"}]
     }]
   }
 }
 ```
 
-The hook reads `API_KEY` from `.env` / `.env.local` and `WBT_API_URL` from the environment (defaults to the production Railway URL). For local dev:
-
-```bash
-export WBT_API_URL="http://localhost:8420"
-```
-
-The hook exits silently on any failure — it will not block Claude Code from closing.
+It reads `DATABASE_URL`, writes a health snapshot to `/tmp/wbt-health.json`, and, when it receives the transcript, stores a ≤500-char summary in the latest unresolved handoff's `summary_text` plus a knowledge item. It does not create a handoff and does not call `POST /api/auto-handoff`; the old shell-script Stop hook that did was removed. For `wbt-context` / `wbt-hook`, run `wbt init` for a copy-paste snippet.
 
 ---
 
 ## 6. Stop hook crash recovery
 
-If the Stop hook could not reach the server, manually create the handoff:
+No hook creates a handoff at session end. If one was not recorded, create it manually:
 
 ```bash
 curl -s -X POST https://your-host/api/session/handoff \
@@ -356,5 +350,5 @@ cd build && task pending-proposals-prune
 ```
 
 The `WBT_DISABLE_AUTO_DECISIONS` env var (truthy values: `1`/`true`/`yes`/`on`)
-disables the proposer if it produces too much queue noise; the prune still
+disables the proposer if it produces too much queue noise. It now turns off all automatic decision capture, because the classifier and the HTTP `/api/activity` and `/api/auto-handoff` paths no longer produce decisions at all; the prune still
 runs and cleans up pre-existing rows.

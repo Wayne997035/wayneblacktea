@@ -81,6 +81,38 @@ func ackTask(t *db.Task) *taskWriteAck {
 	}
 }
 
+// taskAddAck is what add_task alone answers with. [F1208-72] token diet R5:
+// the caller supplied title, due_date, description, project and importance on
+// this very call, so only what it could NOT know before is returned — the
+// server-assigned id and the values the server normalises or defaults (status,
+// kind, assignee, priority; priority defaults to 3 in the gtd layer).
+// update_task / complete_task / set_task_status keep the wider taskWriteAck:
+// there the title is not something the caller just typed. get_task returns the
+// complete record.
+type taskAddAck struct {
+	ID       uuid.UUID   `json:"id"`
+	Status   string      `json:"status"`
+	Kind     string      `json:"kind"`
+	Assignee pgtype.Text `json:"assignee"`
+	Priority int32       `json:"priority"`
+}
+
+// ackAddTask projects an already-wrapped task, exactly like ackTask: callers
+// write ackAddTask(wrapUntrustedTask(t)) so the projection cannot become a way
+// around neutralisation. None of the kept fields is free text.
+func ackAddTask(t *db.Task) *taskAddAck {
+	if t == nil {
+		return nil
+	}
+	return &taskAddAck{
+		ID:       t.ID,
+		Status:   t.Status,
+		Kind:     t.Kind,
+		Assignee: t.Assignee,
+		Priority: t.Priority,
+	}
+}
+
 // decisionWriteAck is what log_decision answers with. list_decisions and
 // get_decision return the complete record.
 //

@@ -13,7 +13,6 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
@@ -75,7 +74,7 @@ type AutologHandler struct {
 // NewAutologHandler creates an AutologHandler.
 // sum may be nil — when nil, AI enrichment is disabled and the handler falls back
 // to the mechanical "Auto-handoff: in_progress=[...]" summary.
-// classifier is wired when CLAUDE_API_KEY is set; nil disables auto-decision capture.
+// classifier is wired when CLAUDE_API_KEY is set; nil disables auto-classification of follow-up tasks.
 func NewAutologHandler(
 	g autologGTDStore,
 	s autologSessionStore,
@@ -172,7 +171,7 @@ func (h *AutologHandler) LogActivity(c echo.Context) error {
 }
 
 // maybeClassifyAsync tries to acquire classifySem and, if successful, spawns a goroutine
-// that classifies the activity and auto-captures any implied decision or task.
+// that classifies the activity and proposes or creates any follow-up task.
 // When the semaphore is full it logs a warning and returns immediately without blocking.
 func (h *AutologHandler) maybeClassifyAsync(actor, action, notes string) {
 	select {
@@ -186,13 +185,9 @@ func (h *AutologHandler) maybeClassifyAsync(actor, action, notes string) {
 			// is a safe no-op (defence-in-depth).
 			redactedNotes := redact.ForLLM(notes)
 			result := h.classifier.Classify(context.Background(), actor, action, redactedNotes)
-			if result.IsDecision && result.Title != "" {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				if err := h.logImplicitDecision(bgCtx, result.Title); err != nil {
-					slog.Warn("auto-decision classify: log failed", "err", err)
-				}
-			}
+			// [F1208-62] result.IsDecision is deliberately ignored: automation never
+			// writes decisions directly and this HTTP path has no drafter
+			// (decision 6a0c8d60).
 			if result.IsTask && result.TaskTitle != "" {
 				bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
@@ -217,7 +212,7 @@ type autoHandoffRequest struct {
 // AutoHandoff handles POST /api/auto-handoff.
 // It reads in-progress tasks and recent decisions, then creates a session handoff row.
 // When a transcript is provided and a summarizer is configured, the handoff includes
-// an AI-generated summary and any implicitly decided architectural decisions.
+// an AI-generated summary; summarizer tasks are created, decisions are not persisted.
 func (h *AutologHandler) AutoHandoff(c echo.Context) error {
 	ctx := c.Request().Context()
 
@@ -314,11 +309,7 @@ func (h *AutologHandler) enrichSummary(ctx context.Context, c echo.Context, mech
 		return mechanical
 	}
 	result := h.summarizer.Summarize(ctx, transcript)
-	for _, d := range result.Decisions {
-		if logErr := h.logImplicitDecision(ctx, d); logErr != nil {
-			c.Logger().Warnf("AutoHandoff: failed to log implicit decision %q: %v", d, logErr)
-		}
-	}
+	// [F1208-63] result.Decisions is deliberately not persisted (decision 6a0c8d60).
 	for _, t := range result.Tasks {
 		if createErr := h.autoCreateTask(ctx, t); createErr != nil {
 			c.Logger().Warnf("AutoHandoff: failed to auto-create task %q: %v", t, createErr)
@@ -328,43 +319,6 @@ func (h *AutologHandler) enrichSummary(ctx context.Context, c echo.Context, mech
 		return result.Summary
 	}
 	return mechanical
-}
-
-// logImplicitDecision persists a single implicit decision extracted from the transcript.
-// Errors are returned wrapped so the caller can log them, but the handoff is never aborted.
-func (h *AutologHandler) logImplicitDecision(ctx context.Context, title string) error {
-	const maxDecisionTitle = 500
-	if len(title) > maxDecisionTitle {
-		runes := []rune(title)
-		if len(runes) > maxDecisionTitle {
-			title = string(runes[:maxDecisionTitle])
-		}
-	}
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return nil
-	}
-
-	// Dedup: skip if same title was logged recently (check last 10 decisions).
-	if recent, err := h.decision.All(ctx, int32(10)); err == nil {
-		for _, d := range recent {
-			if strings.EqualFold(d.Title, title) {
-				return nil
-			}
-		}
-	}
-
-	_, err := h.decision.Log(ctx, decision.LogParams{
-		Title:     title,
-		Context:   "auto-extracted from session transcript",
-		Decision:  title,
-		Rationale: "implicitly decided during session",
-		Source:    decision.SourceAuto,
-	})
-	if err != nil {
-		return fmt.Errorf("log implicit decision: %w", err)
-	}
-	return nil
 }
 
 // autoCreateTask creates a GTD task for the given title if no active task with

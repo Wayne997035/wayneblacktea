@@ -60,13 +60,15 @@ type fakeAutologSessionStore struct {
 	latest     *db.SessionHandoff
 	latestErr  error
 	resolveErr error
+	setParams  []session.HandoffParams
 }
 
 func (f *fakeAutologSessionStore) LatestHandoff(_ context.Context) (*db.SessionHandoff, error) {
 	return f.latest, f.latestErr
 }
 
-func (f *fakeAutologSessionStore) SetHandoff(_ context.Context, _ session.HandoffParams) (*db.SessionHandoff, error) {
+func (f *fakeAutologSessionStore) SetHandoff(_ context.Context, p session.HandoffParams) (*db.SessionHandoff, error) {
+	f.setParams = append(f.setParams, p)
 	return f.result, f.err
 }
 
@@ -223,6 +225,9 @@ func TestAutologHandler_ReservedActionReturns400(t *testing.T) {
 	}
 }
 
+// TestAutologHandler_LogActivity_AutoDecision: a classifier IsDecision verdict
+// on POST /api/activity must not write a decision (decision 6a0c8d60); the
+// HTTP path has no drafter, so IsDecision is dropped. [F1208-62]
 func TestAutologHandler_LogActivity_AutoDecision(t *testing.T) {
 	clf := &stubClassifier{result: ai.ClassifyResult{IsDecision: true, Title: "Use Haiku for classification"}}
 	dec := &fakeAutologDecisionStore{}
@@ -236,24 +241,20 @@ func TestAutologHandler_LogActivity_AutoDecision(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", rec.Code)
 	}
-	// Wait for the goroutine to finish (max 500ms, 5ms steps).
+	// Positive control: the classifier goroutine must have run before we
+	// assert the absence of a write.
 	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		dec.mu.Lock()
-		logged := len(dec.logged)
-		dec.mu.Unlock()
-		if logged > 0 {
-			break
-		}
+	for time.Now().Before(deadline) && !clf.wasCalled() {
 		time.Sleep(5 * time.Millisecond)
 	}
+	if !clf.wasCalled() {
+		t.Fatal("classifier was not called; test would be vacuous")
+	}
+	time.Sleep(500 * time.Millisecond) // drain: a stray write would land here
 	dec.mu.Lock()
 	defer dec.mu.Unlock()
-	if len(dec.logged) == 0 {
-		t.Fatalf("expected decision to be logged, got 0")
-	}
-	if dec.logged[0].Title != "Use Haiku for classification" {
-		t.Errorf("unexpected decision title: %q", dec.logged[0].Title)
+	if len(dec.logged) != 0 {
+		t.Fatalf("decisions written by classifier = %d, want 0 (first title %q)", len(dec.logged), dec.logged[0].Title)
 	}
 }
 
@@ -394,44 +395,52 @@ func TestAutoHandoff_SummarizerNil(t *testing.T) {
 	}
 }
 
+// TestAutoHandoff_WithTranscript: summarizer Decisions are not written to the
+// decisions table (decision 6a0c8d60), while the handoff, the summary and the
+// summarizer Tasks keep working. [F1208-63]
 func TestAutoHandoff_WithTranscript(t *testing.T) {
-	// Summarizer returns non-empty result → summary used as context_summary, decisions logged.
 	handoffID := uuid.New()
 	sess := &fakeAutologSessionStore{result: &db.SessionHandoff{
 		ID:     handoffID,
 		Intent: "Auto-handoff: in_progress=[] recent_decisions=[]",
-		ContextSummary: pgtype.Text{
-			String: "Implemented OAuth with PKCE flow.",
-			Valid:  true,
-		},
 	}}
 	dec := &fakeAutologDecisionStore{}
+	gtdStore := &fakeAutologGTDStore{}
 
 	stub := &stubSummarizer{
 		result: ai.SummaryResult{
 			Summary:   "Implemented OAuth with PKCE flow.",
 			Decisions: []string{"Use PKCE over implicit grant"},
+			Tasks:     []string{"Add PKCE integration test"},
 		},
 	}
 
 	e := newEcho()
-	h := handler.NewAutologHandlerForTest(&fakeAutologGTDStore{}, sess, dec, stub)
+	h := handler.NewAutologHandlerForTest(gtdStore, sess, dec, stub)
 	e.POST("/api/auto-handoff", h.AutoHandoff)
 
 	body := `{"transcript":[{"role":"user","content":"Let's implement OAuth."},{"role":"assistant","content":"I'll use PKCE."}]}`
 	rec := performRequest(e, http.MethodPost, "/api/auto-handoff", body)
 
 	if rec.Code != http.StatusOK {
-		t.Errorf("got status %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+		t.Fatalf("got status %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), handoffID.String()) {
+		t.Errorf("response missing handoff_id %s: %s", handoffID, rec.Body.String())
 	}
 	if !stub.called {
 		t.Error("expected summarizer to be called, but it was not")
 	}
-	if len(dec.logged) == 0 {
-		t.Error("expected implicit decision to be logged, but dec.logged is empty")
+	if len(dec.logged) != 0 {
+		t.Errorf("decisions written from summarizer = %d, want 0", len(dec.logged))
 	}
-	if dec.logged[0].Title != "Use PKCE over implicit grant" {
-		t.Errorf("logged decision title = %q, want %q", dec.logged[0].Title, "Use PKCE over implicit grant")
+	if len(sess.setParams) != 1 || sess.setParams[0].ContextSummary != "Implemented OAuth with PKCE flow." {
+		t.Errorf("handoff params = %+v, want one call with the summarizer summary", sess.setParams)
+	}
+	gtdStore.mu.Lock()
+	defer gtdStore.mu.Unlock()
+	if len(gtdStore.createdTasks) != 1 || gtdStore.createdTasks[0].Title != "Add PKCE integration test" {
+		t.Errorf("summarizer Tasks not created: %+v", gtdStore.createdTasks)
 	}
 }
 
@@ -572,39 +581,6 @@ func TestAutoHandoff_TranscriptCapAt100Messages(t *testing.T) {
 	}
 	if capturedLen > 100 {
 		t.Errorf("summarizer received %d messages, want ≤ 100", capturedLen)
-	}
-}
-
-func TestAutoHandoff_DecisionLogFailsDuringAIPath(t *testing.T) {
-	// Summarizer returns implicit decisions, but decision.Log fails.
-	// Handler MUST still return 200 + handoff_id (log error is swallowed).
-	handoffID := uuid.New()
-	sess := &fakeAutologSessionStore{result: &db.SessionHandoff{
-		ID:     handoffID,
-		Intent: "Auto-handoff: in_progress=[] recent_decisions=[]",
-	}}
-	dec := &fakeAutologDecisionStore{
-		logErr: errors.New("db write fail"),
-	}
-	stub := &stubSummarizer{
-		result: ai.SummaryResult{
-			Summary:   "Session summary.",
-			Decisions: []string{"Use gRPC over REST"},
-		},
-	}
-
-	e := newEcho()
-	h := handler.NewAutologHandlerForTest(&fakeAutologGTDStore{}, sess, dec, stub)
-	e.POST("/api/auto-handoff", h.AutoHandoff)
-
-	body := `{"transcript":[{"role":"user","content":"should we use gRPC?"},{"role":"assistant","content":"yes, gRPC"}]}`
-	rec := performRequest(e, http.MethodPost, "/api/auto-handoff", body)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("got status %d, want 200 even when decision.Log fails (body: %s)", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "handoff_id") {
-		t.Errorf("expected handoff_id in response, got: %s", rec.Body.String())
 	}
 }
 

@@ -73,8 +73,8 @@ var sessionHandoffScopeWhitelist = map[string]string{
 		"NextActions from h and hardens every one of them (clip/fence/neutralise/byte-budget) before " +
 		"returning — the hardened-view builder safeSessionHandoff.MarshalJSON delegates to",
 	"tools_session.go:Server.handleSetSessionHandoff": "reads no field of h itself — passes the store's " +
-		"return value whole to buildPendingHandoffView (the same-turn echo-back builder), out of scope " +
-		"for this change per PR #158 dispatch",
+		"return value whole to buildPendingHandoffSummary (count-only ack: id, clipSafe'd repo_name, " +
+		"created_at, next_actions_total; no intent/context_summary/next_actions text) [F1208-73]",
 	"tools_session.go:Server.handleResolveHandoff": "reads no field of any handoff — there is none to " +
 		"read; Resolve returns only an error. Flagged only because the broad non-nil-comparison rule " +
 		"treats any use of the session field as reportable regardless of which method is called",

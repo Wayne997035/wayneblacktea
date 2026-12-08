@@ -671,9 +671,9 @@ const handoffResourceNextActionsMaxBytes = 80_687 / 2 // 40,343 bytes
 // handoffResource is the full, fenced view of the latest session handoff.
 //
 // Deliberately NOT a reuse of pendingHandoffView (tools_context.go): that
-// type is returned verbatim by set_session_handoff to echo the CALLER'S OWN
-// just-written text back unfenced (buildPendingHandoffView's doc comment),
-// which is safe only because the reader is the same turn that wrote it.
+// type is raw — unclipped, unfenced — and no tool may return it
+// (buildPendingHandoffView's doc comment); set_session_handoff answers with
+// the count-only pendingHandoffSummary ack instead [F1208-73].
 // mark_next_action_done used to share that unfenced path; it no longer does
 // — it builds the hardened view (buildHardenedHandoffView, tools_session.go)
 // whose output this type's parity test pins byte-for-byte. This resource can be read by any

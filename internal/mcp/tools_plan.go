@@ -39,8 +39,7 @@ func (s *Server) registerPlanTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"confirm_plan",
 		mcp.WithDescription(
-			"CALL THIS when the user confirms a multi-phase plan ('可以','好','go','ok','開始'). "+
-				"Atomically creates one GTD task per phase AND logs each decision. Use this "+
+			"Atomically creates one GTD task per phase AND logs each decision. Use this "+
 				"INSTEAD of add_task + log_decision separately. ALWAYS read the response instead "+
 				"of assuming success; on a failure saying OUTCOME UNKNOWN the plan MAY already be "+
 				"stored — do NOT re-send it, check list_tasks/list_decisions and retry only what "+

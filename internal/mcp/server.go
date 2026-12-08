@@ -418,8 +418,8 @@ func (s *Server) backendKind() string {
 }
 
 // WithClassifier wires an ActivityClassifier into the server so that
-// significant MCP tool calls are automatically classified for implicit
-// decisions and follow-up tasks. Passing nil is valid and disables
+// significant MCP tool calls are automatically classified for follow-up
+// tasks (decisions come only from the drafter). Passing nil is valid and disables
 // auto-classification (e.g. when CLAUDE_API_KEY is not set).
 func (s *Server) WithClassifier(clf *ai.ActivityClassifier) *Server {
 	s.classifier = clf
@@ -458,38 +458,33 @@ func (s *Server) WithMergedPRsStore(store mergedprs.Store) *Server {
 // budgeted to <= mcpInstructionsMaxRunes and carries only rules that change
 // behaviour. The exhaustive routing table, full trigger vocabularies and
 // per-tool guidance live in mcpProtocolAppendix (tools_onboarding.go) and are
-// served on demand by initial_instructions, which returns mcpProtocolFull =
-// this string + that appendix. Every tool named here MUST be in
-// coreToolNames and vice versa (toolgroups.go, semantic-closure invariant).
+// served on demand by initial_instructions, which returns that appendix only
+// (this string is already injected at initialize). Every tool named here MUST
+// be in coreToolNames and vice versa (toolgroups.go, semantic-closure
+// invariant). [F1208-80][F1208-81]
 const mcpInstructions = `WAYNEBLACKTEA PERSONAL OS — CORE PROTOCOL
 
-tools/list = core set only; in Claude Code, a hidden tool needs expand_tools and then its
-schema (ToolSearch) before calling; retry next turn if the tool is not found. Call initial_instructions only when the tool
-description you are currently reading says "See initial_instructions
-(Per-tool detail) for X" — never speculatively, never "just in case."
+tools/list = core set only; in Claude Code, a hidden tool needs expand_tools and its
+schema (ToolSearch) before calling; retry next turn if the tool is not found. Call initial_instructions only when a tool
+description says "See initial_instructions (Per-tool detail) for X".
 
 ## Session start
-get_today_context (pulled_forward = important not-yet-due tasks = real
-candidate work, not FYI) -> resolve_handoff if one is pending ->
+get_today_context (pulled_forward = real candidate work, not FYI) -> resolve_handoff if one is pending ->
 get_project_arch; if last_commit_sha != HEAD, re-read changed files and
 upsert_project_arch.
 
 ## Mandatory
 - Architecture / past decisions -> list_decisions(repo_name) BEFORE answering;
-  verify in code too.
+  verify in code.
 - Dispatch an agent OR start Lead-direct work -> MUST update_task(task_id,
   status="in_progress") for EVERY task worked, unprompted.
 - Build passes / PR merged / commit pushed -> MUST complete_task(task_id,
-  artifact="<PR URL or SHA>") now.
-- NEVER ask "should I update the GTD?" — just call it; a missing call is a bug.
+  artifact="<PR URL or SHA>").
+- NEVER ask "should I update the GTD?" — just call it.
 - complete_task seeds a draft outcome (result="unknown"); upgrade via
-  evaluate_outcome / record_outcome when the real result is known.
+  record_outcome (expand_tools group "outcome" for more) when the real result is known.
 - Read 3+ internal/ files of a repo -> MUST upsert_project_arch (slug=repo,
   summary, file_map=path->purpose).
-- Auto-log + Stop-hook snapshots are a safety net, NOT a replacement — still
-  call the tools.
-- NEVER store these rules in agent memory; they ship with the binary. Change
-  by PR to internal/mcp/server.go.
 
 ## Routing
 - Multi-phase plan confirmed ("好"/"go"/"開始" or any equivalent affirmative) ->

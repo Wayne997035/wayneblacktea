@@ -267,17 +267,26 @@ func refTaskIDPrefixCaseUniquePrefix(t *testing.T) {
 	if r.IsError {
 		t.Fatalf("prefix call should succeed, got: %s", resultText(r))
 	}
-	var view struct {
-		NextActions []session.NextAction `json:"next_actions"`
+	assertStoredRefTaskID(t, s, id.String())
+}
+
+// assertStoredRefTaskID reads the handoff back through the read-only resource
+// and asserts the stored next_actions[0].ref_task_id is the full UUID, not the
+// prefix the caller sent. [F1208-73] set_session_handoff answers with an ack
+// only, so the stored value is read from wayneblacktea://session/handoff/latest.
+func assertStoredRefTaskID(t *testing.T, s *Server, want string) {
+	t.Helper()
+	contents, err := s.handleResourceHandoffLatest(context.Background(), mcpmsg.ReadResourceRequest{})
+	if err != nil {
+		t.Fatalf("handleResourceHandoffLatest: %v", err)
 	}
-	if err := json.Unmarshal([]byte(resultText(r)), &view); err != nil {
-		t.Fatalf("unmarshal response: %v\nraw=%s", err, resultText(r))
+	var got handoffResource
+	parseResourceJSON(t, contents, &got)
+	if len(got.NextActions) != 1 || got.NextActions[0].RefTaskID == "" {
+		t.Fatalf("expected 1 stored next_action with a resolved ref_task_id, got: %+v", got.NextActions)
 	}
-	if len(view.NextActions) != 1 || view.NextActions[0].RefTaskID == nil {
-		t.Fatalf("expected 1 next_action with a resolved ref_task_id, got: %+v", view.NextActions)
-	}
-	if *view.NextActions[0].RefTaskID != id.String() {
-		t.Errorf("ref_task_id = %q, want resolved full UUID %q", *view.NextActions[0].RefTaskID, id.String())
+	if got.NextActions[0].RefTaskID != want {
+		t.Errorf("stored ref_task_id = %q, want resolved full UUID %q", got.NextActions[0].RefTaskID, want)
 	}
 }
 
@@ -296,18 +305,7 @@ func refTaskIDPrefixCaseNineChar(t *testing.T) {
 	if r.IsError {
 		t.Fatalf("9-char prefix call should succeed, got: %s", resultText(r))
 	}
-	var view struct {
-		NextActions []session.NextAction `json:"next_actions"`
-	}
-	if err := json.Unmarshal([]byte(resultText(r)), &view); err != nil {
-		t.Fatalf("unmarshal response: %v\nraw=%s", err, resultText(r))
-	}
-	if len(view.NextActions) != 1 || view.NextActions[0].RefTaskID == nil {
-		t.Fatalf("expected 1 next_action with a resolved ref_task_id, got: %+v", view.NextActions)
-	}
-	if *view.NextActions[0].RefTaskID != id.String() {
-		t.Errorf("ref_task_id = %q, want resolved full UUID %q", *view.NextActions[0].RefTaskID, id.String())
-	}
+	assertStoredRefTaskID(t, s, id.String())
 }
 
 func refTaskIDPrefixCaseAmbiguous(t *testing.T) {

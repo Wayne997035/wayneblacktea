@@ -33,13 +33,19 @@ func TestHandleInitialInstructions_ReturnsProtocol(t *testing.T) {
 		t.Fatal("expected non-empty instructions text")
 	}
 
+	// [F1208-82] initial_instructions now returns the appendix only.
+	if textContent.Text != mcpProtocolAppendix {
+		t.Error("initial_instructions must return mcpProtocolAppendix verbatim")
+	}
+	if strings.HasPrefix(textContent.Text, mcpInstructions) {
+		t.Error("initial_instructions must not repeat mcpInstructions (already injected at initialize)")
+	}
+
 	// Verify key sections are present.
 	requiredSections := []string{
-		"get_today_context",
 		"log_decision",
 		"complete_task",
 		"set_session_handoff",
-		"search_knowledge",
 		"confirm_plan",
 		"add_task",
 		"auto-log",
@@ -51,40 +57,29 @@ func TestHandleInitialInstructions_ReturnsProtocol(t *testing.T) {
 	}
 }
 
-// TestHandleInitialInstructions_ReturnsProtocolFull replaces the former
-// TestHandleInitialInstructions_SameAsMCPInstructions, which asserted the tool
-// returned mcpInstructions VERBATIM. That contract was deliberately broken:
-// mcpInstructions is now the budgeted subset injected at `initialize` time,
-// and initial_instructions serves mcpProtocolFull (= mcpInstructions + the
-// appendix). The assertion below is stronger than the one it replaces — it
-// pins the DERIVATION, so the two strings can never drift into two
-// independently-edited copies of the protocol.
-func TestHandleInitialInstructions_ReturnsProtocolFull(t *testing.T) {
+// [F1208-82] TestHandleInitialInstructions_ReturnsAppendixOnly pins that the
+// tool returns exactly the appendix and no copy of the injected protocol. It
+// replaces TestHandleInitialInstructions_ReturnsProtocolFull, which pinned the
+// (now removed) concatenation mcpInstructions + appendix.
+func TestHandleInitialInstructions_ReturnsAppendixOnly(t *testing.T) {
 	t.Parallel()
 	s := &Server{}
 	result, err := s.handleInitialInstructions(context.Background(), mcpmsg.CallToolRequest{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-
 	textContent, ok := result.Content[0].(mcpmsg.TextContent)
 	if !ok {
 		t.Fatalf("expected TextContent, got %T", result.Content[0])
 	}
-
-	if textContent.Text != mcpProtocolFull {
-		t.Error("initial_instructions must return mcpProtocolFull verbatim")
+	if textContent.Text != mcpProtocolAppendix {
+		t.Error("initial_instructions must return mcpProtocolAppendix verbatim")
 	}
-	if !strings.HasPrefix(mcpProtocolFull, mcpInstructions) {
-		t.Error("mcpProtocolFull must start with mcpInstructions — it is defined as a " +
-			"concatenation precisely so a second literal copy cannot drift")
+	if strings.Contains(textContent.Text, mcpInstructions) {
+		t.Error("initial_instructions repeats mcpInstructions, which is already injected at initialize")
 	}
-	if !strings.HasSuffix(mcpProtocolFull, mcpProtocolAppendix) {
-		t.Error("mcpProtocolFull must end with mcpProtocolAppendix")
-	}
-	if len(textContent.Text) <= len(mcpInstructions) {
-		t.Error("initial_instructions returned no more than the injected protocol — " +
-			"the appendix is missing")
+	if strings.Contains(textContent.Text, "WAYNEBLACKTEA PERSONAL OS — CORE PROTOCOL") {
+		t.Error("initial_instructions carries the core protocol header")
 	}
 }
 
@@ -122,6 +117,8 @@ func TestMCPProtocolAppendix_KeepsDetailMovedOutOfDescriptions(t *testing.T) {
 		{"update_task: project_id clears", "branch_name, pr_url and project_id accept an empty string to clear the field"},
 		{"update_task: project_id must exist", "project_id otherwise must be the UUID of an existing project in this workspace."},
 		{"complete_task: artifact detection", "40-character hex SHA"},
+		// [F1208-80] R1 removed the auto-log line from mcpInstructions; the rule lives here now.
+		{"auto-log is a safety net, not a replacement", "safety net, not a replacement"},
 	}
 	for _, tc := range moved {
 		t.Run(tc.source, func(t *testing.T) {

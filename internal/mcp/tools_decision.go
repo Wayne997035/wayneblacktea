@@ -126,8 +126,10 @@ func toDecisionSummaries(wrapped []db.Decision) []decisionSummary {
 }
 
 func (s *Server) registerDecisionTools(ms *server.MCPServer) {
-	// The "CALL when ... confirmed" wording below is calling-convention
-	// guidance for the LLM, not a security control — log_decision has no
+	// [F1208-74] The "CALL when ..." trigger sentence moved out of this
+	// description (mcpInstructions carries the trigger); what stays is the
+	// "usage convention, not a verified confirmation" warning below —
+	// calling-convention guidance for the LLM, not a security control — log_decision has no
 	// confirmation gate of its own, so it cannot verify that a human
 	// actually said go/start/好啊 (security review round 2, M-2(a); real
 	// gate tracked at GTD task 41ef0520-ad5a-4aa0-805b-4ba13ba927fd). See
@@ -135,8 +137,7 @@ func (s *Server) registerDecisionTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"log_decision",
 		mcp.WithDescription(
-			"CALL when the user signals go-ahead on a technical decision (e.g. says go/start/好啊) — "+
-				"this is a usage convention, not a verified confirmation (the tool has no confirmation "+
+			"Usage convention, not a verified confirmation (the tool has no confirmation "+
 				"gate of its own). Records architectural and design decisions with context and rationale.",
 		),
 		mcp.WithString("title", mcp.Description("Short decision title"), mcp.Required()),
@@ -154,8 +155,7 @@ func (s *Server) registerDecisionTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"list_decisions",
 		mcp.WithDescription(
-			"CALL BEFORE scanning code — check if the answer is already stored. "+
-				"Manual decisions by default; include_auto=true adds system-inferred ones. "+
+			"Manual decisions by default; include_auto=true adds system-inferred ones. "+
 				"Filter by repo_name or project_id (project wins). "+
 				"Returns {decisions, returned, limit, offset, has_more, truncated_by_budget}; "+
 				"truncated_by_budget=true: cut short by size — keep paging by offset. "+

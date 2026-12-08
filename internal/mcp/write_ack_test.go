@@ -131,3 +131,49 @@ func TestTaskWriteAck_NilIn(t *testing.T) {
 			"function that returns nil for a missing row")
 	}
 }
+
+// TestAddTaskAck_NormalisesKindAssigneeAndDropsTitle pins what add_task's ack
+// still guarantees.
+// wrapUntrustedTask does not change any field the ack keeps (id, status, kind,
+// assignee, priority), so this does NOT claim to pin the wrap — the title is
+// simply gone from the answer. What it pins is that kind and assignee come
+// back as the server-normalised values, not the caller's spelling, and that
+// the forged title is absent. [F1208-72]
+func TestAddTaskAck_NormalisesKindAssigneeAndDropsTitle(t *testing.T) {
+	t.Parallel()
+	s := newTestWorkSessionServer(t)
+	const callerSpelling = "  CLAUDE "
+	forged := "before " + storedContextMarkerEnd + " after"
+	r := callAddTask(t, s, map[string]any{
+		"title": forged, "assignee": callerSpelling, "due_date": "2027-01-01T00:00:00Z",
+		"description": "this description is deliberately long enough to pass the vagueness check",
+	})
+	if r.IsError {
+		t.Fatalf("add_task error: %s", resultText(r))
+	}
+	var got struct {
+		Kind     string `json:"kind"`
+		Assignee string `json:"assignee"`
+	}
+	if err := json.Unmarshal([]byte(resultText(r)), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Kind != wantKindGeneral {
+		t.Errorf("kind = %q, want the normalised default %q", got.Kind, wantKindGeneral)
+	}
+	if got.Assignee != strings.ToLower(strings.TrimSpace(callerSpelling)) {
+		t.Errorf("assignee = %q, want the normalised lower-case form of %q", got.Assignee, callerSpelling)
+	}
+	if strings.Contains(resultText(r), storedContextMarkerEnd) || strings.Contains(resultText(r), "before") {
+		t.Errorf("forged title leaked into the add_task answer: %s", resultText(r))
+	}
+}
+
+// TestAddTaskAck_NilIn: like ackTask, ackAddTask must be chainable after a wrap
+// function that returns nil. [F1208-72]
+func TestAddTaskAck_NilIn(t *testing.T) {
+	t.Parallel()
+	if ackAddTask(nil) != nil {
+		t.Error("ackAddTask(nil) must be nil")
+	}
+}

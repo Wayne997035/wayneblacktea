@@ -6,9 +6,9 @@ The MCP server (`wbt mcp` stdio, or the HTTP transport at `/mcp`) connects Claud
 
 ## Tool-list visibility (progressive disclosure)
 
-`tools/list` advertises only an 18-tool **core set**; the other 74 tools are revealed
-on demand by `expand_tools`. This cuts the connect-time catalogue from ~67 KB to ~16 KB
-(~21 400 tokens down to ~4 900).
+`tools/list` advertises only a 17-tool **core set** (17 456 serialized bytes, ~5 300 tokens,
+budgeted by `TestCoreToolSet_SerializedBytesWithinBudget`); the other 75 tools are revealed
+on demand by `expand_tools`.
 
 **Hiding a tool never makes it uncallable.** mcp-go applies tool filters only inside
 `handleListTools` (`server/server.go:1523-1530`); `handleToolCall` (`:1556-1605`) looks the
@@ -132,7 +132,7 @@ tools can be invoked by name at any time, expanded or not — pinned by
 | `mark_procedural_used` | Procedural | W | No | No |
 | `recall` | Procedural | R | No | No |
 
-**Significant:** triggers background classify middleware (auto-log implicit decisions/tasks, rate-limited to 60/window).
+**Significant:** triggers background classify middleware (auto-propose follow-up tasks, rate-limited to 60/window).
 **Confirm gate:** `propose_*` creates a pending proposal not materialised until `confirm_proposal(action=accept)`.
 
 ---
@@ -140,14 +140,13 @@ tools can be invoked by name at any time, expanded or not — pinned by
 ## Tool details
 
 ### `initial_instructions`
-Returns the full usage protocol — `mcpProtocolFull`, i.e. the injected `mcpInstructions`
-plus `mcpProtocolAppendix` (full routing table, trigger vocabularies, per-tool detail).
-No args. Call after `get_today_context` at session start.
+Returns `mcpProtocolAppendix` only — the per-tool detail that is not injected (full routing
+table, trigger vocabularies, per-tool rules). No args. Call it only when a tool description
+says "See initial_instructions"; the core protocol already arrived with `initialize`.
 
 `mcpInstructions` (`internal/mcp/server.go`) is the budgeted subset injected into every
-`initialize` response: ≤ 2 000 runes, enforced by `TestMCPInstructions_WithinRuneBudget`.
-`mcpProtocolFull` is defined as a concatenation expression, never a second literal, so the
-two can never drift apart.
+`initialize` response: ≤ 2 127 runes, enforced by `TestMCPInstructions_WithinRuneBudget`.
+The appendix never repeats it, so the two halves cannot drift apart.
 
 ---
 
@@ -160,16 +159,16 @@ two can never drift apart.
 - **No argument** — returns the group catalogue (name, tool count, member names) plus the
   core tool list and this session's currently expanded groups. Changes nothing: no state
   written, no notification sent.
-- **`group="<name>"`** — marks the group expanded for *this session* and returns the complete
-  `mcp.Tool` JSON, input schemas included, for every newly revealed tool. Idempotent.
-- **`group="all"`** — reveals every registered tool (the response then carries all 74
-  schemas, ~50 KB; that is the caller's explicit choice).
+- **`group="<name>"`** — marks the group expanded for *this session* and returns the names of
+  the newly revealed tools (no schemas). Idempotent.
+- **`group="all"`** — reveals every registered tool (the response then lists all 75
+  names).
 - **`group="reset"`** — drops the session back to the core set.
 
 After a state-changing call the server sends `notifications/tools/list_changed` to that one
-client (never to all clients). The response is nevertheless self-sufficient: whether a client
-re-issues `tools/list` on that notification is client behaviour this server cannot guarantee,
-so the schemas ship in the tool response itself rather than relying on a re-fetch.
+client (never to all clients). The client loads each revealed tool's schema from its refreshed
+`tools/list` (Claude Code: ToolSearch) before calling it; the response lists names only, so
+schemas are not paid for twice.
 
 ---
 
@@ -195,7 +194,7 @@ Return an **object**, not a bare array: `projects` / `goals`, plus `returned`, `
 `description` is projected down to 500 runes on the list view, with `description_truncated: true` on any row that was cut. `list_goals` has no single-goal read tool today, so a truncated `description` there is NOT recoverable in full elsewhere; `list_projects`' full text is available via `get_project`. Never write a truncated list-view `description` back through `update_project` — it REPLACES the stored value entirely.
 
 ### `list_tasks`
-Optional `project_id` (UUID) filter. `limit` default 20, max 100. `truncated_by_budget` (see below). Optional `q`: case-insensitive substring match on task title (2-200 chars); omit for no filter.
+Optional `project_id` (UUID) filter. `limit` default 10, max 100. With `summary=true` (default) each row omits `updated_at` and `due_date` is `YYYY-MM-DD`; use `summary=false` or `get_task` for full timestamps. `truncated_by_budget` (see below). Optional `q`: case-insensitive substring match on task title (2-200 chars); omit for no filter.
 
 ### `list_decisions`
 Optional: `repo_name` (string), `project_id` (UUID), `limit` (default 10, max 40), `offset` (default 0), `summary` (bool, default **true**). Call before scanning code.
@@ -273,6 +272,8 @@ Call immediately when follow-up work is identified.
 |-----|----------|
 | `title` `due_date` (RFC3339, e.g. `2026-12-31T00:00:00Z`) | Yes |
 | `project_id` (UUID) `priority` (1–5) `importance` (1–3) `assignee` `context` `description` `kind` (`general`/`fix-pr`/`feature`/`refactor`/`research`/`chore`, default `general`) `branch_name` `pr_url` | No |
+
+The response carries only `id`, `status`, `kind`, `assignee`, `priority` (the values after server-side normalisation), plus `warnings` when there are any.
 
 ### `update_task`
 
@@ -353,7 +354,7 @@ Pass back `stability`, `difficulty`, `review_count` from `get_due_reviews`.
 
 ### `set_session_handoff`
 
-Call when user says tomorrow / later. `intent` required. Optional `repo_name`, `context_summary`, `project_id`.
+Call when user says tomorrow / later. `intent` required. Optional `repo_name`, `context_summary`, `project_id`. The response carries only `id, repo_name, created_at, next_actions_total`; read the full handoff from resource `wayneblacktea://session/handoff/latest`.
 
 ### `resolve_handoff`
 
@@ -855,8 +856,8 @@ The whole response is capped at 8000 runes. The response always carries `truncat
 
 ## Automatic trigger mechanisms
 
-**Classify middleware:** After each significant tool call, a background goroutine may auto-log implicit decisions or follow-up tasks (AI-powered, rate-limited to 60 calls/rolling window).
+**Classify middleware:** After each significant tool call, a background goroutine may auto-create or propose follow-up tasks only (AI-powered, rate-limited to 60 calls/rolling window).
 
-**Stop hook:** the Claude Code Stop hook calls `POST /api/auto-handoff` and `POST /api/activity` when Claude Code exits.
+**Stop hook:** `wbt doctor` (or the `wbt-doctor` shim) run as a Claude Code Stop hook writes a health snapshot and, when given the transcript, a ≤500-char summary into the latest unresolved handoff's `summary_text` plus a searchable knowledge item. It does not call `POST /api/auto-handoff` or `POST /api/activity` and does not create a handoff; those endpoints remain for a hook you write yourself.
 
 **Session start:** `UserPromptSubmit` hook calls `get_today_context` automatically at the start of each conversation.

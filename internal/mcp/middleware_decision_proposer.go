@@ -36,6 +36,9 @@ const decisionProposerTimeout = 30 * time.Second
 // pending_proposals queue (user confirms each one).
 //
 // Set WBT_DISABLE_AUTO_DECISIONS=1 (or "true"/"yes"/"on") to disable.
+// [F1208-64] This now turns off all automatic decision capture: the classifier
+// and the HTTP activity / auto-handoff paths never write decisions, so the
+// drafter is the only automatic source.
 // Useful if the LLM budget is tight or proposals are noisy for a particular
 // workflow.
 const disableAutoDecisionsEnvVar = "WBT_DISABLE_AUTO_DECISIONS"
