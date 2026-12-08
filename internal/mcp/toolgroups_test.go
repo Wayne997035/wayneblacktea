@@ -26,7 +26,11 @@ import (
 // string would trip the ceiling and blame "budget exceeded" rather than "you
 // added something." New budget is ceil(1989 x 1.15) = 2288, restoring real
 // headroom for exactly that kind of routine addition.
-const mcpInstructionsMaxRunes = 2288
+//
+// [F1208-84] Ratcheted 2288 -> 2127 (token-diet B, 2026-12-08): after R1 the
+// measured size is 1849 runes; new budget is ceil(1849 x 1.15) = 2127. Adding
+// text back to mcpInstructions now has to renegotiate this number.
+const mcpInstructionsMaxRunes = 2127
 
 // coreToolSerializedMaxBytes is the budget for the whole core tool list as it
 // goes out on the wire. Retuned 16,500 -> 19,294 (token-diet W5, 2026-08-15):
@@ -36,7 +40,14 @@ const mcpInstructionsMaxRunes = 2288
 // ceil(16,777 x 1.15) = 19,294 (~5,847 tokens at 3.30 chars/token), leaving
 // ~15% headroom for the next unrelated description edit to land without
 // renegotiating this budget.
-const coreToolSerializedMaxBytes = 19294
+//
+// [F1208-84] Ratcheted 19,294 -> 18,329 (token-diet B, 2026-12-08): with R10
+// (evaluate_outcome out of core), R7/R9 and R8/R2 the measured total is 17,456
+// bytes over 17 tools. New budget is ceil(17,456 x 1.05) = 18,329, NOT x 1.15:
+// x 1.15 gives 20,075, which is above the old 19,294 and would hand the saving
+// back. x 1.05 leaves 873 B for routine description edits and still satisfies
+// TestCoreToolSet_KeepsHeadroom (total <= max - 200).
+const coreToolSerializedMaxBytes = 18329
 
 // newTestMCPServer builds a real Server on a throwaway SQLite file and returns
 // its wired *server.MCPServer — the same object cmd/server and mcprunner use.
