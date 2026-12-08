@@ -1458,44 +1458,29 @@ func TestHandleGetTodayContext_FetchesConcurrently(t *testing.T) {
 // regression: the session tools must NOT be clipped
 // ---------------------------------------------------------------------------
 
-// TestSetSessionHandoffEchoBackUnclipped is the guard for the shared-type
-// hazard: pendingHandoffView is used by set_session_handoff (tools_session.go)
-// to echo the CALLER'S OWN just-written text back unclipped.
-// get_today_context's budget is served by the separate pendingHandoffSummary
-// type, so clipping it must never leak into this tool.
+// TestSetSessionHandoffAck_NoEchoResourceStillReads replaces
+// TestSetSessionHandoffEchoBackUnclipped. [F1208-73] set_session_handoff no
+// longer echoes what the caller just wrote (it answers with
+// {id,repo_name,created_at,next_actions_total}); the full text is read from the
+// read-only resource wayneblacktea://session/handoff/latest, which fences
+// intent / context_summary (clipAndFenceStoredContext) and only clipSafe's the
+// next_actions title. The fixture is the old one — every field within the
+// resource's clip limits, so the clip is the identity — so the resource must
+// return exactly what was written (fenced where it fences).
 //
-// mark_next_action_done used to share this same unclipped-echo-back
-// assertion (this test was TestSessionToolsEchoBackUnclipped and exercised
-// both tools) until PR #158 round-2 security review: mark_next_action_done's
-// caller supplies only handoff_id + step, so the content being read back may
-// have been written by an earlier, untrusted session — the opposite trust
-// premise from set_session_handoff's same-turn echo-back. It now goes
-// through buildHardenedHandoffView (tools_session.go) instead, the same
-// clip+fence+neutralise+byte-budget view the read-only handoff resource
-// uses; that new contract is covered by
-// TestHandleMarkNextActionDone_MatchesResourceHardenedView,
-// TestHandleMarkNextActionDone_NeutralizesForgedEndMarkers and
-// TestHandleMarkNextActionDone_CJKWorstCaseMatchesResource
-// (tools_session_hardened_view_test.go), not here.
+// mark_next_action_done's own hardened-view contract is covered by
+// TestHandleMarkNextActionDone_* (tools_session_hardened_view_test.go).
 //
 // Runs against a real SQLite-backed store (newTestWorkSessionServer), so it
-// exercises the actual persist → read-back path rather than a fake.
-func TestSetSessionHandoffEchoBackUnclipped(t *testing.T) {
+// exercises the actual persist -> read-back path rather than a fake.
+func TestSetSessionHandoffAck_NoEchoResourceStillReads(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 
 	// intent/summary must stay under validator.MaxFieldLen (5000 BYTES,
-	// enforced write-time by checkHandoffNoise -> validator.CheckField,
-	// tools_session.go handleSetSessionHandoff) while still being far longer
-	// than anything a read-time clip in this package would produce (the
-	// largest surviving read-time rune cap post-W3/W4 is
-	// handoffResourceSummaryMaxRunes=4000, and 3-byte CJK runes make the byte
-	// cap bind first: 5000 bytes / 3 ≈ 1666 CJK runes). 1200/1500 CJK runes
-	// (3600/4500 bytes) clears the write-time gate with margin.
-	// actionTitle/actionExpected stay just under maxNextActionFieldLen
-	// (tools_session.go, the per-field WRITE-time cap enforced by
-	// parseAndValidateNextActions) so the call succeeds, while still being
-	// far longer than any read-time formatting a naive clip could apply.
+	// enforced write-time by checkHandoffNoise); 1200/1500 CJK runes
+	// (3600/4500 bytes) clears it, and sits inside the resource's read-time
+	// rune caps so the resource clip is the identity.
 	intent := cjk(1200)
 	summary := cjk(1500)
 	actionTitle := cjk(maxNextActionFieldLen - 50)
@@ -1518,37 +1503,42 @@ func TestSetSessionHandoffEchoBackUnclipped(t *testing.T) {
 		t.Fatalf("set_session_handoff failed: %s", resultText(setRes))
 	}
 
-	assertUnclippedHandoff := func(t *testing.T, tool, raw string) {
-		t.Helper()
-		if strings.Contains(raw, clipMarker) {
-			t.Errorf("%s response contains the clip marker %q — echo-back was truncated:\n%s",
-				tool, clipMarker, raw)
-		}
-		var view pendingHandoffView
-		if err := json.Unmarshal([]byte(raw), &view); err != nil {
-			t.Fatalf("%s: unmarshal response: %v\nraw: %s", tool, err, raw)
-		}
-		if view.Intent != intent {
-			t.Errorf("%s: intent round-tripped as %d runes, want %d",
-				tool, utf8.RuneCountInString(view.Intent), utf8.RuneCountInString(intent))
-		}
-		if view.ContextSummary.String != summary {
-			t.Errorf("%s: context_summary round-tripped as %d runes, want %d",
-				tool, utf8.RuneCountInString(view.ContextSummary.String), utf8.RuneCountInString(summary))
-		}
-		if len(view.NextActions) != 2 {
-			t.Fatalf("%s: next_actions length = %d, want 2", tool, len(view.NextActions))
-		}
-		if view.NextActions[0].Title != actionTitle {
-			t.Errorf("%s: next_actions[0].title round-tripped as %d runes, want %d",
-				tool, utf8.RuneCountInString(view.NextActions[0].Title), utf8.RuneCountInString(actionTitle))
-		}
-		if view.NextActions[0].Expected != actionExpected {
-			t.Errorf("%s: next_actions[0].expected round-tripped as %d runes, want %d",
-				tool, utf8.RuneCountInString(view.NextActions[0].Expected), utf8.RuneCountInString(actionExpected))
-		}
+	// The answer: counts only, no text.
+	setRaw := resultText(setRes)
+	if strings.Contains(setRaw, intent) || strings.Contains(setRaw, summary) {
+		t.Errorf("set_session_handoff still echoes intent/context_summary (%d bytes)", len(setRaw))
+	}
+	var ack struct {
+		NextActionsTotal int `json:"next_actions_total"`
+	}
+	if err := json.Unmarshal([]byte(setRaw), &ack); err != nil {
+		t.Fatalf("unmarshal ack: %v\nraw: %s", err, setRaw)
+	}
+	if ack.NextActionsTotal != 2 {
+		t.Errorf("next_actions_total = %d, want 2", ack.NextActionsTotal)
 	}
 
-	setRaw := resultText(setRes)
-	assertUnclippedHandoff(t, "set_session_handoff", setRaw)
+	// The resource: the full text, still readable.
+	contents, err := s.handleResourceHandoffLatest(context.Background(), mcpmsg.ReadResourceRequest{})
+	if err != nil {
+		t.Fatalf("handleResourceHandoffLatest: %v", err)
+	}
+	var got handoffResource
+	parseResourceJSON(t, contents, &got)
+
+	if want := wrapStoredContext(intent); got.Intent != want {
+		t.Errorf("resource intent = %d runes, want the fenced write value (%d runes)",
+			utf8.RuneCountInString(got.Intent), utf8.RuneCountInString(want))
+	}
+	if want := wrapStoredContext(summary); got.ContextSummary != want {
+		t.Errorf("resource context_summary = %d runes, want the fenced write value (%d runes)",
+			utf8.RuneCountInString(got.ContextSummary), utf8.RuneCountInString(want))
+	}
+	if len(got.NextActions) != 2 {
+		t.Fatalf("resource next_actions length = %d, want 2", len(got.NextActions))
+	}
+	if got.NextActions[0].Title != actionTitle {
+		t.Errorf("resource next_actions[0].title = %d runes, want %d",
+			utf8.RuneCountInString(got.NextActions[0].Title), utf8.RuneCountInString(actionTitle))
+	}
 }

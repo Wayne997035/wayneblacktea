@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -236,13 +239,14 @@ func TestListTasks_EmptyDB_ReturnsEmptySlice(t *testing.T) {
 	}
 }
 
-func TestListTasks_LimitZeroDefaultsTo20(t *testing.T) {
+// [F1208-70] default page size is 10.
+func TestListTasks_LimitZeroDefaultsTo10(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	// Just verify the call succeeds — limit defaulting is internal.
 	r := callListTasks(t, s, map[string]any{"limit": float64(0)})
 	if r.IsError {
-		t.Fatalf("limit=0 should succeed (defaulted to 20), got: %s", resultText(r))
+		t.Fatalf("limit=0 should succeed (defaulted to 10), got: %s", resultText(r))
 	}
 	var out struct {
 		Limit int `json:"limit"`
@@ -250,12 +254,13 @@ func TestListTasks_LimitZeroDefaultsTo20(t *testing.T) {
 	if err := json.Unmarshal([]byte(resultText(r)), &out); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if out.Limit != 20 {
-		t.Errorf("limit=0 should default to 20, got %d", out.Limit)
+	if out.Limit != 10 {
+		t.Errorf("limit=0 should default to 10, got %d", out.Limit)
 	}
 }
 
-func TestListTasks_LimitNegativeDefaultsTo20(t *testing.T) {
+// [F1208-70] default page size is 10.
+func TestListTasks_LimitNegativeDefaultsTo10(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	r := callListTasks(t, s, map[string]any{"limit": float64(-5)})
@@ -266,8 +271,8 @@ func TestListTasks_LimitNegativeDefaultsTo20(t *testing.T) {
 		Limit int `json:"limit"`
 	}
 	_ = json.Unmarshal([]byte(resultText(r)), &out)
-	if out.Limit != 20 {
-		t.Errorf("limit<0 should default to 20, got %d", out.Limit)
+	if out.Limit != 10 {
+		t.Errorf("limit<0 should default to 10, got %d", out.Limit)
 	}
 }
 
@@ -669,6 +674,44 @@ func TestListTasks_DefaultSummary_OmitsHeavyFields(t *testing.T) {
 	r2 := callListTasks(t, s, map[string]any{"status": "all", "summary": false})
 	fullTask := firstListedTask(t, r2, "summary=false")
 	assertKeyPresence(t, fullTask, heavyFieldKeys, true, "summary=false")
+}
+
+// TestListTasks_SummaryDropsUpdatedAtAndTrimsDueDate pins the R4 summary row
+// shape: no updated_at key, due_date as a bare YYYY-MM-DD, the other fields
+// untouched; summary=false keeps the full record (updated_at present, RFC3339
+// due_date). [F1208-71]
+func TestListTasks_SummaryDropsUpdatedAtAndTrimsDueDate(t *testing.T) {
+	t.Parallel()
+	s := newTestWorkSessionServer(t)
+	seedTaskWithDueDate(t, s, "")
+
+	dateOnly := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	rfc3339 := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T`)
+
+	r := callListTasks(t, s, map[string]any{})
+	row := firstListedTask(t, r, "summary")
+	if _, ok := row["updated_at"]; ok {
+		t.Errorf("summary row must not carry updated_at, got keys %v", row)
+	}
+	due, _ := row["due_date"].(string)
+	if !dateOnly.MatchString(due) {
+		t.Errorf("summary due_date = %q, want YYYY-MM-DD", due)
+	}
+	for _, k := range []string{"id", "title", "status", "priority", "kind", "assignee"} {
+		if _, ok := row[k]; !ok {
+			t.Errorf("summary row lost key %q: %v", k, row)
+		}
+	}
+
+	rFull := callListTasks(t, s, map[string]any{"summary": false})
+	full := firstListedTask(t, rFull, "summary=false")
+	if _, ok := full["updated_at"]; !ok {
+		t.Errorf("summary=false must keep updated_at, got keys %v", full)
+	}
+	fullDue, _ := full["due_date"].(string)
+	if !rfc3339.MatchString(fullDue) {
+		t.Errorf("summary=false due_date = %q, want RFC3339", fullDue)
+	}
 }
 
 func TestListTasks_InvalidProjectIDUUID(t *testing.T) {
@@ -1161,18 +1204,107 @@ func TestAddTask_ValidDueDate_TaskCreated(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	r := callAddTask(t, s, map[string]any{
-		"title":    "task with due date",
-		"due_date": "2026-12-31T00:00:00Z",
+		"title":       "task with due date",
+		"description": "this description is deliberately long enough to pass the vagueness check",
+		"due_date":    "2026-12-31T00:00:00Z",
 	})
 	if r.IsError {
 		t.Fatalf("valid due_date should create task, got: %s", resultText(r))
 	}
-	if !strings.Contains(resultText(r), "task with due date") {
-		t.Errorf("task title not found in response, got: %s", resultText(r))
+	// [F1208-72] add_task answers with a slim ack that no longer echoes the
+	// caller's title / due_date, so the proof that the task was created with
+	// that due date is read back from the store through the id in the ack.
+	var ack struct {
+		ID string `json:"id"`
 	}
-	if !strings.Contains(resultText(r), "2026-12-31") {
-		t.Errorf("due_date not found in response, got: %s", resultText(r))
+	if err := json.Unmarshal([]byte(resultText(r)), &ack); err != nil {
+		t.Fatalf("unmarshal ack: %v (%s)", err, resultText(r))
 	}
+	id, err := uuid.Parse(ack.ID)
+	if err != nil {
+		t.Fatalf("ack id %q is not a uuid: %v", ack.ID, err)
+	}
+	got, err := s.gtd.GetTaskByID(context.Background(), id)
+	if err != nil {
+		t.Fatalf("TaskByID: %v", err)
+	}
+	if got.Title != "task with due date" {
+		t.Errorf("stored title = %q, want %q", got.Title, "task with due date")
+	}
+	if !got.DueDate.Valid || got.DueDate.Time.UTC().Format("2006-01-02") != "2026-12-31" {
+		t.Errorf("stored due_date = %+v, want 2026-12-31", got.DueDate)
+	}
+}
+
+// addTaskAckKeys is the exact key set add_task answers with. [F1208-72]
+var addTaskAckKeys = []string{"assignee", "id", "kind", "priority", "status"}
+
+func rawKeys(m map[string]json.RawMessage) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// TestAddTask_ReturnsDedicatedAck pins the R5 answer shape: exactly
+// {id,status,kind,assignee,priority} with the server-normalised values, and
+// nothing the caller just sent. With warnings the same ack nests under "task".
+// [F1208-72]
+func TestAddTask_ReturnsDedicatedAck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plain", func(t *testing.T) {
+		s := newTestWorkSessionServer(t)
+		r := callAddTask(t, s, map[string]any{
+			"title": "ack shape task", "description": "this description is deliberately long enough to pass the vagueness check",
+			"due_date": "2027-01-01T00:00:00Z",
+		})
+		if r.IsError {
+			t.Fatalf("add_task error: %s", resultText(r))
+		}
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(resultText(r)), &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if keys := rawKeys(got); !reflect.DeepEqual(keys, addTaskAckKeys) {
+			t.Errorf("ack keys = %v, want %v", keys, addTaskAckKeys)
+		}
+		if string(got["kind"]) != `"`+wantKindGeneral+`"` {
+			t.Errorf("kind = %s, want the server default %q", got["kind"], wantKindGeneral)
+		}
+		if string(got["priority"]) != "3" {
+			t.Errorf("priority = %s, want the server default 3", got["priority"])
+		}
+		if string(got["status"]) != `"pending"` {
+			t.Errorf("status = %s, want \"pending\"", got["status"])
+		}
+	})
+
+	t.Run("with_warnings", func(t *testing.T) {
+		s := newTestWorkSessionServer(t)
+		r := callAddTask(t, s, map[string]any{
+			"title": "ack shape task", "description": "TODO", "due_date": "2027-01-01T00:00:00Z",
+		})
+		if r.IsError {
+			t.Fatalf("add_task error: %s", resultText(r))
+		}
+		var outer map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(resultText(r)), &outer); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if _, ok := outer["warnings"]; !ok {
+			t.Fatalf("expected the warnings-embedded branch, got: %s", resultText(r))
+		}
+		var inner map[string]json.RawMessage
+		if err := json.Unmarshal(outer["task"], &inner); err != nil {
+			t.Fatalf("unmarshal task: %v", err)
+		}
+		if keys := rawKeys(inner); !reflect.DeepEqual(keys, addTaskAckKeys) {
+			t.Errorf("nested ack keys = %v, want %v", keys, addTaskAckKeys)
+		}
+	})
 }
 
 func TestAddTask_EmptyDueDate_HardError(t *testing.T) {
@@ -1213,10 +1345,10 @@ func TestF160_03_WrapUntrustedGoalsReturnsNonNilOnNilInput(t *testing.T) {
 	}
 }
 
-// TestF1207_02_ListTasksDefaultLimit20 pins list_tasks' default page size:
-// with 25 tasks seeded and no limit given, exactly 20 come back and has_more
-// is true. [F1207-02]
-func TestF1207_02_ListTasksDefaultLimit20(t *testing.T) {
+// TestF1207_02_ListTasksDefaultLimit10 pins list_tasks' default page size:
+// with 25 tasks seeded and no limit given, exactly 10 come back and has_more
+// is true. [F1207-02] [F1208-70]
+func TestF1207_02_ListTasksDefaultLimit10(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	for i := 0; i < 25; i++ {
@@ -1234,10 +1366,35 @@ func TestF1207_02_ListTasksDefaultLimit20(t *testing.T) {
 	if err := json.Unmarshal([]byte(resultText(r)), &out); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if out.Returned != 20 || out.Limit != 20 {
-		t.Errorf("returned=%d limit=%d for 25 seeded tasks and no limit, want 20/20", out.Returned, out.Limit)
+	if out.Returned != 10 || out.Limit != 10 {
+		t.Errorf("returned=%d limit=%d for 25 seeded tasks and no limit, want 10/10", out.Returned, out.Limit)
 	}
 	if !out.HasMore {
-		t.Error("has_more should be true with 5 rows left behind the 20-row page")
+		t.Error("has_more should be true with 15 rows left behind the 10-row page")
+	}
+}
+
+// TestListTasks_ExplicitLimitAbove10IsHonoured: an explicit limit=20 is not
+// truncated by the new default of 10. [F1208-70]
+func TestListTasks_ExplicitLimitAbove10IsHonoured(t *testing.T) {
+	t.Parallel()
+	s := newTestWorkSessionServer(t)
+	for i := 0; i < 25; i++ {
+		seedTaskWithDueDate(t, s, "")
+	}
+	r := callListTasks(t, s, map[string]any{"limit": float64(20)})
+	if r.IsError {
+		t.Fatalf("should succeed, got: %s", resultText(r))
+	}
+	var out struct {
+		Returned int  `json:"returned"`
+		Limit    int  `json:"limit"`
+		HasMore  bool `json:"has_more"`
+	}
+	if err := json.Unmarshal([]byte(resultText(r)), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out.Returned != 20 || out.Limit != 20 || !out.HasMore {
+		t.Errorf("returned=%d limit=%d has_more=%v for explicit limit=20 over 25 tasks, want 20/20/true", out.Returned, out.Limit, out.HasMore)
 	}
 }

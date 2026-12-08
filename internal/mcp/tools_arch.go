@@ -88,19 +88,16 @@ const (
 	maxLastCommitSHAReadRunes = 512
 )
 
+// [F1208-75] upsert_project_arch's tool-level description is capped at 260 B
+// (TestUpsertProjectArchDescription_Shrunk); the trigger sentence moved to
+// mcpInstructions ([F1208-74]).
 func (s *Server) registerArchTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"upsert_project_arch",
 		mcp.WithDescription(
-			"Store or refresh the architecture snapshot for a project. "+
-				"Call after reading 3+ internal/ files from a project. "+
-				"slug is the repo name (e.g. \"wayneblacktea\"), "+
-				"summary is a one-paragraph human-readable architecture description, "+
-				"file_map is a JSON object mapping file paths to their purpose, "+
-				"last_commit_sha is the current HEAD SHA. summary and file_map are "+
-				"patch semantics (omit to leave untouched, pass any value to replace); "+
-				"last_commit_sha always REPLACES, including on omission — see its own "+
-				"field description below.",
+			"Store or refresh a project's architecture snapshot. slug = repo name; "+
+				"file_map = JSON object of path -> purpose. summary and file_map: omit to keep, "+
+				"pass to replace. last_commit_sha REPLACES, even when omitted.",
 		),
 		mcp.WithString("slug", mcp.Description("Repository/project identifier (unique key)"), mcp.Required()),
 		// [F0930-23] summary/file_map/last_commit_sha descriptions trimmed:

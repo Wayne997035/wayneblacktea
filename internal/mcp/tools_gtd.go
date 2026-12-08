@@ -210,7 +210,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 			mcp.WithString("status",
 				mcp.Description("Filter by status (default: active = pending + in_progress; all = every status)"),
 				mcp.Enum("active", "all", "pending", "in_progress", "completed", "cancelled")),
-			mcp.WithNumber("limit", mcp.Description("Max results per page (default 20, max 100)")),
+			mcp.WithNumber("limit", mcp.Description("Max results per page (default 10, max 100)")),
 			mcp.WithNumber("offset", mcp.Description("Pagination offset (default 0)")),
 			// No mcp.Enum here: the vocabulary lives in the task_areas table
 			// so that adding one costs an INSERT rather than a redeploy
@@ -234,8 +234,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 		ms, mcp.NewTool(
 			"add_task",
 			mcp.WithDescription(
-				"CALL immediately when follow-up work is identified during discussion. "+
-					"Creates a task optionally under a project. See initial_instructions "+
+				"Creates a task optionally under a project. See initial_instructions "+
 					"(Per-tool detail) for kind values, the assignee allowlist, and "+
 					"priority-vs-importance.",
 			),
@@ -283,7 +282,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 		ms, mcp.NewTool(
 			"complete_task",
 			mcp.WithDescription(
-				"CALL after task is verified done (build pass, tests pass). Marks task completed and records artifact. "+
+				"Marks task completed and records artifact. "+
 					"If artifact is a GitHub PR URL (https://github.com/.../pull/N) it is also stored as pr_url. "+
 					"If artifact is a 40-character hex SHA it is appended to commit_shas.",
 			),
@@ -330,8 +329,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 		ms, mcp.NewTool(
 			"update_task",
 			mcp.WithDescription("Updates mutable fields of a task; all params except task_id are optional "+
-				"and omitted ones keep their value. MUST call with status=\"in_progress\" the moment work "+
-				"starts. Use complete_task, NEVER update_task, to mark a task completed. See "+
+				"and omitted ones keep their value. Use complete_task, NEVER update_task, to mark a task completed. See "+
 				"initial_instructions (Per-tool detail) for the full omission/clear semantics per field."),
 			// [F0930-22] core-tool description now names the prefix shortcut
 			// directly (used to live only in mcpProtocolAppendix).
@@ -772,8 +770,10 @@ const (
 	listPageMaxLimit     = 200
 
 	// listTasksDefaultLimit is list_tasks' own default page size — [F1207-02]
-	// lowered from 50: the 50-row default cost ~12.8k chars per call.
-	listTasksDefaultLimit = 20
+	// lowered from 50 to 20, then [F1208-70] to 10 (token diet R3): the 50-row
+	// default cost ~12.8k chars per call. An explicit limit is still honoured
+	// up to 100.
+	listTasksDefaultLimit = 10
 )
 
 // listPageBounds applies that policy to a raw limit/offset pair — [F170-04].
@@ -1023,7 +1023,9 @@ func resolveGoalID(goalID *string, existing *db.Project, p *gtd.UpdateProjectPar
 }
 
 // taskSummary is the compact representation returned by list_tasks when
-// summary=true (the default). Exactly 9 fields match the spec.
+// summary=true (the default). [F1208-71] token diet R4: no updated_at (the
+// full record via summary=false / get_task still has it) and due_date is the
+// UTC date only (YYYY-MM-DD).
 type taskSummary struct {
 	ID         string `json:"id"`
 	Title      string `json:"title"`
@@ -1033,7 +1035,6 @@ type taskSummary struct {
 	DueDate    string `json:"due_date,omitempty"`
 	Assignee   string `json:"assignee,omitempty"`
 	Kind       string `json:"kind"`
-	UpdatedAt  string `json:"updated_at,omitempty"`
 }
 
 // toTaskSummary converts a db.Task to the compact taskSummary wire format.
@@ -1054,13 +1055,10 @@ func toTaskSummary(t db.Task) taskSummary {
 		ts.Importance = &v
 	}
 	if t.DueDate.Valid {
-		ts.DueDate = t.DueDate.Time.UTC().Format(time.RFC3339)
+		ts.DueDate = t.DueDate.Time.UTC().Format(time.DateOnly) // [F1208-71]
 	}
 	if t.Assignee.Valid && t.Assignee.String != "" {
 		ts.Assignee = t.Assignee.String
-	}
-	if t.UpdatedAt.Valid {
-		ts.UpdatedAt = t.UpdatedAt.Time.UTC().Format(time.RFC3339)
 	}
 	return ts
 }
@@ -1105,7 +1103,7 @@ func (s *Server) handleListTasks(ctx context.Context, args ListTasksArgs) (*mcp.
 		rawStatus = "active"
 	}
 
-	// limit: <=0 → 20 ([F1207-02], was 50); clamp to 100 — [F0930-12] tightened from 200 (D5): a
+	// limit: <=0 → 10 ([F1208-70], was 20 / 50); clamp to 100 — [F0930-12] tightened from 200 (D5): a
 	// 200-row page of full-size rows was the measured repro for the
 	// rune-budget bug this dispatch fixes, so the
 	// row-count cap moved down alongside the new budget rather than relying
@@ -1407,9 +1405,10 @@ func (s *Server) handleAddTask(ctx context.Context, args AddTaskArgs) (*mcp.Call
 	// different session (matches the sync_repo/list_active_repos reasoning
 	// in the U13 inventory) — wire it here for consistency.
 	if len(allWarnings) > 0 {
-		return jsonText(map[string]any{"task": ackTask(wrapUntrustedTask(task)), "warnings": warningsForWire(allWarnings)}) // [F1124-13]
+		// [F1124-13] [F1208-72]
+		return jsonText(map[string]any{"task": ackAddTask(wrapUntrustedTask(task)), "warnings": warningsForWire(allWarnings)})
 	}
-	return jsonText(ackTask(wrapUntrustedTask(task)))
+	return jsonText(ackAddTask(wrapUntrustedTask(task))) // [F1208-72]
 }
 
 func (s *Server) handleCompleteTask(ctx context.Context, args CompleteTaskArgs) (*mcp.CallToolResult, error) {

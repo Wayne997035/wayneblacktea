@@ -31,7 +31,7 @@ func (s *Server) registerContextTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"get_today_context",
 		mcp.WithDescription(
-			"CALL AT SESSION START. Returns active goals, projects, weekly progress, pending session handoff "+
+			"Returns active goals, projects, weekly progress, pending session handoff "+
 				"(presence + next_actions_total only, no text), and pulled_forward (up to 5 important tasks not "+
 				"yet due, surfaced early so they aren't missed). This is a compact index, not full records: long "+
 				"text is clipped with a trailing … and lists are capped (the *_total fields report the real "+
@@ -279,15 +279,13 @@ type nextActionSummary struct {
 // same way this type used to.
 //
 // It is intentionally a SEPARATE type from pendingHandoffView rather than a
-// slimming of it: set_session_handoff (tools_session.go) echoes the CALLER'S
-// OWN just-written text straight back through buildPendingHandoffView, and
-// this type must never do that. (mark_next_action_done used to share that
-// echo-back too, but its caller only supplies handoff_id + step — the
-// content being read back was written by a possibly earlier, possibly
-// untrusted session, so PR #158 round-2 security review moved it onto
-// buildHardenedHandoffView (tools_session.go), the same clip+fence+
-// neutralise+byte-budget view the read-only resource uses.) Only
-// get_today_context uses this type.
+// slimming of it, and it carries no free text, so it never echoes stored
+// handoff text. [F1208-73] set_session_handoff (tools_session.go) now answers
+// with this same type (it used to echo the CALLER'S OWN just-written text back
+// through buildPendingHandoffView); mark_next_action_done goes through
+// buildHardenedHandoffView (PR #158 round-2 security review), the same
+// clip+fence+neutralise+byte-budget view the read-only resource uses.
+// get_today_context and set_session_handoff use this type.
 type pendingHandoffSummary struct {
 	ID               uuid.UUID          `json:"id"`
 	RepoName         string             `json:"repo_name,omitempty"`
@@ -313,16 +311,13 @@ type pendingHandoffView struct {
 // buildPendingHandoffView converts a db.SessionHandoff into a pendingHandoffView,
 // decoding the raw next_actions bytes into a typed slice.
 //
-// Do NOT add clipping here: tools_session.go's handleSetSessionHandoff
-// returns this view verbatim, where the response is an echo-back of what the
-// CALLER JUST WROTE in this same turn and must stay byte-exact — that trust
-// premise does not hold for a handoff written by a different, possibly
-// untrusted, earlier session, which is why handleMarkNextActionDone
-// (tools_session.go) no longer returns this view directly; it passes the
-// same *db.SessionHandoff through buildHardenedHandoffView instead (PR #158
-// round-2 security review), which still calls this function internally for
-// the next_actions decode but clips/fences/neutralises/byte-budgets
-// everything before it leaves the process.
+// This view is raw (unclipped, unfenced) and no tool returns it verbatim any
+// more: [F1208-73] set_session_handoff answers with pendingHandoffSummary, and
+// handleMarkNextActionDone (tools_session.go) passes the *db.SessionHandoff
+// through buildHardenedHandoffView (PR #158 round-2 security review). Both
+// builders call this function only for the next_actions decode and clip /
+// fence / neutralise / byte-budget (or drop) everything before it leaves the
+// process. Do NOT return this view from a tool.
 func buildPendingHandoffView(h *db.SessionHandoff) *pendingHandoffView {
 	if h == nil {
 		return nil

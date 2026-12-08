@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -20,9 +21,13 @@ func callSetSessionHandoff(t *testing.T, s *Server, args map[string]any) *mcpmsg
 	return res
 }
 
-// TestSetSessionHandoff_NextActionsDecoded verifies that the response encodes
-// next_actions as a decoded JSON array — not as a raw base64 string — which
-// was the M-3 bug (returning jsonText(h) instead of jsonText(buildPendingHandoffView(h))).
+// handoffAckKeys is the exact key set set_session_handoff answers with.
+// [F1208-73]
+var handoffAckKeys = []string{"created_at", "id", "next_actions_total", "repo_name"}
+
+// TestSetSessionHandoff_NextActionsDecoded: the answer no longer echoes
+// next_actions (it used to, decoded from base64 — the M-3 bug); it carries only
+// the count, which must equal the number the caller sent. [F1208-73]
 func TestSetSessionHandoff_NextActionsDecoded(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
@@ -30,43 +35,31 @@ func TestSetSessionHandoff_NextActionsDecoded(t *testing.T) {
 
 	r := callSetSessionHandoff(t, s, map[string]any{
 		"intent":       "continue adding tests",
+		"repo_name":    "wayneblacktea",
 		"next_actions": nextActionsJSON,
 	})
 	if r.IsError {
 		t.Fatalf("set_session_handoff must succeed, got: %s", resultText(r))
 	}
 
-	// The response must be valid JSON.
 	var view map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(resultText(r)), &view); err != nil {
 		t.Fatalf("response is not valid JSON: %v — got: %s", err, resultText(r))
 	}
-
-	raw, ok := view["next_actions"]
-	if !ok {
-		t.Fatal("response missing next_actions field")
+	if _, ok := view["next_actions"]; ok {
+		t.Errorf("response must not echo next_actions, got: %s", resultText(r))
 	}
-
-	// next_actions must be a JSON array, not a base64 string.
-	text := string(raw)
-	if strings.HasPrefix(text, `"`) {
-		t.Errorf("next_actions is a quoted string (likely base64), want JSON array — got: %s", text)
+	if string(view["next_actions_total"]) != "1" {
+		t.Errorf("next_actions_total = %s, want 1", view["next_actions_total"])
 	}
-
-	var actions []map[string]any
-	if err := json.Unmarshal(raw, &actions); err != nil {
-		t.Fatalf("next_actions cannot be unmarshalled as array: %v — got: %s", err, text)
-	}
-	if len(actions) != 1 {
-		t.Fatalf("expected 1 action, got %d", len(actions))
-	}
-	if title, _ := actions[0]["title"].(string); title != "write tests" {
-		t.Errorf("action title = %q, want %q", title, "write tests")
+	if strings.Contains(resultText(r), "write tests") {
+		t.Errorf("response echoes the action title: %s", resultText(r))
 	}
 }
 
-// TestSetSessionHandoff_EmptyNextActions verifies that an omitted next_actions
-// returns an empty array (not null), keeping the contract stable for clients.
+// TestSetSessionHandoff_EmptyNextActions: an omitted next_actions answers with
+// next_actions_total 0 (a number, not null/absent), keeping the contract
+// stable for clients. [F1208-73]
 func TestSetSessionHandoff_EmptyNextActions(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
@@ -81,16 +74,48 @@ func TestSetSessionHandoff_EmptyNextActions(t *testing.T) {
 	if err := json.Unmarshal([]byte(resultText(r)), &view); err != nil {
 		t.Fatalf("response is not valid JSON: %v", err)
 	}
-
-	raw, ok := view["next_actions"]
-	if !ok {
-		t.Fatal("response missing next_actions field")
+	if string(view["next_actions_total"]) != "0" {
+		t.Errorf("next_actions_total = %s, want 0", view["next_actions_total"])
 	}
+}
 
-	// Must be an array (empty [] is fine, null is not).
-	var actions []map[string]any
-	if err := json.Unmarshal(raw, &actions); err != nil {
-		t.Fatalf("next_actions without input should be empty array, got: %s — err: %v", string(raw), err)
+// TestSetSessionHandoff_ReturnsAckOnly pins the R6 answer shape: exactly
+// {id,repo_name,created_at,next_actions_total}, with next_actions_total equal
+// to the number of next_actions sent, and none of the text the caller just
+// supplied. [F1208-73]
+func TestSetSessionHandoff_ReturnsAckOnly(t *testing.T) {
+	t.Parallel()
+	s := newTestWorkSessionServer(t)
+	r := callSetSessionHandoff(t, s, map[string]any{
+		"intent":          "ack-only intent marker",
+		"repo_name":       "wayneblacktea",
+		"context_summary": "ack-only summary marker",
+		"next_actions": `[{"step":1,"title":"first","status":"pending"},` +
+			`{"step":2,"title":"second","status":"pending"}]`,
+	})
+	if r.IsError {
+		t.Fatalf("set_session_handoff failed: %s", resultText(r))
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(resultText(r)), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if keys := rawKeys(got); !reflect.DeepEqual(keys, handoffAckKeys) {
+		t.Errorf("ack keys = %v, want %v", keys, handoffAckKeys)
+	}
+	if string(got["next_actions_total"]) != "2" {
+		t.Errorf("next_actions_total = %s, want 2 (two actions sent)", got["next_actions_total"])
+	}
+	if string(got["repo_name"]) != `"wayneblacktea"` {
+		t.Errorf("repo_name = %s", got["repo_name"])
+	}
+	for _, leaked := range []string{"ack-only intent marker", "ack-only summary marker", "first", "second"} {
+		if strings.Contains(resultText(r), leaked) {
+			t.Errorf("answer echoes caller text %q: %s", leaked, resultText(r))
+		}
+	}
+	if len(handoffIDFromSetResponse(t, r)) == 0 {
+		t.Error("ack lost the handoff id")
 	}
 }
 
