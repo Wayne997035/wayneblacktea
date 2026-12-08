@@ -25,8 +25,11 @@ const (
 	DiscordStatusStarting = "starting"
 	// DiscordStatusOK means the bot's Start() call returned nil.
 	DiscordStatusOK = "ok"
-	// DiscordStatusDegraded means Start() returned an error, panicked, or
-	// timed out before returning. The bot is not running; the server is.
+	// DiscordStatusDegraded means the bot is not running right now; the
+	// server is. It can be transient: a failed or timed-out Start() is retried
+	// in the background and a later success flips the state back to "ok", so
+	// read Detail ("retrying in …" is transient, "failed after N attempts" and
+	// "panicked" are terminal). [F1208-109]
 	DiscordStatusDegraded = "degraded"
 	// DiscordStatusUnconfigured means no bot was ever attempted — either no
 	// DISCORD_BOT_TOKEN is set, or DISCORD_ENV=local. Set explicitly by the

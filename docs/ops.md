@@ -45,6 +45,17 @@ curl -s -H "X-API-Key: $API_KEY" https://$RAILWAY_PUBLIC_DOMAIN/api/health/disco
 
 路由註冊在 `cmd/server/main.go:304`,四態 `starting` / `ok` / `degraded` / `unconfigured`,**一律回 200** —— 所以不能用 HTTP 狀態碼判,要讀 body 的 `status` 欄位。它在 `api` group 內,不帶 `X-API-Key` 回 401。
 
+**`degraded` 可能只是暫時的,要看 `detail`**(`startBotAndHealth` 的背景重試,`cmd/server/main.go` 的 `discordStartRetry`)[F1208-109]。`Start()` 失敗後會以退避重試,最多 10 次(等待 30s、1m、2m、4m、8m、之後每次 10m,合計約 55 分鐘),成功就回 `ok`、`detail` 清空。`detail` 的格式決定要不要處理:
+
+| `detail` 開頭 | 意思 | 要做什麼 |
+|---|---|---|
+| `start attempt N/10 failed, retrying in …` | 第 N 次失敗,正在等下一次 | 先等,不用動 |
+| `start attempt N/10 timed out after …` | 第 N 次嘗試卡住還沒回,回來後結果照常生效 | 先等 |
+| `start failed after 10 attempts: …` | 次數用盡,不會再試 | 重新部署或重啟(Cloudflare 對 gateway 的 429 封鎖可能比 55 分鐘久,持續時間未驗證) |
+| `start panicked: …` | 程式 bug,不重試 | 查 log 的 stack,修碼 |
+
+log 裡每次失敗都有 `discord bot: Start failed` 前綴、成功有 `discord bot started`。
+
 ⚠ **event handler goroutine 的 panic 仍未涵蓋**。discordgo 每個回呼跑在自己的 goroutine(`event.go` 的 `go eh.eventHandler.Handle(...)`),而該 library 全樹 `recover()` 零命中;`echolog.Recover()` 是 echo middleware,接不到那些 goroutine。那條路還是會殺掉整台 server。
 
 ## Aiven PostgreSQL — 本機連線
