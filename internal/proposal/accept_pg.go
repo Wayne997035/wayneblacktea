@@ -30,6 +30,10 @@ type PgAcceptDeps struct {
 	Learning  *learning.Store
 	Decision  *decision.Store
 	Knowledge *knowledge.Store
+	// ActorSessionID, when non-empty, is stamped on decisions accepted through
+	// this adapter (decisions.actor_session_id audit attribution). Empty (the
+	// HTTP factory's value) keeps the column NULL. [F1208-121]
+	ActorSessionID string
 }
 
 // pgAcceptAdapter is the Postgres-backed AcceptAdapter used by
@@ -78,7 +82,9 @@ func (a *pgAcceptAdapter) PrepareOutOfBand(ctx context.Context, prop *db.Pending
 		Source:  prop.ProposedBy.String,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w", err) // context added one level up by AcceptOrchestration; ErrDuplicate stays errors.Is-detectable
+		// [F1208-123] context is added one level up by AcceptOrchestration;
+		// ErrDuplicate stays errors.As-detectable through OpError.Unwrap.
+		return nil, &OpError{Op: "creating knowledge item", Err: err}
 	}
 	return prep, nil
 }
@@ -132,7 +138,7 @@ func (a *pgAcceptAdapter) materializeGoal(ctx context.Context, prop *db.PendingP
 	}
 	goal, err := a.deps.GTD.WithTx(a.tx).CreateGoal(ctx, gp)
 	if err != nil {
-		return nil, fmt.Errorf("creating goal: %w", err)
+		return nil, &OpError{Op: "creating goal", Err: err} // [F1208-123]
 	}
 	return goal, nil
 }
@@ -147,7 +153,7 @@ func (a *pgAcceptAdapter) materializeProject(ctx context.Context, prop *db.Pendi
 	}
 	project, err := a.deps.GTD.WithTx(a.tx).CreateProject(ctx, pp)
 	if err != nil {
-		return nil, fmt.Errorf("creating project: %w", err)
+		return nil, &OpError{Op: "creating project", Err: err} // [F1208-123]
 	}
 	return project, nil
 }
@@ -162,7 +168,7 @@ func (a *pgAcceptAdapter) materializeConcept(ctx context.Context, prop *db.Pendi
 	}
 	concept, err := a.deps.Learning.WithTx(a.tx).CreateConcept(ctx, cp.Title, cp.Content, cp.Tags)
 	if err != nil {
-		return nil, fmt.Errorf("creating concept: %w", err)
+		return nil, &OpError{Op: "creating concept", Err: err} // [F1208-123]
 	}
 	return concept, nil
 }
@@ -175,9 +181,10 @@ func (a *pgAcceptAdapter) materializeDecision(ctx context.Context, prop *db.Pend
 	if a.deps.Decision == nil {
 		return nil, fmt.Errorf("decision proposal materialisation requires PG decision store")
 	}
+	dp.ActorSessionID = a.deps.ActorSessionID // [F1208-121] empty string maps to NULL in pgconv
 	dec, err := a.deps.Decision.WithTx(a.tx).Log(ctx, dp)
 	if err != nil {
-		return nil, fmt.Errorf("creating decision: %w", err)
+		return nil, &OpError{Op: "creating decision", Err: err} // [F1208-123]
 	}
 	return dec, nil
 }
@@ -192,7 +199,7 @@ func (a *pgAcceptAdapter) materializeTask(ctx context.Context, prop *db.PendingP
 	}
 	task, err := a.deps.GTD.WithTx(a.tx).CreateTask(ctx, params)
 	if err != nil {
-		return nil, fmt.Errorf("creating task: %w", err)
+		return nil, &OpError{Op: "creating task", Err: err} // [F1208-123]
 	}
 	if len(warnings) > 0 {
 		return map[string]any{"task": task, "warnings": warnings}, nil
@@ -216,7 +223,7 @@ func (a *pgAcceptAdapter) materializeKnowledge(ctx context.Context, prepared any
 	}
 	item, err := a.deps.Knowledge.WriteItemTx(ctx, a.tx, prep)
 	if err != nil {
-		return nil, fmt.Errorf("creating knowledge item: %w", err)
+		return nil, &OpError{Op: "creating knowledge item", Err: err} // [F1208-123]
 	}
 	return item, nil
 }
