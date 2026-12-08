@@ -304,7 +304,33 @@ func TestExpandTools_CatalogueIsReadOnly(t *testing.T) {
 	}
 }
 
-func TestExpandTools_RevealsGroupWithSchemas(t *testing.T) {
+// decodeRevealedNames decodes revealed_tools element by element as raw JSON so
+// a non-string element (an object carrying a schema) fails the test instead of
+// being silently coerced.
+func decodeRevealedNames(t *testing.T, text string) []string {
+	t.Helper()
+	var envelope struct {
+		Revealed []json.RawMessage `json:"revealed_tools"`
+	}
+	if err := json.Unmarshal([]byte(text), &envelope); err != nil {
+		t.Fatalf("decode revealed_tools raw: %v", err)
+	}
+	out := make([]string, 0, len(envelope.Revealed))
+	for i, raw := range envelope.Revealed {
+		var name string
+		if err := json.Unmarshal(raw, &name); err != nil {
+			t.Errorf("revealed_tools[%d] is not a JSON string: %s", i, raw)
+			name = ""
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// [F1208-83] TestExpandTools_RevealsGroupNamesOnly replaces
+// TestExpandTools_RevealsGroupWithSchemas: revealed_tools is a list of tool
+// names, and the response carries no schema.
+func TestExpandTools_RevealsGroupNamesOnly(t *testing.T) {
 	t.Parallel()
 	srv, ms := newTestMCPServer(t)
 	sess := newFakeSession("sess-expand")
@@ -322,15 +348,20 @@ func TestExpandTools_RevealsGroupWithSchemas(t *testing.T) {
 	if len(got.RevealedTools) != len(wantRevealed) {
 		t.Fatalf("revealed %d tools, want %d", len(got.RevealedTools), len(wantRevealed))
 	}
-	for _, tool := range got.RevealedTools {
-		// The response must be self-sufficient: a client that ignores
-		// notifications/tools/list_changed still gets a usable schema.
-		if tool.Description == "" {
-			t.Errorf("revealed tool %q carries no description", tool.Name)
+	// procedural has no core tools, so everything in it is newly revealed.
+	wantNames := append([]string(nil), wantRevealed...)
+	sort.Strings(wantNames)
+	gotNames := decodeRevealedNames(t, text)
+	if len(gotNames) != len(wantNames) {
+		t.Fatalf("revealed_tools has %d elements, want %d", len(gotNames), len(wantNames))
+	}
+	for i := range wantNames {
+		if gotNames[i] != wantNames[i] {
+			t.Errorf("revealed_tools[%d] = %q, want %q", i, gotNames[i], wantNames[i])
 		}
-		if tool.InputSchema.Type == "" {
-			t.Errorf("revealed tool %q carries no input schema", tool.Name)
-		}
+	}
+	if strings.Contains(text, "inputSchema") {
+		t.Errorf("expand_tools response still carries a schema (inputSchema): %s", text)
 	}
 
 	if len(sess.notifications) != 1 {
@@ -665,8 +696,5 @@ func TestHiddenToolWording_MatchesClaudeCodeFlow(t *testing.T) {
 	}
 	if !strings.Contains(mcpInstructions, "in Claude Code, a hidden tool needs expand_tools") {
 		t.Error("mcpInstructions does not scope the expand_tools step to Claude Code")
-	}
-	if !strings.HasPrefix(mcpProtocolFull, mcpInstructions) {
-		t.Error("mcpProtocolFull must start with mcpInstructions")
 	}
 }

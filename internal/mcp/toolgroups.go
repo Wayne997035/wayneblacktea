@@ -5,7 +5,7 @@ package mcp
 // This file holds the two declarative tables the `expand_tools` flow reads:
 //
 //   - coreToolNames: the tool set advertised in `tools/list` before any
-//     expansion. It is deliberately tiny (18 entries) because every connecting
+//     expansion. It is deliberately tiny (17 entries) because every connecting
 //     client pays for the full serialised tool list on every `tools/list`.
 //   - toolGroups: an exhaustive, mutually-exclusive partition of EVERY tool
 //     registered by MCPServer() (except `expand_tools` itself), named after the
@@ -26,12 +26,15 @@ package mcp
 // MUST be core, and every core tool MUST be named in mcpInstructions.
 // Otherwise the protocol text would either advertise a tool the client cannot
 // see in its catalogue, or ship catalogue weight the protocol never asks for.
+//
+// [F1208-81] evaluate_outcome is deliberately NOT core: it stays reachable
+// through expand_tools group "outcome", and mcpInstructions points there
+// instead of naming it (naming it would break the closure above).
 var coreToolNames = []string{
 	"add_task",
 	"add_vision_item",
 	"complete_task",
 	"confirm_plan",
-	"evaluate_outcome",
 	"expand_tools",
 	"get_project_arch",
 	"get_today_context",

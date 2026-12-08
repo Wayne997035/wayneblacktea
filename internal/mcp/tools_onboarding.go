@@ -7,21 +7,12 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-// mcpProtocolFull is what initial_instructions returns: the injected core
-// protocol plus everything that was too bulky to put on the initialize path.
-//
-// It is a CONCATENATION EXPRESSION on purpose. An earlier shape had
-// initial_instructions return its own literal copy of the protocol; two
-// literals holding "the same" rules is a guaranteed drift bug the moment one
-// side is edited. Deriving the full text from mcpInstructions makes drift
-// structurally impossible, and TestHandleInitialInstructions_ReturnsProtocolFull
-// pins the derivation (prefix, suffix and strictly-greater length).
-const mcpProtocolFull = mcpInstructions + "\n\n" + mcpProtocolAppendix
-
 // mcpProtocolAppendix holds the on-demand half of the protocol: the routing
 // rows, trigger vocabularies and per-tool guidance that do not fit the
 // initialize-path budget. Rules here are NOT optional — they are the same
-// protocol, just paid for only by clients that ask.
+// protocol, just paid for only by clients that ask. [F1208-82] It is the ONLY
+// text initial_instructions returns: mcpInstructions is already injected at
+// initialize, so repeating it here would charge the same bytes twice.
 //
 // [F0930-21] The GTD-discipline triggers and the update_task per-tool-detail
 // bullet below both got a task_id-prefix-acceptance note synced into their
@@ -159,8 +150,8 @@ commit_shas.
 
 expand_tools — tools/list advertises the core set only, to keep the connect-time
 context cost low. Call expand_tools with no argument for the group catalogue,
-then group="<name>" to reveal one group (the response carries the full JSON
-schema of every newly revealed tool), group="all" for everything, or
+then group="<name>" to reveal one group (the response lists the names of the
+newly revealed tools), group="all" for everything, or
 group="reset" to go back to the core set. The server itself accepts any tool
 by name, but a Claude Code client may not see a freshly revealed tool until it
 loads that tool's schema (ToolSearch); if a call fails right after expanding,
@@ -170,13 +161,13 @@ func (s *Server) registerOnboardingTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"initial_instructions",
 		mcp.WithDescription(
-			"Returns the complete usage protocol for this MCP server, including the Per-tool detail "+
-				"appendix. Call only when a tool's own description points here (e.g. \"See "+
+			"Returns the Per-tool detail appendix (the core protocol is already injected at connect). "+
+				"Call only when a tool's own description points here (e.g. \"See "+
 				"initial_instructions (Per-tool detail) for X\") — not on a fixed schedule.",
 		),
 	), s.handleInitialInstructions)
 }
 
 func (s *Server) handleInitialInstructions(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	return mcp.NewToolResultText(mcpProtocolFull), nil
+	return mcp.NewToolResultText(mcpProtocolAppendix), nil
 }

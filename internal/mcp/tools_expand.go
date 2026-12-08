@@ -260,16 +260,17 @@ type expandCatalogueResponse struct {
 }
 
 // expandResultResponse is returned when a group (or a reserved verb) is
-// supplied. RevealedTools carries the COMPLETE mcp.Tool JSON — including input
-// schemas — because whether a client re-issues tools/list after a
-// notifications/tools/list_changed is client behaviour this server cannot
-// guarantee. The response is self-sufficient without a re-fetch.
+// supplied. [F1208-83] RevealedTools carries only the NAMES of the newly
+// revealed tools, not their schemas: the schema is paid for once, by the
+// client's own tools/list or ToolSearch, not again in every expansion. A client
+// that ignores notifications/tools/list_changed loads the schema by name (see
+// expandToolsNote); the server accepts hidden tools by name regardless.
 type expandResultResponse struct {
-	Mode           string     `json:"mode"`
-	Group          string     `json:"group"`
-	ExpandedGroups []string   `json:"expanded_groups"`
-	RevealedTools  []mcp.Tool `json:"revealed_tools"`
-	Note           string     `json:"note"`
+	Mode           string   `json:"mode"`
+	Group          string   `json:"group"`
+	ExpandedGroups []string `json:"expanded_groups"`
+	RevealedTools  []string `json:"revealed_tools"`
+	Note           string   `json:"note"`
 }
 
 // [F1126-08] The server routes hidden tools by name, but a Claude Code client
@@ -280,15 +281,15 @@ const expandToolsNote = "Catalogue refresh after expanding is best-effort. Claud
 	"The server itself accepts hidden tools by name."
 
 // registerExpandTools registers the expand_tools tool. ms is captured by the
-// handler closure so the handler can (a) read the live tool registry to emit
-// real schemas and (b) notify this one client that its list changed.
+// handler closure so the handler can (a) read the live tool registry to list
+// revealed tool names and (b) notify this one client that its list changed.
 func (s *Server) registerExpandTools(ms *server.MCPServer) {
 	s.addTool(ms, mcp.NewTool(
 		expandToolsName,
 		mcp.WithDescription(
 			"Reveals more of this server's tools in tools/list. No argument returns the group "+
 				"catalogue and changes nothing. group=\"<name>\" reveals that group for THIS session "+
-				"and returns the full JSON schema of every newly revealed tool. group=\"all\" reveals "+
+				"and returns the names of the newly revealed tools. group=\"all\" reveals "+
 				"everything; group=\"reset\" returns to the core set. Then load the revealed tool's "+
 				"schema (Claude Code: ToolSearch) before calling it.",
 		),
@@ -329,7 +330,7 @@ func (s *Server) handleExpandTools(
 			Mode:           "reset",
 			Group:          group,
 			ExpandedGroups: []string{},
-			RevealedTools:  []mcp.Tool{},
+			RevealedTools:  []string{},
 			Note:           expandToolsNote,
 		})
 	}
@@ -375,10 +376,10 @@ func (s *Server) expandCatalogue(sessionID string) expandCatalogueResponse {
 	}
 }
 
-// revealedTools returns the registered mcp.Tool values that became visible by
-// going from the `before` visibility set to the `after` group set, sorted by
-// name for a deterministic response.
-func revealedTools(ms *server.MCPServer, before map[string]bool, after map[string]bool) []mcp.Tool {
+// revealedTools returns the names of the registered tools that became
+// visible by going from the `before` visibility set to the `after` group set,
+// sorted and de-duplicated for a deterministic response.
+func revealedTools(ms *server.MCPServer, before map[string]bool, after map[string]bool) []string {
 	registered := ms.ListTools()
 	names := make([]string, 0, len(registered))
 	if after[expandGroupAll] {
@@ -398,7 +399,7 @@ func revealedTools(ms *server.MCPServer, before map[string]bool, after map[strin
 	}
 	sort.Strings(names)
 
-	out := make([]mcp.Tool, 0, len(names))
+	out := make([]string, 0, len(names))
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {
 		if seen[name] {
@@ -406,7 +407,7 @@ func revealedTools(ms *server.MCPServer, before map[string]bool, after map[strin
 		}
 		seen[name] = true
 		if st, ok := registered[name]; ok && st != nil {
-			out = append(out, st.Tool)
+			out = append(out, name)
 		}
 	}
 	return out
@@ -415,7 +416,7 @@ func revealedTools(ms *server.MCPServer, before map[string]bool, after map[strin
 // notifyToolListChanged tells THIS client (never all clients — another
 // session's visibility did not change) that its catalogue moved. Delivery is
 // best-effort: a client that never registered a session, or whose notification
-// channel is full, still got the complete schemas in the tool response itself.
+// channel is full, still got the revealed names in the tool response itself.
 //
 // The session ID is deliberately NOT logged: on the streamable-HTTP transport
 // it is a client-held handle, and hook binaries surface slog output to the

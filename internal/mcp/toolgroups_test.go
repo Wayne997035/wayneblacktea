@@ -85,7 +85,7 @@ func TestMCPInstructions_WithinRuneBudget(t *testing.T) {
 	}
 }
 
-// TestMCPInstructions_PreservesDisciplines pins the 17 behavioural rules the
+// TestMCPInstructions_PreservesDisciplines pins the 15 behavioural rules the
 // protocol text existed to enforce. Wording may change; a rule disappearing
 // may not. Each case asserts every listed fragment is present, so a rewrite
 // that quietly drops "MUST" or drops a tool from a rule fails here.
@@ -121,16 +121,10 @@ func TestMCPInstructions_PreservesDisciplines(t *testing.T) {
 			"scope pivot", "rule-source",
 		}},
 		{"draft outcome must be upgraded", []string{
-			`result="unknown"`, "evaluate_outcome", "record_outcome",
-		}},
-		{"auto-log is a safety net, not a replacement", []string{
-			"safety net", "NOT a replacement",
+			`result="unknown"`, "expand_tools", "record_outcome",
 		}},
 		{"3+ internal files requires an arch snapshot", []string{
 			"3+ internal/ files", "MUST upsert_project_arch", "file_map",
-		}},
-		{"protocol rules never live in agent memory", []string{
-			"NEVER store these rules in agent memory", "PR to internal/mcp/server.go",
 		}},
 		{"new follow-up work becomes a task", []string{"New follow-up", "add_task"}},
 		{"future intent becomes a vision item", []string{"未來想做", "add_vision_item"}},
@@ -138,7 +132,7 @@ func TestMCPInstructions_PreservesDisciplines(t *testing.T) {
 		{"knowledge questions search first", []string{"search_knowledge"}},
 		{"full protocol is one call away", []string{"initial_instructions", "expand_tools"}},
 	}
-	const wantDisciplines = 17
+	const wantDisciplines = 15
 	if len(cases) != wantDisciplines {
 		t.Errorf("discipline table has %d cases, the doc comment says %d — "+
 			"update both together", len(cases), wantDisciplines)
@@ -152,6 +146,56 @@ func TestMCPInstructions_PreservesDisciplines(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// [F1208-80] TestMCPInstructions_DropsAutoLogAndMemoryLines pins the R1 cut:
+// the two lines removed from the injected protocol must not creep back. The
+// auto-log "safety net" rule survives in the appendix
+// (TestMCPProtocolAppendix_KeepsDetailMovedOutOfDescriptions).
+func TestMCPInstructions_DropsAutoLogAndMemoryLines(t *testing.T) {
+	t.Parallel()
+	for _, banned := range []string{"Auto-log", "NEVER store these rules"} {
+		if strings.Contains(mcpInstructions, banned) {
+			t.Errorf("mcpInstructions contains %q — R1 removed it from the initialize path", banned)
+		}
+	}
+	// The GTD closure rules those cuts must not take with them.
+	for _, kept := range []string{"MUST update_task", "MUST complete_task", "NEVER ask", "record_outcome", "expand_tools"} {
+		if !strings.Contains(mcpInstructions, kept) {
+			t.Errorf("mcpInstructions lost %q", kept)
+		}
+	}
+}
+
+// [F1208-81] TestCoreToolSet_EvaluateOutcomeIsHiddenButReachable pins R10
+// route A: evaluate_outcome leaves the core set, the instructions stop naming
+// it (closure invariant not relaxed), and it stays reachable via expand_tools.
+func TestCoreToolSet_EvaluateOutcomeIsHiddenButReachable(t *testing.T) {
+	t.Parallel()
+	const tool = "evaluate_outcome"
+	if got, want := len(coreToolNames), 17; got != want {
+		t.Errorf("coreToolNames has %d entries, want %d", got, want)
+	}
+	if coreToolSet[tool] {
+		t.Errorf("%s must not be a core tool", tool)
+	}
+	if mentionsTool(mcpInstructions, tool) {
+		t.Errorf("mcpInstructions names %s — it is hidden, naming it breaks the closure", tool)
+	}
+	for _, want := range []string{"record_outcome", "expand_tools"} {
+		if !mentionsTool(mcpInstructions, want) {
+			t.Errorf("mcpInstructions no longer names %s", want)
+		}
+	}
+	found := false
+	for _, n := range toolGroupIndex["outcome"] {
+		if n == tool {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("group %q no longer contains %s — hidden and unreachable", "outcome", tool)
 	}
 }
 
