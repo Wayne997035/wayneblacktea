@@ -746,8 +746,8 @@ func indexOf(haystack, needle string) int {
 // not significant) must not reach the drafter at all, while upsert_project_arch
 // (significant) reaches it exactly once — the second half is the positive
 // control proving the first half's silence is not a broken harness.
-// [F1207-06] [F1208-40] complete_task is significant but now skipped by the
-// drafter, so its row expects no draft.
+// [F1207-06] [F1208-40] [F1208-41] complete_task is no longer significant (and
+// is also in drafterSkipTools), so its row expects no draft.
 func TestF1207_06_ProposerTriggersOnlyForSignificantTools(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -784,7 +784,8 @@ func TestF1207_06_ProposerTriggersOnlyForSignificantTools(t *testing.T) {
 // and must not reach the drafter (user decision e0cd4956), while scope-type
 // significant tools still draft. upsert_project_arch and update_project_status
 // are the positive controls: their drafts prove complete_task's silence comes
-// from the skip rule, not from a broken harness. [F1208-40]
+// from the gates (significantTools, then drafterSkipTools), not from a broken
+// harness. [F1208-40]
 func TestF1208_40_CompleteTaskDoesNotDraft(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

@@ -22,17 +22,23 @@ import (
 // middleware to prevent goroutine accumulation during tool call bursts.
 var mcpClassifySem = make(chan struct{}, 20)
 
-// [F184-08] complete_task is the one tool name this file compares against
-// twice (significantTools registration + the guard). goconst's
+// [F184-08] complete_task is named once for production code: the guard in
+// autoCaptureMCPTask and the drafterSkipTools entry both use it. goconst's
 // min-occurrences is 3; naming it here keeps the package under that bound
 // without reaching for the test-only toolCompleteTask, which production
 // code cannot see.
 const toolNameCompleteTask = "complete_task"
 
 // significantTools is the set of MCP tool names whose invocations are worth
-// classifying for implicit decisions and follow-up tasks.
+// classifying for implicit decisions and follow-up tasks. It also gates the
+// decision drafter (shouldRunDecisionProposer).
+//
+// [F1208-41] complete_task is deliberately absent. It only flips a task to
+// done, so a classifier call on it could never yield a follow-up task (the
+// F184-08 guard drops those) and paid an LLM call for at most an implicit
+// decision (user decision e0cd4956). Leaving it out stops both the classifier
+// and the drafter from calling an LLM on it.
 var significantTools = map[string]bool{
-	"complete_task":         true,
 	"confirm_proposal":      true,
 	"upsert_project_arch":   true,
 	"update_project_status": true,

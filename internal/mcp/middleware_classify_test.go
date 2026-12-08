@@ -438,7 +438,6 @@ func TestMaybeClassifyToolCall_NonSignificantTool(t *testing.T) {
 func TestSignificantTools_Map(t *testing.T) {
 	t.Parallel()
 	expected := []string{
-		"complete_task",
 		"confirm_proposal",
 		"upsert_project_arch",
 		"update_project_status",
@@ -451,8 +450,9 @@ func TestSignificantTools_Map(t *testing.T) {
 		}
 	}
 
-	// Non-significant tools must not appear.
-	nonSignificant := []string{"list_tasks", "add_task", "log_decision", "get_today_context", ""}
+	// Non-significant tools must not appear. [F1208-41] complete_task is a
+	// pure status update: no classifier or drafter LLM call.
+	nonSignificant := []string{"list_tasks", "add_task", "log_decision", "get_today_context", "complete_task", ""}
 	for _, tool := range nonSignificant {
 		if significantTools[tool] {
 			t.Errorf("significantTools[%q] = true, want false", tool)

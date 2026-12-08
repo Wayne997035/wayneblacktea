@@ -179,9 +179,10 @@ func logDecisionProposerStartup() {
 // must not trigger an auto-decision draft either. [SEC-196-01]
 //
 // [F1208-40] complete_task only flips a task to done — a pure status update
-// that pays an LLM drafter call for nothing (user decision e0cd4956). It stays
-// in significantTools because the classifier still reads it for follow-up
-// tasks; only the drafter skips it.
+// that must not pay an LLM drafter call (user decision e0cd4956). It is not in
+// significantTools, so the drafter already exits before this map. The entry
+// keeps the drafter off if complete_task is ever added back to
+// significantTools for the classifier.
 var drafterSkipTools = map[string]bool{
 	"log_decision":                 true,
 	"confirm_plan":                 true,
