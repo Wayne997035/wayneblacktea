@@ -1401,8 +1401,8 @@ func (s *Server) handleAddTask(ctx context.Context, args AddTaskArgs) (*mcp.Call
 	// text — so the caller's Title/Description/Context never come back here
 	// [F1208-72]. The ack is still projected from wrapUntrustedTask's row so
 	// it stays neutralised if a text field is ever added to it; today the
-	// wrap has no visible effect on this response (U13 Phase B keeps it for
-	// the list_tasks/get_task read-back path).
+	// wrap has no visible effect on this response. The read-back paths wrap
+	// again on their own (list_tasks tools_gtd.go:1091, get_task :1219).
 	if len(allWarnings) > 0 {
 		// [F1124-13] [F1208-72]
 		return jsonText(map[string]any{"task": ackAddTask(wrapUntrustedTask(task)), "warnings": warningsForWire(allWarnings)})

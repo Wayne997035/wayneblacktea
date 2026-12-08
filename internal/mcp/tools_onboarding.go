@@ -59,8 +59,8 @@ remind. Pair with complete_task at finish.
 
 The high-signal tools (complete_task, confirm_plan, add_task, log_decision,
 set_session_handoff) are auto-logged server-side; the Stop hook (wbt doctor)
-only files a transcript summary onto the latest open handoff and never creates
-one. Those tools are still required: auto-log is a
+files a transcript summary onto the latest open handoff plus one knowledge item,
+and never creates a handoff. Those tools are still required: auto-log is a
 safety net, not a replacement.
 
 ## Trigger vocabularies
