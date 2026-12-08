@@ -199,7 +199,7 @@ The bundled Stop hook is `wbt doctor` (the `wbt-doctor` shim keeps old absolute-
 }
 ```
 
-It reads `DATABASE_URL`, writes a health snapshot to `/tmp/wbt-health.json`, and, when it receives the transcript, stores a ≤500-char summary in the latest unresolved handoff's `summary_text` plus a knowledge item. It does not create a handoff and does not call `POST /api/auto-handoff`; the old `scripts/wbt-stop-hook.sh` that did was removed. For `wbt-context` / `wbt-hook`, run `wbt init` for a copy-paste snippet.
+It reads `DATABASE_URL`, writes a health snapshot to `/tmp/wbt-health.json`, and, when it receives the transcript, stores a ≤500-char summary in the latest unresolved handoff's `summary_text` plus a knowledge item. It does not create a handoff and does not call `POST /api/auto-handoff`; the old shell-script Stop hook that did was removed. For `wbt-context` / `wbt-hook`, run `wbt init` for a copy-paste snippet.
 
 ---
 
