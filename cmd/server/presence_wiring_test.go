@@ -13,12 +13,11 @@ import (
 	"github.com/labstack/echo/v4"
 
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
 func TestNewRunnerStarter_NilRunnerReturnsNilInterface(t *testing.T) { // [F1209-32]
-	var starter presence.RunStarter = newRunnerStarter(nil)
+	starter := newRunnerStarter(nil)
 	if starter != nil {
 		t.Fatalf("newRunnerStarter(nil) = %#v, want an untyped nil interface", starter)
 	}
@@ -94,7 +93,7 @@ func TestRegisterPresence_RoutesInheritGroupMiddleware(t *testing.T) { // [F1209
 	registerPresence(api, fakeStarter{}, "http://a")
 
 	do := func(method, path string, withKey bool) int {
-		req := httptest.NewRequest(method, path, nil)
+		req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
 		if withKey {
 			req.Header.Set("X-API-Key", key)
 		}
@@ -111,9 +110,15 @@ func TestRegisterPresence_RoutesInheritGroupMiddleware(t *testing.T) { // [F1209
 		want    int
 	}{
 		{"POST without credentials", http.MethodPost, "/api/presence/sessions", false, http.StatusUnauthorized},
-		{"control without credentials", http.MethodGet, "/api/presence/sessions/" + uuid.NewString() + "/control", false, http.StatusUnauthorized},
+		{
+			"control without credentials", http.MethodGet,
+			"/api/presence/sessions/" + uuid.NewString() + "/control", false, http.StatusUnauthorized,
+		},
 		{"POST with api key", http.MethodPost, "/api/presence/sessions", true, http.StatusCreated},
-		{"control unknown session with api key", http.MethodGet, "/api/presence/sessions/" + uuid.NewString() + "/control", true, http.StatusNotFound},
+		{
+			"control unknown session with api key", http.MethodGet,
+			"/api/presence/sessions/" + uuid.NewString() + "/control", true, http.StatusNotFound,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

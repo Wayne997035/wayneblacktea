@@ -104,8 +104,8 @@ type GenerateRequest struct {
 	// [PR217 SEC217-03]
 	ContextPack *contextpack.Pack
 	PriorTurns  []Turn
-	// History is the conversation so far, already normalised by the runner
-	// (E2b); RunLoop does not read it yet. [F1209-16]
+	// History is the conversation so far, normalised by RunLoop
+	// (normalizeHistory) and passed unchanged to every call. [F1209-16]
 	History []ChatMessage
 	// RemainingCostMicroUSD is the cost budget left for this call:
 	// MaxCostMicroUSD minus what earlier turns spent, clamped to at least 1
@@ -120,8 +120,8 @@ type ChatMessage struct {
 	Content string
 }
 
-// History limits, a design value from spec sprint-talk-b (SA), enforced by the
-// runner's normalizeHistory (E2b), not by RunLoop. [F1209-16]
+// History limits, a design value from spec sprint-talk-b (SA), enforced by
+// RunLoop through normalizeHistory before the first call. [F1209-16]
 const (
 	MaxHistoryMessages     = 10
 	MaxHistoryMessageRunes = 2000

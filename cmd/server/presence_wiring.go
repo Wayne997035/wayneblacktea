@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,8 +36,10 @@ func newRunnerStarter(r *wbtruntime.Runner) presence.RunStarter {
 
 // Run starts one conversation turn. Budget: MaxTurns 4, MaxDuration 60s,
 // MaxCostMicroUSD 0 (spec sprint-talk-c line 62). [F1209-32]
-func (s runnerStarter) Run(ctx context.Context, sessionID uuid.UUID, text string, history []wbtruntime.ChatMessage) (wbtruntime.Run, error) {
-	return s.run.Run(ctx, wbtruntime.RunParams{
+func (s runnerStarter) Run(
+	ctx context.Context, sessionID uuid.UUID, text string, history []wbtruntime.ChatMessage,
+) (wbtruntime.Run, error) {
+	run, err := s.run.Run(ctx, wbtruntime.RunParams{
 		Trigger:           wbtruntime.Trigger{Type: "user_intent"},
 		Principal:         wbtruntime.Principal{Kind: "user", ID: "web"},
 		Budget:            wbtruntime.Budget{MaxTurns: 4, MaxDuration: 60 * time.Second},
@@ -44,6 +47,10 @@ func (s runnerStarter) Run(ctx context.Context, sessionID uuid.UUID, text string
 		Objective:         text,
 		History:           history,
 	})
+	if err != nil {
+		return run, fmt.Errorf("presence: runner: %w", err)
+	}
+	return run, nil
 }
 
 // registerPresence mounts the presence routes on api, so the group's auth
