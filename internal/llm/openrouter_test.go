@@ -293,13 +293,16 @@ func TestF1209_02_EmptyContentNamesFinishReason(t *testing.T) {
 // "sanitised and bounded" contract for Retryable.Err (client.go), so an
 // oversized or secret-bearing finish_reason must not reach the error as is.
 func TestF1209_05_FinishReasonIsBoundedAndRedacted(t *testing.T) {
-	const secret = "sk-or-v1-0123456789abcdef0123456789abcdef"
+	// Built at run time, same shape as redact_test.go's rK sentinel, so the
+	// source carries no credential-looking literal. "Bearer " + 20 bytes fits
+	// inside the 32-byte cut, so only redaction can keep it out of the error.
+	sentinel := strings.Repeat("K", 20)
 	cases := []struct {
 		name         string
 		finishReason string
 	}{
 		{"oversized", "length" + strings.Repeat("x", 5000)},
-		{"carries a bearer token", "Bearer " + secret},
+		{"carries a bearer token", "Bearer " + sentinel},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -316,7 +319,7 @@ func TestF1209_05_FinishReasonIsBoundedAndRedacted(t *testing.T) {
 			if n := len(err.Error()); n > 200 {
 				t.Errorf("error is %d bytes, want <= 200: %.80q…", n, err.Error())
 			}
-			if strings.Contains(err.Error(), secret) {
+			if strings.Contains(err.Error(), sentinel) {
 				t.Errorf("error carries the token: %q", err.Error())
 			}
 		})
