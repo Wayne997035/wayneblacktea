@@ -8,10 +8,36 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 )
+
+// [F1209-03] [F1209-04] The classifier and drafter timeouts bound the whole
+// provider chain. The thresholds come from what was measured, not from the
+// constants. Once the free OpenRouter reasoning models had room to think, the
+// slowest measured answer was 13.9s for a classify call (flint) and 15.4s for
+// a draft (nemotron, real drafter prompt); the slowest of 96 production Groq
+// drafts took 4.531s. Each chain needs more than its slow answer plus that
+// fallback, which the old 10s / 15s budgets were not. The drafter's upper
+// bound is internal/mcp's decisionProposerTimeout (30s): the proposer wraps
+// the draft and still has to write the proposal afterwards.
+func TestF1209_03_04_ChainTimeoutsLeaveRoomForReasoningAndFallback(t *testing.T) {
+	const measuredGroqFallback = 4531 * time.Millisecond
+	const classifyNeed = 13900*time.Millisecond + measuredGroqFallback
+	const draftNeed = 15400*time.Millisecond + measuredGroqFallback
+	const proposerBudget = 30 * time.Second
+	if classifierTimeout <= classifyNeed {
+		t.Errorf("classifierTimeout = %s, want > %s (slow OpenRouter answer + Groq fallback)", classifierTimeout, classifyNeed)
+	}
+	if drafterTimeout <= draftNeed {
+		t.Errorf("drafterTimeout = %s, want > %s (slow OpenRouter answer + Groq fallback)", drafterTimeout, draftNeed)
+	}
+	if drafterTimeout >= proposerBudget {
+		t.Errorf("drafterTimeout = %s, want < %s (decisionProposerTimeout) so the proposal can still be written", drafterTimeout, proposerBudget)
+	}
+}
 
 // stubJSONClient is a deterministic llm.JSONClient for drafter tests.
 type stubJSONClient struct {

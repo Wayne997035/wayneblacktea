@@ -28,6 +28,19 @@ const (
 	// against runaway provider responses that could exhaust process memory.
 	openRouterMaxBody = 1 << 20
 
+	// openRouterReasoningHeadroom is added to every request's max_tokens.
+	// [F1209-01] On OpenRouter, a reasoning model's thinking counts against
+	// max_tokens; when thinking uses it all, the reply is 200 with
+	// finish_reason "length" and empty content, and retrying does not help
+	// (https://openrouter.ai/docs/api_reference/errors-and-debugging).
+	// The production free models (nemotron, flint) spent the whole 384/1024
+	// budgets of classify/decision_draft on thinking; with 2048 of room they
+	// answered after 598-693 thinking tokens on the classify prompt (874 and
+	// 1795 on the drafter prompt). reasoning.effort "low" did not
+	// shorten it, and reasoning cannot be turned off for the whole models[]
+	// list because flint rejects that with 400 ("Reasoning is mandatory").
+	openRouterReasoningHeadroom = 2048
+
 	// openRouterReferer / openRouterTitle are non-secret attribution headers
 	// the OpenRouter docs recommend for tracing. They are not authentication.
 	openRouterReferer = "https://github.com/Wayne997035/wayneblacktea"
@@ -193,6 +206,7 @@ func (c *OpenRouterClient) completeJSON(ctx context.Context, req JSONRequest, us
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		// [F1207-49] raw: usage is parsed apart from the answer.
 		Usage json.RawMessage `json:"usage"`
@@ -208,9 +222,27 @@ func (c *OpenRouterClient) completeJSON(ctx context.Context, req JSONRequest, us
 	}
 	content := strings.TrimSpace(parsed.Choices[0].Message.Content)
 	if content == "" {
-		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("empty message content")}
+		// [F1209-02] finish_reason tells a reasoning model that used up
+		// max_tokens ("length") apart from a cold-start empty reply.
+		// [F1209-05] It is third-party text, so it is redacted and cut to 32
+		// bytes like every other response field that reaches Err.
+		return "", &Retryable{
+			Provider: c.Name(), Reason: reasonEmptyContent,
+			Err: fmt.Errorf("empty message content (finish_reason=%q)",
+				redactedSnippet([]byte(parsed.Choices[0].FinishReason), 32)),
+		}
 	}
 	return content, nil
+}
+
+// openRouterMaxTokens returns the max_tokens sent to OpenRouter: the
+// caller's answer budget plus room for reasoning [F1209-01]. A non-positive
+// budget is passed through unchanged so "unset" keeps its meaning.
+func openRouterMaxTokens(answer int) int {
+	if answer <= 0 {
+		return answer
+	}
+	return answer + openRouterReasoningHeadroom
 }
 
 // buildBody assembles the JSON request body. When more than one model is
@@ -222,7 +254,7 @@ func (c *OpenRouterClient) buildBody(req JSONRequest) ([]byte, error) {
 			{"role": "system", "content": req.System},
 			{"role": "user", "content": req.User},
 		},
-		"max_tokens":  req.MaxTokens,
+		"max_tokens":  openRouterMaxTokens(req.MaxTokens),
 		"temperature": req.Temperature,
 	}
 	if req.JSONMode {

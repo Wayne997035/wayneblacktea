@@ -16,8 +16,13 @@ import (
 
 const (
 	defaultClassifierModel = "claude-haiku-4-5"
-	classifierTimeout      = 10 * time.Second
-	classifierMaxTokens    = 384
+	// classifierTimeout bounds the whole provider chain, not one provider.
+	// [F1209-03] A free OpenRouter reasoning model answers a classify call in
+	// 5.6-13.9s once it has room to think (nemotron 5.6s, flint 13.9s
+	// measured); 10s cut the slow one off and left no time for the Groq
+	// fallback.
+	classifierTimeout   = 30 * time.Second
+	classifierMaxTokens = 384
 )
 
 // ClassifierAutoAcceptThreshold is the minimum ClassifyResult.Confidence value

@@ -72,8 +72,14 @@ type DecisionDraftInput struct {
 
 const (
 	defaultDrafterModel = "claude-haiku-4-5"
-	drafterTimeout      = 15 * time.Second
-	drafterMaxTokens    = 1024 // [F1203-58] was 384; reasoning models may spend output tokens on thinking
+	// drafterTimeout bounds the whole provider chain. [F1209-04] A free
+	// OpenRouter reasoning model took 8.2s and 15.4s for a draft once it had
+	// room to think (nemotron, two samples); 15s cut the slow one off and left
+	// no time for the Groq fallback. It stays below
+	// internal/mcp's decisionProposerTimeout (30s), which wraps this call and
+	// still has to write the proposal afterwards.
+	drafterTimeout   = 25 * time.Second
+	drafterMaxTokens = 1024 // [F1203-58] was 384; reasoning models may spend output tokens on thinking
 
 	// drafterMaxTitleRunes / drafterMaxDecisionRunes / drafterMaxRationaleRunes
 	// match the system-prompt instruction so the model has one canonical
