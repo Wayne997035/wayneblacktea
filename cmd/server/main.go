@@ -526,9 +526,9 @@ type discordStarter interface {
 
 var _ discordStarter = (*discordbot.Bot)(nil) // compile-time seam check
 
-// discordStartTimeout caps how long startBotAndHealth's background goroutine
-// may run bot.Start() before the health state is degraded on its own account,
-// independent of whether Start() ever returns.
+// discordStartTimeout caps how long ONE bot.Start() attempt may run before the
+// health state is degraded on its own account, independent of whether Start()
+// ever returns. [F1208-109]
 //
 // This is a deliberately accepted trade-off, not a proven-safe bound: 45s is
 // gorilla/websocket's DefaultDialer.HandshakeTimeout (go.mod-pinned
@@ -536,116 +536,299 @@ var _ discordStarter = (*discordbot.Bot)(nil) // compile-time seam check
 // the gateway URL and can retry across 429 responses, sleeping for
 // Retry-After — which can legitimately exceed 60s during the exact
 // rate-limit condition this whole task exists to survive. The trade-off is
-// accepted because a false "degraded" only costs an early status flip (D5
-// makes the shutdown path safe regardless of how long Start() actually
-// takes), while leaving the state "starting" forever makes a genuinely stuck
-// bot indistinguishable from one still connecting.
+// accepted because a false "degraded" only costs an early status flip: the
+// attempt keeps running and its eventual result (success or failure) is still
+// honoured, and the shutdown path is safe regardless of how long Start()
+// actually takes (D5). The only unrecoverable case is a Start() that never
+// returns at all; health then stays degraded with a "timed out" detail.
 const discordStartTimeout = 60 * time.Second
+
+// discordRetryPolicy bounds how startBotAndHealth retries a failed
+// bot.Start(). MaxAttempts counts the first attempt too; a value < 1 is
+// treated as 1 so a zero-value policy still runs Start() once. [F1208-102]
+type discordRetryPolicy struct {
+	MaxAttempts int
+	BaseDelay   time.Duration
+	MaxDelay    time.Duration
+}
+
+// discordStartRetry is the production policy: 10 attempts with waits of
+// 30s, 1m, 2m, 4m, 8m, then 10m x4 = 3330s (~55 min) in total. A Cloudflare
+// 429 ban can outlast that window; the bot then stays degraded with a
+// "start failed after N attempts" detail until the next restart. Each retry
+// costs one gateway GET at >=30s spacing, so retries cannot amplify a
+// rate-limit. [F1208-102]
+var discordStartRetry = discordRetryPolicy{MaxAttempts: 10, BaseDelay: 30 * time.Second, MaxDelay: 10 * time.Minute}
+
+// discordRetryDelay returns the wait after the k-th failed attempt (k starts
+// at 1): min(BaseDelay*2^(k-1), MaxDelay). It never overflows into a negative
+// duration however large k is. [F1208-102]
+func discordRetryDelay(p discordRetryPolicy, k int) time.Duration {
+	d := p.BaseDelay
+	if d >= p.MaxDelay {
+		return p.MaxDelay
+	}
+	for i := 1; i < k; i++ {
+		if d <= 0 {
+			return 0
+		}
+		if d > p.MaxDelay/2 {
+			return p.MaxDelay
+		}
+		d *= 2
+	}
+	return d
+}
+
+// discordStartResult is the outcome of one bot.Start() call.
+type discordStartResult struct {
+	err      error
+	panicVal any
+	panicked bool
+}
+
+// discordStartLoop owns the lifecycle of the background Start() attempts.
+// mu guards stopped / inFlight / attempt, and every health.Set happens while
+// holding it so a stale timeout write can never overwrite a later success.
+// bot.Stop() is NEVER called while holding mu: the real session.Close() can
+// be slow and would stall stop() and the timeout watchers. [F1208-105]
+type discordStartLoop struct {
+	bot         discordStarter
+	health      *handler.DiscordHealthHandler
+	timeout     time.Duration
+	retry       discordRetryPolicy
+	maxAttempts int
+
+	mu       sync.Mutex
+	stopped  bool
+	inFlight bool
+	attempt  int
+
+	stopCh   chan struct{}
+	stopOnce sync.Once
+}
 
 // startBotAndHealth runs bot.Start() in its own goroutine so a Start()
 // failure, panic, or indefinite block can never delay or prevent the
-// HTTP/MCP server from booting. It returns immediately; the eventual outcome
-// is written to health asynchronously via Set(). [F185-05]
+// HTTP/MCP server from booting. It returns immediately; the outcome is
+// written to health asynchronously via Set(). A failed Start() is retried in
+// the background per retry (capped exponential backoff); a transient Discord
+// or Cloudflare fault therefore no longer leaves the bot down until the next
+// restart. [F185-05] [F1208-109]
 //
-// The returned stop func is safe to call from a shutdown defer at any time.
-// It keys off whether bot.Start() has actually returned (startReturned),
-// NEVER off health's status — after discordStartTimeout elapses, health can
-// already read "degraded" while bot.Start() is still blocked inside
-// discordgo holding its session lock (discordgo Session.Open() holds
-// s.Lock() across an un-deadlined ReadMessage()). Calling bot.Stop() in that
-// window would block on the same lock inside CloseWithCode and deadlock
-// server shutdown — the exact failure this whole design exists to close.
-func startBotAndHealth(bot discordStarter, health *handler.DiscordHealthHandler, timeout time.Duration) func() {
+// The returned stop func is safe to call from a shutdown defer at any time
+// and returns promptly. It keys off whether a Start() attempt is actually
+// in flight, NEVER off health's status — after the timeout elapses health can
+// already read "degraded" while bot.Start() is still blocked inside discordgo
+// holding its session lock (Session.Open() holds s.Lock() across an
+// un-deadlined ReadMessage()). Calling bot.Stop() in that window would block
+// on the same lock inside CloseWithCode and deadlock server shutdown. When
+// stop() skips Stop() for that reason, the retry loop closes the session
+// itself if the in-flight attempt later succeeds, and starts no further
+// attempt.
+func startBotAndHealth(bot discordStarter, health *handler.DiscordHealthHandler, timeout time.Duration, retry discordRetryPolicy) func() {
 	health.Set(handler.DiscordHealthState{Status: handler.DiscordStatusStarting})
 
-	startReturned := make(chan struct{})
-	var writeOnce sync.Once // guarantees only one of {Start's own result, the timeout watcher} writes the final health state.
+	maxAttempts := retry.MaxAttempts
+	if maxAttempts < 1 { // [F1208-101] zero-value policy must not leave health at "starting" forever
+		maxAttempts = 1
+	}
+	l := &discordStartLoop{
+		bot:         bot,
+		health:      health,
+		timeout:     timeout,
+		retry:       retry,
+		maxAttempts: maxAttempts,
+		stopCh:      make(chan struct{}),
+	}
+	go l.run()
+	return l.stop
+}
 
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				// Known-risk #3 (dispatch): recover() swallows the stack
-				// trace unless captured explicitly.
-				slog.Error("discord bot: Start panicked, degrading (server continues)",
-					"recover", r, "stack", string(debug.Stack()))
-				writeOnce.Do(func() {
-					health.Set(handler.DiscordHealthState{
-						Status: handler.DiscordStatusDegraded,
-						Detail: fmt.Sprintf("start panicked: %v", r),
-					})
-				})
-				close(startReturned)
-				// A panic inside Start() can only originate after
-				// session.Open() has already returned (Open() itself
-				// returns errors, it does not panic), so the session lock
-				// is free here — safe to close proactively rather than
-				// leaving a live half-registered connection to Discord's
-				// gateway sitting open.
-				bot.Stop()
-				return
-			}
-		}()
-
-		err := bot.Start()
-		close(startReturned)
-
-		if err != nil {
-			log.Printf("discord bot: Start failed, degrading (server continues): %v", err)
-			// SECURITY: Detail below is err.Error() verbatim — surfaced to any
-			// caller with a valid API key. Verified this never embeds the raw
-			// bot token: discordgo's Session.Open() has 8 error-return points
-			// (bwmarrin/discordgo@v0.29.0's wsapi.go), none of which format the
-			// token; the only place discordgo ever prints request headers
-			// (restapi.go:229-233) is gated behind Session.Debug, which this
-			// package never sets. A real fake-token run against Discord's
-			// gateway produced "websocket: close 4004: Authentication failed."
-			// with the token absent, matching that analysis.
-			writeOnce.Do(func() {
-				health.Set(handler.DiscordHealthState{Status: handler.DiscordStatusDegraded, Detail: err.Error()})
-			})
-			if errors.Is(err, discordbot.ErrSessionStateUnavailable) {
-				// [F185-05] Open() succeeded before this sentinel fired
-				// (bot.go's nil guard runs after Open() returns) — there is
-				// a live half-open session to close, unlike the "Open()
-				// itself failed" branch above, which never opened one.
-				bot.Stop()
-			}
+// run executes attempts until one succeeds, the budget is spent, a panic
+// occurs, or stop() is called.
+func (l *discordStartLoop) run() {
+	for n := 1; ; n++ {
+		l.mu.Lock()
+		if l.stopped {
+			l.mu.Unlock()
 			return
 		}
+		l.inFlight = true
+		l.attempt = n
+		l.mu.Unlock()
 
-		log.Println("discord bot started")
-		writeOnce.Do(func() {
-			health.Set(handler.DiscordHealthState{Status: handler.DiscordStatusOK})
-		})
-	}()
-
-	go func() {
-		select {
-		case <-startReturned:
+		if !l.runAttempt(n) {
 			return
-		case <-time.After(timeout):
-			// Start() has not returned yet. Do NOT touch bot here — see the
-			// startBotAndHealth doc comment on why calling Stop() in this
-			// window can deadlock. Only the health state changes; the
-			// goroutine above is left to leak for the remaining process
-			// lifetime (accepted risk — at most one per process start).
-			writeOnce.Do(func() {
-				health.Set(handler.DiscordHealthState{
-					Status: handler.DiscordStatusDegraded,
-					Detail: fmt.Sprintf("start timed out after %s, later result discarded", timeout),
-				})
-			})
-		}
-	}()
-
-	return func() {
-		select {
-		case <-startReturned:
-			bot.Stop()
-		default:
-			slog.Warn("discord bot: stop called before Start() returned — skipping Stop() to avoid blocking shutdown")
 		}
 	}
+}
+
+// runAttempt performs attempt n and reports whether another attempt should
+// follow.
+func (l *discordStartLoop) runAttempt(n int) bool {
+	res := l.callStart(n)
+	switch {
+	case res.panicked:
+		// [F1208-108] A panic is terminal: it signals a code bug, not a
+		// transient external fault, so retrying would only repeat it.
+		l.mu.Lock()
+		l.inFlight = false
+		l.health.Set(handler.DiscordHealthState{
+			Status: handler.DiscordStatusDegraded,
+			Detail: fmt.Sprintf("start panicked: %v", res.panicVal),
+		})
+		l.mu.Unlock()
+		// A panic inside Start() can only originate after session.Open() has
+		// already returned (Open() itself returns errors, it does not panic),
+		// so the session lock is free here — safe to close proactively
+		// rather than leaving a live half-registered connection to Discord's
+		// gateway sitting open.
+		l.bot.Stop()
+		return false
+	case res.err == nil:
+		return l.onSuccess()
+	default:
+		return l.onFailure(n, res.err)
+	}
+}
+
+// callStart invokes bot.Start() once under its own recover and timeout
+// watcher.
+func (l *discordStartLoop) callStart(n int) (res discordStartResult) {
+	attemptDone := make(chan struct{})
+	go l.watch(n, attemptDone)
+	defer close(attemptDone)
+	defer func() {
+		if r := recover(); r != nil {
+			// Known-risk #3 (dispatch): recover() swallows the stack
+			// trace unless captured explicitly.
+			slog.Error("discord bot: Start panicked, degrading (server continues)",
+				"recover", r, "stack", string(debug.Stack()))
+			res = discordStartResult{panicked: true, panicVal: r}
+		}
+	}()
+	res.err = l.bot.Start()
+	return res
+}
+
+// watch flips health to degraded when attempt n has been in flight longer
+// than the timeout. It never touches the bot — see startBotAndHealth. The
+// attempt itself is left running and its result is honoured when it comes
+// back; a Start() that never returns leaks this goroutine and the attempt for
+// the process lifetime (accepted risk, at most one set per process).
+// [F1208-107]
+func (l *discordStartLoop) watch(n int, attemptDone <-chan struct{}) {
+	t := time.NewTimer(l.timeout)
+	defer t.Stop()
+	select {
+	case <-attemptDone:
+		return
+	case <-t.C:
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.inFlight && l.attempt == n {
+		l.health.Set(handler.DiscordHealthState{
+			Status: handler.DiscordStatusDegraded,
+			Detail: fmt.Sprintf("start attempt %d/%d timed out after %s, still waiting for it to return", n, l.maxAttempts, l.timeout),
+		})
+	}
+}
+
+// onSuccess records a successful Start() — health back to ok with an empty
+// detail, whichever attempt it was. [F1208-100] When stop() already ran while this
+// attempt was in flight it skipped Stop() (D5), so the session is closed
+// here, now that discordgo's session lock has been released. [F1208-105]
+func (l *discordStartLoop) onSuccess() bool {
+	log.Println("discord bot started")
+	l.mu.Lock()
+	l.inFlight = false
+	wasStopped := l.stopped
+	if !wasStopped {
+		l.health.Set(handler.DiscordHealthState{Status: handler.DiscordStatusOK})
+	}
+	l.mu.Unlock()
+	if wasStopped {
+		l.bot.Stop()
+	}
+	return false
+}
+
+// onFailure handles a failed attempt n and reports whether to try again.
+func (l *discordStartLoop) onFailure(n int, err error) bool {
+	log.Printf("discord bot: Start failed (attempt %d/%d, server continues): %v", n, l.maxAttempts, err)
+
+	l.mu.Lock()
+	l.inFlight = false
+	l.mu.Unlock()
+
+	if errors.Is(err, discordbot.ErrSessionStateUnavailable) {
+		// [F1208-106] Open() succeeded before this sentinel fired (bot.go's
+		// nil guard runs after Open() returns) — there is a live half-open
+		// session to close before any retry, regardless of whether stop()
+		// already ran (it skipped Stop() while this attempt was in flight).
+		// Stop() happens before the stopped re-check and the backoff so the
+		// next Start() begins from a closed session.
+		l.bot.Stop()
+	}
+
+	// SECURITY: the Detail strings below embed err.Error() verbatim — surfaced
+	// to any caller with a valid API key. Verified this never embeds the raw
+	// bot token: discordgo's Session.Open() has 11 error-return points
+	// (bwmarrin/discordgo@v0.29.0's wsapi.go:62/69/85/106/110/114/121/133/
+	// 151/173/177), none of which format the token; the only place discordgo ever prints request headers
+	// (restapi.go:229-233) is gated behind Session.Debug, which this
+	// package never sets. A real fake-token run against Discord's
+	// gateway produced "websocket: close 4004: Authentication failed."
+	// with the token absent, matching that analysis. The added fields are
+	// only attempt counts and durations.
+	l.mu.Lock()
+	if l.stopped {
+		l.mu.Unlock()
+		return false
+	}
+	if n >= l.maxAttempts {
+		l.health.Set(handler.DiscordHealthState{
+			Status: handler.DiscordStatusDegraded,
+			Detail: fmt.Sprintf("start failed after %d attempts: %v", l.maxAttempts, err),
+		})
+		l.mu.Unlock()
+		return false
+	}
+	delay := discordRetryDelay(l.retry, n)
+	// [F1208-103] degraded + a "retrying in" detail naming attempt n/max.
+	l.health.Set(handler.DiscordHealthState{
+		Status: handler.DiscordStatusDegraded,
+		Detail: fmt.Sprintf("start attempt %d/%d failed, retrying in %s: %v", n, l.maxAttempts, delay, err),
+	})
+	l.mu.Unlock()
+
+	// [F1208-104] Backoff wait that stop() can cut short immediately.
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-l.stopCh:
+		return false
+	}
+}
+
+// stop is the shutdown hook returned by startBotAndHealth. It always returns
+// promptly: it never waits on an in-flight Start(). [F1208-104] [F1208-105]
+func (l *discordStartLoop) stop() {
+	l.stopOnce.Do(func() { close(l.stopCh) })
+	l.mu.Lock()
+	l.stopped = true
+	inFlight := l.inFlight
+	l.mu.Unlock()
+	if inFlight {
+		slog.Warn("discord bot: stop called while a Start() attempt is in flight — skipping Stop() to avoid blocking shutdown; " +
+			"the attempt closes the session itself if it later succeeds")
+		return
+	}
+	l.bot.Stop()
 }
 
 // wireDiscordBot wraps startDiscordBotIfConfigured's result the way run()
@@ -695,7 +878,7 @@ func startDiscordBotIfConfigured(port, apiKey string, llmClient llm.JSONClient, 
 	if err != nil {
 		return nil, fmt.Errorf("creating discord bot: %w", err)
 	}
-	stop := startBotAndHealth(bot, health, discordStartTimeout)
+	stop := startBotAndHealth(bot, health, discordStartTimeout, discordStartRetry)
 	return stop, nil
 }
 

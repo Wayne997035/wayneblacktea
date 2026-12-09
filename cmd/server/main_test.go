@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -239,29 +240,50 @@ func TestRateLimiter_FloodsOneIdentityGets429(t *testing.T) {
 // "原本那個 bug 還能不能發生" table).
 type fakeDiscordStarter struct {
 	startErr error
+	errs     []error       // errs[i] is returned by the (i+1)-th Start() call; beyond the slice startErr is used
 	panicMsg string        // non-empty: Start() panics with this instead of returning
 	block    bool          // true: Start() blocks forever (select{}), like an un-deadlined ReadMessage
-	done     chan struct{} // closed immediately before Start() returns or panics; nil is fine if unused
+	done     chan struct{} // closed (once) immediately before the first Start() returns or panics; nil is fine if unused
+	release  chan struct{} // non-nil: Start() waits for it to close before returning
+	called   chan int      // buffered (cap 64): receives the call number as soon as Start() is entered; nil is fine if unused
 
+	doneOnce   sync.Once
+	calls      atomic.Int32
+	stopCount  atomic.Int32
 	stopCalled atomic.Bool
 }
 
 func (f *fakeDiscordStarter) Start() error {
+	n := int(f.calls.Add(1))
 	if f.done != nil {
-		defer close(f.done)
+		defer f.doneOnce.Do(func() { close(f.done) })
+	}
+	if f.called != nil {
+		f.called <- n
 	}
 	if f.block {
 		select {} // never returns — mirrors discordgo's un-deadlined ReadMessage
 	}
+	if f.release != nil {
+		<-f.release
+	}
 	if f.panicMsg != "" {
 		panic(f.panicMsg)
+	}
+	if n-1 < len(f.errs) {
+		return f.errs[n-1]
 	}
 	return f.startErr
 }
 
 func (f *fakeDiscordStarter) Stop() {
+	f.stopCount.Add(1)
 	f.stopCalled.Store(true)
 }
+
+// fastRetry retries quickly so tests that exercise the retry loop finish in
+// milliseconds.
+var fastRetry = discordRetryPolicy{MaxAttempts: 3, BaseDelay: time.Millisecond, MaxDelay: 5 * time.Millisecond}
 
 // waitDone blocks until fake.done closes or the timeout elapses, whichever
 // comes first. This is the "共用規定" sync point from the dispatch — used for
@@ -297,20 +319,22 @@ func waitForStatus(t *testing.T, health *handler.DiscordHealthHandler, want stri
 	}
 }
 
+// [F1208-101] A single-attempt policy degrades with the "exhausted" detail.
 func TestStartBotAndHealth_StartFailureDegrades(t *testing.T) {
 	done := make(chan struct{})
 	fake := &fakeDiscordStarter{startErr: errors.New("open discord session: boom"), done: done}
 	health := handler.NewDiscordHealthHandler()
+	onceRetry := discordRetryPolicy{MaxAttempts: 1, BaseDelay: time.Millisecond, MaxDelay: 5 * time.Millisecond}
 
-	stop := startBotAndHealth(fake, health, time.Minute)
+	stop := startBotAndHealth(fake, health, time.Minute, onceRetry)
 	waitDone(t, done) // Start() has returned...
 	// ...but health.Set() is a few more statements further down the same
 	// goroutine, so waitDone alone does not guarantee it has landed yet —
 	// waitForStatus closes that gap with a short bounded poll instead of
 	// racing straight into health.Load().
 	got := waitForStatus(t, health, handler.DiscordStatusDegraded, 2*time.Second)
-	if got.Detail != "open discord session: boom" {
-		t.Fatalf("detail = %q, want the wrapped error text", got.Detail)
+	if got.Detail != "start failed after 1 attempts: open discord session: boom" {
+		t.Fatalf("detail = %q, want the exhausted-attempts text wrapping the error", got.Detail)
 	}
 	if stop == nil {
 		t.Fatal("stop = nil, want non-nil")
@@ -322,7 +346,7 @@ func TestStartBotAndHealth_StartSuccess(t *testing.T) {
 	fake := &fakeDiscordStarter{done: done}
 	health := handler.NewDiscordHealthHandler()
 
-	startBotAndHealth(fake, health, time.Minute)
+	startBotAndHealth(fake, health, time.Minute, fastRetry)
 	waitDone(t, done)
 	got := waitForStatus(t, health, handler.DiscordStatusOK, 2*time.Second)
 	if got.Detail != "" {
@@ -335,7 +359,7 @@ func TestStartBotAndHealth_StartPanicDegrades(t *testing.T) {
 	fake := &fakeDiscordStarter{panicMsg: "boom", done: done}
 	health := handler.NewDiscordHealthHandler()
 
-	startBotAndHealth(fake, health, time.Minute)
+	startBotAndHealth(fake, health, time.Minute, fastRetry)
 	waitDone(t, done)
 	// Reaching this line at all proves the panic did not escape the
 	// goroutine and kill the test binary — that is the process-survival
@@ -353,37 +377,12 @@ func TestStartBotAndHealth_StartPanicDegrades(t *testing.T) {
 	}
 }
 
-func TestStartBotAndHealth_NilStateDegrades(t *testing.T) {
-	// [F185-05/D3] Mirrors bot.go's Start() returning ErrSessionStateUnavailable
-	// when session.Open() succeeds but State.User is still nil (op 9 during
-	// rate-limiting). Open() has already succeeded in this scenario, so
-	// unlike the generic error path, bot.Stop() must be called.
-	done := make(chan struct{})
-	fake := &fakeDiscordStarter{startErr: discordbot.ErrSessionStateUnavailable, done: done}
-	health := handler.NewDiscordHealthHandler()
-
-	startBotAndHealth(fake, health, time.Minute)
-	waitDone(t, done)
-	got := waitForStatus(t, health, handler.DiscordStatusDegraded, 2*time.Second)
-	if got.Detail != "session state unavailable" {
-		t.Fatalf("detail = %q, want the sentinel error text", got.Detail)
-	}
-
-	deadline := time.Now().Add(2 * time.Second)
-	for !fake.stopCalled.Load() && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if !fake.stopCalled.Load() {
-		t.Fatal("bot.Stop() was never called — Open() succeeded in this path and must be cleaned up")
-	}
-}
-
 func TestStartBotAndHealth_StartBlocksDoesNotBlockBoot(t *testing.T) {
 	fake := &fakeDiscordStarter{block: true}
 	health := handler.NewDiscordHealthHandler()
 
 	start := time.Now()
-	startBotAndHealth(fake, health, time.Minute)
+	startBotAndHealth(fake, health, time.Minute, fastRetry)
 	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
 		t.Fatalf("startBotAndHealth took %s to return, want <50ms — it must never wait on Start()", elapsed)
 	}
@@ -397,7 +396,7 @@ func TestStartBotAndHealth_StartBlocksDoesNotBlockBoot(t *testing.T) {
 func TestStartBotAndHealth_StopDoesNotBlockWhenStarting(t *testing.T) {
 	fake := &fakeDiscordStarter{block: true}
 	health := handler.NewDiscordHealthHandler()
-	stop := startBotAndHealth(fake, health, time.Minute)
+	stop := startBotAndHealth(fake, health, time.Minute, fastRetry)
 
 	start := time.Now()
 	stop()
@@ -411,7 +410,7 @@ func TestStartBotAndHealth_StartTimeoutDegrades(t *testing.T) {
 	health := handler.NewDiscordHealthHandler()
 	const tinyTimeout = 20 * time.Millisecond
 
-	startBotAndHealth(fake, health, tinyTimeout)
+	startBotAndHealth(fake, health, tinyTimeout, fastRetry)
 
 	got := waitForStatus(t, health, handler.DiscordStatusDegraded, 2*time.Second)
 	if got.Detail == "" {
@@ -429,13 +428,286 @@ func TestStartBotAndHealth_StopDoesNotBlockAfterTimeout(t *testing.T) {
 	health := handler.NewDiscordHealthHandler()
 	const tinyTimeout = 20 * time.Millisecond
 
-	stop := startBotAndHealth(fake, health, tinyTimeout)
+	stop := startBotAndHealth(fake, health, tinyTimeout, fastRetry)
 	waitForStatus(t, health, handler.DiscordStatusDegraded, 2*time.Second)
 
 	start := time.Now()
 	stop()
 	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
 		t.Fatalf("stop() took %s to return after the D6 timeout fired while Start() was still blocked, want <50ms", elapsed)
+	}
+}
+
+// waitForDetail polls health until its Detail satisfies match or timeout
+// elapses (bounded poll, never a single blind sleep).
+func waitForDetail(
+	t *testing.T, health *handler.DiscordHealthHandler, match func(string) bool, desc string, timeout time.Duration,
+) handler.DiscordHealthState {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		s := health.Load()
+		if match(s.Detail) {
+			return s
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("health detail never %s within %s; last=%+v", desc, timeout, s)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func detailEquals(want string) func(string) bool {
+	return func(got string) bool { return got == want }
+}
+
+func detailContains(sub string) func(string) bool {
+	return func(got string) bool { return strings.Contains(got, sub) }
+}
+
+func waitForCall(t *testing.T, called chan int, want int) {
+	t.Helper()
+	select {
+	case n := <-called:
+		if n != want {
+			t.Fatalf("Start() call number = %d, want %d", n, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("Start() call %d never entered within 2s", want)
+	}
+}
+
+var errDiscordBoom = errors.New("open discord session: boom")
+
+// [F1208-100]
+func TestF1208_100_RetryRecoversAfterTransientFailure(t *testing.T) {
+	fake := &fakeDiscordStarter{errs: []error{errDiscordBoom, nil}}
+	health := handler.NewDiscordHealthHandler()
+
+	startBotAndHealth(fake, health, time.Minute, fastRetry)
+	got := waitForStatus(t, health, handler.DiscordStatusOK, 2*time.Second)
+	if got.Detail != "" {
+		t.Fatalf("detail = %q, want empty after recovery", got.Detail)
+	}
+	if n := fake.calls.Load(); n != 2 {
+		t.Fatalf("Start() calls = %d, want 2", n)
+	}
+}
+
+// [F1208-101]
+func TestF1208_101_RetryStopsAtMaxAttempts(t *testing.T) {
+	fake := &fakeDiscordStarter{startErr: errDiscordBoom}
+	health := handler.NewDiscordHealthHandler()
+
+	startBotAndHealth(fake, health, time.Minute, fastRetry)
+	want := "start failed after 3 attempts: open discord session: boom"
+	waitForDetail(t, health, detailEquals(want), "equal the exhausted text", 2*time.Second)
+	time.Sleep(50 * time.Millisecond) // 10x MaxDelay: any extra attempt would have fired
+	if n := fake.calls.Load(); n != 3 {
+		t.Fatalf("Start() calls = %d, want exactly MaxAttempts (3)", n)
+	}
+}
+
+// [F1208-101]
+func TestF1208_101_ZeroMaxAttemptsRunsOnce(t *testing.T) {
+	fake := &fakeDiscordStarter{startErr: errDiscordBoom}
+	health := handler.NewDiscordHealthHandler()
+	zero := discordRetryPolicy{MaxAttempts: 0, BaseDelay: time.Millisecond, MaxDelay: 5 * time.Millisecond}
+
+	startBotAndHealth(fake, health, time.Minute, zero)
+	want := "start failed after 1 attempts: open discord session: boom"
+	waitForDetail(t, health, detailEquals(want), "equal the exhausted text", 2*time.Second)
+	time.Sleep(50 * time.Millisecond)
+	if n := fake.calls.Load(); n != 1 {
+		t.Fatalf("Start() calls = %d, want 1 for MaxAttempts < 1", n)
+	}
+}
+
+// [F1208-102]
+func TestF1208_102_RetryDelaySchedule(t *testing.T) {
+	tests := []struct {
+		k    int
+		want time.Duration
+	}{
+		{1, 30 * time.Second},
+		{2, time.Minute},
+		{5, 8 * time.Minute},
+		{6, 10 * time.Minute},
+		{9, 10 * time.Minute},
+		{100, 10 * time.Minute},
+		{1 << 20, 10 * time.Minute},
+	}
+	for _, tc := range tests {
+		if got := discordRetryDelay(discordStartRetry, tc.k); got != tc.want {
+			t.Errorf("discordRetryDelay(k=%d) = %s, want %s", tc.k, got, tc.want)
+		}
+	}
+}
+
+// [F1208-102]
+func TestF1208_102_ProductionRetryPolicy(t *testing.T) {
+	want := discordRetryPolicy{MaxAttempts: 10, BaseDelay: 30 * time.Second, MaxDelay: 10 * time.Minute}
+	if discordStartRetry != want {
+		t.Fatalf("discordStartRetry = %+v, want %+v", discordStartRetry, want)
+	}
+}
+
+// [F1208-103]
+func TestF1208_103_HealthShowsRetryingDuringBackoff(t *testing.T) {
+	fake := &fakeDiscordStarter{startErr: errDiscordBoom}
+	health := handler.NewDiscordHealthHandler()
+	p := discordRetryPolicy{MaxAttempts: 3, BaseDelay: time.Minute, MaxDelay: time.Minute}
+
+	stop := startBotAndHealth(fake, health, time.Minute, p)
+	want := "start attempt 1/3 failed, retrying in 1m0s: open discord session: boom"
+	got := waitForDetail(t, health, detailEquals(want), "equal the retrying text", 2*time.Second)
+	if got.Status != handler.DiscordStatusDegraded {
+		t.Fatalf("status = %q, want degraded while retrying", got.Status)
+	}
+	stop()
+}
+
+// [F1208-104]
+func TestF1208_104_StopDuringBackoffCancelsRetry(t *testing.T) {
+	fake := &fakeDiscordStarter{startErr: errDiscordBoom}
+	health := handler.NewDiscordHealthHandler()
+	p := discordRetryPolicy{MaxAttempts: 3, BaseDelay: 200 * time.Millisecond, MaxDelay: 200 * time.Millisecond}
+
+	stop := startBotAndHealth(fake, health, time.Minute, p)
+	waitForDetail(t, health, detailContains("retrying in"), "contain retrying in", 2*time.Second)
+
+	start := time.Now()
+	stop()
+	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
+		t.Fatalf("stop() took %s during backoff, want <50ms", elapsed)
+	}
+	time.Sleep(2 * time.Second) // well past the 200ms backoff: a surviving retry would have called Start()
+	if n := fake.calls.Load(); n != 1 {
+		t.Fatalf("Start() calls = %d after stop during backoff, want 1", n)
+	}
+	if n := fake.stopCount.Load(); n != 1 {
+		t.Fatalf("Stop() count = %d, want 1", n)
+	}
+}
+
+// [F1208-105]
+func TestF1208_105_StopDuringInFlightAttemptClosesAfterSuccess(t *testing.T) {
+	fake := &fakeDiscordStarter{errs: []error{nil}, release: make(chan struct{}), called: make(chan int, 64)}
+	health := handler.NewDiscordHealthHandler()
+
+	stop := startBotAndHealth(fake, health, time.Minute, fastRetry)
+	waitForCall(t, fake.called, 1)
+
+	start := time.Now()
+	stop()
+	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
+		t.Fatalf("stop() took %s with Start() in flight, want <50ms", elapsed)
+	}
+	if n := fake.stopCount.Load(); n != 0 {
+		t.Fatalf("Stop() count = %d while Start() in flight, want 0 (D5)", n)
+	}
+
+	close(fake.release)
+	deadline := time.Now().Add(2 * time.Second)
+	for fake.stopCount.Load() != 1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if n := fake.stopCount.Load(); n != 1 {
+		t.Fatalf("Stop() count = %d after the in-flight attempt succeeded, want 1", n)
+	}
+	// onSuccess writes health before it calls Stop(), so by now an ok write
+	// would already be visible: shutting down must not report ok.
+	if got := health.Load().Status; got == handler.DiscordStatusOK {
+		t.Fatalf("health status = %q after success during shutdown, want not %q", got, handler.DiscordStatusOK)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := fake.calls.Load(); n != 1 {
+		t.Fatalf("Start() calls = %d, want 1 (no further attempt after stop)", n)
+	}
+}
+
+// [F1208-106]
+func TestF1208_106_NilStateStopsThenRetries(t *testing.T) {
+	// Mirrors bot.go's Start() returning ErrSessionStateUnavailable when
+	// session.Open() succeeds but State.User is still nil. Open() already
+	// succeeded, so bot.Stop() must run before the retry backs off.
+	fake := &fakeDiscordStarter{errs: []error{discordbot.ErrSessionStateUnavailable, nil}}
+	health := handler.NewDiscordHealthHandler()
+	p := discordRetryPolicy{MaxAttempts: 3, BaseDelay: time.Minute, MaxDelay: time.Minute}
+
+	stop := startBotAndHealth(fake, health, time.Minute, p)
+	got := waitForDetail(t, health, detailContains("retrying in"), "contain retrying in", 2*time.Second)
+	if !strings.Contains(got.Detail, "session state unavailable") {
+		t.Fatalf("health detail = %q, want it to name the sentinel %q", got.Detail, "session state unavailable")
+	}
+	if n := fake.stopCount.Load(); n != 1 {
+		t.Fatalf("Stop() count = %d at backoff start, want 1 (session closed before retry)", n)
+	}
+	if n := fake.calls.Load(); n != 1 {
+		t.Fatalf("Start() calls = %d at backoff start, want 1", n)
+	}
+	stop()
+}
+
+// [F1208-106]
+func TestF1208_106_StopDuringInFlightSentinelClosesSession(t *testing.T) {
+	fake := &fakeDiscordStarter{errs: []error{discordbot.ErrSessionStateUnavailable}, release: make(chan struct{}), called: make(chan int, 64)}
+	health := handler.NewDiscordHealthHandler()
+
+	stop := startBotAndHealth(fake, health, time.Minute, fastRetry)
+	waitForCall(t, fake.called, 1)
+	stop()
+	close(fake.release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for fake.stopCount.Load() != 1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := fake.stopCount.Load(); n != 1 {
+		t.Fatalf("Stop() count = %d, want 1 (loop closes the half-open session)", n)
+	}
+	if n := fake.calls.Load(); n != 1 {
+		t.Fatalf("Start() calls = %d, want 1 (no retry after stop)", n)
+	}
+}
+
+// [F1208-107]
+func TestF1208_107_TimedOutAttemptLaterSuccessIsHonored(t *testing.T) {
+	fake := &fakeDiscordStarter{errs: []error{nil}, release: make(chan struct{}), called: make(chan int, 64)}
+	health := handler.NewDiscordHealthHandler()
+
+	startBotAndHealth(fake, health, 20*time.Millisecond, fastRetry)
+	waitForCall(t, fake.called, 1)
+	got := waitForStatus(t, health, handler.DiscordStatusDegraded, 2*time.Second)
+	want := "start attempt 1/3 timed out after 20ms, still waiting for it to return"
+	if got.Detail != want {
+		t.Fatalf("detail = %q, want %q", got.Detail, want)
+	}
+	close(fake.release)
+	waitForStatus(t, health, handler.DiscordStatusOK, 2*time.Second)
+}
+
+// [F1208-108]
+func TestF1208_108_PanicIsNotRetried(t *testing.T) {
+	fake := &fakeDiscordStarter{panicMsg: "boom"}
+	health := handler.NewDiscordHealthHandler()
+
+	startBotAndHealth(fake, health, time.Minute, fastRetry)
+	got := waitForStatus(t, health, handler.DiscordStatusDegraded, 2*time.Second)
+	if got.Detail != "start panicked: boom" {
+		t.Fatalf("detail = %q, want %q", got.Detail, "start panicked: boom")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := fake.calls.Load(); n != 1 {
+		t.Fatalf("Start() calls = %d, want 1 (panic is terminal)", n)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !fake.stopCalled.Load() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !fake.stopCalled.Load() {
+		t.Fatal("bot.Stop() was never called after the panic")
 	}
 }
 

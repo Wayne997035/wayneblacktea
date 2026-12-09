@@ -16,7 +16,7 @@ import (
 // Discord state. Callers of this endpoint read the status field, not the
 // HTTP code.
 const (
-	// DiscordStatusStarting is the state before the one-shot startup
+	// DiscordStatusStarting is the state before the first startup
 	// attempt has produced an outcome — the default until Set() is called,
 	// and also the state for as long as the background start goroutine has
 	// neither returned nor been timed out. It can be a terminal state: if
@@ -25,8 +25,11 @@ const (
 	DiscordStatusStarting = "starting"
 	// DiscordStatusOK means the bot's Start() call returned nil.
 	DiscordStatusOK = "ok"
-	// DiscordStatusDegraded means Start() returned an error, panicked, or
-	// timed out before returning. The bot is not running; the server is.
+	// DiscordStatusDegraded means the bot is not running right now; the
+	// server is. It can be transient: a failed or timed-out Start() is retried
+	// in the background and a later success flips the state back to "ok", so
+	// read Detail ("retrying in …" is transient, "failed after N attempts" and
+	// "panicked" are terminal). [F1208-109]
 	DiscordStatusDegraded = "degraded"
 	// DiscordStatusUnconfigured means no bot was ever attempted — either no
 	// DISCORD_BOT_TOKEN is set, or DISCORD_ENV=local. Set explicitly by the
@@ -66,10 +69,12 @@ func NewDiscordHealthHandler() *DiscordHealthHandler {
 }
 
 // Set records the current Discord bot health outcome. Safe to call
-// concurrently with GetDiscordHealth and with itself: the start goroutine and
-// the timeout watcher goroutine ([F185-05]) can both attempt to call Set()
-// for the same startup attempt, guarded upstream by a sync.Once so only one
-// write actually lands, but Set() itself does not assume single-writer.
+// concurrently with GetDiscordHealth and with itself, but it is a plain atomic
+// store and does not order writes: a late write simply overwrites a newer one.
+// Stale writes are kept out upstream — cmd/server's discordStartLoop calls
+// Set() only while holding its own mutex and re-checks stopped / inFlight /
+// attempt under that lock first ([F185-05]). A new caller that writes from
+// outside that lock can make health contradict the bot's real state.
 func (h *DiscordHealthHandler) Set(s DiscordHealthState) { h.state.Store(&s) }
 
 // Load returns the current health state. Exposed mainly for tests in other
