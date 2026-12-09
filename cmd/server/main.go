@@ -775,9 +775,9 @@ func (l *discordStartLoop) onFailure(n int, err error) bool {
 
 	// SECURITY: the Detail strings below embed err.Error() verbatim — surfaced
 	// to any caller with a valid API key. Verified this never embeds the raw
-	// bot token: discordgo's Session.Open() has 8 error-return points
-	// (bwmarrin/discordgo@v0.29.0's wsapi.go), none of which format the
-	// token; the only place discordgo ever prints request headers
+	// bot token: discordgo's Session.Open() has 11 error-return points
+	// (bwmarrin/discordgo@v0.29.0's wsapi.go:62/69/85/106/110/114/121/133/
+	// 151/173/177), none of which format the token; the only place discordgo ever prints request headers
 	// (restapi.go:229-233) is gated behind Session.Debug, which this
 	// package never sets. A real fake-token run against Discord's
 	// gateway produced "websocket: close 4004: Authentication failed."

@@ -615,6 +615,11 @@ func TestF1208_105_StopDuringInFlightAttemptClosesAfterSuccess(t *testing.T) {
 	if n := fake.stopCount.Load(); n != 1 {
 		t.Fatalf("Stop() count = %d after the in-flight attempt succeeded, want 1", n)
 	}
+	// onSuccess writes health before it calls Stop(), so by now an ok write
+	// would already be visible: shutting down must not report ok.
+	if got := health.Load().Status; got == handler.DiscordStatusOK {
+		t.Fatalf("health status = %q after success during shutdown, want not %q", got, handler.DiscordStatusOK)
+	}
 	time.Sleep(50 * time.Millisecond)
 	if n := fake.calls.Load(); n != 1 {
 		t.Fatalf("Start() calls = %d, want 1 (no further attempt after stop)", n)
@@ -631,7 +636,10 @@ func TestF1208_106_NilStateStopsThenRetries(t *testing.T) {
 	p := discordRetryPolicy{MaxAttempts: 3, BaseDelay: time.Minute, MaxDelay: time.Minute}
 
 	stop := startBotAndHealth(fake, health, time.Minute, p)
-	waitForDetail(t, health, detailContains("retrying in"), "contain retrying in", 2*time.Second)
+	got := waitForDetail(t, health, detailContains("retrying in"), "contain retrying in", 2*time.Second)
+	if !strings.Contains(got.Detail, "session state unavailable") {
+		t.Fatalf("health detail = %q, want it to name the sentinel %q", got.Detail, "session state unavailable")
+	}
 	if n := fake.stopCount.Load(); n != 1 {
 		t.Fatalf("Stop() count = %d at backoff start, want 1 (session closed before retry)", n)
 	}

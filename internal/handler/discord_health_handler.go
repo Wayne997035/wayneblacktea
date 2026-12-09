@@ -69,10 +69,12 @@ func NewDiscordHealthHandler() *DiscordHealthHandler {
 }
 
 // Set records the current Discord bot health outcome. Safe to call
-// concurrently with GetDiscordHealth and with itself: the start goroutine and
-// the timeout watcher goroutine ([F185-05]) can both attempt to call Set()
-// for the same startup attempt, guarded upstream by a sync.Once so only one
-// write actually lands, but Set() itself does not assume single-writer.
+// concurrently with GetDiscordHealth and with itself, but it is a plain atomic
+// store and does not order writes: a late write simply overwrites a newer one.
+// Stale writes are kept out upstream — cmd/server's discordStartLoop calls
+// Set() only while holding its own mutex and re-checks stopped / inFlight /
+// attempt under that lock first ([F185-05]). A new caller that writes from
+// outside that lock can make health contradict the bot's real state.
 func (h *DiscordHealthHandler) Set(s DiscordHealthState) { h.state.Store(&s) }
 
 // Load returns the current health state. Exposed mainly for tests in other
