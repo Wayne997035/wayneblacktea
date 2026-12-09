@@ -16,7 +16,7 @@ import (
 // Discord state. Callers of this endpoint read the status field, not the
 // HTTP code.
 const (
-	// DiscordStatusStarting is the state before the one-shot startup
+	// DiscordStatusStarting is the state before the first startup
 	// attempt has produced an outcome — the default until Set() is called,
 	// and also the state for as long as the background start goroutine has
 	// neither returned nor been timed out. It can be a terminal state: if
