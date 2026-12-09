@@ -45,6 +45,117 @@ type openAIChatTarget struct {
 	bodyRetryAfter func(raw []byte) time.Duration
 }
 
+// buildBody assembles the request body. reasoningSent reports whether the
+// provider added a reasoning key (false once the gate is sticky).
+func (t openAIChatTarget) buildBody(req GenerateRequest, answer int) (body []byte, reasoningSent bool, err error) {
+	maxTokens := answer
+	if t.maxTokens != nil {
+		maxTokens = t.maxTokens(answer)
+	}
+	messages := make([]map[string]string, 0, 2)
+	if req.System != "" {
+		messages = append(messages, map[string]string{"role": "system", "content": req.System})
+	}
+	messages = append(messages, map[string]string{"role": "user", "content": req.User})
+	payload := map[string]any{"messages": messages, "max_tokens": maxTokens}
+	if req.Temperature > 0 {
+		payload["temperature"] = req.Temperature
+	}
+	if t.finishPayload != nil {
+		reasoningSent = t.finishPayload(payload)
+	}
+	body, err = json.Marshal(payload)
+	if err != nil {
+		return nil, false, fmt.Errorf("marshal chat request: %w", err)
+	}
+	return body, reasoningSent, nil
+}
+
+// statusError maps a non-200 status to a *Retryable (nil for 200).
+func (t openAIChatTarget) statusError(status int, header http.Header, raw []byte) error {
+	switch {
+	case status == http.StatusTooManyRequests:
+		retryAfter, _ := parseRetryAfter(header, time.Now())
+		if retryAfter == 0 && t.bodyRetryAfter != nil {
+			retryAfter = t.bodyRetryAfter(raw)
+		}
+		return &Retryable{
+			Provider: t.name, Reason: reasonHTTP429, RetryAfter: retryAfter,
+			Err: fmt.Errorf("status 429: %s", redactedSnippet(raw, 256)),
+		}
+	case status >= 500:
+		return &Retryable{
+			Provider: t.name, Reason: reasonHTTP5xx,
+			Err: fmt.Errorf("status %d: %s", status, redactedSnippet(raw, 256)),
+		}
+	case status != http.StatusOK:
+		return &Retryable{
+			Provider: t.name, Reason: fmt.Sprintf("http_%d", status),
+			Err: fmt.Errorf("status %d: %s", status, redactedSnippet(raw, 256)),
+		}
+	}
+	return nil
+}
+
+// parseResponse fills res from a 200 body. Usage is filled before the content
+// check because the tokens were spent even when the content is empty.
+func (t openAIChatTarget) parseResponse(raw []byte, res *GenerateResult) error {
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage json.RawMessage `json:"usage"`
+		Model string          `json:"model"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return &Retryable{Provider: t.name, Reason: reasonInvalidJSON, Err: err}
+	}
+	res.Usage = parseOpenAIUsage(parsed.Usage)
+	if m := strings.TrimSpace(parsed.Model); m != "" {
+		res.Model = m
+	}
+	if len(parsed.Choices) == 0 {
+		return &Retryable{Provider: t.name, Reason: reasonEmptyContent, Err: errors.New("no choices returned")}
+	}
+	text := strings.TrimSpace(parsed.Choices[0].Message.Content)
+	res.StopReason = parsed.Choices[0].FinishReason
+	if text == "" {
+		return &Retryable{
+			Provider: t.name, Reason: reasonEmptyContent,
+			Err: fmt.Errorf("empty message content (finish_reason=%q)",
+				redactedSnippet([]byte(parsed.Choices[0].FinishReason), 32)),
+		}
+	}
+	res.Text = text
+	return nil
+}
+
+// exchange posts the request and, when the provider rejected the reasoning-off
+// key, marks the shared gate and resends ONCE within the same ctx (the second
+// answer is never resent).
+func (t openAIChatTarget) exchange(ctx context.Context, req GenerateRequest, answer int) (int, http.Header, []byte, error) {
+	body, sent, err := t.buildBody(req, answer)
+	if err != nil {
+		return 0, nil, nil, &Retryable{Provider: t.name, Reason: "marshal", Err: err}
+	}
+	status, header, raw, err := t.post(ctx, body)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	if sent && t.onReasoningMandatory != nil && IsReasoningMandatory(status, raw) {
+		t.onReasoningMandatory()
+		body, _, err = t.buildBody(req, answer)
+		if err != nil {
+			return 0, nil, nil, &Retryable{Provider: t.name, Reason: "marshal", Err: err}
+		}
+		return t.post(ctx, body)
+	}
+	return status, header, raw, nil
+}
+
 // openAIChatGenerate runs one Generate call. It never sends tools.
 func openAIChatGenerate(ctx context.Context, t openAIChatTarget, req GenerateRequest) (GenerateResult, error) {
 	res := GenerateResult{Provider: t.name, Model: t.model()}
@@ -62,116 +173,29 @@ func openAIChatGenerate(ctx context.Context, t openAIChatTarget, req GenerateReq
 	if answer <= 0 {
 		answer = defaultGenerateMaxTokens
 	}
-	build := func() ([]byte, bool, error) {
-		maxTokens := answer
-		if t.maxTokens != nil {
-			maxTokens = t.maxTokens(answer)
-		}
-		messages := make([]map[string]string, 0, 2)
-		if req.System != "" {
-			messages = append(messages, map[string]string{"role": "system", "content": req.System})
-		}
-		messages = append(messages, map[string]string{"role": "user", "content": req.User})
-		payload := map[string]any{"messages": messages, "max_tokens": maxTokens}
-		if req.Temperature > 0 {
-			payload["temperature"] = req.Temperature
-		}
-		sent := false
-		if t.finishPayload != nil {
-			sent = t.finishPayload(payload)
-		}
-		body, err := json.Marshal(payload)
-		if err != nil {
-			return nil, false, fmt.Errorf("marshal chat request: %w", err)
-		}
-		return body, sent, nil
-	}
 
 	start := time.Now()
-	fail := func(err error) (GenerateResult, error) {
-		res.Latency = time.Since(start)
+	err := t.run(ctx, req, answer, &res)
+	res.Latency = time.Since(start)
+	if err != nil {
 		var retry *Retryable
 		if errors.As(err, &retry) {
 			res.ErrorClass = retry.Reason
 		}
 		return res, err
 	}
-
-	body, sent, err := build()
-	if err != nil {
-		return fail(&Retryable{Provider: t.name, Reason: "marshal", Err: err})
-	}
-	status, header, raw, err := t.post(ctx, body)
-	if err != nil {
-		return fail(err)
-	}
-	// A model that rejects reasoning-off answers 400; mark the shared gate and
-	// resend ONCE within the same ctx. The second answer is never resent.
-	if sent && t.onReasoningMandatory != nil && IsReasoningMandatory(status, raw) {
-		t.onReasoningMandatory()
-		body, _, err = build()
-		if err != nil {
-			return fail(&Retryable{Provider: t.name, Reason: "marshal", Err: err})
-		}
-		status, header, raw, err = t.post(ctx, body)
-		if err != nil {
-			return fail(err)
-		}
-	}
-
-	switch {
-	case status == http.StatusTooManyRequests:
-		retryAfter, _ := parseRetryAfter(header, time.Now())
-		if retryAfter == 0 && t.bodyRetryAfter != nil {
-			retryAfter = t.bodyRetryAfter(raw)
-		}
-		return fail(&Retryable{
-			Provider: t.name, Reason: reasonHTTP429, RetryAfter: retryAfter,
-			Err: fmt.Errorf("status 429: %s", redactedSnippet(raw, 256)),
-		})
-	case status >= 500:
-		return fail(&Retryable{
-			Provider: t.name, Reason: reasonHTTP5xx,
-			Err: fmt.Errorf("status %d: %s", status, redactedSnippet(raw, 256)),
-		})
-	case status != http.StatusOK:
-		return fail(&Retryable{
-			Provider: t.name, Reason: fmt.Sprintf("http_%d", status),
-			Err: fmt.Errorf("status %d: %s", status, redactedSnippet(raw, 256)),
-		})
-	}
-
-	var parsed struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-			FinishReason string `json:"finish_reason"`
-		} `json:"choices"`
-		Usage json.RawMessage `json:"usage"`
-		Model string          `json:"model"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return fail(&Retryable{Provider: t.name, Reason: reasonInvalidJSON, Err: err})
-	}
-	// Tokens were spent even if the content below turns out empty.
-	res.Usage = parseOpenAIUsage(parsed.Usage)
-	if m := strings.TrimSpace(parsed.Model); m != "" {
-		res.Model = m
-	}
-	if len(parsed.Choices) == 0 {
-		return fail(&Retryable{Provider: t.name, Reason: reasonEmptyContent, Err: errors.New("no choices returned")})
-	}
-	text := strings.TrimSpace(parsed.Choices[0].Message.Content)
-	res.StopReason = parsed.Choices[0].FinishReason
-	if text == "" {
-		return fail(&Retryable{
-			Provider: t.name, Reason: reasonEmptyContent,
-			Err: fmt.Errorf("empty message content (finish_reason=%q)",
-				redactedSnippet([]byte(parsed.Choices[0].FinishReason), 32)),
-		})
-	}
-	res.Text = text
-	res.Latency = time.Since(start)
 	return res, nil
+}
+
+// run is the exchange + status + parse pipeline; every failure is returned as
+// an error and openAIChatGenerate mirrors its Reason into res.ErrorClass.
+func (t openAIChatTarget) run(ctx context.Context, req GenerateRequest, answer int, res *GenerateResult) error {
+	status, header, raw, err := t.exchange(ctx, req, answer)
+	if err != nil {
+		return err
+	}
+	if err := t.statusError(status, header, raw); err != nil {
+		return err
+	}
+	return t.parseResponse(raw, res)
 }

@@ -22,8 +22,8 @@ func chatProviders(t *testing.T) []struct {
 		name string
 		make func(srvURL string) GenerateClient
 	}{
-		{"openrouter", func(u string) GenerateClient { return newTestOpenRouterClient(t, u, "m1", nil) }},
-		{"groq", func(u string) GenerateClient { return newTestGroqClient(t, u, "m1") }},
+		{provOpenRouter, func(u string) GenerateClient { return newTestOpenRouterClient(t, u, "m1", nil) }},
+		{provGroq, func(u string) GenerateClient { return newTestGroqClient(t, u, "m1") }},
 	}
 }
 
@@ -44,9 +44,12 @@ func TestOpenAIChatGenerate_ErrorClassification(t *testing.T) {
 		wantRetry  time.Duration
 		wantUsage  Usage
 	}{
-		{name: "429_retry_after", status: 429, header: map[string]string{"Retry-After": "7"}, body: `{"error":"slow"}`, wantReason: reasonHTTP429, wantRetry: 7 * time.Second},
+		{
+			name: "429_retry_after", status: 429, header: map[string]string{"Retry-After": "7"},
+			body: `{"error":"slow"}`, wantReason: reasonHTTP429, wantRetry: 7 * time.Second,
+		},
 		{name: "503", status: 503, body: `unavailable`, wantReason: reasonHTTP5xx},
-		{name: "400", status: 400, body: `{"error":"bad model"}`, wantReason: "http_400"},
+		{name: "400", status: 400, body: `{"error":"bad model"}`, wantReason: reasonHTTP400},
 		{
 			name: "empty_content_keeps_usage", status: 200,
 			body:       `{"choices":[{"message":{"content":"  "},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`,
@@ -147,7 +150,7 @@ func TestOpenAIChatGenerate_KeyNeverInErrorOrLog(t *testing.T) {
 			defer srv.Close()
 			var c GenerateClient
 			switch p.name {
-			case "openrouter":
+			case provOpenRouter:
 				oc, err := NewOpenRouterClient(OpenRouterConfig{APIKey: key, Model: "m1"})
 				if err != nil {
 					t.Fatal(err)

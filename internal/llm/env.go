@@ -112,11 +112,16 @@ func BuildChainFromEnv() *Chain {
 // instances are built separately from the Chain's: they share no pointers
 // and no reasoning gate with it.
 func BuildGenerateClientsFromEnv() []GenerateClient {
+	const (
+		nameClaude     = claudeProviderName
+		nameOpenRouter = "openrouter"
+		nameGroq       = "groq"
+	)
 	order := resolveOrder()
 	out := make([]GenerateClient, 0, len(order))
 	for _, name := range order {
 		switch name {
-		case "claude":
+		case nameClaude:
 			c, err := NewClaudeClient(ClaudeConfig{APIKey: os.Getenv(envClaudeKey)})
 			if err != nil {
 				slog.Warn("llm: claude generate client config error, skipping", "err", redactBounded(err.Error(), envErrMax))
@@ -125,7 +130,7 @@ func BuildGenerateClientsFromEnv() []GenerateClient {
 			if c != nil {
 				out = append(out, c)
 			}
-		case "openrouter":
+		case nameOpenRouter:
 			c, err := NewOpenRouterClient(OpenRouterConfig{
 				APIKey: os.Getenv(envOpenRouterKey),
 				Model:  os.Getenv(envOpenRouterModel),
@@ -138,7 +143,7 @@ func BuildGenerateClientsFromEnv() []GenerateClient {
 			if c != nil {
 				out = append(out, c)
 			}
-		case "groq":
+		case nameGroq:
 			c, err := NewGroqClient(GroqConfig{
 				APIKey: os.Getenv(envGroqKey),
 				Model:  os.Getenv(envGroqModel),

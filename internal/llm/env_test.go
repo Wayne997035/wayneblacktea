@@ -444,7 +444,7 @@ func TestBuildGenerateClientsFromEnv_ThreeProviders(t *testing.T) {
 	// [F1209-22] default order claude -> openrouter -> groq.
 	setGenerateEnv(t, map[string]string{"CLAUDE_API_KEY": "c", "OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "g"})
 	got := BuildGenerateClientsFromEnv()
-	if want := []string{"claude", "openrouter", "groq"}; !reflect.DeepEqual(generateNames(got), want) {
+	if want := []string{claudeProviderName, provOpenRouter, provGroq}; !reflect.DeepEqual(generateNames(got), want) {
 		t.Errorf("names = %v, want %v", generateNames(got), want)
 	}
 }
@@ -453,7 +453,7 @@ func TestBuildGenerateClientsFromEnv_OnlyOpenRouterAndGroq(t *testing.T) {
 	// [F1209-22] a missing Claude key is skipped, not an error.
 	setGenerateEnv(t, map[string]string{"OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "g", "OPENROUTER_MODELS": "a,b"})
 	got := BuildGenerateClientsFromEnv()
-	if want := []string{"openrouter", "groq"}; !reflect.DeepEqual(generateNames(got), want) {
+	if want := []string{provOpenRouter, provGroq}; !reflect.DeepEqual(generateNames(got), want) {
 		t.Errorf("names = %v, want %v", generateNames(got), want)
 	}
 	// Separate instances from the Chain's: no shared OpenRouter pointer.
@@ -483,13 +483,13 @@ func TestBuildGenerateClientsFromEnv_RespectsOrder(t *testing.T) {
 		env  map[string]string
 		want []string
 	}{
-		{"fallback_order", map[string]string{"AI_FALLBACK_PROVIDERS": "groq,openrouter"}, []string{"groq", "openrouter"}},
-		{"single_provider", map[string]string{"AI_PROVIDER": "groq"}, []string{"groq"}},
+		{"fallback_order", map[string]string{"AI_FALLBACK_PROVIDERS": "groq,openrouter"}, []string{provGroq, provOpenRouter}},
+		{"single_provider", map[string]string{"AI_PROVIDER": "groq"}, []string{provGroq}},
 		{"openai_compatible_excluded", map[string]string{
 			"AI_FALLBACK_PROVIDERS":      "openai-compatible,groq",
 			"OPENAI_COMPATIBLE_BASE_URL": "http://public-api.test:11434",
 			"OPENAI_COMPATIBLE_MODEL":    "llama3.2",
-		}, []string{"groq"}},
+		}, []string{provGroq}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

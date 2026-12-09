@@ -68,6 +68,11 @@ func messagesOf(t *testing.T, body map[string]any) []map[string]any {
 const genOKBodyModelB = `{"choices":[{"message":{"content":" hi "},"finish_reason":"stop"}],` +
 	`"usage":{"prompt_tokens":10,"completion_tokens":5},"model":"b"}`
 
+const (
+	roleUser   = "user"
+	roleSystem = "system"
+)
+
 func TestOpenRouterGenerate_ModelsList_ParsesUsageStopModel(t *testing.T) {
 	// [F1209-20]
 	t.Run("single_model_and_model_fallback", checkOpenRouterSingleModelAndModelFallback)
@@ -79,14 +84,25 @@ func TestOpenRouterGenerate_ModelsList_ParsesUsageStopModel(t *testing.T) {
 		t.Fatalf("Generate: %v", err)
 	}
 	if res.Text != "hi" || res.StopReason != "stop" || res.Usage != (Usage{InputTokens: 10, OutputTokens: 5}) ||
-		res.Model != "b" || res.Provider != "openrouter" || res.ErrorClass != "" || res.Latency <= 0 {
+		res.Model != "b" || res.Provider != provOpenRouter || res.ErrorClass != "" || res.Latency <= 0 {
 		t.Errorf("result = %+v", res)
 	}
 	bodies, _ := srv.snapshot()
 	if len(bodies) != 1 {
 		t.Fatalf("requests = %d, want 1", len(bodies))
 	}
-	b := bodies[0]
+	checkOpenRouterRequestBody(t, bodies[0])
+
+	// Defaults: MaxTokens 0 -> 1024 + headroom, no system, no temperature.
+	if _, err := c.Generate(context.Background(), GenerateRequest{User: "hello"}); err != nil {
+		t.Fatalf("Generate (defaults): %v", err)
+	}
+	bodies, _ = srv.snapshot()
+	checkOpenRouterDefaultBody(t, bodies[1])
+}
+
+func checkOpenRouterRequestBody(t *testing.T, b map[string]any) {
+	t.Helper()
 	if !reflect.DeepEqual(b["models"], []any{"a", "b"}) {
 		t.Errorf("models = %#v, want [a b]", b["models"])
 	}
@@ -100,23 +116,20 @@ func TestOpenRouterGenerate_ModelsList_ParsesUsageStopModel(t *testing.T) {
 		t.Errorf("temperature = %v, want 0.3", got)
 	}
 	msgs := messagesOf(t, b)
-	if len(msgs) != 2 || msgs[0]["role"] != "system" || msgs[0]["content"] != "sys" || msgs[1]["role"] != "user" {
+	if len(msgs) != 2 || msgs[0]["role"] != roleSystem || msgs[0]["content"] != "sys" || msgs[1]["role"] != roleUser {
 		t.Errorf("messages = %#v, want system then user", msgs)
 	}
+}
 
-	// Defaults: MaxTokens 0 -> 1024 + headroom, no system, no temperature.
-	if _, err := c.Generate(context.Background(), GenerateRequest{User: "hello"}); err != nil {
-		t.Fatalf("Generate (defaults): %v", err)
-	}
-	bodies, _ = srv.snapshot()
-	b = bodies[1]
+func checkOpenRouterDefaultBody(t *testing.T, b map[string]any) {
+	t.Helper()
 	if got := b["max_tokens"]; got != float64(openRouterMaxTokens(1024)) {
 		t.Errorf("default max_tokens = %v, want %d", got, openRouterMaxTokens(1024))
 	}
 	if _, has := b["temperature"]; has {
 		t.Errorf("temperature present for Temperature 0: %#v", b)
 	}
-	if msgs := messagesOf(t, b); len(msgs) != 1 || msgs[0]["role"] != "user" {
+	if msgs := messagesOf(t, b); len(msgs) != 1 || msgs[0]["role"] != roleUser {
 		t.Errorf("messages = %#v, want a single user message", msgs)
 	}
 }
@@ -183,7 +196,7 @@ func checkOpenRouterOther400AndGateAlreadySet(t *testing.T) {
 	c := newTestOpenRouterClient(t, other.URL, "openrouter/free", nil)
 	res, err := c.Generate(context.Background(), GenerateRequest{User: "u"})
 	var retry *Retryable
-	if !errors.As(err, &retry) || retry.Reason != "http_400" || res.ErrorClass != "http_400" {
+	if !errors.As(err, &retry) || retry.Reason != reasonHTTP400 || res.ErrorClass != reasonHTTP400 {
 		t.Fatalf("err=%v class=%q, want Retryable http_400", err, res.ErrorClass)
 	}
 	if bodies, _ := other.snapshot(); len(bodies) != 1 {
@@ -197,7 +210,7 @@ func checkOpenRouterOther400AndGateAlreadySet(t *testing.T) {
 	c2 := newTestOpenRouterClient(t, mand.URL, "openrouter/free", nil)
 	c2.reasoning.MarkMandatory(c2.Name())
 	_, err = c2.Generate(context.Background(), GenerateRequest{User: "u"})
-	if !errors.As(err, &retry) || retry.Reason != "http_400" {
+	if !errors.As(err, &retry) || retry.Reason != reasonHTTP400 {
 		t.Fatalf("err = %v, want Retryable http_400", err)
 	}
 	if bodies, _ := mand.snapshot(); len(bodies) != 1 {
