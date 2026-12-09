@@ -224,9 +224,12 @@ func (c *OpenRouterClient) completeJSON(ctx context.Context, req JSONRequest, us
 	if content == "" {
 		// [F1209-02] finish_reason tells a reasoning model that used up
 		// max_tokens ("length") apart from a cold-start empty reply.
+		// [F1209-05] It is third-party text, so it is redacted and cut to 32
+		// bytes like every other response field that reaches Err.
 		return "", &Retryable{
 			Provider: c.Name(), Reason: reasonEmptyContent,
-			Err: fmt.Errorf("empty message content (finish_reason=%q)", parsed.Choices[0].FinishReason),
+			Err: fmt.Errorf("empty message content (finish_reason=%q)",
+				redactedSnippet([]byte(parsed.Choices[0].FinishReason), 32)),
 		}
 	}
 	return content, nil

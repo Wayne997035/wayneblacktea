@@ -289,6 +289,40 @@ func TestF1209_02_EmptyContentNamesFinishReason(t *testing.T) {
 	}
 }
 
+// [F1209-05] finish_reason is third-party text. The provider layer owns the
+// "sanitised and bounded" contract for Retryable.Err (client.go), so an
+// oversized or secret-bearing finish_reason must not reach the error as is.
+func TestF1209_05_FinishReasonIsBoundedAndRedacted(t *testing.T) {
+	const secret = "sk-or-v1-0123456789abcdef0123456789abcdef"
+	cases := []struct {
+		name         string
+		finishReason string
+	}{
+		{"oversized", "length" + strings.Repeat("x", 5000)},
+		{"carries a bearer token", "Bearer " + secret},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fr, _ := json.Marshal(tc.finishReason)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":""},"finish_reason":` + string(fr) + `}]}`))
+			}))
+			defer srv.Close()
+			c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
+			_, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t", MaxTokens: 384})
+			if err == nil {
+				t.Fatal("CompleteJSON: want an empty_content error, got nil")
+			}
+			if n := len(err.Error()); n > 200 {
+				t.Errorf("error is %d bytes, want <= 200: %.80q…", n, err.Error())
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error carries the token: %q", err.Error())
+			}
+		})
+	}
+}
+
 // TestOpenRouter_AuthRedactedFromTransportErrors verifies that any "Bearer "
 // substring is redacted from the wrapped error string. Spec test #2.
 func TestOpenRouter_AuthRedactedFromTransportErrors(t *testing.T) {
