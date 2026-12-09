@@ -37,8 +37,11 @@ const (
 	// budgets of classify/decision_draft on thinking; with 2048 of room they
 	// answered after 598-693 thinking tokens on the classify prompt (874 and
 	// 1795 on the drafter prompt). reasoning.effort "low" did not
-	// shorten it, and reasoning cannot be turned off for the whole models[]
-	// list because flint rejects that with 400 ("Reasoning is mandatory").
+	// shorten it.
+	// [F1209-07] Reasoning is now sent OFF by default (reasoning.go); the
+	// headroom stays because a model that insists on reasoning (flint answers
+	// 400 "Reasoning is mandatory") is resent without the parameter [F1209-08]
+	// and then thinks again, so it still needs the room.
 	openRouterReasoningHeadroom = 2048
 
 	// openRouterReferer / openRouterTitle are non-secret attribution headers
@@ -65,6 +68,9 @@ type OpenRouterClient struct {
 	models   []string
 	http     *http.Client
 	endpoint string
+	// reasoning is the sticky reasoning-off gate. [F1209-07] Value type so a
+	// struct literal works; the zero value means "send reasoning off".
+	reasoning ReasoningGate
 }
 
 // OpenRouterConfig holds construction inputs read from env. Empty Models is
@@ -155,49 +161,48 @@ func (c *OpenRouterClient) completeJSON(ctx context.Context, req JSONRequest, us
 	ctx, cancel := context.WithTimeout(ctx, openRouterTimeout)
 	defer cancel()
 
-	body, err := c.buildBody(req)
+	body, sent, err := c.buildBody(req)
 	if err != nil {
 		return "", &Retryable{Provider: c.Name(), Reason: "marshal", Err: err}
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	status, header, raw, err := c.post(ctx, body)
 	if err != nil {
-		return "", &Retryable{Provider: c.Name(), Reason: "build_request", Err: err}
+		return "", err
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("HTTP-Referer", openRouterReferer)
-	httpReq.Header.Set("X-OpenRouter-Title", openRouterTitle)
-
-	resp, err := c.http.Do(httpReq)
-	if err != nil {
-		return "", &Retryable{Provider: c.Name(), Reason: classifyTransport(err), Err: sanitiseTransportErr(err)}
+	// [F1209-08] A model that rejects reasoning.enabled=false answers 400
+	// "Reasoning is mandatory". Mark the gate (sticky) and resend ONCE within
+	// the same ctx without the parameter; the second answer is handled like any
+	// other and is never resent again, so a call makes at most 2 POSTs.
+	if sent && IsReasoningMandatory(status, raw) {
+		c.reasoning.MarkMandatory(c.Name())
+		body, _, err = c.buildBody(req)
+		if err != nil {
+			return "", &Retryable{Provider: c.Name(), Reason: "marshal", Err: err}
+		}
+		status, header, raw, err = c.post(ctx, body)
+		if err != nil {
+			return "", err
+		}
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, openRouterMaxBody))
-	if readErr != nil {
-		return "", &Retryable{Provider: c.Name(), Reason: "read_body", Err: readErr}
-	}
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if status == http.StatusTooManyRequests {
 		// [F1207-32] header only. [F1207-39] body sinks use redactedSnippet.
-		retryAfter, _ := parseRetryAfter(resp.Header, time.Now())
+		retryAfter, _ := parseRetryAfter(header, time.Now())
 		return "", &Retryable{
 			Provider: c.Name(), Reason: reasonHTTP429, RetryAfter: retryAfter,
 			Err: fmt.Errorf("status 429: %s", redactedSnippet(raw, 256)),
 		}
 	}
-	if resp.StatusCode >= 500 {
+	if status >= 500 {
 		return "", &Retryable{
 			Provider: c.Name(), Reason: reasonHTTP5xx,
-			Err: fmt.Errorf("status %d: %s", resp.StatusCode, redactedSnippet(raw, 256)),
+			Err: fmt.Errorf("status %d: %s", status, redactedSnippet(raw, 256)),
 		}
 	}
-	if resp.StatusCode != http.StatusOK {
+	if status != http.StatusOK {
 		return "", &Retryable{
 			Provider: c.Name(),
-			Reason:   fmt.Sprintf("http_%d", resp.StatusCode),
-			Err:      fmt.Errorf("status %d: %s", resp.StatusCode, redactedSnippet(raw, 256)),
+			Reason:   fmt.Sprintf("http_%d", status),
+			Err:      fmt.Errorf("status %d: %s", status, redactedSnippet(raw, 256)),
 		}
 	}
 
@@ -235,6 +240,32 @@ func (c *OpenRouterClient) completeJSON(ctx context.Context, req JSONRequest, us
 	return content, nil
 }
 
+// post sends one request body and returns the status, headers and the capped
+// response body. Transport and body-read failures come back as *Retryable.
+// The response body is read through io.LimitReader (openRouterMaxBody).
+func (c *OpenRouterClient) post(ctx context.Context, body []byte) (int, http.Header, []byte, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, nil, &Retryable{Provider: c.Name(), Reason: "build_request", Err: err}
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("HTTP-Referer", openRouterReferer)
+	httpReq.Header.Set("X-OpenRouter-Title", openRouterTitle)
+
+	resp, err := c.http.Do(httpReq)
+	if err != nil {
+		return 0, nil, nil, &Retryable{Provider: c.Name(), Reason: classifyTransport(err), Err: sanitiseTransportErr(err)}
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, openRouterMaxBody))
+	if readErr != nil {
+		return 0, nil, nil, &Retryable{Provider: c.Name(), Reason: "read_body", Err: readErr}
+	}
+	return resp.StatusCode, resp.Header, raw, nil
+}
+
 // openRouterMaxTokens returns the max_tokens sent to OpenRouter: the
 // caller's answer budget plus room for reasoning [F1209-01]. A non-positive
 // budget is passed through unchanged so "unset" keeps its meaning.
@@ -247,8 +278,9 @@ func openRouterMaxTokens(answer int) int {
 
 // buildBody assembles the JSON request body. When more than one model is
 // configured we use OpenRouter's `models` array form (model fallback); a
-// single configured model uses the plain `model` field.
-func (c *OpenRouterClient) buildBody(req JSONRequest) ([]byte, error) {
+// single configured model uses the plain `model` field. reasoningSent reports
+// whether the reasoning-off key was added (false once the gate is sticky).
+func (c *OpenRouterClient) buildBody(req JSONRequest) (body []byte, reasoningSent bool, err error) {
 	payload := map[string]any{
 		"messages": []map[string]string{
 			{"role": "system", "content": req.System},
@@ -268,11 +300,13 @@ func (c *OpenRouterClient) buildBody(req JSONRequest) ([]byte, error) {
 	default:
 		payload["model"] = c.model
 	}
-	body, err := json.Marshal(payload)
+	// [F1209-07] reasoning is off unless the gate says the model insists on it.
+	reasoningSent = c.reasoning.Apply(payload)
+	body, err = json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("marshal openrouter request: %w", err)
+		return nil, false, fmt.Errorf("marshal openrouter request: %w", err)
 	}
-	return body, nil
+	return body, reasoningSent, nil
 }
 
 // classifyTransport maps a net/http transport error to a short reason label.
