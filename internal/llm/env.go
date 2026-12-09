@@ -106,10 +106,56 @@ func BuildChainFromEnv() *Chain {
 
 // BuildGenerateClientsFromEnv builds the GenerateClient set for the Router
 // from the same environment as BuildChainFromEnv (shared resolveOrder).
-// Skeleton: returns nil until E2a implements the OpenRouter / Groq / Claude
-// clients. [F1209-18]
+// [F1209-22] Order follows resolveOrder(); a provider with no key (the
+// constructor returns nil, nil) is skipped, a configuration error is logged at
+// WARN and skipped. openai-compatible is not a candidate (no Generate). The
+// instances are built separately from the Chain's: they share no pointers
+// and no reasoning gate with it.
 func BuildGenerateClientsFromEnv() []GenerateClient {
-	return nil
+	order := resolveOrder()
+	out := make([]GenerateClient, 0, len(order))
+	for _, name := range order {
+		switch name {
+		case "claude":
+			c, err := NewClaudeClient(ClaudeConfig{APIKey: os.Getenv(envClaudeKey)})
+			if err != nil {
+				slog.Warn("llm: claude generate client config error, skipping", "err", redactBounded(err.Error(), envErrMax))
+				continue
+			}
+			if c != nil {
+				out = append(out, c)
+			}
+		case "openrouter":
+			c, err := NewOpenRouterClient(OpenRouterConfig{
+				APIKey: os.Getenv(envOpenRouterKey),
+				Model:  os.Getenv(envOpenRouterModel),
+				Models: parseModelsList(os.Getenv(envOpenRouterModels)),
+			})
+			if err != nil {
+				slog.Warn("llm: openrouter generate client config error, skipping", "err", redactBounded(err.Error(), envErrMax))
+				continue
+			}
+			if c != nil {
+				out = append(out, c)
+			}
+		case "groq":
+			c, err := NewGroqClient(GroqConfig{
+				APIKey: os.Getenv(envGroqKey),
+				Model:  os.Getenv(envGroqModel),
+			})
+			if err != nil {
+				slog.Warn("llm: groq generate client config error, skipping", "err", redactBounded(err.Error(), envErrMax))
+				continue
+			}
+			if c != nil {
+				out = append(out, c)
+			}
+		default:
+			// openai-compatible has no Generate; anything else is unknown.
+			slog.Warn("llm: provider is not a generate candidate, skipping", "name", name)
+		}
+	}
+	return out
 }
 
 // resolveOrder returns the ordered list of provider names to attempt, before
