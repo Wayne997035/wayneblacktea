@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -25,12 +27,6 @@ var (
 	// ErrBudgetExceeded means a run stopped because a budget dimension was
 	// exceeded (distinct from ErrInvalidBudget).
 	ErrBudgetExceeded = errors.New("runtime: budget exceeded")
-	// ErrCostBudgetUnsupported means the caller set Budget.MaxCostMicroUSD > 0.
-	// Nothing in RunLoop fills Elapsed.CostMicroUSD until cost wiring lands in
-	// slice 5c, so a positive cost cap would be silently ignored; RunLoop
-	// rejects it up front instead. Not ErrInvalidBudget, not ErrBudgetExceeded.
-	// [F1127-16]
-	ErrCostBudgetUnsupported = errors.New("runtime: cost budget unsupported")
 	// ErrDuplicateCallGuard means a run stopped because the model returned the
 	// same Output DuplicateCallThreshold times in a row. It is not a budget
 	// error: it does not wrap ErrBudgetExceeded. [F1127-11]
@@ -111,8 +107,10 @@ type GenerateRequest struct {
 	// History is the conversation so far, already normalised by the runner
 	// (E2b); RunLoop does not read it yet. [F1209-16]
 	History []ChatMessage
-	// RemainingCostMicroUSD is the budget left for this call. Declared only;
-	// nothing sets or reads it yet. [F1209-16]
+	// RemainingCostMicroUSD is the cost budget left for this call:
+	// MaxCostMicroUSD minus what earlier turns spent, clamped to at least 1
+	// because 0 means "no cost limit" to the router. 0 when the run has no cost
+	// cap. [F1209-16] [F1209-24]
 	RemainingCostMicroUSD int64
 }
 
@@ -128,6 +126,12 @@ const (
 	MaxHistoryMessages     = 10
 	MaxHistoryMessageRunes = 2000
 	MaxHistoryTotalRunes   = 8000
+)
+
+// ChatMessage.Role values accepted by normalizeHistory. [F1209-23]
+const (
+	roleUser      = "user"
+	roleAssistant = "assistant"
 )
 
 // ErrInvalidHistory is returned when RunParams.History fails normalisation.
@@ -160,7 +164,7 @@ type ModelCaller interface {
 }
 
 // fixedResponseModelCaller always returns the same canned response. It is the
-// placeholder model client until slice 5c.
+// test seam; production uses RouterModelCaller.
 type fixedResponseModelCaller struct {
 	Response GenerateResponse
 	Err      error
@@ -221,6 +225,54 @@ func digestItems(items []contextpack.Item) (string, error) {
 	}
 	h := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(h[:]), nil
+}
+
+// normalizeHistory validates and bounds the conversation history before any
+// model sees it. [F1209-23]
+//  1. Any Role other than exactly "user" or "assistant" (case-sensitive, empty
+//     included) rejects the whole run with ErrInvalidHistory (fail closed).
+//  2. Messages whose Content is only whitespace are dropped.
+//  3. Every Content is boundary-marker neutralised (like Objective), then cut
+//     to MaxHistoryMessageRunes runes with a trailing "…".
+//  4. More than MaxHistoryMessages messages: the oldest are dropped.
+//  5. Total runes above MaxHistoryTotalRunes: whole messages are dropped from
+//     the oldest; the newest message is always kept.
+//
+// ContextDigest covers only the pack items, not History, so run.ContextDigest
+// is not evidence of everything the model saw. Accepted by spec sprint-talk-b
+// (Risk flags).
+func normalizeHistory(h []ChatMessage) ([]ChatMessage, error) {
+	for i, m := range h {
+		if m.Role != roleUser && m.Role != roleAssistant {
+			return nil, fmt.Errorf("%w: message %d has an unsupported role", ErrInvalidHistory, i)
+		}
+	}
+	out := make([]ChatMessage, 0, len(h))
+	for _, m := range h {
+		if strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		c := safetext.NeutralizeBoundaryMarkers(m.Content)
+		if r := []rune(c); len(r) > MaxHistoryMessageRunes {
+			c = string(r[:MaxHistoryMessageRunes]) + "…"
+		}
+		out = append(out, ChatMessage{Role: m.Role, Content: c})
+	}
+	if len(out) > MaxHistoryMessages {
+		out = out[len(out)-MaxHistoryMessages:]
+	}
+	total := 0
+	for _, m := range out {
+		total += utf8.RuneCountInString(m.Content)
+	}
+	for len(out) > 1 && total > MaxHistoryTotalRunes {
+		total -= utf8.RuneCountInString(out[0].Content)
+		out = out[1:]
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // classifyGenerateFailure turns a failed Generate call into the run's terminal
@@ -306,10 +358,9 @@ func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOpti
 // rejected (tool calls unevaluated). This is deliberately different from
 // Budget.CheckExceeded, where <= 0 disables a dimension; do not unify the two.
 //
-// [F1127-16] MaxCostMicroUSD > 0 is also rejected up front with
-// ErrCostBudgetUnsupported: until cost is measured in the loop, a positive cap
-// would be silently ignored. Cost wiring belongs to slice 5c. MaxCostMicroUSD
-// == 0 (no cost cap) is accepted.
+// [F1209-24] MaxCostMicroUSD > 0 is enforced: runTurns adds each successful
+// turn's CostMicroUSD (negative counts as 0) and judges the total before the
+// next turn. MaxCostMicroUSD == 0 means no cost cap.
 //
 // Context handling: origCtx is the caller's context. The whole run is bounded
 // by runCtx = WithTimeout(origCtx, MaxDuration), and each Generate call by
@@ -340,13 +391,6 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		return Run{}, fmt.Errorf("%w: MaxTurns=%d MaxDuration=%s must both be positive",
 			ErrInvalidBudget, p.Budget.MaxTurns, p.Budget.MaxDuration)
 	}
-	// [F1127-16] Fail closed on a cost cap nothing enforces. Kept here, not in
-	// CheckExceeded, where <= 0 means "disabled" (two-layer semantics).
-	if p.Budget.MaxCostMicroUSD > 0 {
-		return Run{}, fmt.Errorf("%w: MaxCostMicroUSD=%d, cost enforcement is not wired in the loop yet",
-			ErrCostBudgetUnsupported, p.Budget.MaxCostMicroUSD)
-	}
-
 	// [F1127-53] After the two rejections above, before any work: no assembler,
 	// no model call.
 	if opts.ContextAssembler == nil {
@@ -363,6 +407,13 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 			StartedAt:         now,
 			FinishedAt:        &now,
 		}, fmt.Errorf("runtime: run not started: %w", ErrContextAssemblerRequired)
+	}
+
+	// [F1209-23] After the start-up rejections, before any context work: a bad
+	// history role fails the whole run with no model call.
+	history, herr := normalizeHistory(p.History)
+	if herr != nil {
+		return Run{}, herr
 	}
 
 	callDeadline, dupThreshold := opts.resolve()
@@ -405,9 +456,21 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 	// below comes back through runTurns, so attach runs exactly once and no
 	// return point inside the loop can miss it. The two start-up rejections
 	// above return before this point on purpose and never look up a session.
-	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{start, callDeadline, dupThreshold, pack})
+	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{
+		start: start, callDeadline: callDeadline, dupThreshold: dupThreshold, pack: pack, history: history,
+	})
 	attachWorkSession(origCtx, &run, p, opts)
 	return run, err
+}
+
+// remainingCost is the cost budget left for the next call. 0 = no cap. A cap
+// that is already spent still returns 1, never 0: the router reads 0 as "no
+// cost limit". [F1209-24]
+func remainingCost(maxCost, spent int64) int64 {
+	if maxCost <= 0 {
+		return 0
+	}
+	return max(maxCost-spent, 1)
 }
 
 // loopTiming groups the per-run clock values runTurns needs.
@@ -416,6 +479,7 @@ type loopTiming struct {
 	callDeadline time.Duration
 	dupThreshold int
 	pack         *contextpack.Pack
+	history      []ChatMessage // normalised by normalizeHistory [F1209-23]
 }
 
 // runTurns is the turn loop of RunLoop: it runs turns until the model signals
@@ -437,6 +501,7 @@ func runTurns(
 	var (
 		lastOutput string
 		dupRun     int
+		spent      int64 // [F1209-24] micro-USD spent by the turns so far
 	)
 
 	for seq := 1; ; seq++ {
@@ -448,7 +513,8 @@ func runTurns(
 		}
 		// [F1124-31] Judge the budget before the turn starts, with the
 		// sequence number of the turn about to run (first turn = 1).
-		if exceeded, reason := run.Budget.CheckExceeded(Elapsed{Turns: seq, Duration: time.Since(start)}); exceeded {
+		if exceeded, reason := run.Budget.CheckExceeded(
+			Elapsed{Turns: seq, Duration: time.Since(start), CostMicroUSD: spent}); exceeded {
 			finish(StatusFailed, reason)
 			return run, fmt.Errorf("%w: %s", ErrBudgetExceeded, reason)
 		}
@@ -459,6 +525,9 @@ func runTurns(
 			ContextDigest: run.ContextDigest,
 			ContextPack:   tm.pack,
 			PriorTurns:    run.Turns,
+			History:       tm.history,
+			// [F1209-24]
+			RemainingCostMicroUSD: remainingCost(run.Budget.MaxCostMicroUSD, spent),
 		})
 		callErr := callCtx.Err() // read before ccancel, which sets Canceled
 		ccancel()
@@ -472,15 +541,18 @@ func runTurns(
 		}
 
 		turnEnd := time.Now()
+		spent += max(resp.CostMicroUSD, 0) // [F1209-24] a negative cost never lowers the total
 		run.Turns = append(run.Turns, Turn{
-			ID:           uuid.New(),
-			RunID:        run.ID,
-			Sequence:     seq,
-			InputDigest:  run.ContextDigest,
-			OutputDigest: sha256Digest(resp.Output),
-			StartedAt:    turnStart,
-			FinishedAt:   &turnEnd,
-			FinishReason: resp.FinishReason,
+			ID:            uuid.New(),
+			RunID:         run.ID,
+			Sequence:      seq,
+			ModelProvider: resp.Provider, // [F1209-24]
+			ModelID:       resp.Model,
+			InputDigest:   run.ContextDigest,
+			OutputDigest:  sha256Digest(resp.Output),
+			StartedAt:     turnStart,
+			FinishedAt:    &turnEnd,
+			FinishReason:  resp.FinishReason,
 		})
 		// [F1124-30] Carry the model output forward as the user-visible answer.
 		run.FinalOutput = resp.Output

@@ -85,8 +85,8 @@ func (b Budget) ExternalWriteAllowed(attemptedCount int) bool {
 // MaxCostMicroUSD stays 0 (no default cost ceiling, see above). [F1124-33]
 // Wiring layers use this instead of a zero Budget{}: RunLoop rejects a
 // non-positive MaxTurns/MaxDuration, while CheckExceeded keeps treating
-// <= 0 as "dimension disabled". RunLoop also rejects a positive
-// MaxCostMicroUSD with ErrCostBudgetUnsupported until cost is wired (slice 5c).
+// <= 0 as "dimension disabled". A positive MaxCostMicroUSD is enforced by the
+// loop, which feeds the accumulated cost into CheckExceeded. [F1209-24]
 // MaxExternalWrites is set explicitly to 0 (deny all). [F1127-22]
 func NewInteractiveBudget() Budget {
 	return Budget{

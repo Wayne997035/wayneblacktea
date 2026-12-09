@@ -155,6 +155,11 @@ func run() error {
 	// production ran a no-fallback chain pointed at a decommissioned model
 	// for three days without a single line of warning.
 	aiw.chain.LogStartup()
+	// [F1209-27] Build the conversation Runner. No route uses it until slice
+	// 8a, so only report whether it came up and which providers back it.
+	runtimeCands := llm.BuildGenerateClientsFromEnv()
+	slog.Info("runtime: conversation runner",
+		"ready", wireRuntime(stores, runtimeCands) != nil, "candidates", describeRuntimeCandidates(runtimeCands))
 
 	// --- HTTP handlers ------------------------------------------------
 	handlers := wireHandlers(stores, aiw, apiKey, snapStore, candidateStore, mergedPRsStore, activityStore)
@@ -1400,8 +1405,9 @@ func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
 		},
 		// [F1127-36] runtime_runs + runtime_turns, PG-only, 30-day TTL (one
 		// row per run / per model call: high-volume telemetry, §1.3). 04:55
-		// is the first free slot after the 04:50 job. RunLoop has no
-		// production caller yet, so the tables stay empty until slice 5c.
+		// is the first free slot after the 04:50 job. The conversation Runner
+		// (wireRuntime) writes these tables on Postgres once a provider key is
+		// set; nothing calls it before slice 8a, so they stay empty until then.
 		{
 			Name:      "runtime_run",
 			Store:     wbtruntime.NewStore(pool),

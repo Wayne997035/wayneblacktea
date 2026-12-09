@@ -1,0 +1,451 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+)
+
+const (
+	provOpenRouter = "openrouter"
+	provGroq       = "groq"
+	provClaude     = "claude"
+	modelHaiku     = "claude-haiku-4-5"
+)
+
+// callLog records the order in which fake providers were called.
+type callLog struct {
+	mu    sync.Mutex
+	order []string
+}
+
+func (l *callLog) add(name string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.order = append(l.order, name)
+}
+
+func (l *callLog) names() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.order, ",")
+}
+
+// fakeGen is a llm.GenerateClient test double. model == "" means it does not
+// implement Model() semantics a router cost filter can use (see fakeGenModel).
+type fakeGen struct {
+	name  string
+	log   *callLog
+	res   llm.GenerateResult
+	err   error
+	mu    sync.Mutex
+	reqs  []llm.GenerateRequest
+	model string
+}
+
+func (f *fakeGen) Name() string { return f.name }
+
+func (f *fakeGen) Capabilities() llm.Capabilities { return llm.Capabilities{Text: true} }
+
+func (f *fakeGen) Generate(_ context.Context, req llm.GenerateRequest) (llm.GenerateResult, error) {
+	f.log.add(f.name)
+	f.mu.Lock()
+	f.reqs = append(f.reqs, req)
+	f.mu.Unlock()
+	if f.err != nil {
+		return llm.GenerateResult{Provider: f.name}, f.err
+	}
+	res := f.res
+	if res.Provider == "" {
+		res.Provider = f.name
+	}
+	return res, nil
+}
+
+func (f *fakeGen) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.reqs)
+}
+
+func (f *fakeGen) lastReq() llm.GenerateRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reqs[len(f.reqs)-1]
+}
+
+// fakeGenModel adds Model() so the router's cost filter can see the rate.
+type fakeGenModel struct{ *fakeGen }
+
+func (f fakeGenModel) Model() string { return f.model }
+
+func retryable(name, reason string) error {
+	return &llm.Retryable{Provider: name, Reason: reason}
+}
+
+func okResult(text, model string) llm.GenerateResult {
+	return llm.GenerateResult{Text: text, StopReason: "stop", Model: model, Usage: llm.Usage{InputTokens: 10, OutputTokens: 5}}
+}
+
+func newCallerOver(t *testing.T, cands ...llm.GenerateClient) *RouterModelCaller {
+	t.Helper()
+	r, err := llm.NewRouter(llm.RouterConfig{Candidates: cands, Healthy: func(string) bool { return true }})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	return NewRouterModelCaller(r, RouterCallerOptions{})
+}
+
+func simpleReq(objective string) GenerateRequest {
+	return GenerateRequest{ContextPack: &contextpack.Pack{Objective: objective}}
+}
+
+// trio builds openrouter/groq/claude fakes sharing one call log, listed in the
+// order claude, groq, openrouter so the router priority, not slice order,
+// decides who is called first.
+func trio(log *callLog) (or, gq, cl *fakeGen, cands []llm.GenerateClient) {
+	or = &fakeGen{name: provOpenRouter, log: log, res: okResult("from-or", "m-or")}
+	gq = &fakeGen{name: provGroq, log: log, res: okResult("from-groq", "m-groq")}
+	cl = &fakeGen{name: provClaude, log: log, res: okResult("from-claude", modelHaiku)}
+	return or, gq, cl, []llm.GenerateClient{cl, gq, or}
+}
+
+// [F1209-25] openrouter 429, groq 503, claude 200: each tried once, claude wins.
+func TestRouterModelCaller_FallsThroughOnRetryable(t *testing.T) {
+	t.Run("two failures then claude answers", fallThroughTwoFailures)
+	t.Run("only openrouter fails: groq takes over, claude untouched", fallThroughOnlyFirstFails)
+	t.Run("all fail: error from the last provider, each tried once", fallThroughAllFail)
+	t.Run("only two providers, both fail: error, no panic", fallThroughTwoProviders)
+}
+
+func fallThroughTwoFailures(t *testing.T) {
+	log := &callLog{}
+	or, gq, cl, cands := trio(log)
+	or.err, gq.err = retryable(provOpenRouter, "http_429"), retryable(provGroq, "http_5xx")
+	resp, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi"))
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if resp.Output != "from-claude" || resp.Provider != provClaude {
+		t.Errorf("resp = %+v, want claude's answer", resp)
+	}
+	if or.calls() != 1 || gq.calls() != 1 || cl.calls() != 1 {
+		t.Errorf("calls or/groq/claude = %d/%d/%d, want 1/1/1", or.calls(), gq.calls(), cl.calls())
+	}
+}
+
+func fallThroughOnlyFirstFails(t *testing.T) {
+	log := &callLog{}
+	or, gq, cl, cands := trio(log)
+	or.err = retryable(provOpenRouter, "http_429")
+	resp, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi"))
+	if err != nil || resp.Provider != provGroq {
+		t.Fatalf("resp=%+v err=%v, want groq answer", resp, err)
+	}
+	if cl.calls() != 0 || gq.calls() != 1 || or.calls() != 1 {
+		t.Errorf("calls or/groq/claude = %d/%d/%d, want 1/1/0", or.calls(), gq.calls(), cl.calls())
+	}
+}
+
+func fallThroughAllFail(t *testing.T) {
+	log := &callLog{}
+	or, gq, cl, cands := trio(log)
+	or.err, gq.err, cl.err = retryable(provOpenRouter, "http_429"), retryable(provGroq, "http_5xx"), retryable(provClaude, "timeout")
+	_, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi"))
+	var r *llm.Retryable
+	if !errors.As(err, &r) || r.Provider != provClaude {
+		t.Fatalf("err = %v, want the last provider's *Retryable (claude)", err)
+	}
+	if or.calls() != 1 || gq.calls() != 1 || cl.calls() != 1 {
+		t.Errorf("calls = %d/%d/%d, want 1/1/1 (no endless retry)", or.calls(), gq.calls(), cl.calls())
+	}
+}
+
+func fallThroughTwoProviders(t *testing.T) {
+	log := &callLog{}
+	or, gq, _, _ := trio(log)
+	or.err, gq.err = retryable(provOpenRouter, "http_5xx"), retryable(provGroq, "http_5xx")
+	_, err := newCallerOver(t, gq, or).Generate(context.Background(), simpleReq("hi"))
+	if err == nil {
+		t.Fatal("err = nil, want the provider error")
+	}
+}
+
+// [F1209-25] Priority is the router's conversation table, not slice order.
+func TestRouterModelCaller_ConversationOrder_OpenRouterGroqClaude(t *testing.T) {
+	log := &callLog{}
+	or, gq, cl, cands := trio(log)
+	or.err, gq.err, cl.err = retryable(provOpenRouter, "http_5xx"), retryable(provGroq, "http_5xx"), retryable(provClaude, "http_5xx")
+	if _, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi")); err == nil {
+		t.Fatal("err = nil, want failure when every provider fails")
+	}
+	if got := log.names(); got != "openrouter,groq,claude" {
+		t.Errorf("call order = %q, want openrouter,groq,claude", got)
+	}
+	if got := or.lastReq().Task; got != "conversation" {
+		t.Errorf("Task = %q, want conversation", got)
+	}
+}
+
+// [F1209-25] A non-retryable error or a done context never moves to the next
+// provider.
+func TestRouterModelCaller_NoFallthroughOnNonRetryableOrCancelled(t *testing.T) {
+	t.Run("non-retryable error", func(t *testing.T) {
+		log := &callLog{}
+		or, gq, _, cands := trio(log)
+		or.err = errors.New("invalid_request: bad input")
+		_, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi"))
+		if err == nil || !strings.Contains(err.Error(), "invalid_request") {
+			t.Fatalf("err = %v, want the original error", err)
+		}
+		if gq.calls() != 0 {
+			t.Errorf("groq calls = %d, want 0", gq.calls())
+		}
+	})
+	t.Run("ctx cancelled even though the error is retryable", func(t *testing.T) {
+		log := &callLog{}
+		or, gq, _, cands := trio(log)
+		or.err = retryable(provOpenRouter, "timeout")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := newCallerOver(t, cands...).Generate(ctx, simpleReq("hi")); err == nil {
+			t.Fatal("err = nil, want an error")
+		}
+		if gq.calls() != 0 {
+			t.Errorf("groq calls = %d, want 0 after cancel", gq.calls())
+		}
+	})
+	t.Run("no candidate at all is returned as is", func(t *testing.T) {
+		caller := newCallerOver(t, fakeGenModel{&fakeGen{name: provGroq, log: &callLog{}, model: modelHaiku}})
+		req := simpleReq("hi")
+		req.RemainingCostMicroUSD = 5
+		// groq with a known-rate model is fine; a candidate with no Model() is not.
+		bare := newCallerOver(t, &fakeGen{name: provGroq, log: &callLog{}})
+		_, err := bare.Generate(context.Background(), req)
+		if !errors.Is(err, llm.ErrNoCandidateSatisfiesRequest) {
+			t.Fatalf("err = %v, want ErrNoCandidateSatisfiesRequest", err)
+		}
+		if _, err := caller.Generate(context.Background(), req); err != nil {
+			t.Fatalf("known-rate candidate with a cost cap: err = %v", err)
+		}
+	})
+}
+
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &buf
+}
+
+// [F1209-25] usage 1000/500 on claude-haiku-4-5 is 875 micro-USD; an empty
+// stop reason becomes "stop"; reasoning never travels.
+func TestRouterModelCaller_MapsResponseAndCost(t *testing.T) {
+	t.Run("known rate", mapKnownRate)
+	t.Run("provider stop reason is kept", mapProviderStopKept)
+	t.Run("unknown rate costs 0 and warns without content", mapUnknownRateWarns)
+}
+
+func mapKnownRate(t *testing.T) {
+	log := &callLog{}
+	g := &fakeGen{name: provClaude, log: log, res: llm.GenerateResult{
+		Text: "answer", StopReason: "", Model: modelHaiku, Usage: llm.Usage{InputTokens: 1000, OutputTokens: 500},
+	}}
+	resp, err := newCallerOver(t, g).Generate(context.Background(), simpleReq("q"))
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if resp.FinishReason != finishReasonStopFallback {
+		t.Errorf("FinishReason = %q, want stop for an empty provider stop reason", resp.FinishReason)
+	}
+	if resp.CostMicroUSD != 875 {
+		t.Errorf("CostMicroUSD = %d, want 875", resp.CostMicroUSD)
+	}
+	if resp.Output != "answer" || resp.Provider != provClaude || resp.Model != modelHaiku ||
+		resp.InputTokens != 1000 || resp.OutputTokens != 500 || resp.RawReasoning != "" {
+		t.Errorf("resp = %+v", resp)
+	}
+}
+
+func mapProviderStopKept(t *testing.T) {
+	g := &fakeGen{name: provGroq, log: &callLog{}, res: llm.GenerateResult{Text: "t", StopReason: "length", Model: modelHaiku}}
+	resp, err := newCallerOver(t, g).Generate(context.Background(), simpleReq("q"))
+	if err != nil || resp.FinishReason != "length" {
+		t.Fatalf("resp=%+v err=%v, want FinishReason length", resp, err)
+	}
+}
+
+func mapUnknownRateWarns(t *testing.T) {
+	buf := captureSlog(t)
+	g := &fakeGen{name: provGroq, log: &callLog{}, res: llm.GenerateResult{
+		Text: "SECRET-ANSWER", StopReason: "stop", Model: "no-such-model", Usage: llm.Usage{InputTokens: 9, OutputTokens: 9},
+	}}
+	resp, err := newCallerOver(t, g).Generate(context.Background(), simpleReq("SECRET-QUESTION"))
+	if err != nil || resp.CostMicroUSD != 0 {
+		t.Fatalf("resp=%+v err=%v, want cost 0", resp, err)
+	}
+	logs := buf.String()
+	if !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "no-such-model") {
+		t.Errorf("want a WARN naming the model, got %q", logs)
+	}
+	if strings.Contains(logs, "SECRET") {
+		t.Errorf("log leaks prompt or answer text: %q", logs)
+	}
+}
+
+// [F1209-25] The user prompt is rendered from the pack and the history only.
+func TestRouterModelCaller_BuildsPromptFromPack(t *testing.T) {
+	t.Run("objective and items, no history", promptObjectiveAndItems)
+	t.Run("no items does not panic and keeps the objective", promptNoItems)
+	t.Run("history comes first, then context, then the current message", promptHistoryOrder)
+	t.Run("custom MaxTokens", promptCustomMaxTokens)
+}
+
+func promptPack() *contextpack.Pack {
+	return &contextpack.Pack{
+		Objective: "OBJ-X",
+		Items: []contextpack.Item{
+			{Type: "decision", Summary: "sum-one"},
+			{Type: "knowledge", Summary: "sum-two"},
+		},
+	}
+}
+
+func promptObjectiveAndItems(t *testing.T) {
+	g := &fakeGen{name: provGroq, log: &callLog{}, res: okResult("ok", modelHaiku)}
+	if _, err := newCallerOver(t, g).Generate(context.Background(), GenerateRequest{ContextPack: promptPack()}); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	got := g.lastReq()
+	for _, want := range []string{"OBJ-X", "- [decision] sum-one", "- [knowledge] sum-two", "Current message: OBJ-X"} {
+		if !strings.Contains(got.User, want) {
+			t.Errorf("User lacks %q: %q", want, got.User)
+		}
+	}
+	if strings.Contains(got.User, "Conversation so far:") {
+		t.Errorf("empty history must omit the Conversation block: %q", got.User)
+	}
+	if got.Task != "conversation" || got.System == "" || got.System != chatSystemPromptV1 || got.MaxTokens != 1024 {
+		t.Errorf("Task=%q System=%q MaxTokens=%d", got.Task, got.System, got.MaxTokens)
+	}
+}
+
+func promptNoItems(t *testing.T) {
+	g := &fakeGen{name: provGroq, log: &callLog{}, res: okResult("ok", modelHaiku)}
+	if _, err := newCallerOver(t, g).Generate(context.Background(), simpleReq("ONLY-OBJ")); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if got := g.lastReq().User; !strings.Contains(got, "ONLY-OBJ") || strings.Contains(got, "Context:") {
+		t.Errorf("User = %q", got)
+	}
+}
+
+func promptHistoryOrder(t *testing.T) {
+	g := &fakeGen{name: provGroq, log: &callLog{}, res: okResult("ok", modelHaiku)}
+	req := GenerateRequest{ContextPack: promptPack(), History: []ChatMessage{
+		{Role: roleUser, Content: "h-user"}, {Role: roleAssistant, Content: "h-asst"},
+	}}
+	if _, err := newCallerOver(t, g).Generate(context.Background(), req); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	u := g.lastReq().User
+	order := []string{
+		"Conversation so far:", "[user] h-user", "[assistant] h-asst",
+		"Context:", "- [decision] sum-one", "Current message: OBJ-X",
+	}
+	last := -1
+	for _, s := range order {
+		i := strings.Index(u, s)
+		if i < 0 || i <= last {
+			t.Fatalf("%q missing or out of order in %q", s, u)
+		}
+		last = i
+	}
+}
+
+func promptCustomMaxTokens(t *testing.T) {
+	g := &fakeGen{name: provGroq, log: &callLog{}, res: okResult("ok", modelHaiku)}
+	r, err := llm.NewRouter(llm.RouterConfig{Candidates: []llm.GenerateClient{g}, Healthy: func(string) bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewRouterModelCaller(r, RouterCallerOptions{MaxTokens: 77}).Generate(context.Background(), simpleReq("x")); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.lastReq().MaxTokens; got != 77 {
+		t.Errorf("MaxTokens = %d, want 77", got)
+	}
+}
+
+// [F1209-25] History given to RunLoop reaches the provider's request, capped
+// to the newest ten messages, and the current message comes after it.
+func TestRuntimeLoop_History_ReachesModelRequest(t *testing.T) {
+	run := func(t *testing.T, hist []ChatMessage) string {
+		t.Helper()
+		g := &fakeGen{name: provOpenRouter, log: &callLog{}, res: okResult("你叫小明", modelHaiku)}
+		p := RunParams{Budget: NewInteractiveBudget(), Objective: "我剛剛說我叫什麼?", History: hist}
+		res, err := RunLoop(context.Background(), newCallerOver(t, g), p, LoopOptions{ContextAssembler: newFakeAssembler(t)})
+		if err != nil {
+			t.Fatalf("RunLoop err = %v", err)
+		}
+		if res.FinalOutput != "你叫小明" || len(res.Turns) != 1 || res.Turns[0].ModelProvider != provOpenRouter {
+			t.Fatalf("run = %+v", res)
+		}
+		return g.lastReq().User
+	}
+	t.Run("two messages precede the current message", func(t *testing.T) {
+		u := run(t, []ChatMessage{{Role: roleUser, Content: "我叫小明"}, {Role: roleAssistant, Content: "你好小明"}})
+		iu, ia, ic := strings.Index(u, "[user] 我叫小明"), strings.Index(u, "[assistant] 你好小明"), strings.Index(u, "Current message: 我剛剛說我叫什麼?")
+		if iu < 0 || ia < iu || ic < ia {
+			t.Errorf("order wrong (user=%d assistant=%d current=%d) in %q", iu, ia, ic, u)
+		}
+	})
+	t.Run("twelve messages: only m3..m12 are sent", func(t *testing.T) {
+		var h []ChatMessage
+		for i := 1; i <= 12; i++ {
+			role := roleUser
+			if i%2 == 0 {
+				role = roleAssistant
+			}
+			h = append(h, ChatMessage{Role: role, Content: fmt.Sprintf("msg-%02d-end", i)})
+		}
+		u := run(t, h)
+		for i := 1; i <= 12; i++ {
+			has := strings.Contains(u, fmt.Sprintf("msg-%02d-end", i))
+			if want := i >= 3; has != want {
+				t.Errorf("msg-%02d present=%v, want %v", i, has, want)
+			}
+		}
+	})
+	t.Run("no history: no Conversation block", func(t *testing.T) {
+		if u := run(t, nil); strings.Contains(u, "Conversation so far:") {
+			t.Errorf("User = %q", u)
+		}
+	})
+}
+
+// [F1209-24] [F1209-25] With a cost cap the router only offers rate-known
+// providers; none left fails the run as model_error instead of running unpriced.
+func TestRuntimeLoop_CostCap_UnknownRateProvider_FailsRun(t *testing.T) {
+	g := &fakeGen{name: provGroq, log: &callLog{}, res: okResult("x", modelHaiku)}
+	b := Budget{MaxTurns: 3, MaxDuration: 10 * time.Second, MaxCostMicroUSD: 1000}
+	run, err := RunLoop(context.Background(), newCallerOver(t, g), RunParams{Budget: b},
+		LoopOptions{ContextAssembler: newFakeAssembler(t)})
+	if !errors.Is(err, llm.ErrNoCandidateSatisfiesRequest) || run.ErrorCode != "model_error" || run.Status != StatusFailed {
+		t.Fatalf("err=%v code=%q status=%q, want ErrNoCandidateSatisfiesRequest/model_error/failed", err, run.ErrorCode, run.Status)
+	}
+	if g.calls() != 0 {
+		t.Errorf("provider called %d times, want 0", g.calls())
+	}
+}
