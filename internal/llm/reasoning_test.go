@@ -6,7 +6,7 @@ import (
 )
 
 // mandatoryBody is the 400 body OpenRouter returned for flint with
-// reasoning.enabled=false, verbatim from or-probe-classify.txt case E/F.
+// reasoning.enabled=false, copied verbatim from a live probe response.
 const mandatoryBody = `{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled.",` +
 	`"code":400,"metadata":{"provider_name":null}}}`
 
