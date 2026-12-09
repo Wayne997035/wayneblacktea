@@ -7,7 +7,8 @@ import (
 
 // mandatoryBody is the 400 body OpenRouter returned for flint with
 // reasoning.enabled=false, verbatim from or-probe-classify.txt case E/F.
-const mandatoryBody = `{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled.","code":400,"metadata":{"provider_name":null}}}`
+const mandatoryBody = `{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled.",` +
+	`"code":400,"metadata":{"provider_name":null}}}`
 
 // TestIsReasoningMandatory pins F1209-09: only a 400 whose parsed
 // error.message names both "reasoning" and "mandatory" counts.

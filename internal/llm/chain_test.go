@@ -1596,6 +1596,9 @@ func TestChain_F1207_53_ClampsHintTo30Min(t *testing.T) {
 // [F1209-10] [F1209-11] last-provider deadline reserve
 // ---------------------------------------------------------------------------
 
+// reserveOKBody is the success answer the F1209 stubs and servers return.
+const reserveOKBody = `{"ok":true}`
+
 // deadlineStub records the ctx deadline (and ctx.Err) of every call. Answers
 // repeat their last entry; hold makes a call wait for ctx.Done and then fail
 // with a timeout Retryable, like a provider stuck on a slow upstream.
@@ -1654,7 +1657,7 @@ func failingStub(name string) *deadlineStub {
 }
 
 func okDeadlineStub(name string) *deadlineStub {
-	return &deadlineStub{name: name, answers: []seqAnswer{{out: `{"ok":true}`}}}
+	return &deadlineStub{name: name, answers: []seqAnswer{{out: reserveOKBody}}}
 }
 
 // outerCtx returns a ctx due d from now and its deadline.
@@ -1743,7 +1746,7 @@ func TestChain_SlowFirstProviderLeavesTimeForLast(t *testing.T) {
 	ctx, _ := outerCtx(t, 6300*time.Millisecond)
 	c := NewChain(a, b)
 	out, err := c.CompleteJSON(ctx, JSONRequest{Task: "t"})
-	if err != nil || out != `{"ok":true}` {
+	if err != nil || out != reserveOKBody {
 		t.Fatalf("out=%q err=%v, want beta's answer", out, err)
 	}
 	b.mu.Lock()
@@ -1850,11 +1853,11 @@ func TestChain_DeadlineReservedSkipLeavesNoTrace(t *testing.T) {
 func TestChain_HTTP400RetryKeepsSubDeadline(t *testing.T) {
 	// [F1209-10]
 	captureLogsSafe(t)
-	a := &deadlineStub{name: "alpha", answers: []seqAnswer{http400(), {out: `{"ok":true}`}}}
+	a := &deadlineStub{name: "alpha", answers: []seqAnswer{http400(), {out: reserveOKBody}}}
 	b := okDeadlineStub("beta")
 	ctx, outer := outerCtx(t, 25*time.Second)
 	out, err := NewChain(a, b).CompleteJSON(ctx, JSONRequest{Task: "t"})
-	if err != nil || out != `{"ok":true}` {
+	if err != nil || out != reserveOKBody {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 	if a.callCount() != 2 || b.callCount() != 0 {

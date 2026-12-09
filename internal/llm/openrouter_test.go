@@ -666,7 +666,7 @@ func newReasoningServer(t *testing.T, mandatory bool) *reasoningServer {
 			_, _ = w.Write([]byte(mandatoryBody))
 			return
 		}
-		_, _ = w.Write([]byte(makeOpenRouterResponse(`{"ok":true}`)))
+		_, _ = w.Write([]byte(makeOpenRouterResponse(reserveOKBody)))
 	}))
 	t.Cleanup(rs.Close)
 	return rs
@@ -710,7 +710,7 @@ func TestOpenRouter_ReasoningMandatory400ResendsWithoutReasoning(t *testing.T) {
 	srv := newReasoningServer(t, true)
 	c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
 	out, err := c.CompleteJSON(context.Background(), reasoningReq)
-	if err != nil || out != `{"ok":true}` {
+	if err != nil || out != reserveOKBody {
 		t.Fatalf("out=%q err=%v, want the resent 200", out, err)
 	}
 	got := srv.snapshot()
