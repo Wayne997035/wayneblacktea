@@ -14,9 +14,9 @@ import (
 // RouterModelCaller, a context assembler over the 11 stores, and (Postgres
 // only) the runtime run/turn store. It returns nil, never an error and never a
 // panic, when it cannot build one: no candidate means no key is configured,
-// and the server still starts. There is no HTTP/MCP entry point for the Runner
-// yet (slice 8a), so the result is only reported in the startup log.
-// cands comes in as a parameter so tests can inject fakes. [F1209-27]
+// and the server still starts. main.go hands the Runner to the /presence
+// routes (registerPresence). cands comes in as a parameter so tests can inject
+// fakes. [F1209-27]
 func wireRuntime(stores storage.ServerStores, cands []llm.GenerateClient) *wbtruntime.Runner {
 	if len(cands) == 0 {
 		slog.Warn("runtime: no LLM provider key configured, conversation runtime disabled")
