@@ -229,6 +229,66 @@ func TestOpenRouter_EmptyChoicesRetryable(t *testing.T) {
 	}
 }
 
+// [F1209-01] A reasoning model's thinking counts against max_tokens, so the
+// body must carry the caller's answer budget plus the reasoning headroom.
+// The expected numbers are literal: classify asks for 384 and the production
+// models needed about 650 thinking tokens before answering, so 384 alone
+// returned empty content every time.
+func TestF1209_01_MaxTokensAddsReasoningHeadroom(t *testing.T) {
+	cases := []struct {
+		name   string
+		answer int
+		want   float64
+	}{
+		{"classify budget", 384, 2432},
+		{"drafter budget", 1024, 3072},
+		{"unset stays unset", 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+				_ = json.Unmarshal(body, &captured)
+				_, _ = w.Write([]byte(makeOpenRouterResponse(`{"ok":true}`)))
+			}))
+			defer srv.Close()
+			c := newTestOpenRouterClient(t, srv.URL, "", []string{"a:free", "b:free"})
+			if _, err := c.CompleteJSON(context.Background(), JSONRequest{
+				Task: "t", System: "sys", User: "user", MaxTokens: tc.answer, JSONMode: true,
+			}); err != nil {
+				t.Fatalf("CompleteJSON: %v", err)
+			}
+			if got, _ := captured["max_tokens"].(float64); got != tc.want {
+				t.Errorf("max_tokens = %v, want %v", captured["max_tokens"], tc.want)
+			}
+		})
+	}
+}
+
+// [F1209-02] The reply OpenRouter documents for "thinking used the whole
+// budget" is 200 + finish_reason "length" + empty content. The error must say
+// so, or the log reads the same as a cold-start empty reply.
+func TestF1209_02_EmptyContentNamesFinishReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":""},"finish_reason":"length"}],` +
+			`"usage":{"prompt_tokens":120,"completion_tokens":384}}`))
+	}))
+	defer srv.Close()
+	c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
+	_, err := c.CompleteJSON(context.Background(), JSONRequest{Task: "t", MaxTokens: 384})
+	var retry *Retryable
+	if !errors.As(err, &retry) {
+		t.Fatalf("err type = %T, want *Retryable", err)
+	}
+	if retry.Reason != reasonEmptyContent {
+		t.Errorf("reason = %q, want %q", retry.Reason, reasonEmptyContent)
+	}
+	if !strings.Contains(err.Error(), `finish_reason="length"`) {
+		t.Errorf("error = %q, want it to name finish_reason=\"length\"", err.Error())
+	}
+}
+
 // TestOpenRouter_AuthRedactedFromTransportErrors verifies that any "Bearer "
 // substring is redacted from the wrapped error string. Spec test #2.
 func TestOpenRouter_AuthRedactedFromTransportErrors(t *testing.T) {
