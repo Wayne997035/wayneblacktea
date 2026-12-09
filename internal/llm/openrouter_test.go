@@ -793,6 +793,28 @@ func TestOpenRouter_MandatoryWarnsOnce(t *testing.T) {
 	if n := countLines(buf.String(), "reasoning mandatory"); n != 1 {
 		t.Errorf("'reasoning mandatory' log lines = %d, want 1; log:\n%s", n, buf.String())
 	}
+
+	// The sequential calls above only reach MarkMandatory once (the flag is
+	// sticky afterwards), so they cannot tell a once-only guard from none.
+	// Hit the gate directly: 5 sequential marks, then 8 concurrent ones.
+	for i := 0; i < 5; i++ {
+		c.reasoning.MarkMandatory(c.Name())
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			c.reasoning.MarkMandatory(c.Name())
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if n := countLines(buf.String(), "reasoning mandatory"); n != 1 {
+		t.Errorf("after repeated and concurrent marks, 'reasoning mandatory' log lines = %d, want 1; log:\n%s", n, buf.String())
+	}
 }
 
 // TestOpenRouter_ReasoningGateConcurrent: 20 callers share one fresh client
