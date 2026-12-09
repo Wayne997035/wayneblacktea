@@ -9,7 +9,8 @@ export default defineConfig({
   ],
   server: {
     proxy: {
-      '/api': 'http://localhost:8420',
+      // [F1209-36] WebSocket upgrade proxying so the presence control channel reaches the backend in dev
+      '/api': { target: 'http://localhost:8420', ws: true },
     },
   },
   test: {

@@ -10,7 +10,8 @@
     "calendar": "行事曆",
     "proposals": "提案",
     "candidates": "完成候選",
-    "vision": "願景"
+    "vision": "願景",
+    "presence": "對話"
   },
   "dashboard": {
     "greeting": {
@@ -510,5 +511,41 @@
     "degraded": "LLM 服務降級(使用備援中)",
     "degradedWith": "LLM 服務降級 — {{failing}}(使用備援中)",
     "providerFailing": "{{provider}}({{model}}) 失敗:{{reason}}"
+  },
+  "presence": {
+    "title": "對話",
+    "placeholder": "輸入訊息",
+    "send": "送出",
+    "reloadHint": "重新整理會開始新的對話",
+    "degraded": "連線中斷。請重新整理頁面以開始新的對話。",
+    "connecting": "連線中…",
+    "stepLine": "處理中… 第 {{turn}} 步",
+    "transcript": "對話內容",
+    "you": "你",
+    "assistant": "助理",
+    "error": {
+      "busy": "上一則回覆還在進行中,請稍候。",
+      "invalid_text": "這則訊息無法送出,請檢查長度後再試。",
+      "model_error": "模型回答失敗,請再試一次。",
+      "runtime_unavailable": "助理目前無法使用。",
+      "generic": "發生錯誤,請再試一次。"
+    },
+    "core": {
+      "label": "對話狀態",
+      "READY": "就緒",
+      "LISTENING": "聆聽中",
+      "OBSERVING": "觀察中",
+      "RETRIEVING": "檢索中",
+      "REASONING": "推理中",
+      "ACTING": "執行中",
+      "VERIFYING": "驗證中",
+      "WAITING_APPROVAL": "等待核准",
+      "SPEAKING": "說話中",
+      "DEGRADED": "降級",
+      "ERROR": "錯誤",
+      "CONNECTING": "連線中",
+      "OFFLINE": "離線",
+      "UNKNOWN": "未知狀態"
+    }
   }
 }
