@@ -1,7 +1,10 @@
 package aicost
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -99,5 +102,88 @@ func TestRateTableContainsRequiredModels(t *testing.T) {
 		if _, ok := RateUSDPerMillion[m]; !ok {
 			t.Errorf("RateUSDPerMillion: missing required model %q", m)
 		}
+	}
+}
+
+// [F1209-15] exported cost entry points.
+
+func TestCostMicroUSD_KnownUnknownAndFree(t *testing.T) {
+	tests := []struct {
+		name      string
+		model     string
+		wantMicro int64
+		wantKnown bool
+	}{
+		{"known haiku", "claude-haiku-4-5", 1_500_000, true},
+		{"free suffix is known zero", "meta-llama/llama-3.3-70b-instruct:free", 0, true},
+		{"openrouter/free is known zero", "openrouter/free", 0, true},
+		{"unknown model", "totally-unknown-model", 0, false},
+		{"empty model", "", 0, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			micro, known := CostMicroUSD(tc.model, 1_000_000, 1_000_000)
+			if micro != tc.wantMicro || known != tc.wantKnown {
+				t.Fatalf("CostMicroUSD(%q) = (%d,%v), want (%d,%v)", tc.model, micro, known, tc.wantMicro, tc.wantKnown)
+			}
+		})
+	}
+}
+
+func TestRateKnown_FreeSuffix(t *testing.T) {
+	tests := []struct {
+		model string
+		want  bool
+	}{
+		{"x/y:free", true},
+		{"openrouter/free", true},
+		{"x/y:free-not", false},
+		{"x/y", false},
+		{"free", false},
+	}
+	for _, tc := range tests {
+		if got := RateKnown(tc.model); got != tc.want {
+			t.Errorf("RateKnown(%q) = %v, want %v", tc.model, got, tc.want)
+		}
+	}
+}
+
+func TestRateKnown_MatchesCostTable(t *testing.T) {
+	if len(RateUSDPerMillion) == 0 {
+		t.Fatal("rate table is empty; test would pass vacuously")
+	}
+	for m := range RateUSDPerMillion {
+		for _, sample := range []string{m, m + ":free", m + "-unknown-variant"} {
+			_, known := CostMicroUSD(sample, 1, 1)
+			if RateKnown(sample) != known {
+				t.Errorf("RateKnown(%q) = %v disagrees with CostMicroUSD known=%v", sample, RateKnown(sample), known)
+			}
+		}
+		if !RateKnown(m) {
+			t.Errorf("RateKnown(%q) = false, table key must be known", m)
+		}
+		exported, _ := CostMicroUSD(m, 123_456, 78_910)
+		if internal := costMicroUSD(m, 123_456, 78_910); exported != internal {
+			t.Errorf("model %q: exported %d != internal %d", m, exported, internal)
+		}
+	}
+}
+
+func TestCostMicroUSD_UnknownModel_NoWarn(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	if _, known := CostMicroUSD("totally-unknown-model", 10, 10); known {
+		t.Fatal("unknown model reported known")
+	}
+	if strings.Contains(buf.String(), "WARN") {
+		t.Fatalf("CostMicroUSD must not warn, got %q", buf.String())
+	}
+	// Positive control: the internal wrapper does warn, so the capture works.
+	costMicroUSD("totally-unknown-model", 10, 10)
+	if !strings.Contains(buf.String(), "WARN") {
+		t.Fatal("control failed: costMicroUSD did not WARN, capture is not working")
 	}
 }

@@ -82,4 +82,7 @@ type RunParams struct {
 	TaskID       *uuid.UUID
 	BranchName   string
 	FilesTouched []string
+	// History is prior conversation messages, oldest first. Declared only;
+	// the runner (E2b) normalises it, RunLoop ignores it. [F1209-16]
+	History []ChatMessage
 }

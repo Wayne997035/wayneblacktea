@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,24 +51,64 @@ var RateUSDPerMillion = map[string]ModelRate{
 	"claude-opus-4-8":   {InPerMillion: 15, OutPerMillion: 75},
 }
 
+// freeModelSuffix marks an OpenRouter free-tier model id; freeRouterModel is
+// OpenRouter's free auto-router. Both are known, zero-rate models. [F1209-15]
+const (
+	freeModelSuffix = ":free"
+	freeRouterModel = "openrouter/free"
+)
+
+// RateKnown reports whether model has a known rate: a RateUSDPerMillion key, a
+// ":free" suffixed id, or "openrouter/free". It reads the same table as
+// costMicroUSD; there is no second rate table. [F1209-15]
+func RateKnown(model string) bool {
+	_, known := lookupRate(model)
+	return known
+}
+
+// CostMicroUSD is the exported cost function. known=false means the rate is
+// unknown and micro is 0; unlike costMicroUSD it never logs, the caller
+// decides whether a rate gap deserves a WARN. [F1209-15]
+func CostMicroUSD(model string, inputTokens, outputTokens int64) (micro int64, known bool) {
+	rate, known := lookupRate(model)
+	if !known {
+		return 0, false
+	}
+	return computeMicro(rate, inputTokens, outputTokens), true
+}
+
+// lookupRate is the single rate lookup shared by every cost entry point.
+func lookupRate(model string) (ModelRate, bool) {
+	if rate, ok := RateUSDPerMillion[model]; ok {
+		return rate, true
+	}
+	if model == freeRouterModel || strings.HasSuffix(model, freeModelSuffix) {
+		return ModelRate{}, true
+	}
+	return ModelRate{}, false
+}
+
+func computeMicro(rate ModelRate, inputTokens, outputTokens int64) int64 {
+	// Multiply before dividing to minimise rounding loss.
+	// 1_000_000 micro-USD per USD, 1_000_000 tokens per million -> factors cancel.
+	inCostMicro := float64(inputTokens) * rate.InPerMillion
+	outCostMicro := float64(outputTokens) * rate.OutPerMillion
+	return int64(inCostMicro + outCostMicro)
+}
+
 // costMicroUSD computes the cost in micro-USD (USD * 1_000_000) for the given
 // model and token counts. Unknown models return 0 and emit a slog.Warn so
 // operators can add missing entries to RateUSDPerMillion.
 func costMicroUSD(model string, inputTokens, outputTokens int64) int64 {
-	rate, ok := RateUSDPerMillion[model]
-	if !ok {
+	micro, known := CostMicroUSD(model, inputTokens, outputTokens)
+	if !known {
 		slog.Warn("aicost: unknown model, cost not computed",
 			"model", model,
 			"input_tokens", inputTokens,
 			"output_tokens", outputTokens,
 		)
-		return 0
 	}
-	// Multiply before dividing to minimise rounding loss.
-	// 1_000_000 micro-USD per USD, 1_000_000 tokens per million → factors cancel.
-	inCostMicro := float64(inputTokens) * rate.InPerMillion
-	outCostMicro := float64(outputTokens) * rate.OutPerMillion
-	return int64(inCostMicro + outCostMicro)
+	return micro
 }
 
 // RecordParams carries the parameters for a single API call recording.

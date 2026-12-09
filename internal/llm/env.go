@@ -104,6 +104,14 @@ func BuildChainFromEnv() *Chain {
 	return NewChain(out...)
 }
 
+// BuildGenerateClientsFromEnv builds the GenerateClient set for the Router
+// from the same environment as BuildChainFromEnv (shared resolveOrder).
+// Skeleton: returns nil until E2a implements the OpenRouter / Groq / Claude
+// clients. [F1209-18]
+func BuildGenerateClientsFromEnv() []GenerateClient {
+	return nil
+}
+
 // resolveOrder returns the ordered list of provider names to attempt, before
 // any missing-key filtering. See BuildChainFromEnv for the resolution rules.
 func resolveOrder() []string {

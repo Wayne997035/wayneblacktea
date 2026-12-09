@@ -288,3 +288,145 @@ func TestRouter_UnknownSensitivityRejected(t *testing.T) {
 		}
 	}
 }
+
+// modelRouteClient is a fakeRouteClient that also reports a model string.
+type modelRouteClient struct {
+	fakeRouteClient
+	model string
+}
+
+func (m modelRouteClient) Model() string { return m.model }
+
+func mc(name, model string) modelRouteClient {
+	return modelRouteClient{fakeRouteClient: fc(name, true, 1000), model: model}
+}
+
+// [F1209-12]
+func TestRouter_SelectExcluding_SkipsExcludedNames(t *testing.T) {
+	r := mustRouter(t, RouterConfig{Candidates: []GenerateClient{
+		fc(provOpenRouter, true, 1000), fc(provGroq, true, 1000), fc(claudeProviderName, true, 1000),
+	}})
+	req := RoutingRequest{TaskClass: TaskClassConversation}
+	// Positive control: nothing excluded -> openrouter (also Select parity).
+	c, err := r.SelectExcluding(req, nil)
+	if err != nil || c.Name() != provOpenRouter {
+		t.Fatalf("control: got %v %v", c, err)
+	}
+	tests := []struct {
+		name    string
+		exclude map[string]struct{}
+		want    string
+	}{
+		{"skip first", map[string]struct{}{provOpenRouter: {}}, provGroq},
+		{"skip two", map[string]struct{}{provOpenRouter: {}, provGroq: {}}, claudeProviderName},
+		{"unknown name excludes nothing", map[string]struct{}{"nope": {}}, provOpenRouter},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := r.SelectExcluding(req, tc.exclude)
+			if err != nil || got.Name() != tc.want {
+				t.Fatalf("got %v %v want %s", got, err, tc.want)
+			}
+		})
+	}
+	t.Run("preferred cannot resurrect excluded", func(t *testing.T) {
+		p := req
+		p.PreferredProvider = provOpenRouter
+		got, err := r.SelectExcluding(p, map[string]struct{}{provOpenRouter: {}})
+		if err != nil || got.Name() != provGroq {
+			t.Fatalf("got %v %v want groq", got, err)
+		}
+	})
+}
+
+// [F1209-12]
+func TestRouter_SelectExcluding_AllExcluded_ReturnsNoCandidate(t *testing.T) {
+	r := mustRouter(t, RouterConfig{Candidates: []GenerateClient{fc(provGroq, true, 1000), fc(claudeProviderName, true, 1000)}})
+	c, err := r.SelectExcluding(RoutingRequest{}, map[string]struct{}{provGroq: {}, claudeProviderName: {}})
+	if !errors.Is(err, ErrNoCandidateSatisfiesRequest) || c != nil {
+		t.Fatalf("want ErrNoCandidateSatisfiesRequest and nil, got %v %v", c, err)
+	}
+}
+
+// [F1209-13]
+func TestRouter_ConversationPriority_OpenRouterGroqClaude(t *testing.T) {
+	cands := []GenerateClient{
+		fc(provOpenAICmp, true, 1000), fc(claudeProviderName, true, 1000), fc(provGroq, true, 1000), fc(provOpenRouter, true, 1000),
+	}
+	exAll3 := map[string]struct{}{provOpenRouter: {}, provGroq: {}, claudeProviderName: {}}
+	r := mustRouter(t, RouterConfig{Candidates: cands})
+	tests := []struct {
+		name    string
+		class   TaskClass
+		exclude map[string]struct{}
+		want    string
+	}{
+		{"conversation picks openrouter", TaskClassConversation, nil, provOpenRouter},
+		{"then groq", TaskClassConversation, map[string]struct{}{provOpenRouter: {}}, provGroq},
+		{"then claude", TaskClassConversation, map[string]struct{}{provOpenRouter: {}, provGroq: {}}, claudeProviderName},
+		{"then openai-compatible", TaskClassConversation, exAll3, provOpenAICmp},
+		{"chat unchanged: groq first", "chat", nil, provGroq},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := r.SelectExcluding(RoutingRequest{TaskClass: tc.class}, tc.exclude)
+			if err != nil || got.Name() != tc.want {
+				t.Fatalf("got %v %v want %s", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// [F1209-14]
+func TestRouter_CostBudget_KeepsOnlyRateKnownCandidates(t *testing.T) {
+	known := mc(claudeProviderName, "claude-haiku-4-5")
+	r := mustRouter(t, RouterConfig{Candidates: []GenerateClient{
+		mc(provGroq, "mystery-model"), // Model() present, rate unknown
+		fc(provOpenAICmp, true, 1000), // no Model() at all
+		known,
+	}})
+	req := RoutingRequest{TaskClass: "chat", CostBudgetMicroUSD: 1_000_000}
+	// Positive control: without a budget groq wins by chat priority.
+	if got := mustSelectName(t, r, RoutingRequest{TaskClass: "chat"}); got != provGroq {
+		t.Fatalf("control: got %s", got)
+	}
+	if got := mustSelectName(t, r, req); got != claudeProviderName {
+		t.Fatalf("got %s want claude (only rate-known)", got)
+	}
+	// Negative: preferred unknown provider does not bypass the filter.
+	pref := req
+	pref.PreferredProvider = provGroq
+	if got := mustSelectName(t, r, pref); got != claudeProviderName {
+		t.Fatalf("preferred unknown bypassed budget: got %s", got)
+	}
+	// Negative: only unknown candidates -> none.
+	only := mustRouter(t, RouterConfig{Candidates: []GenerateClient{mc(provGroq, "mystery-model"), fc(provOpenAICmp, true, 1000)}})
+	mustSelectNone(t, only, req)
+	// Empty Model() string is unknown.
+	mustSelectNone(t, mustRouter(t, RouterConfig{Candidates: []GenerateClient{mc(provGroq, "")}}), req)
+}
+
+// [F1209-14]
+func TestRouter_CostBudget_OpenRouterAllModelsMustBeKnown(t *testing.T) {
+	req := RoutingRequest{CostBudgetMicroUSD: 1}
+	tests := []struct {
+		name    string
+		model   string
+		wantErr bool
+	}{
+		{"all known", "a/b:free|openrouter/free|claude-haiku-4-5", false},
+		{"first known second unknown", "a/b:free|c/d", true},
+		{"first unknown second known", "c/d|a/b:free", true},
+		{"single unknown", "c/d", true},
+		{"empty segment", "a/b:free|", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := mustRouter(t, RouterConfig{Candidates: []GenerateClient{mc(provOpenRouter, tc.model)}})
+			_, err := r.Select(req)
+			if tc.wantErr != errors.Is(err, ErrNoCandidateSatisfiesRequest) || (!tc.wantErr && err != nil) {
+				t.Fatalf("model %q: err=%v wantErr=%v", tc.model, err, tc.wantErr)
+			}
+		})
+	}
+}

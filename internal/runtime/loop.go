@@ -108,7 +108,31 @@ type GenerateRequest struct {
 	// [PR217 SEC217-03]
 	ContextPack *contextpack.Pack
 	PriorTurns  []Turn
+	// History is the conversation so far, already normalised by the runner
+	// (E2b); RunLoop does not read it yet. [F1209-16]
+	History []ChatMessage
+	// RemainingCostMicroUSD is the budget left for this call. Declared only;
+	// nothing sets or reads it yet. [F1209-16]
+	RemainingCostMicroUSD int64
 }
+
+// ChatMessage is one prior conversation message. [F1209-16]
+type ChatMessage struct {
+	Role    string
+	Content string
+}
+
+// History limits, a design value from spec sprint-talk-b (SA), enforced by the
+// runner's normalizeHistory (E2b), not by RunLoop. [F1209-16]
+const (
+	MaxHistoryMessages     = 10
+	MaxHistoryMessageRunes = 2000
+	MaxHistoryTotalRunes   = 8000
+)
+
+// ErrInvalidHistory is returned when RunParams.History fails normalisation.
+// [F1209-16]
+var ErrInvalidHistory = errors.New("runtime: invalid history")
 
 // GenerateResponse is what a ModelCaller returns. An empty FinishReason means
 // the model has not signalled stop yet.
@@ -121,6 +145,13 @@ type GenerateResponse struct {
 	// reach a persisted or logged surface. Do not "clean up" this seemingly
 	// unused field or start forwarding it. [F1127-13]
 	RawReasoning string
+	// Usage and cost, filled by a real ModelCaller; zero from the fixed
+	// placeholder. [F1209-16]
+	CostMicroUSD int64
+	Provider     string
+	Model        string
+	InputTokens  int
+	OutputTokens int
 }
 
 // ModelCaller produces one model turn.
