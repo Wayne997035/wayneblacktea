@@ -1,0 +1,611 @@
+package presence
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+	"github.com/labstack/echo/v4"
+	echomw "github.com/labstack/echo/v4/middleware"
+
+	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+)
+
+const (
+	testAPIKey = "test-api-key"
+	testOrigin = "http://app.example"
+)
+
+// starterFunc adapts a function to RunStarter.
+type starterFunc func(ctx context.Context, id uuid.UUID, text string, hist []runtime.ChatMessage) (runtime.Run, error)
+
+func (f starterFunc) Run(ctx context.Context, id uuid.UUID, text string, hist []runtime.ChatMessage) (runtime.Run, error) {
+	return f(ctx, id, text, hist)
+}
+
+func completedRun(out string, turns int) runtime.Run {
+	r := runtime.Run{ID: uuid.New(), Status: runtime.StatusCompleted, FinalOutput: out, FinishReason: "stop"}
+	for i := 0; i < turns; i++ {
+		r.Turns = append(r.Turns, runtime.Turn{Sequence: i + 1, FinishReason: "stop"})
+	}
+	return r
+}
+
+type testEnv struct {
+	t   *testing.T
+	srv *httptest.Server
+}
+
+// newEnv builds a real Echo app with Recover + APIKeyMiddleware on the group.
+func newEnv(t *testing.T, cfg Config) *testEnv {
+	t.Helper()
+	if cfg.AllowedOrigins == "" {
+		cfg.AllowedOrigins = testOrigin
+	}
+	e := echo.New()
+	e.Use(echomw.Recover())
+	api := e.Group("/api", apimw.APIKeyMiddleware(testAPIKey))
+	RegisterRoutes(api, cfg)
+	srv := httptest.NewServer(e)
+	t.Cleanup(srv.Close)
+	return &testEnv{t: t, srv: srv}
+}
+
+func cookieValue() string {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(testAPIKey))
+	mac.Write([]byte(ts))
+	return ts + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+// apiKeyHeader authenticates with X-API-Key; cookieHeader with the session cookie.
+func apiKeyHeader() http.Header {
+	h := http.Header{}
+	h.Set("X-API-Key", testAPIKey)
+	return h
+}
+
+func cookieHeader() http.Header {
+	h := http.Header{}
+	h.Set("Cookie", "wbt_session="+cookieValue())
+	return h
+}
+
+func (e *testEnv) createSession(h http.Header) (int, string) {
+	e.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, e.srv.URL+"/api/presence/sessions", nil)
+	if err != nil {
+		e.t.Fatalf("new request: %v", err)
+	}
+	for k, v := range h {
+		req.Header[k] = v
+	}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Do(req)
+	if err != nil {
+		e.t.Fatalf("create session: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var body struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	return resp.StatusCode, body.ID
+}
+
+func (e *testEnv) mustCreate() string {
+	e.t.Helper()
+	code, id := e.createSession(apiKeyHeader())
+	if code != http.StatusCreated || id == "" {
+		e.t.Fatalf("create session: status %d id %q", code, id)
+	}
+	return id
+}
+
+// dial returns the conn (nil on handshake failure) and the HTTP status.
+func (e *testEnv) dial(id string, h http.Header) (*websocket.Conn, int) {
+	e.t.Helper()
+	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/api/presence/sessions/" + id + "/control"
+	d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	conn, resp, err := d.Dial(url, h)
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		return nil, status
+	}
+	e.t.Cleanup(func() { _ = conn.Close() })
+	return conn, status
+}
+
+// mustConnect creates a session and dials it with API key + allowed Origin,
+// consuming the initial READY frame.
+func (e *testEnv) mustConnect() (*websocket.Conn, string) {
+	e.t.Helper()
+	id := e.mustCreate()
+	h := apiKeyHeader()
+	h.Set("Origin", testOrigin)
+	conn, status := e.dial(id, h)
+	if conn == nil {
+		e.t.Fatalf("dial: status %d", status)
+	}
+	f := readFrame(e.t, conn)
+	if f.Type != "presence.state" || f.state() != StateReady {
+		e.t.Fatalf("first frame = %s %v, want presence.state READY", f.Type, f.Payload)
+	}
+	return conn, id
+}
+
+type rframe struct {
+	Type    string         `json:"type"`
+	Seq     int64          `json:"seq"`
+	Payload map[string]any `json:"payload"`
+	raw     string
+}
+
+func (f rframe) state() string { s, _ := f.Payload["state"].(string); return s }
+func (f rframe) str(k string) string {
+	s, _ := f.Payload[k].(string)
+	return s
+}
+
+func readFrameTimeout(t *testing.T, conn *websocket.Conn, d time.Duration) (rframe, error) {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(d)); err != nil {
+		t.Fatalf("set deadline: %v", err)
+	}
+	_, data, err := conn.ReadMessage()
+	if err != nil {
+		return rframe{}, err
+	}
+	var f rframe
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatalf("decode frame %q: %v", data, err)
+	}
+	f.raw = string(data)
+	return f, nil
+}
+
+func readFrame(t *testing.T, conn *websocket.Conn) rframe {
+	t.Helper()
+	f, err := readFrameTimeout(t, conn, 5*time.Second)
+	if err != nil {
+		t.Fatalf("read frame: %v", err)
+	}
+	return f
+}
+
+func sendText(t *testing.T, conn *websocket.Conn, text string) {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"type": "user.text", "seq": 99, "payload": map[string]string{"text": text}})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}
+
+// readRun reads frames until the READY that follows a runtime.result and
+// returns every frame of that run (REASONING .. READY).
+func readRun(t *testing.T, conn *websocket.Conn) []rframe {
+	t.Helper()
+	var out []rframe
+	sawResult := false
+	for i := 0; i < 50; i++ {
+		f := readFrame(t, conn)
+		out = append(out, f)
+		if f.Type == "runtime.result" {
+			sawResult = true
+		}
+		if sawResult && f.Type == "presence.state" && f.state() == StateReady {
+			return out
+		}
+	}
+	t.Fatalf("no READY after result; frames: %+v", out)
+	return nil
+}
+
+func expectNoFrame(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	if f, err := readFrameTimeout(t, conn, 250*time.Millisecond); err == nil {
+		t.Fatalf("unexpected extra frame: %s", f.raw)
+	}
+}
+
+// TestPresenceIntegration_SendTextMessage_SeesRuntimeResult covers
+// F1209-31: state, exactly one step, exactly one result, then READY.
+func TestPresenceIntegration_SendTextMessage_SeesRuntimeResult(t *testing.T) { // [F1209-31]
+	env := newEnv(t, Config{Starter: starterFunc(func(_ context.Context, _ uuid.UUID, text string, _ []runtime.ChatMessage) (runtime.Run, error) {
+		if text != "hi" {
+			t.Errorf("starter text = %q", text)
+		}
+		return completedRun("ok", 1), nil
+	})})
+	conn, _ := env.mustConnect()
+	sendText(t, conn, "hi")
+
+	frames := readRun(t, conn)
+	wantTypes := []string{"presence.state", "runtime.step", "runtime.result", "presence.state"}
+	if len(frames) != len(wantTypes) {
+		t.Fatalf("got %d frames, want %d: %+v", len(frames), len(wantTypes), frames)
+	}
+	for i, w := range wantTypes {
+		if frames[i].Type != w {
+			t.Fatalf("frame %d type = %s, want %s", i, frames[i].Type, w)
+		}
+	}
+	if frames[0].state() != StateReasoning || frames[3].state() != StateReady {
+		t.Fatalf("states = %s ... %s", frames[0].state(), frames[3].state())
+	}
+	res := frames[2]
+	if res.str("status") != "completed" || res.str("text") != "ok" || res.str("error_code") != "" {
+		t.Fatalf("result payload = %v", res.Payload)
+	}
+	if frames[1].Payload["turn"] != float64(1) {
+		t.Fatalf("step payload = %v", frames[1].Payload)
+	}
+	expectNoFrame(t, conn)
+}
+
+func TestPresenceChannel_RejectsUnauthenticated(t *testing.T) { // [F1209-30]
+	env := newEnv(t, Config{})
+	id := env.mustCreate()
+	conn, status := env.dial(id, http.Header{"Origin": {testOrigin}})
+	if conn != nil || status != http.StatusUnauthorized {
+		t.Fatalf("conn=%v status=%d, want nil/401", conn, status)
+	}
+	if code, _ := env.createSession(http.Header{}); code != http.StatusUnauthorized {
+		t.Fatalf("POST without credentials = %d, want 401", code)
+	}
+}
+
+func TestPresenceChannel_RejectsForeignOrigin(t *testing.T) { // [F1209-30]
+	env := newEnv(t, Config{})
+	for _, auth := range []struct {
+		name string
+		h    http.Header
+	}{{"cookie", cookieHeader()}, {"apikey", apiKeyHeader()}} {
+		t.Run(auth.name, func(t *testing.T) {
+			id := env.mustCreate()
+			h := auth.h.Clone()
+			h.Set("Origin", "https://evil.example")
+			conn, status := env.dial(id, h)
+			if conn != nil || status != http.StatusForbidden {
+				t.Fatalf("conn=%v status=%d, want nil/403", conn, status)
+			}
+		})
+	}
+}
+
+func TestPresenceChannel_CookieAuthWithoutOriginRejected(t *testing.T) { // [F1209-30]
+	env := newEnv(t, Config{})
+	id := env.mustCreate()
+	conn, status := env.dial(id, cookieHeader())
+	if conn != nil || status != http.StatusForbidden {
+		t.Fatalf("conn=%v status=%d, want nil/403", conn, status)
+	}
+}
+
+func TestPresenceChannel_APIKeyWithoutOriginAllowed(t *testing.T) { // [F1209-30]
+	env := newEnv(t, Config{})
+	id := env.mustCreate()
+	conn, status := env.dial(id, apiKeyHeader())
+	if conn == nil || status != http.StatusSwitchingProtocols {
+		t.Fatalf("conn=%v status=%d, want upgrade/101", conn, status)
+	}
+}
+
+func TestPresenceChannel_OriginAllowListExactMatch(t *testing.T) { // [F1209-30]
+	env := newEnv(t, Config{AllowedOrigins: "http://a, http://b"})
+	tests := []struct {
+		origin string
+		want   int
+	}{
+		{"http://a", http.StatusSwitchingProtocols},
+		{"http://b", http.StatusSwitchingProtocols},
+		{"http://a.evil", http.StatusForbidden},
+		{"http://", http.StatusForbidden},
+		{"http://b/", http.StatusForbidden},
+		{"HTTP://A", http.StatusForbidden},
+	}
+	for _, tc := range tests {
+		t.Run(tc.origin, func(t *testing.T) {
+			id := env.mustCreate()
+			h := cookieHeader()
+			h.Set("Origin", tc.origin)
+			_, status := env.dial(id, h)
+			if status != tc.want {
+				t.Fatalf("origin %q: status %d, want %d", tc.origin, status, tc.want)
+			}
+		})
+	}
+}
+
+func TestPresenceChannel_SessionIDValidation(t *testing.T) { // [F1209-30]
+	env := newEnv(t, Config{})
+	h := apiKeyHeader()
+	h.Set("Origin", testOrigin)
+
+	if _, status := env.dial("not-a-uuid", h); status != http.StatusBadRequest {
+		t.Fatalf("invalid id: %d, want 400", status)
+	}
+	if _, status := env.dial(uuid.NewString(), h); status != http.StatusNotFound {
+		t.Fatalf("unknown id: %d, want 404", status)
+	}
+	id := env.mustCreate()
+	first, status := env.dial(id, h)
+	if first == nil || status != http.StatusSwitchingProtocols {
+		t.Fatalf("first connect: %d", status)
+	}
+	if second, status := env.dial(id, h); second != nil || status != http.StatusConflict {
+		t.Fatalf("second connect: conn=%v status=%d, want nil/409", second, status)
+	}
+}
+
+func TestPresenceChannel_SeqMonotonic(t *testing.T) { // [F1209-29]
+	env := newEnv(t, Config{Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+		return completedRun("ok", 1), nil
+	})})
+	conn, _ := env.mustConnect() // consumed READY seq 1
+	last := int64(1)
+	count := 1
+	for i := 0; i < 5; i++ {
+		sendText(t, conn, "hi")
+		for _, f := range readRun(t, conn) {
+			if f.Seq != last+1 {
+				t.Fatalf("seq %d after %d (type %s)", f.Seq, last, f.Type)
+			}
+			last = f.Seq
+			count++
+		}
+	}
+	if count != 21 {
+		t.Fatalf("frames = %d, want 21", count)
+	}
+}
+
+func TestPresenceChannel_SecondTextWhileBusyRejected(t *testing.T) { // [F1209-29]
+	release := make(chan struct{})
+	started := make(chan struct{}, 4)
+	var calls int
+	var mu sync.Mutex
+	env := newEnv(t, Config{Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		started <- struct{}{}
+		<-release
+		return completedRun("first", 0), nil
+	})})
+	conn, _ := env.mustConnect()
+	sendText(t, conn, "one")
+	if f := readFrame(t, conn); f.state() != StateReasoning {
+		t.Fatalf("want REASONING, got %s", f.raw)
+	}
+	<-started
+	sendText(t, conn, "two")
+	busy := readFrame(t, conn)
+	if busy.Type != "runtime.result" || busy.str("status") != "rejected" || busy.str("error_code") != "busy" {
+		t.Fatalf("second text got %s", busy.raw)
+	}
+	close(release)
+	res := readFrame(t, conn)
+	if res.Type != "runtime.result" || res.str("status") != "completed" || res.str("text") != "first" {
+		t.Fatalf("first run result = %s", res.raw)
+	}
+	if f := readFrame(t, conn); f.state() != StateReady {
+		t.Fatalf("want READY, got %s", f.raw)
+	}
+	expectNoFrame(t, conn)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("starter called %d times, want 1", calls)
+	}
+}
+
+func TestPresenceChannel_InputLimits(t *testing.T) { // [F1209-30]
+	var mu sync.Mutex
+	var calls int
+	env := newEnv(t, Config{Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return completedRun("ok", 0), nil
+	})})
+
+	rejected := []struct{ name, text string }{
+		{"whitespace only", " \t\n "},
+		{"empty", ""},
+		{"4001 runes", strings.Repeat("é", maxTextRunes+1)},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, _ := env.mustConnect()
+			sendText(t, conn, tc.text)
+			f := readFrame(t, conn)
+			if f.Type != "runtime.result" || f.str("status") != "rejected" || f.str("error_code") != "invalid_text" {
+				t.Fatalf("got %s", f.raw)
+			}
+			// State unchanged: the next frame of a valid text must be REASONING,
+			// with no stray REASONING/READY frame from the rejected one before it.
+			// (A read timeout is sticky in gorilla, so no expectNoFrame here.)
+			sendText(t, conn, "fine")
+			if r := readRun(t, conn); r[0].state() != StateReasoning {
+				t.Fatalf("run after rejection: %+v", r)
+			}
+		})
+	}
+
+	t.Run("exactly 4000 runes accepted", func(t *testing.T) {
+		conn, _ := env.mustConnect()
+		sendText(t, conn, strings.Repeat("é", maxTextRunes))
+		r := readRun(t, conn)
+		if r[len(r)-2].str("status") != "completed" {
+			t.Fatalf("frames: %+v", r)
+		}
+	})
+
+	t.Run("oversize frame closes 1009", func(t *testing.T) {
+		before := func() int { mu.Lock(); defer mu.Unlock(); return calls }()
+		conn, _ := env.mustConnect()
+		big := `{"type":"user.text","payload":{"text":"` + strings.Repeat("a", 20000) + `"}}`
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(big)); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		_, err := readFrameTimeout(t, conn, 5*time.Second)
+		var ce *websocket.CloseError
+		if !errors.As(err, &ce) || ce.Code != websocket.CloseMessageTooBig {
+			t.Fatalf("err = %v, want close 1009", err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if calls != before {
+			t.Fatalf("oversize frame started a run")
+		}
+	})
+}
+
+func TestPresenceChannel_UnknownTypeClosed(t *testing.T) { // [F1209-30]
+	var mu sync.Mutex
+	var calls int
+	env := newEnv(t, Config{Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return completedRun("ok", 0), nil
+	})})
+	cases := []struct{ name, msg string }{
+		{"unknown type", `{"type":"nope","payload":{"text":"x"}}`},
+		{"malformed json", `{not json`},
+		{"missing type", `{"payload":{"text":"x"}}`},
+		{"bad payload", `{"type":"user.text","payload":"str"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, _ := env.mustConnect()
+			if err := conn.WriteMessage(websocket.TextMessage, []byte(tc.msg)); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			_, err := readFrameTimeout(t, conn, 5*time.Second)
+			var ce *websocket.CloseError
+			if !errors.As(err, &ce) || ce.Code != websocket.ClosePolicyViolation {
+				t.Fatalf("err = %v, want close 1008", err)
+			}
+		})
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("starter called %d times for invalid frames", calls)
+	}
+}
+
+func TestPresenceChannel_RunFailureSanitized(t *testing.T) { // [F1209-31]
+	tests := []struct {
+		name     string
+		run      runtime.Run
+		err      error
+		wantCode string
+		wantStat string
+	}{
+		{"model error code", runtime.Run{ID: uuid.New(), Status: runtime.StatusFailed, ErrorCode: "model_error"}, errors.New("provider said sk-SECRET"), "model_error", "failed"},
+		{"empty run with error", runtime.Run{}, errors.New("boom sk-SECRET"), "runtime_error", "failed"},
+		{"failed without code", runtime.Run{Status: runtime.StatusFailed}, nil, "runtime_error", "failed"},
+		{"free text as code is dropped", runtime.Run{Status: runtime.StatusFailed, ErrorCode: "Bad key sk-SECRET!"}, nil, "runtime_error", "failed"},
+		{"cancelled", runtime.Run{Status: runtime.StatusCancelled, ErrorCode: "cancelled", FinalOutput: "partial"}, nil, "cancelled", "cancelled"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newEnv(t, Config{Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+				return tc.run, tc.err
+			})})
+			conn, _ := env.mustConnect()
+			sendText(t, conn, "hi")
+			frames := readRun(t, conn)
+			for _, f := range frames {
+				if strings.Contains(f.raw, "sk-SECRET") {
+					t.Fatalf("frame leaks secret: %s", f.raw)
+				}
+			}
+			res := frames[len(frames)-2]
+			if res.Type != "runtime.result" || res.str("status") != tc.wantStat || res.str("error_code") != tc.wantCode || res.str("text") != "" {
+				t.Fatalf("result = %s", res.raw)
+			}
+			if last := frames[len(frames)-1]; last.state() != StateReady {
+				t.Fatalf("final state = %s, want READY", last.raw)
+			}
+		})
+	}
+}
+
+func TestPresenceChannel_NilStarter_ReportsUnavailable(t *testing.T) { // [F1209-31]
+	env := newEnv(t, Config{Starter: nil})
+	conn, _ := env.mustConnect()
+	sendText(t, conn, "hi")
+	frames := readRun(t, conn)
+	res := frames[len(frames)-2]
+	if res.Type != "runtime.result" || res.str("status") != "failed" || res.str("error_code") != "runtime_unavailable" {
+		t.Fatalf("result = %s", res.raw)
+	}
+	if frames[len(frames)-1].state() != StateReady {
+		t.Fatalf("final = %s", frames[len(frames)-1].raw)
+	}
+}
+
+func TestPresenceChannel_SessionCapReturns429(t *testing.T) { // [F1209-30]
+	env := newEnv(t, Config{MaxSessions: 2})
+	for i := 0; i < 2; i++ {
+		if code, _ := env.createSession(apiKeyHeader()); code != http.StatusCreated {
+			t.Fatalf("create %d: %d", i, code)
+		}
+	}
+	if code, id := env.createSession(apiKeyHeader()); code != http.StatusTooManyRequests || id != "" {
+		t.Fatalf("third create: %d %q, want 429", code, id)
+	}
+}
+
+func TestPresenceChannel_UnconnectedSessionReaped(t *testing.T) { // [F1209-30]
+	env := newEnv(t, Config{ReapAfter: 200 * time.Millisecond, MaxSessions: 2})
+	idle := env.mustCreate()
+	conn, _ := env.mustConnect() // second slot; cap is now full
+
+	// Poll the cap (not the idle id: dialing it would connect it). A 201 means
+	// the idle session's slot was reaped.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		code, _ := env.createSession(apiKeyHeader())
+		if code == http.StatusCreated {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("unconnected session never reaped (last create status %d)", code)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, status := env.dial(idle, apiKeyHeader()); status != http.StatusNotFound {
+		t.Fatalf("reaped session dial = %d, want 404", status)
+	}
+	// the connected session survived the reaper and still answers.
+	sendText(t, conn, "still here")
+	frames := readRun(t, conn)
+	if frames[len(frames)-2].Type != "runtime.result" {
+		t.Fatalf("connected session broken after reap: %+v", frames)
+	}
+}
