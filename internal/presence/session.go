@@ -202,7 +202,12 @@ func safeRun(ctx context.Context, starter RunStarter, id uuid.UUID, text string,
 			run, err = runtime.Run{}, errors.New("starter panic")
 		}
 	}()
-	return starter.Run(ctx, id, text, hist)
+	run, err = starter.Run(ctx, id, text, hist)
+	if err != nil {
+		// Wrapped for logs only; the client sees error_code, never err text.
+		return run, fmt.Errorf("presence: starter run: %w", err)
+	}
+	return run, nil
 }
 
 // finishRun does, inside ONE critical section: append history (completed only)

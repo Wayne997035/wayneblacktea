@@ -44,7 +44,9 @@ func echoAnswers(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
 func TestPresenceSession_DisconnectCancelsRun(t *testing.T) { // [F1209-29]
 	cancelled := make(chan struct{})
 	started := make(chan struct{})
-	env := newEnv(t, Config{Starter: starterFunc(func(ctx context.Context, _ uuid.UUID, _ string, _ []runtime.ChatMessage) (runtime.Run, error) {
+	env := newEnv(t, Config{Starter: starterFunc(func(
+		ctx context.Context, _ uuid.UUID, _ string, _ []runtime.ChatMessage,
+	) (runtime.Run, error) {
 		close(started)
 		<-ctx.Done()
 		close(cancelled)
@@ -88,6 +90,10 @@ func TestPresenceSession_DisconnectCancelsRun(t *testing.T) { // [F1209-29]
 	}
 }
 
+// One ordered scenario (history, no busy, READY before REASONING) guards
+// M15/M24/M25; splitting it would split the race window it measures.
+//
+//nolint:gocyclo // see above
 func TestPresenceSession_HistoryCarriedToNextRun(t *testing.T) { // [F1209-29]
 	rec := &recorder{fn: echoAnswers}
 	env := newEnv(t, Config{Starter: rec})
@@ -97,7 +103,7 @@ func TestPresenceSession_HistoryCarriedToNextRun(t *testing.T) { // [F1209-29]
 	var res rframe
 	for {
 		f := readFrame(t, conn)
-		if f.Type == "runtime.result" {
+		if f.Type == frameResult {
 			res = f
 			break
 		}
@@ -112,16 +118,16 @@ func TestPresenceSession_HistoryCarriedToNextRun(t *testing.T) { // [F1209-29]
 	for len(after) < 5 {
 		f := readFrame(t, conn)
 		after = append(after, f)
-		if f.Type == "runtime.result" {
+		if f.Type == frameResult {
 			break
 		}
 	}
 	var states []rframe
 	for _, f := range after {
-		if f.Type == "runtime.result" && f.str("status") == "rejected" {
+		if f.Type == frameResult && f.str("status") == statusRejected {
 			t.Fatalf("second text was rejected: %s", f.raw)
 		}
-		if f.Type == "presence.state" {
+		if f.Type == frameState {
 			states = append(states, f)
 		}
 	}

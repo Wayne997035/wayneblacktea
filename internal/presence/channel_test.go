@@ -86,7 +86,7 @@ func cookieHeader() http.Header {
 
 func (e *testEnv) createSession(h http.Header) (int, string) {
 	e.t.Helper()
-	req, err := http.NewRequest(http.MethodPost, e.srv.URL+"/api/presence/sessions", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, e.srv.URL+"/api/presence/sessions", nil)
 	if err != nil {
 		e.t.Fatalf("new request: %v", err)
 	}
@@ -210,7 +210,7 @@ func readRun(t *testing.T, conn *websocket.Conn) []rframe {
 	for i := 0; i < 50; i++ {
 		f := readFrame(t, conn)
 		out = append(out, f)
-		if f.Type == "runtime.result" {
+		if f.Type == frameResult {
 			sawResult = true
 		}
 		if sawResult && f.Type == "presence.state" && f.state() == StateReady {
@@ -231,7 +231,9 @@ func expectNoFrame(t *testing.T, conn *websocket.Conn) {
 // TestPresenceIntegration_SendTextMessage_SeesRuntimeResult covers
 // F1209-31: state, exactly one step, exactly one result, then READY.
 func TestPresenceIntegration_SendTextMessage_SeesRuntimeResult(t *testing.T) { // [F1209-31]
-	env := newEnv(t, Config{Starter: starterFunc(func(_ context.Context, _ uuid.UUID, text string, _ []runtime.ChatMessage) (runtime.Run, error) {
+	env := newEnv(t, Config{Starter: starterFunc(func(
+		_ context.Context, _ uuid.UUID, text string, _ []runtime.ChatMessage,
+	) (runtime.Run, error) {
 		if text != "hi" {
 			t.Errorf("starter text = %q", text)
 		}
@@ -241,7 +243,7 @@ func TestPresenceIntegration_SendTextMessage_SeesRuntimeResult(t *testing.T) { /
 	sendText(t, conn, "hi")
 
 	frames := readRun(t, conn)
-	wantTypes := []string{"presence.state", "runtime.step", "runtime.result", "presence.state"}
+	wantTypes := []string{"presence.state", "runtime.step", frameResult, "presence.state"}
 	if len(frames) != len(wantTypes) {
 		t.Fatalf("got %d frames, want %d: %+v", len(frames), len(wantTypes), frames)
 	}
@@ -254,7 +256,7 @@ func TestPresenceIntegration_SendTextMessage_SeesRuntimeResult(t *testing.T) { /
 		t.Fatalf("states = %s ... %s", frames[0].state(), frames[3].state())
 	}
 	res := frames[2]
-	if res.str("status") != "completed" || res.str("text") != "ok" || res.str("error_code") != "" {
+	if res.str("status") != string(runtime.StatusCompleted) || res.str("text") != "ok" || res.str("error_code") != "" {
 		t.Fatalf("result payload = %v", res.Payload)
 	}
 	if frames[1].Payload["turn"] != float64(1) {
@@ -401,12 +403,12 @@ func TestPresenceChannel_SecondTextWhileBusyRejected(t *testing.T) { // [F1209-2
 	<-started
 	sendText(t, conn, "two")
 	busy := readFrame(t, conn)
-	if busy.Type != "runtime.result" || busy.str("status") != "rejected" || busy.str("error_code") != "busy" {
+	if busy.Type != frameResult || busy.str("status") != "rejected" || busy.str("error_code") != "busy" {
 		t.Fatalf("second text got %s", busy.raw)
 	}
 	close(release)
 	res := readFrame(t, conn)
-	if res.Type != "runtime.result" || res.str("status") != "completed" || res.str("text") != "first" {
+	if res.Type != frameResult || res.str("status") != "completed" || res.str("text") != "first" {
 		t.Fatalf("first run result = %s", res.raw)
 	}
 	if f := readFrame(t, conn); f.state() != StateReady {
@@ -440,7 +442,7 @@ func TestPresenceChannel_InputLimits(t *testing.T) { // [F1209-30]
 			conn, _ := env.mustConnect()
 			sendText(t, conn, tc.text)
 			f := readFrame(t, conn)
-			if f.Type != "runtime.result" || f.str("status") != "rejected" || f.str("error_code") != "invalid_text" {
+			if f.Type != frameResult || f.str("status") != "rejected" || f.str("error_code") != "invalid_text" {
 				t.Fatalf("got %s", f.raw)
 			}
 			// State unchanged: the next frame of a valid text must be REASONING,
@@ -525,11 +527,23 @@ func TestPresenceChannel_RunFailureSanitized(t *testing.T) { // [F1209-31]
 		wantCode string
 		wantStat string
 	}{
-		{"model error code", runtime.Run{ID: uuid.New(), Status: runtime.StatusFailed, ErrorCode: "model_error"}, errors.New("provider said sk-SECRET"), "model_error", "failed"},
+		{
+			"model error code",
+			runtime.Run{ID: uuid.New(), Status: runtime.StatusFailed, ErrorCode: "model_error"},
+			errors.New("provider said sk-SECRET"), "model_error", "failed",
+		},
 		{"empty run with error", runtime.Run{}, errors.New("boom sk-SECRET"), "runtime_error", "failed"},
 		{"failed without code", runtime.Run{Status: runtime.StatusFailed}, nil, "runtime_error", "failed"},
-		{"free text as code is dropped", runtime.Run{Status: runtime.StatusFailed, ErrorCode: "Bad key sk-SECRET!"}, nil, "runtime_error", "failed"},
-		{"cancelled", runtime.Run{Status: runtime.StatusCancelled, ErrorCode: "cancelled", FinalOutput: "partial"}, nil, "cancelled", "cancelled"},
+		{
+			"free text as code is dropped",
+			runtime.Run{Status: runtime.StatusFailed, ErrorCode: "Bad key sk-SECRET!"},
+			nil, "runtime_error", "failed",
+		},
+		{
+			"cancelled",
+			runtime.Run{Status: runtime.StatusCancelled, ErrorCode: "cancelled", FinalOutput: "partial"},
+			nil, "cancelled", "cancelled",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -545,7 +559,7 @@ func TestPresenceChannel_RunFailureSanitized(t *testing.T) { // [F1209-31]
 				}
 			}
 			res := frames[len(frames)-2]
-			if res.Type != "runtime.result" || res.str("status") != tc.wantStat || res.str("error_code") != tc.wantCode || res.str("text") != "" {
+			if res.Type != frameResult || res.str("status") != tc.wantStat || res.str("error_code") != tc.wantCode || res.str("text") != "" {
 				t.Fatalf("result = %s", res.raw)
 			}
 			if last := frames[len(frames)-1]; last.state() != StateReady {
@@ -561,7 +575,7 @@ func TestPresenceChannel_NilStarter_ReportsUnavailable(t *testing.T) { // [F1209
 	sendText(t, conn, "hi")
 	frames := readRun(t, conn)
 	res := frames[len(frames)-2]
-	if res.Type != "runtime.result" || res.str("status") != "failed" || res.str("error_code") != "runtime_unavailable" {
+	if res.Type != frameResult || res.str("status") != "failed" || res.str("error_code") != "runtime_unavailable" {
 		t.Fatalf("result = %s", res.raw)
 	}
 	if frames[len(frames)-1].state() != StateReady {
@@ -605,7 +619,7 @@ func TestPresenceChannel_UnconnectedSessionReaped(t *testing.T) { // [F1209-30]
 	// the connected session survived the reaper and still answers.
 	sendText(t, conn, "still here")
 	frames := readRun(t, conn)
-	if frames[len(frames)-2].Type != "runtime.result" {
+	if frames[len(frames)-2].Type != frameResult {
 		t.Fatalf("connected session broken after reap: %+v", frames)
 	}
 }
