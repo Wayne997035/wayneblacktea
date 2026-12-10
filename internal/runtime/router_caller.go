@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // chatSystemPromptV1 is a neutral placeholder. The conversational persona is
@@ -118,13 +119,16 @@ func mapResult(res llm.GenerateResult) GenerateResponse {
 // array, so history is rendered as text: a "Conversation so far:" block (only
 // when there is history), a "Context:" block (only when the pack has items) and
 // "Current message:". Only the neutralised ContextPack and the normalised
-// History are read. [F1209-25]
+// History are read. Earlier turns and stored context are untrusted: they are
+// flattened to one line each (oneLine) so they cannot start a forged "[role]"
+// or "Current message:" line, and the context block sits inside the
+// stored-context fence. [F1209-25] [SE229-01]
 func renderUserPrompt(req GenerateRequest) string {
 	var b strings.Builder
 	if len(req.History) > 0 {
 		b.WriteString("Conversation so far:\n")
 		for _, m := range req.History {
-			fmt.Fprintf(&b, "[%s] %s\n", m.Role, m.Content)
+			fmt.Fprintf(&b, "[%s] %s\n", m.Role, oneLine(m.Content))
 		}
 		b.WriteString("\n")
 	}
@@ -133,13 +137,20 @@ func renderUserPrompt(req GenerateRequest) string {
 		objective = req.ContextPack.Objective
 		if len(req.ContextPack.Items) > 0 {
 			b.WriteString("Context:\n")
+			b.WriteString(safetext.StoredContextMarkerStart + "\n" + safetext.StoredDataNotice + "\n")
 			for _, it := range req.ContextPack.Items {
-				fmt.Fprintf(&b, "- [%s] %s\n", it.Type, it.Summary)
+				fmt.Fprintf(&b, "- [%s] %s\n", oneLine(it.Type), oneLine(it.Summary))
 			}
-			b.WriteString("\n")
+			b.WriteString(safetext.StoredContextMarkerEnd + "\n\n")
 		}
 	}
 	b.WriteString("Current message: ")
 	b.WriteString(objective)
 	return b.String()
 }
+
+// lineBreaks turns every line break into a visible marker, so untrusted text
+// stays on the line it was written into. [SE229-01]
+var lineBreaks = strings.NewReplacer("\r\n", " ⏎ ", "\r", " ⏎ ", "\n", " ⏎ ")
+
+func oneLine(s string) string { return lineBreaks.Replace(s) }
