@@ -113,7 +113,7 @@ Representative examples (grep `maxListDecisionsLimit\|maxOutcomeLimit\|maxKnowle
 
 - `internal/mcp/tools_decision.go:17-18,207-209` — `list_decisions` defaults to 10, clamps to `maxListDecisionsLimit = 40`, and logs `slog.Warn("list_decisions limit clamped", ...)` when the caller requests more. `list_tasks`/`list_goals`/`list_projects`/`list_decisions` additionally share an 8,000-rune response-size budget on top of this row-count cap (`internal/mcp/list_budget.go`'s `listRuneBudget`/`truncateListByRuneBudget`) — a page can be cut before it reaches its row-count limit if its rows are large, flagged via `truncated_by_budget` in the response.
 - `internal/mcp/tools_outcome.go:51,250-251,282-283` — outcome-listing tools clamp requested limits to `maxOutcomeLimit = 100`.
-- `internal/mcp/tools_knowledge.go:19,328-331,382-384` — `search_knowledge` clamps to `maxKnowledgeSearchLimit = 20` (each item's content is also clipped to 800 runes) and `list_knowledge` clamps to `maxKnowledgeListLimit = 200`, the latter also logging a clamp warning.
+- `internal/mcp/tools_knowledge.go:19,328-331,382-384` — `search_knowledge` clamps to `maxKnowledgeSearchLimit = 20` (each item's content is also clipped to 800 runes) and `list_knowledge` clamps to `maxKnowledgeListLimit = 200`, the latter also logging a clamp warning; `list_knowledge` also clips each item's content to 800 runes and shares the 8,000-rune `listRuneBudget`.
 
 Because the cap is applied in the handler before the query reaches the storage layer, no MCP tool call — regardless of what `limit` value an LLM constructs — can trigger an unbounded row scan or return an unbounded volume of data into the agent's context window.
 
