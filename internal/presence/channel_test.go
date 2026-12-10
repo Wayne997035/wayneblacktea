@@ -623,3 +623,42 @@ func TestPresenceChannel_UnconnectedSessionReaped(t *testing.T) { // [F1209-30]
 		t.Fatalf("connected session broken after reap: %+v", frames)
 	}
 }
+
+// [SE229-02] The socket must not outlive the credential that opened it: with
+// MaxConnAge at an hour, a credential that expires in 300ms still closes the
+// socket with 1008, and one that has already expired is refused at the
+// handshake.
+func TestPresenceChannel_ClosesWhenCredentialExpires(t *testing.T) {
+	expires := time.Now().Add(300 * time.Millisecond)
+	env := newEnv(t, Config{
+		Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+			return completedRun("x", 0), nil
+		}),
+		MaxConnAge:       time.Hour,
+		CredentialExpiry: func(*http.Request) (time.Time, bool) { return expires, true },
+	})
+	conn, _ := env.mustConnect()
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	for {
+		_, _, err := conn.ReadMessage()
+		if err == nil {
+			continue
+		}
+		var ce *websocket.CloseError
+		if !errors.As(err, &ce) || ce.Code != websocket.ClosePolicyViolation {
+			t.Fatalf("socket not closed with 1008 within 2s of credential expiry: %v", err)
+		}
+		break
+	}
+
+	expired := newEnv(t, Config{
+		CredentialExpiry: func(*http.Request) (time.Time, bool) { return time.Now().Add(-time.Second), true },
+	})
+	h := apiKeyHeader()
+	h.Set("Origin", testOrigin)
+	if conn, status := expired.dial(expired.mustCreate(), h); conn != nil || status != http.StatusUnauthorized {
+		t.Fatalf("expired credential: conn=%v status=%d, want refused with 401", conn != nil, status)
+	}
+}

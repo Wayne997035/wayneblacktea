@@ -26,8 +26,9 @@ const (
 	defaultReadTimeout  = 60 * time.Second
 
 	// defaultMaxConnAge mirrors sessionTokenWindow (internal/auth/authorize.go:18,
-	// unexported): the handshake is authorised once, so the socket must not
-	// outlive the credential that opened it.
+	// unexported). It is only an upper bound: the handshake is authorised once,
+	// so control() also caps each socket at Config.CredentialExpiry — a cookie
+	// session closes when its token expires. [SE229-02]
 	defaultMaxConnAge = 24 * time.Hour
 )
 
@@ -46,6 +47,11 @@ type Config struct {
 	PingInterval time.Duration
 	ReadTimeout  time.Duration
 	MaxConnAge   time.Duration
+
+	// CredentialExpiry reports when the credential that authorised the
+	// handshake stops being valid; ok=false means it has no expiry of its own
+	// and only MaxConnAge applies. nil = always MaxConnAge. [SE229-02]
+	CredentialExpiry func(r *http.Request) (expiresAt time.Time, ok bool)
 }
 
 func (c Config) withDefaults() Config {
@@ -144,6 +150,11 @@ func (h *handler) control(c echo.Context) error {
 		}
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "session_not_found"})
 	}
+	maxAge, ok := h.connMaxAge(c.Request())
+	if !ok {
+		s.release()
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "credential_expired"})
+	}
 	conn, err := h.upgrader.Upgrade(c.Response(), c.Request(), nil)
 	if err != nil {
 		// gorilla already wrote the HTTP error (e.g. 403 for a refused Origin).
@@ -151,8 +162,27 @@ func (h *handler) control(c echo.Context) error {
 		slog.Warn("presence: upgrade refused", "session", s.id, "err", err)
 		return nil
 	}
-	h.serve(s, conn)
+	h.serve(s, conn, maxAge)
 	return nil
+}
+
+// connMaxAge is how long the socket may live: MaxConnAge, cut down to the
+// remaining lifetime of the credential that authorised the handshake. ok=false
+// when that credential has already expired. [SE229-02]
+func (h *handler) connMaxAge(r *http.Request) (time.Duration, bool) {
+	age := h.cfg.MaxConnAge
+	if h.cfg.CredentialExpiry == nil {
+		return age, true
+	}
+	exp, has := h.cfg.CredentialExpiry(r)
+	if !has {
+		return age, true
+	}
+	left := time.Until(exp)
+	if left <= 0 {
+		return 0, false
+	}
+	return min(age, left), true
 }
 
 type clientEnvelope struct {
@@ -167,7 +197,7 @@ type userTextPayload struct {
 // serve owns one connection until it ends, then tears everything down: the
 // session is marked DEGRADED and removed, the run context is cancelled and the
 // keepalive and run goroutines are awaited. [F1209-29] [F1209-30]
-func (h *handler) serve(s *Session, conn *websocket.Conn) {
+func (h *handler) serve(s *Session, conn *websocket.Conn, maxAge time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	defer func() {
@@ -194,7 +224,7 @@ func (h *handler) serve(s *Session, conn *websocket.Conn) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		h.keepalive(ctx, conn)
+		h.keepalive(ctx, conn, maxAge)
 	}()
 
 	for {
@@ -229,11 +259,11 @@ func (h *handler) dispatch(ctx context.Context, wg *sync.WaitGroup, s *Session, 
 	return true
 }
 
-// keepalive pings the client and enforces the maximum connection age.
-func (h *handler) keepalive(ctx context.Context, conn *websocket.Conn) {
+// keepalive pings the client and closes the socket (1008) once maxAge is up.
+func (h *handler) keepalive(ctx context.Context, conn *websocket.Conn, maxAge time.Duration) {
 	ping := time.NewTicker(h.cfg.PingInterval)
 	defer ping.Stop()
-	age := time.NewTimer(h.cfg.MaxConnAge)
+	age := time.NewTimer(maxAge)
 	defer age.Stop()
 	for {
 		select {

@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
+	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
@@ -57,5 +60,25 @@ func (s runnerStarter) Run(
 // middleware guards both the POST and the WebSocket handshake. main.go calls
 // it with newRunnerStarter(runner). [F1209-32]
 func registerPresence(api *echo.Group, starter presence.RunStarter, allowedOrigins string) {
-	presence.RegisterRoutes(api, presence.Config{Starter: starter, AllowedOrigins: allowedOrigins})
+	presence.RegisterRoutes(api, presence.Config{
+		Starter:          starter,
+		AllowedOrigins:   allowedOrigins,
+		CredentialExpiry: sessionCredentialExpiry,
+	})
+}
+
+// sessionCredentialExpiry reports when the session cookie that authorised r
+// expires, so a WebSocket opened with it closes no later than the cookie.
+// An X-API-Key request wins over the cookie in APIKeyMiddleware and has no
+// expiry here: the key is read at startup, so changing it means a restart,
+// which closes every socket. [SE229-02]
+func sessionCredentialExpiry(r *http.Request) (time.Time, bool) {
+	if r.Header.Get("X-API-Key") != "" {
+		return time.Time{}, false
+	}
+	ck, err := r.Cookie(apimw.WbtSessionCookie)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return auth.SessionExpiresAt(ck.Value)
 }

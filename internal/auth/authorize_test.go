@@ -162,3 +162,23 @@ func TestAuthorized_ZeroConstruction_IsImpossibleOutsidePackage(t *testing.T) {
 	// type system on every build.
 	t.Log("Compile-time guarantee verified by type system: auth.Authorized{} outside auth package is rejected at compile time.")
 }
+
+// [SE229-02] A token's expiry is its issue time plus the 24h window, the same
+// window Authenticate enforces; malformed tokens report no expiry.
+func TestSessionExpiresAt(t *testing.T) {
+	const signer = "expiry-test"
+	issued := time.Unix(time.Now().Add(-3*time.Hour).Unix(), 0)
+	token := buildRealToken(signer, issued)
+	got, ok := auth.SessionExpiresAt(token)
+	if !ok || !got.Equal(issued.Add(24*time.Hour)) {
+		t.Fatalf("SessionExpiresAt = %v, %v; want %v, true", got, ok, issued.Add(24*time.Hour))
+	}
+	if _, err := auth.Authenticate(signer, "", token); err != nil {
+		t.Fatalf("token inside the window must still authenticate: %v", err)
+	}
+	for _, bad := range []string{"", "nodot", ".sig", "abc.sig"} {
+		if _, ok := auth.SessionExpiresAt(bad); ok {
+			t.Errorf("SessionExpiresAt(%q) ok = true, want false", bad)
+		}
+	}
+}
