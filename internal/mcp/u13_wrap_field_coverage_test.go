@@ -722,6 +722,11 @@ var knownUnprotectedFields = map[string]string{}
 // non-test callers are project create/update, so neither log_decision nor
 // record_procedure ever went through it. Both fields are now clipSafe'd, so
 // the walker covers them and there is nothing left to exempt.
+//
+// [PR230 SE230-01] 44 → 43: db.KnowledgeItem's "Source" exemption was removed.
+// Its reason ("always 'manual'") did not hold — POST /api/knowledge accepts a
+// caller-supplied source unchecked — and wrapUntrustedKnowledgeItem now
+// clipSafe's the field.
 const wrapUntrustedAcceptedGapSurface = 43
 
 // TestF171_02_AcceptedGapSurfaceIsTracked prints every entry across the

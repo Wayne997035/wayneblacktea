@@ -19,8 +19,8 @@ import (
 // The builders are the only code in this package, besides the three branch
 // functions' store calls, that reads the raw types for recall. Every free-text
 // field goes through the shared wrapUntrusted* wrapper first; the few fields
-// those wrappers do not touch (knowledge source, decision source, atom
-// parent_table) are clipSafe'd by the builder itself.
+// those wrappers do not touch (decision source, atom parent_table) are
+// clipSafe'd by the builder itself.
 
 // recallKnowledgeItem is db.KnowledgeItem minus the embedding column.
 type recallKnowledgeItem struct {
@@ -84,9 +84,9 @@ type recallAtomItem struct {
 func newRecallKnowledgeItems(items []db.KnowledgeItem) []recallKnowledgeItem {
 	out := make([]recallKnowledgeItem, 0, len(items))
 	for i := range items {
-		// [F1203-70] title/content/url/heading_path/tags go through the shared
-		// wrapper; source is the builder's own clipSafe (mutation anchors
-		// M70 and M70s are the two single lines below).
+		// [F1203-70] title/content/url/heading_path/tags/source all go through
+		// the shared wrapper (source since PR230 SE230-01, capped at
+		// knowledgeTagMaxRunes); mutation anchor M70 is the single line below.
 		w := wrapUntrustedKnowledgeItem(&items[i])
 		out = append(out, recallKnowledgeItem{
 			ID:             w.ID,
@@ -97,7 +97,7 @@ func newRecallKnowledgeItems(items []db.KnowledgeItem) []recallKnowledgeItem {
 			Tags:           w.Tags,
 			CreatedAt:      w.CreatedAt,
 			UpdatedAt:      w.UpdatedAt,
-			Source:         clipSafe(w.Source, knowledgeTitleMaxRunes),
+			Source:         w.Source,
 			LearningValue:  w.LearningValue,
 			WorkspaceID:    w.WorkspaceID,
 			Importance:     w.Importance,

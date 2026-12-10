@@ -445,9 +445,10 @@ func buildKnowledgeListEnvelope(rows []db.KnowledgeItem, limit, offset int) know
 }
 
 // handleGetKnowledge returns one item's full content (content capped at
-// knowledgeBodyMaxRunes; every other text field gets wrapUntrustedKnowledgeItem's
-// caps). Read-only; archived items are returned as-is because GetByID has no
-// archived filter. [F1210-07]
+// knowledgeBodyMaxRunes; every other caller-authored text field gets
+// wrapUntrustedKnowledgeItem's caps — Type is left as-is because it is a
+// closed set validated at write time). Read-only; archived items are returned
+// as-is because GetByID has no archived filter. [F1210-07]
 func (s *Server) handleGetKnowledge(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	id, errResult := requireUUIDArg(req.GetArguments(), "knowledge_id", "invalid knowledge_id UUID")
 	if errResult != nil {

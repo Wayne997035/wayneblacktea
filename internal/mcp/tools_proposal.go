@@ -151,7 +151,9 @@ func neutralizeCreatedEntity(created any) any {
 	case *db.Concept:
 		return neutralizeProposalConcept(v)
 	case *db.KnowledgeItem:
-		return neutralizeProposalKnowledgeItem(v)
+		// [PR230 525b65a6] the shared wrapper uses the same Title/Content caps
+		// and also covers Url/HeadingPath/Tags/Source.
+		return wrapUntrustedKnowledgeItem(v)
 	case *playbook.Playbook:
 		return neutralizeProposalPlaybook(v)
 	case map[string]string:
@@ -208,13 +210,13 @@ func neutralizeTaskWarningsField(v map[string]any) map[string]any {
 	return out
 }
 
-// neutralizeProposalGoal/neutralizeProposalConcept/
-// neutralizeProposalKnowledgeItem/neutralizeProposalPlaybook are
-// neutralizeCreatedEntity's per-type helpers for the domain structs that
+// neutralizeProposalGoal/neutralizeProposalConcept/neutralizeProposalPlaybook
+// are neutralizeCreatedEntity's per-type helpers for the domain structs that
 // don't yet have a shared wrapUntrusted* in this package (see
 // neutralizeCreatedEntity's doc comment). Suffixed "Proposal" to avoid
 // colliding with a future dedicated wrapUntrustedGoal/... in tools_gtd.go /
-// tools_knowledge.go / tools_playbook.go once Phase B reaches those files.
+// tools_playbook.go once Phase B reaches those files. Knowledge items use the
+// shared wrapUntrustedKnowledgeItem directly [PR230 525b65a6].
 func neutralizeProposalGoal(g *db.Goal) *db.Goal {
 	if g == nil {
 		return nil
@@ -234,16 +236,6 @@ func neutralizeProposalConcept(c *db.Concept) *db.Concept {
 	out := *c
 	out.Title = clipSafe(c.Title, gtdTitleMaxRunes)
 	out.Content = clipSafe(c.Content, gtdBodyMaxRunes)
-	return &out
-}
-
-func neutralizeProposalKnowledgeItem(k *db.KnowledgeItem) *db.KnowledgeItem {
-	if k == nil {
-		return nil
-	}
-	out := *k
-	out.Title = clipSafe(k.Title, gtdTitleMaxRunes)
-	out.Content = clipSafe(k.Content, gtdBodyMaxRunes)
 	return &out
 }
 

@@ -3,12 +3,28 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/evals"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 )
+
+// TestDefineFlags_ModelDefaultsToProduction pins that a run without --model
+// evaluates the production default model, not a literal that can drift from
+// it (the literal had drifted once: PR230 R1-02). [PR230 TRC2-01]
+func TestDefineFlags_ModelDefaultsToProduction(t *testing.T) {
+	fs := flag.NewFlagSet("wbt-eval", flag.ContinueOnError)
+	_, model, _ := defineFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatalf("parse with no args: %v", err)
+	}
+	if *model != llm.DefaultClaudeModel {
+		t.Fatalf("--model default = %q, want llm.DefaultClaudeModel %q", *model, llm.DefaultClaudeModel)
+	}
+}
 
 // TestValidateFlags exercises the exhaustive client-side flag allowlist:
 // every rejection path must fail closed
