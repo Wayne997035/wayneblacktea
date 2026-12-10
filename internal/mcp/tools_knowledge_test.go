@@ -137,6 +137,128 @@ func (k *limitHonoringKnowledgeStub) Search(_ context.Context, _ string, limit i
 	return k.rows, nil
 }
 
+// List honours limit and offset like a real store and records the limit it
+// was asked for. [F1210-06]
+func (k *limitHonoringKnowledgeStub) List(_ context.Context, limit, offset int) ([]db.KnowledgeItem, error) {
+	k.lastLimit = limit
+	if offset >= len(k.rows) {
+		return nil, nil
+	}
+	end := offset + limit
+	if end > len(k.rows) {
+		end = len(k.rows)
+	}
+	return k.rows[offset:end], nil
+}
+
+type listKnowledgeEnvelope struct {
+	Items []struct {
+		Content string `json:"content"`
+	} `json:"items"`
+	Returned          int  `json:"returned"`
+	Limit             int  `json:"limit"`
+	Offset            int  `json:"offset"`
+	HasMore           bool `json:"has_more"`
+	TruncatedByBudget bool `json:"truncated_by_budget"`
+}
+
+func callListKnowledgeEnvelope(t *testing.T, s *Server, args map[string]any) listKnowledgeEnvelope {
+	t.Helper()
+	req := mcpmsg.CallToolRequest{}
+	req.Params.Arguments = args
+	res, err := s.handleListKnowledge(context.Background(), req)
+	if err != nil {
+		t.Fatalf("handleListKnowledge returned unexpected Go error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", resultText(res))
+	}
+	var out listKnowledgeEnvelope
+	if err := json.Unmarshal([]byte(resultText(res)), &out); err != nil {
+		t.Fatalf("list_knowledge must return an object envelope: %v (%.200s)", err, resultText(res))
+	}
+	return out
+}
+
+func knowledgeRows(n, runes int) []db.KnowledgeItem {
+	rows := make([]db.KnowledgeItem, n)
+	for i := range rows {
+		rows[i] = db.KnowledgeItem{ID: uuid.New(), Type: "article", Title: "t", Content: strings.Repeat("知", runes)}
+	}
+	return rows
+}
+
+// [F1210-06]
+func TestListKnowledge_ClipsContentKeepsRowsInEnvelope(t *testing.T) {
+	t.Parallel()
+	s := &Server{knowledge: &limitHonoringKnowledgeStub{rows: knowledgeRows(5, 6000)}}
+	out := callListKnowledgeEnvelope(t, s, map[string]any{})
+	if len(out.Items) != 5 || out.Returned != 5 {
+		t.Fatalf("got %d items (returned=%d), want all 5", len(out.Items), out.Returned)
+	}
+	for i, it := range out.Items {
+		// Literal on purpose: the requirement is an 800-rune clip + 1 marker.
+		if n := utf8.RuneCountInString(it.Content); n > 801 {
+			t.Errorf("row %d content is %d runes, want <= 801", i, n)
+		}
+		if !strings.HasSuffix(it.Content, clipMarker) {
+			t.Errorf("row %d content has no visible clip marker", i)
+		}
+	}
+}
+
+// [F1210-06]
+func TestListKnowledge_RuneBudgetTruncates(t *testing.T) {
+	t.Parallel()
+	s := &Server{knowledge: &limitHonoringKnowledgeStub{rows: knowledgeRows(25, 800)}}
+	out := callListKnowledgeEnvelope(t, s, map[string]any{"limit": float64(20)})
+	if out.Returned >= 20 {
+		t.Errorf("returned = %d, want < 20 (the 8,000-rune budget must cut the page)", out.Returned)
+	}
+	if !out.TruncatedByBudget || !out.HasMore {
+		t.Errorf("truncated_by_budget=%v has_more=%v, want both true", out.TruncatedByBudget, out.HasMore)
+	}
+	raw, err := json.Marshal(out.Items)
+	if err != nil {
+		t.Fatalf("marshal items: %v", err)
+	}
+	// Items re-marshalled here carry only content, so this is a lower bound of
+	// the wire size; the budget itself is enforced on the full rows.
+	if n := utf8.RuneCount(raw); n > 8000 {
+		t.Errorf("items array = %d runes, want <= 8000", n)
+	}
+}
+
+// [F1210-06]
+func TestListKnowledge_HasMoreViaLimitPlusOne(t *testing.T) {
+	t.Parallel()
+	stub := &limitHonoringKnowledgeStub{rows: knowledgeRows(5, 10)}
+	out := callListKnowledgeEnvelope(t, &Server{knowledge: stub}, map[string]any{"limit": float64(3)})
+	if stub.lastLimit != 4 {
+		t.Errorf("store was asked for %d rows, want limit+1 = 4", stub.lastLimit)
+	}
+	if out.Returned != 3 || !out.HasMore {
+		t.Errorf("returned=%d has_more=%v, want 3 and true", out.Returned, out.HasMore)
+	}
+
+	exact := &limitHonoringKnowledgeStub{rows: knowledgeRows(3, 10)}
+	out = callListKnowledgeEnvelope(t, &Server{knowledge: exact}, map[string]any{"limit": float64(3)})
+	if out.Returned != 3 || out.HasMore {
+		t.Errorf("exactly 3 rows: returned=%d has_more=%v, want 3 and false", out.Returned, out.HasMore)
+	}
+}
+
+// [F1210-06]
+func TestListKnowledgeDescription_StatesClipAndEnvelope(t *testing.T) {
+	t.Parallel()
+	desc, _ := registeredToolDescription(t, "list_knowledge")
+	for _, want := range []string{"800", "has_more", "truncated_by_budget", "get_knowledge"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("list_knowledge description missing %q: %s", want, desc)
+		}
+	}
+}
+
 func callSearchKnowledge(t *testing.T, s *Server, args map[string]any) *mcpmsg.CallToolResult {
 	t.Helper()
 	req := mcpmsg.CallToolRequest{}

@@ -52,10 +52,23 @@ func (s *Server) registerKnowledgeTools(ms *server.MCPServer) {
 
 	ms.AddTool(mcp.NewTool(
 		"list_knowledge",
-		mcp.WithDescription("Lists knowledge items ordered by creation date."),
+		// [F1210-06]
+		mcp.WithDescription("Lists knowledge items ordered by creation date. Returns an object "+
+			"{items, returned, limit, offset, has_more, truncated_by_budget}; each item's content is "+
+			"clipped to 800 runes and the page stops at an 8000-rune budget (truncated_by_budget=true: "+
+			"re-call with a smaller limit, same offset). Use get_knowledge for one item's full content."),
 		mcp.WithNumber("limit", mcp.Description("Maximum results to return (default 20)")),
 		mcp.WithNumber("offset", mcp.Description("Pagination offset (default 0)")),
 	), s.handleListKnowledge)
+
+	// [F1210-07] Hidden (knowledge group): the full-text path for content that
+	// list_knowledge / search_knowledge clip.
+	ms.AddTool(mcp.NewTool(
+		"get_knowledge",
+		mcp.WithDescription("Returns ONE knowledge item with its full untrusted content (archived items too). "+
+			"Use it when list_knowledge or search_knowledge clipped the content; find ids with those tools."),
+		mcp.WithString("knowledge_id", mcp.Description("Knowledge item UUID"), mcp.Required()),
+	), s.handleGetKnowledge)
 
 	ms.AddTool(mcp.NewTool(
 		"sync_to_notion",
@@ -388,11 +401,61 @@ func (s *Server) handleListKnowledge(ctx context.Context, req mcp.CallToolReques
 		offset = 0
 	}
 
-	items, err := s.knowledge.List(ctx, limit, offset)
+	// [F1210-06] Ask for one extra row: its presence is has_more.
+	items, err := s.knowledge.List(ctx, limit+1, offset)
 	if err != nil {
 		return storeErrorResult("listing knowledge", err), nil
 	}
-	return jsonText(wrapUntrustedKnowledgeItems(items))
+	return jsonText(buildKnowledgeListEnvelope(items, limit, offset))
+}
+
+// knowledgeListEnvelope is list_knowledge's wire shape — the same envelope as
+// list_projects. [F1210-06]
+type knowledgeListEnvelope struct {
+	Items             []db.KnowledgeItem `json:"items"`
+	Returned          int                `json:"returned"`
+	Limit             int                `json:"limit"`
+	Offset            int                `json:"offset"`
+	HasMore           bool               `json:"has_more"`
+	TruncatedByBudget bool               `json:"truncated_by_budget"`
+}
+
+// buildKnowledgeListEnvelope takes the limit+1 rows the store returned and
+// applies wrap (neutralise) -> clip content -> rune budget, in that order.
+// Items is never nil so an empty page marshals as [] rather than null.
+func buildKnowledgeListEnvelope(rows []db.KnowledgeItem, limit, offset int) knowledgeListEnvelope {
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	clipped := clipKnowledgeSearchContent(wrapUntrustedKnowledgeItems(rows))
+	kept, truncated := truncateListByRuneBudget(clipped, listRuneBudget)
+	return knowledgeListEnvelope{
+		Items:             kept,
+		Returned:          len(kept),
+		Limit:             limit,
+		Offset:            offset,
+		HasMore:           hasMore || truncated,
+		TruncatedByBudget: truncated,
+	}
+}
+
+// handleGetKnowledge returns one item's full content (bounded only by the
+// existing knowledgeBodyMaxRunes read cap). Read-only; archived items are
+// returned as-is because GetByID has no archived filter. [F1210-07]
+func (s *Server) handleGetKnowledge(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	id, errResult := requireUUIDArg(req.GetArguments(), "knowledge_id", "invalid knowledge_id UUID")
+	if errResult != nil {
+		return errResult, nil
+	}
+	item, err := s.knowledge.GetByID(ctx, id)
+	if errors.Is(err, knowledge.ErrNotFound) {
+		return mcp.NewToolResultError(fmt.Sprintf("knowledge item %s not found", id)), nil
+	}
+	if err != nil {
+		return storeErrorResult("fetching knowledge item", err), nil
+	}
+	return jsonText(wrapUntrustedKnowledgeItem(item))
 }
 
 func (s *Server) handleSyncToNotion(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

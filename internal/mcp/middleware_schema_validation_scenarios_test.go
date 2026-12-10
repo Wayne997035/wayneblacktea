@@ -204,8 +204,8 @@ func TestSchemaValidation_ValidCallsPassEveryTool(t *testing.T) {
 			schemaValWantReaches(t, ms, stubs[name], name, args)
 		}
 	}
-	if len(names) != 94 || rows != 282 {
-		t.Errorf("swept %d tools / %d rows, want 94 / 282 (a new tool or field must be checked here before the constant moves)",
+	if len(names) != 95 || rows != 285 {
+		t.Errorf("swept %d tools / %d rows, want 95 / 285 (a new tool or field must be checked here before the constant moves)",
 			len(names), rows)
 	}
 }

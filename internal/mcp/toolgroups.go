@@ -99,7 +99,7 @@ var toolGroups = []toolGroup{
 	}},
 	{Name: "decision", Tools: []string{"list_decisions", "log_decision"}},
 	{Name: "session", Tools: []string{"mark_next_action_done", "resolve_handoff", "set_session_handoff"}},
-	{Name: "knowledge", Tools: []string{"add_knowledge", "list_knowledge", "search_knowledge", "sync_to_notion"}},
+	{Name: "knowledge", Tools: []string{"add_knowledge", "get_knowledge", "list_knowledge", "search_knowledge", "sync_to_notion"}},
 	{Name: "knowledge_nav", Tools: []string{"navigate_knowledge", "outline_knowledge"}},
 	{Name: "learning", Tools: []string{"create_concept", "get_due_reviews", "submit_review"}},
 	{Name: "plan", Tools: []string{"confirm_plan"}},

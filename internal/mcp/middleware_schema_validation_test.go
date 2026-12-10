@@ -357,8 +357,8 @@ func TestSchemaValidation_AllRegisteredToolsCovered(t *testing.T) {
 			t.Errorf("%s %s: not blocked (isError=%v, handler calls=%d, text=%q)", name, argsJSON, isErr, calls, text)
 		}
 	}
-	if covered != 85 || len(vacuous) != 9 || covered+len(vacuous) != 94 || len(tools) != 94 {
-		t.Errorf("counts: covered=%d vacuous=%d registered=%d, want 85 + 9 == 94 == registered", covered, len(vacuous), len(tools))
+	if covered != 86 || len(vacuous) != 9 || covered+len(vacuous) != 95 || len(tools) != 95 {
+		t.Errorf("counts: covered=%d vacuous=%d registered=%d, want 86 + 9 == 95 == registered", covered, len(vacuous), len(tools))
 	}
 
 	schemaValAssertOptionalOnlyToolDetected(t)

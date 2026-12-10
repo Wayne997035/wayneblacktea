@@ -471,7 +471,7 @@ description says "See initial_instructions (Per-tool detail) for X".
 ## Session start
 get_today_context (pulled_forward = real candidate work, not FYI) -> resolve_handoff if one is pending ->
 get_project_arch; if last_commit_sha != HEAD, re-read changed files and
-upsert_project_arch.
+upsert_project_arch (summary_truncated -> re-fetch with include_full_summary first).
 
 ## Mandatory
 - Architecture / past decisions -> list_decisions(repo_name) BEFORE answering;

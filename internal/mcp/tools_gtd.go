@@ -200,7 +200,10 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 			"list_tasks",
 			mcp.WithDescription("Lists tasks, optionally filtered by project and status. "+
 				"Supports pagination via limit and offset. "+
-				"Set summary=false to receive full task objects instead of compact summaries. "+
+				"Set summary=false to receive full task objects instead of compact summaries "+
+				// [F1210-05]
+				"(description/context clipped to 500 runes, flagged description_truncated/context_truncated; "+
+				"full text: expand_tools gtd, get_task; NEVER update_task with clipped text). "+
 				"Response also carries a truncated_by_budget flag, independent of has_more: "+
 				"true means this page stopped early due to response size — re-call with a "+
 				"smaller limit (same offset) to keep paging; do not assume the returned rows "+
@@ -340,14 +343,16 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 			mcp.WithString("title", mcp.Description("Updated title"), mcp.MaxLength(2000)),
 			mcp.WithString("description", mcp.Description(
 				"Updated details. REPLACES the stored value entirely — no append/merge; "+
-					"omit to leave unchanged.",
+					// [F1210-05]
+					"omit to leave unchanged. Never truncated list text.",
 			), mcp.MaxLength(10000)),
 			mcp.WithNumber("priority", mcp.Description("Priority 1-5, lower runs first")),
 			mcp.WithNumber("importance", mcp.Description("Importance 1-3, 1=high")),
 			// [F1126-05] enum + short description, same reasoning as add_task.
 			mcp.WithString("assignee", mcp.Description("Owner"), mcp.Enum(gtd.CanonicalActors...), mcp.MaxLength(200)),
 			mcp.WithString("due_date", mcp.Description("RFC3339, e.g. 2026-12-31T00:00:00Z")),
-			mcp.WithString("context", mcp.Description("Discussion background"), mcp.MaxLength(10000)),
+			mcp.WithString("context", mcp.Description("Discussion background. Never truncated list text."), // [F1210-05]
+				mcp.MaxLength(10000)),
 			mcp.WithString("kind",
 				mcp.Description("Task kind"),
 				mcp.Enum("general", "fix-pr", "feature", "refactor", "research", "chore")),
@@ -1086,12 +1091,32 @@ func projectTaskListRows(rows []db.Task, summaryMode bool) (tasks any, returned 
 	// U13 Phase B (tools_gtd.go:772): summary=false returns full db.Task
 	// rows, so each one goes through wrapUntrustedTask the same as
 	// get_task's single-record read (line ~793).
-	wrapped := make([]db.Task, len(rows))
+	// [F1210-05] description/context are then clipped to listDescriptionMaxRunes
+	// with independent *_truncated flags; get_task stays the full-text path.
+	wrapped := make([]taskListRow, len(rows))
 	for i := range rows {
-		wrapped[i] = *wrapUntrustedTask(&rows[i])
+		wrapped[i] = clipTaskListRow(wrapUntrustedTask(&rows[i]))
 	}
 	kept, truncated := truncateListByRuneBudget(wrapped, listRuneBudget)
 	return kept, len(kept), truncated
+}
+
+// taskListRow is list_tasks' summary=false wire row: the full task plus
+// independent flags that make a clipped description / context visible.
+// [F1210-05]
+type taskListRow struct {
+	db.Task
+	DescriptionTruncated bool `json:"description_truncated,omitempty"`
+	ContextTruncated     bool `json:"context_truncated,omitempty"`
+}
+
+// clipTaskListRow clips an already-wrapUntrustedTask'd task's description and
+// context for the list view. [F1210-05]
+func clipTaskListRow(t *db.Task) taskListRow {
+	row := taskListRow{Task: *t}
+	row.Description, row.DescriptionTruncated = clipListDescription(t.Description)
+	row.Context, row.ContextTruncated = clipListDescription(t.Context)
+	return row
 }
 
 func (s *Server) handleListTasks(ctx context.Context, args ListTasksArgs) (*mcp.CallToolResult, error) {

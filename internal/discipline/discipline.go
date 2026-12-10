@@ -142,6 +142,7 @@ var ReadOnlyTools = map[string]bool{
 	"get_active_work":           true,
 	"get_due_reviews":           true,
 	"get_latest_reflection":     true,
+	"get_knowledge":             true, // tools_knowledge.go — GetByID only, no writes. [F1210-07]
 	"get_project":               true,
 	"get_project_arch":          true,
 	"get_task":                  true,

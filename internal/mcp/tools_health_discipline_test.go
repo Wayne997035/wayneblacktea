@@ -448,15 +448,15 @@ func checkReadOnlyAnnotations(t *testing.T, tools map[string]*mcpserver.ServerTo
 }
 
 // TestReadOnlyTools_DisjointFromMutating is [F0930-01]'s structural guard for
-// D1: discipline.ReadOnlyTools MUST contain exactly the 37 tools
-// D1 named, MUST NOT contain expand_tools (deliberately excluded — see its
+// D1: discipline.ReadOnlyTools MUST contain exactly the 38 tools
+// D1 named (37 plus get_knowledge, [F1210-07]), MUST NOT contain expand_tools (deliberately excluded — see its
 // comment on discipline.DeliberatelyExcludedTools), and MUST be disjoint from
 // discipline.MutatingTools. Pure map comparison — no SQLite server needed,
 // unlike TestMCPServer_AllRegisteredToolsClassified above.
 func TestReadOnlyTools_DisjointFromMutating(t *testing.T) {
 	t.Parallel()
-	if len(discipline.ReadOnlyTools) != 37 {
-		t.Errorf("expected 37 read-only tools, got %d", len(discipline.ReadOnlyTools))
+	if len(discipline.ReadOnlyTools) != 38 {
+		t.Errorf("expected 38 read-only tools, got %d", len(discipline.ReadOnlyTools))
 	}
 	if discipline.ReadOnlyTools["expand_tools"] {
 		t.Error("expand_tools MUST NOT be in ReadOnlyTools (D1)")
