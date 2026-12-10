@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
@@ -210,13 +211,21 @@ func safeRun(ctx context.Context, starter RunStarter, id uuid.UUID, text string,
 	return run, nil
 }
 
-// maxLoggedErr bounds the error text in the failure log. Provider bodies are
-// already redacted upstream (internal/llm statusError); this only caps size.
+// maxLoggedErr bounds the error text in the failure log.
 const maxLoggedErr = 512
 
+// boundedErr is the error text for the failure log. A provider error
+// (*llm.Retryable) carries a slice of the provider's response body, which can
+// echo the user's prompt (OpenRouter's moderation 403 returns flagged_input),
+// so only its provider and reason are logged. Any other error is capped at
+// maxLoggedErr bytes. [SE229-05] [SE229-R2-02]
 func boundedErr(err error) string {
 	if err == nil {
 		return ""
+	}
+	var provErr *llm.Retryable
+	if errors.As(err, &provErr) {
+		return "provider " + provErr.Provider + ": " + provErr.Reason
 	}
 	msg := err.Error()
 	if len(msg) > maxLoggedErr {

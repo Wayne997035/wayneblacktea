@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
@@ -255,5 +256,30 @@ func TestFinishRun_LogsFailureWithoutUserText(t *testing.T) {
 	}
 	if strings.Contains(out, "secret-question") {
 		t.Fatalf("failure log leaked the user's text: %q", out)
+	}
+}
+
+// [SE229-R2-02] A provider error carries a slice of the provider's response
+// body (OpenRouter's moderation 403 echoes part of the prompt); the failure
+// log names the provider and reason only.
+func TestFinishRun_ProviderErrorLogsNoBody(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	provErr := &llm.Retryable{
+		Provider: "openrouter", Reason: "http_403",
+		Err: fmt.Errorf(`status 403: {"flagged_input":"secret-fragment"}`),
+	}
+	s := newSession()
+	s.finishRun("q", runtime.Run{}, fmt.Errorf("presence: starter run: %w", provErr))
+
+	out := buf.String()
+	if !strings.Contains(out, "openrouter") || !strings.Contains(out, "http_403") {
+		t.Fatalf("failure log lost the provider and reason: %q", out)
+	}
+	if strings.Contains(out, "secret-fragment") {
+		t.Fatalf("failure log leaked the provider body: %q", out)
 	}
 }
