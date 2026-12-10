@@ -482,8 +482,6 @@ var wrapUntrustedCases = []wrapUntrustedCase{
 		blank:    func() any { return &db.KnowledgeItem{} },
 		invoke:   func(in any) any { return wrapUntrustedKnowledgeItem(in.(*db.KnowledgeItem)) },
 		exemptions: wrapUntrustedFieldExemptions{
-			"Source": "always defaults to the server literal \"manual\" (internal/knowledge/store.go) — " +
-				"add_knowledge exposes no source argument at all",
 			"Type": "closed set validated by validateKnowledgeArgs at write time " +
 				"(article/til/bookmark/zettelkasten)",
 		},
@@ -724,7 +722,7 @@ var knownUnprotectedFields = map[string]string{}
 // non-test callers are project create/update, so neither log_decision nor
 // record_procedure ever went through it. Both fields are now clipSafe'd, so
 // the walker covers them and there is nothing left to exempt.
-const wrapUntrustedAcceptedGapSurface = 44
+const wrapUntrustedAcceptedGapSurface = 43
 
 // TestF171_02_AcceptedGapSurfaceIsTracked prints every entry across the
 // three escape hatches (wrapUntrustedCases' exemptions, its unforgeable, and

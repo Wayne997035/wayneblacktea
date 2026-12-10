@@ -181,6 +181,10 @@ func wrapUntrustedKnowledgeItem(item *db.KnowledgeItem) *db.KnowledgeItem {
 	if len(item.Tags) > 0 {
 		out.Tags = clipSafeSlice(item.Tags, knowledgeTagMaxRunes)
 	}
+	// [PR230 SE230-01] Source is caller-supplied too: POST /api/knowledge
+	// takes it and validateAddKnowledgeRequest never looks at it, so it can
+	// carry a forged fence marker like the fields above.
+	out.Source = clipSafe(item.Source, knowledgeTagMaxRunes)
 	return &out
 }
 
@@ -440,9 +444,10 @@ func buildKnowledgeListEnvelope(rows []db.KnowledgeItem, limit, offset int) know
 	}
 }
 
-// handleGetKnowledge returns one item's full content (bounded only by the
-// existing knowledgeBodyMaxRunes read cap). Read-only; archived items are
-// returned as-is because GetByID has no archived filter. [F1210-07]
+// handleGetKnowledge returns one item's full content (content capped at
+// knowledgeBodyMaxRunes; every other text field gets wrapUntrustedKnowledgeItem's
+// caps). Read-only; archived items are returned as-is because GetByID has no
+// archived filter. [F1210-07]
 func (s *Server) handleGetKnowledge(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	id, errResult := requireUUIDArg(req.GetArguments(), "knowledge_id", "invalid knowledge_id UUID")
 	if errResult != nil {

@@ -20,7 +20,7 @@
 //
 // Usage:
 //
-//	wbt-eval [--provider=claude] [--model=claude-haiku-4-5] [--category=all]
+//	wbt-eval [--provider=claude] [--model=<llm.DefaultClaudeModel>] [--category=all]
 //
 // Exit codes: 0 when every graded case passes, or when ANTHROPIC_API_KEY is
 // unset (see below); 1 when any case fails or a flag/fixture error occurs.
@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/evals"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 )
 
 // allowedProviders is the exhaustive client-side allowlist for --provider
@@ -70,7 +71,8 @@ func run() int {
 
 	provider := flag.String("provider", "claude",
 		"LLM provider name for provider-backed eval cases (allowed: "+strings.Join(allowedProviders, ", ")+")")
-	model := flag.String("model", "claude-haiku-4-5", "model identifier passed to the provider client")
+	// [PR230 R1-02] default follows production's single source, not a literal.
+	model := flag.String("model", llm.DefaultClaudeModel, "model identifier passed to the provider client")
 	category := flag.String("category", evals.CategoryAll,
 		"eval category to run: "+evals.CategoryAll+", "+strings.Join(evals.ProviderEvalCategories, ", "))
 	flag.Parse()
