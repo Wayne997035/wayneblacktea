@@ -204,10 +204,25 @@ func safeRun(ctx context.Context, starter RunStarter, id uuid.UUID, text string,
 	}()
 	run, err = starter.Run(ctx, id, text, hist)
 	if err != nil {
-		// Wrapped for logs only; the client sees error_code, never err text.
+		// finishRun logs it (bounded); the client sees error_code, never err text.
 		return run, fmt.Errorf("presence: starter run: %w", err)
 	}
 	return run, nil
+}
+
+// maxLoggedErr bounds the error text in the failure log. Provider bodies are
+// already redacted upstream (internal/llm statusError); this only caps size.
+const maxLoggedErr = 512
+
+func boundedErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if len(msg) > maxLoggedErr {
+		msg = strings.ToValidUTF8(msg[:maxLoggedErr], "") + "…"
+	}
+	return msg
 }
 
 // finishRun does, inside ONE critical section: append history (completed only)
@@ -217,6 +232,12 @@ func safeRun(ctx context.Context, starter RunStarter, id uuid.UUID, text string,
 // REASONING can never precede this run's READY. [F1209-29] [F1209-31]
 func (s *Session) finishRun(text string, run runtime.Run, err error) {
 	status, code := resultStatus(run, err)
+	if status != string(runtime.StatusCompleted) {
+		// Ops visibility only; never the user's text or the history. [SE229-05]
+		slog.Warn("presence: run ended without an answer",
+			"session", s.id, "status", status, "error_code", code,
+			"finish_reason", string(run.FinishReason), "err", boundedErr(err))
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

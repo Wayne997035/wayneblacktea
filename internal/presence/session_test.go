@@ -1,10 +1,13 @@
 package presence
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	goruntime "runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -232,5 +235,25 @@ func TestPresenceSession_StarterMutatingHistoryDoesNotAffectSession(t *testing.T
 		if got[i].Content != w {
 			t.Fatalf("call 3 history[%d] = %q, want %q (starter mutation leaked)", i, got[i].Content, w)
 		}
+	}
+}
+
+// [SE229-05] A run that ends without an answer leaves one WARN in the server
+// log with the error code, and never the user's text.
+func TestFinishRun_LogsFailureWithoutUserText(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	s := newSession()
+	s.finishRun("secret-question", runtime.Run{}, fmt.Errorf("boom"))
+
+	out := buf.String()
+	if !strings.Contains(out, "run ended without an answer") || !strings.Contains(out, "error_code=runtime_error") {
+		t.Fatalf("no failure log with error_code: %q", out)
+	}
+	if strings.Contains(out, "secret-question") {
+		t.Fatalf("failure log leaked the user's text: %q", out)
 	}
 }
