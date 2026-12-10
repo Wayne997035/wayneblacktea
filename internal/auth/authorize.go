@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -95,6 +96,23 @@ func validateSessionToken(apiKey, token string) bool {
 	}
 	expected := buildTokenValue(apiKey, ts)
 	return hmac.Equal([]byte(token), []byte(expected))
+}
+
+// SessionExpiresAt returns when a session token issued by IssueSession stops
+// being accepted: its issue time plus sessionTokenWindow. It only parses the
+// issue time and does NOT check the signature, so call it only for a token
+// that has already passed Authenticate. A long-lived connection opened with
+// the token uses it to end no later than the credential. [SE229-02]
+func SessionExpiresAt(token string) (time.Time, bool) {
+	ts, _, ok := strings.Cut(token, ".")
+	if !ok || ts == "" {
+		return time.Time{}, false
+	}
+	unixSec, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(unixSec, 0).Add(sessionTokenWindow), true
 }
 
 // buildTokenValue constructs the signed token string: "<ts>.<hmac>".

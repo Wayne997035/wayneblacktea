@@ -337,8 +337,13 @@ func (s *KnowledgeStore) urlDedupCheck(ctx context.Context, url string) error {
 }
 
 // toFTS5Query converts a user search string to an FTS5 MATCH expression.
-// Special characters are stripped; each word gets a * suffix for prefix
-// matching so "conf" matches "configuration" and "config".
+// Each word keeps only FTS5 bareword characters (ASCII letters, digits, '_'
+// and codepoints > 127); anything else outside quotes is a syntax error, so it
+// is dropped. A word left as "AND" / "OR" / "NOT" is an operator, not a
+// bareword, so it is lowercased (the unicode61 tokenizer folds case, so it
+// still matches the same rows). See https://www.sqlite.org/fts5.html section
+// 3.1. Each word gets a * suffix for prefix matching so "conf" matches
+// "configuration" and "config".
 // Returns "" when no usable terms remain (caller should treat as empty result).
 func toFTS5Query(q string) string {
 	if len(q) > 500 {
@@ -347,15 +352,18 @@ func toFTS5Query(q string) string {
 	var terms []string
 	for _, word := range strings.Fields(q) {
 		clean := strings.Map(func(r rune) rune {
-			switch r {
-			case '"', '\'', '^', '*', ':', '-', '+', '(', ')', '.', '\\', '{', '}', 0:
-				return -1
+			if r > 127 || r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				return r
 			}
-			return r
+			return -1
 		}, word)
-		if clean != "" {
-			terms = append(terms, clean+"*")
+		switch clean {
+		case "":
+			continue
+		case "AND", "OR", "NOT":
+			clean = strings.ToLower(clean)
 		}
+		terms = append(terms, clean+"*")
 	}
 	return strings.Join(terms, " ")
 }

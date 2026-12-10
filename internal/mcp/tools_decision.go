@@ -97,21 +97,26 @@ const decisionSummaryMaxRunes = 300
 
 // decisionSummary is list_decisions' default (summary=true) row: exactly five
 // fields — [F1207-01]. context/rationale/alternatives are the heavy fields a
-// caller has to opt into with summary=false.
+// caller has to opt into with summary=false. [F1209-06] Source is filled only
+// when the caller asked for include_auto=true: that is the only listing where
+// manual and system-inferred rows are mixed, so it is the only one where a
+// reader needs to tell them apart. omitempty keeps the default row at five keys.
 type decisionSummary struct {
 	ID        uuid.UUID          `json:"id"`
 	Title     string             `json:"title"`
 	Decision  string             `json:"decision"`
 	RepoName  pgtype.Text        `json:"repo_name"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	Source    string             `json:"source,omitempty"`
 }
 
 // toDecisionSummaries projects already-sanitised rows (output of
 // wrapUntrustedDecisions) down to decisionSummary. Order matters: the clip to
 // decisionSummaryMaxRunes MUST run after sanitisation, otherwise a forged
 // boundary marker straddling the 300-rune cut could survive neutralisation
-// — [F1207-01].
-func toDecisionSummaries(wrapped []db.Decision) []decisionSummary {
+// — [F1207-01]. withSource carries each row's source ("manual" / "auto")
+// [F1209-06].
+func toDecisionSummaries(wrapped []db.Decision, withSource bool) []decisionSummary {
 	out := make([]decisionSummary, len(wrapped))
 	for i := range wrapped {
 		out[i] = decisionSummary{
@@ -120,6 +125,9 @@ func toDecisionSummaries(wrapped []db.Decision) []decisionSummary {
 			Decision:  clipSafe(wrapped[i].Decision, decisionSummaryMaxRunes),
 			RepoName:  wrapped[i].RepoName,
 			CreatedAt: wrapped[i].CreatedAt,
+		}
+		if withSource {
+			out[i].Source = wrapped[i].Source
 		}
 	}
 	return out
@@ -160,7 +168,7 @@ func (s *Server) registerDecisionTools(ms *server.MCPServer) {
 				"Returns {decisions, returned, limit, offset, has_more, truncated_by_budget}; "+
 				"truncated_by_budget=true: cut short by size — keep paging by offset. "+
 				"Rows are summaries by default (id, title, decision clipped to 300 runes, repo_name, "+
-				"created_at); summary=false adds context, rationale, alternatives.",
+				"created_at; plus source when include_auto=true); summary=false adds context, rationale, alternatives.",
 		),
 		mcp.WithBoolean("summary", mcp.Description("Default true. false = full rows")),
 		mcp.WithString("repo_name", mcp.Description("Filter by repository name")),
@@ -303,7 +311,7 @@ func (s *Server) handleListDecisions(ctx context.Context, req mcp.CallToolReques
 	var returned int
 	var truncatedByBudget bool
 	if summaryMode {
-		rows, truncated := truncateListByRuneBudget(toDecisionSummaries(wrapped), listRuneBudget)
+		rows, truncated := truncateListByRuneBudget(toDecisionSummaries(wrapped, p.IncludeAuto), listRuneBudget)
 		kept, returned, truncatedByBudget = rows, len(rows), truncated
 	} else {
 		// [F0930-11] Rune-budget pass, same as the other three list tools.

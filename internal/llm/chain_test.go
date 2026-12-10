@@ -1591,3 +1591,282 @@ func TestChain_F1207_53_ClampsHintTo30Min(t *testing.T) {
 		})
 	}
 }
+
+// ---------------------------------------------------------------------------
+// [F1209-10] [F1209-11] last-provider deadline reserve
+// ---------------------------------------------------------------------------
+
+// reserveOKBody is the success answer the F1209 stubs and servers return.
+const reserveOKBody = `{"ok":true}`
+
+// deadlineStub records the ctx deadline (and ctx.Err) of every call. Answers
+// repeat their last entry; hold makes a call wait for ctx.Done and then fail
+// with a timeout Retryable, like a provider stuck on a slow upstream.
+type deadlineStub struct {
+	name    string
+	answers []seqAnswer
+	hold    bool
+
+	mu     sync.Mutex
+	dls    []time.Time
+	has    []bool
+	ctxErr []error
+}
+
+func (d *deadlineStub) Name() string { return d.name }
+
+func (d *deadlineStub) CompleteJSON(ctx context.Context, _ JSONRequest) (string, error) {
+	dl, ok := ctx.Deadline()
+	d.mu.Lock()
+	d.dls = append(d.dls, dl)
+	d.has = append(d.has, ok)
+	d.ctxErr = append(d.ctxErr, ctx.Err())
+	n := len(d.dls)
+	d.mu.Unlock()
+	if d.hold {
+		<-ctx.Done()
+		return "", &Retryable{Provider: d.name, Reason: reasonTimeout, Err: ctx.Err()}
+	}
+	i := n - 1
+	if i >= len(d.answers) {
+		i = len(d.answers) - 1
+	}
+	return d.answers[i].out, d.answers[i].err
+}
+
+func (d *deadlineStub) callCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.dls)
+}
+
+func (d *deadlineStub) deadline(t *testing.T, call int) (time.Time, bool) {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if call >= len(d.dls) {
+		t.Fatalf("%s: call %d never happened (calls=%d)", d.name, call, len(d.dls))
+	}
+	return d.dls[call], d.has[call]
+}
+
+func failingStub(name string) *deadlineStub {
+	return &deadlineStub{name: name, answers: []seqAnswer{{err: &Retryable{
+		Provider: name, Reason: "http_5xx", Err: errors.New("boom"),
+	}}}}
+}
+
+func okDeadlineStub(name string) *deadlineStub {
+	return &deadlineStub{name: name, answers: []seqAnswer{{out: reserveOKBody}}}
+}
+
+// outerCtx returns a ctx due d from now and its deadline.
+func outerCtx(t *testing.T, d time.Duration) (context.Context, time.Time) {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(d))
+	t.Cleanup(cancel)
+	dl, _ := ctx.Deadline()
+	return ctx, dl
+}
+
+// TestChain_NonLastProviderGetsSubDeadline: the first of two gets outer-6s,
+// the last keeps the outer deadline. Expected values use the literal 6s.
+func TestChain_NonLastProviderGetsSubDeadline(t *testing.T) {
+	// [F1209-10]
+	captureLogsSafe(t)
+	a, b := failingStub("alpha"), okDeadlineStub("beta")
+	ctx, outer := outerCtx(t, 25*time.Second)
+	if _, err := NewChain(a, b).CompleteJSON(ctx, JSONRequest{Task: "t"}); err != nil {
+		t.Fatalf("CompleteJSON: %v", err)
+	}
+	if dl, ok := a.deadline(t, 0); !ok || !dl.Equal(outer.Add(-6*time.Second)) {
+		t.Errorf("first provider deadline = %v (has=%v), want outer-6s = %v", dl, ok, outer.Add(-6*time.Second))
+	}
+	if dl, ok := b.deadline(t, 0); !ok || !dl.Equal(outer) {
+		t.Errorf("last provider deadline = %v (has=%v), want outer = %v", dl, ok, outer)
+	}
+}
+
+// TestChain_OnlyLastProviderKeepsOuterDeadline: of three, only the last is
+// left alone; the first two share outer-6s.
+func TestChain_OnlyLastProviderKeepsOuterDeadline(t *testing.T) {
+	// [F1209-10]
+	captureLogsSafe(t)
+	a, b, c3 := failingStub("alpha"), failingStub("beta"), okDeadlineStub("gamma")
+	ctx, outer := outerCtx(t, 25*time.Second)
+	if _, err := NewChain(a, b, c3).CompleteJSON(ctx, JSONRequest{Task: "t"}); err != nil {
+		t.Fatalf("CompleteJSON: %v", err)
+	}
+	want := outer.Add(-6 * time.Second)
+	for _, s := range []*deadlineStub{a, b} {
+		if dl, ok := s.deadline(t, 0); !ok || !dl.Equal(want) {
+			t.Errorf("%s deadline = %v (has=%v), want %v", s.name, dl, ok, want)
+		}
+	}
+	if dl, ok := c3.deadline(t, 0); !ok || !dl.Equal(outer) {
+		t.Errorf("last provider deadline = %v (has=%v), want outer %v", dl, ok, outer)
+	}
+}
+
+// TestChain_NoOuterDeadlineNoSubDeadline: without an outer deadline no
+// provider gains one.
+func TestChain_NoOuterDeadlineNoSubDeadline(t *testing.T) {
+	// [F1209-10]
+	captureLogsSafe(t)
+	a, b := failingStub("alpha"), okDeadlineStub("beta")
+	if _, err := NewChain(a, b).CompleteJSON(context.Background(), JSONRequest{Task: "t"}); err != nil {
+		t.Fatalf("CompleteJSON: %v", err)
+	}
+	for _, s := range []*deadlineStub{a, b} {
+		if dl, ok := s.deadline(t, 0); ok {
+			t.Errorf("%s got an invented deadline %v", s.name, dl)
+		}
+	}
+}
+
+// TestChain_SingleProviderKeepsOuterDeadline: the only provider is the last.
+func TestChain_SingleProviderKeepsOuterDeadline(t *testing.T) {
+	// [F1209-10]
+	a := okDeadlineStub("alpha")
+	ctx, outer := outerCtx(t, 25*time.Second)
+	if _, err := NewChain(a).CompleteJSON(ctx, JSONRequest{Task: "t"}); err != nil {
+		t.Fatalf("CompleteJSON: %v", err)
+	}
+	if dl, ok := a.deadline(t, 0); !ok || !dl.Equal(outer) {
+		t.Errorf("single provider deadline = %v (has=%v), want outer %v", dl, ok, outer)
+	}
+}
+
+// TestChain_SlowFirstProviderLeavesTimeForLast: A holds until its ctx ends.
+// With 6.3s outer it is cut at 0.3s and B still sees a live ctx.
+func TestChain_SlowFirstProviderLeavesTimeForLast(t *testing.T) {
+	// [F1209-10]
+	captureLogsSafe(t)
+	a, b := &deadlineStub{name: "alpha", hold: true}, okDeadlineStub("beta")
+	ctx, _ := outerCtx(t, 6300*time.Millisecond)
+	c := NewChain(a, b)
+	out, err := c.CompleteJSON(ctx, JSONRequest{Task: "t"})
+	if err != nil || out != reserveOKBody {
+		t.Fatalf("out=%q err=%v, want beta's answer", out, err)
+	}
+	b.mu.Lock()
+	sawErr := b.ctxErr[0]
+	b.mu.Unlock()
+	if sawErr != nil {
+		t.Errorf("last provider saw ctx.Err() = %v, want nil", sawErr)
+	}
+	if h := c.Health()[0]; h.LastReason != reasonTimeout {
+		t.Errorf("first provider LastReason = %q, want %q", h.LastReason, reasonTimeout)
+	}
+}
+
+// TestChain_NonLastSkippedWhenRemainingAtMostReserve: <= 6s left skips the
+// non-last provider, 6s+1ns does not. Remaining times are literal.
+func TestChain_NonLastSkippedWhenRemainingAtMostReserve(t *testing.T) {
+	// [F1209-11]
+	tests := []struct {
+		name      string
+		remaining time.Duration
+		wantA     int
+	}{
+		{"5s skips", 5 * time.Second, 0},
+		{"exactly 6s skips", 6 * time.Second, 0},
+		{"6s+1ns calls", 6*time.Second + time.Nanosecond, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captureLogsSafe(t)
+			a, b := okDeadlineStub("alpha"), okDeadlineStub("beta")
+			c := NewChain(a, b)
+			base := time.Now()
+			c.now = func() time.Time { return base }
+			outer := base.Add(tc.remaining)
+			ctx, cancel := context.WithDeadline(context.Background(), outer)
+			defer cancel()
+			if _, err := c.CompleteJSON(ctx, JSONRequest{Task: "t"}); err != nil {
+				t.Fatalf("CompleteJSON: %v", err)
+			}
+			if a.callCount() != tc.wantA {
+				t.Errorf("alpha calls = %d, want %d", a.callCount(), tc.wantA)
+			}
+			if tc.wantA == 0 {
+				if b.callCount() != 1 {
+					t.Fatalf("beta calls = %d, want 1", b.callCount())
+				}
+				if dl, _ := b.deadline(t, 0); !dl.Equal(outer) {
+					t.Errorf("beta deadline = %v, want whole remaining %v", dl, outer)
+				}
+				return
+			}
+			if dl, _ := a.deadline(t, 0); !dl.Equal(outer.Add(-6 * time.Second)) {
+				t.Errorf("alpha deadline = %v, want %v", dl, outer.Add(-6*time.Second))
+			}
+		})
+	}
+}
+
+// TestChain_DeadlineReservedSkipLeavesNoTrace: a reserve skip writes no
+// health record, no ledger row and no WARN/ERROR, only one Debug line.
+func TestChain_DeadlineReservedSkipLeavesNoTrace(t *testing.T) {
+	// [F1209-11]
+	buf := captureLogsSafe(t)
+	a, b := okDeadlineStub("alpha"), okDeadlineStub("beta")
+	c := NewChain(a, b)
+	rec := &fakeCostRecorder{}
+	c.SetCostRecorder(rec, nil)
+	base := time.Now()
+	c.now = func() time.Time { return base }
+	ctx, cancel := context.WithDeadline(context.Background(), base.Add(5*time.Second))
+	defer cancel()
+	if _, err := c.CompleteJSON(ctx, JSONRequest{Task: "t"}); err != nil {
+		t.Fatalf("CompleteJSON: %v", err)
+	}
+	var alphaRows, betaRows int
+	for _, e := range rec.snapshot() {
+		switch e.params.Model {
+		case "alpha":
+			alphaRows++
+		case "beta":
+			betaRows++
+		}
+	}
+	if alphaRows != 0 || betaRows != 1 {
+		t.Errorf("ledger rows alpha=%d beta=%d, want 0 and 1", alphaRows, betaRows)
+	}
+	h := c.Health()[0]
+	if h.Provider != "alpha" || h.Failures != 0 || h.ConsecutiveFailures != 0 || h.LastReason != "" || h.LastSuccessAt != nil {
+		t.Errorf("alpha health = %+v, want untouched", h)
+	}
+	log := buf.String()
+	if n := countLines(log, "deadline reserved", "provider=alpha", "level=DEBUG"); n != 1 {
+		t.Errorf("debug skip lines = %d, want 1; log:\n%s", n, log)
+	}
+	for _, lvl := range []string{"level=INFO", "level=WARN", "level=ERROR"} {
+		if n := countLines(log, lvl, "provider=alpha"); n != 0 {
+			t.Errorf("%d %s line(s) mention alpha:\n%s", n, lvl, log)
+		}
+	}
+}
+
+// TestChain_HTTP400RetryKeepsSubDeadline: the same-provider http_400 retry
+// runs under the same outer-6s deadline as the first attempt.
+func TestChain_HTTP400RetryKeepsSubDeadline(t *testing.T) {
+	// [F1209-10]
+	captureLogsSafe(t)
+	a := &deadlineStub{name: "alpha", answers: []seqAnswer{http400(), {out: reserveOKBody}}}
+	b := okDeadlineStub("beta")
+	ctx, outer := outerCtx(t, 25*time.Second)
+	out, err := NewChain(a, b).CompleteJSON(ctx, JSONRequest{Task: "t"})
+	if err != nil || out != reserveOKBody {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	if a.callCount() != 2 || b.callCount() != 0 {
+		t.Fatalf("alpha calls=%d beta calls=%d, want 2 and 0", a.callCount(), b.callCount())
+	}
+	want := outer.Add(-6 * time.Second)
+	for i := 0; i < 2; i++ {
+		if dl, ok := a.deadline(t, i); !ok || !dl.Equal(want) {
+			t.Errorf("alpha attempt %d deadline = %v (has=%v), want %v", i+1, dl, ok, want)
+		}
+	}
+}

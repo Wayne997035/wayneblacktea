@@ -409,3 +409,101 @@ func TestBuildChainFromEnv_SE221_01_MalformedBaseURLNoSecret(t *testing.T) {
 		}
 	})
 }
+
+// ---------------------------------------------------------------------------
+// [F1209-22] BuildGenerateClientsFromEnv
+// ---------------------------------------------------------------------------
+
+var generateEnvKeys = []string{
+	"AI_PROVIDER", "AI_FALLBACK_PROVIDERS",
+	"CLAUDE_API_KEY",
+	"OPENROUTER_API_KEY", "OPENROUTER_MODEL", "OPENROUTER_MODELS",
+	"GROQ_API_KEY", "GROQ_MODEL",
+	"OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_MODEL", "OPENAI_COMPATIBLE_API_KEY",
+}
+
+func setGenerateEnv(t *testing.T, env map[string]string) {
+	t.Helper()
+	for _, k := range generateEnvKeys {
+		t.Setenv(k, "")
+	}
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+}
+
+func generateNames(cs []GenerateClient) []string {
+	out := make([]string, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, c.Name())
+	}
+	return out
+}
+
+func TestBuildGenerateClientsFromEnv_ThreeProviders(t *testing.T) {
+	// [F1209-22] default order claude -> openrouter -> groq.
+	setGenerateEnv(t, map[string]string{"CLAUDE_API_KEY": "c", "OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "g"})
+	got := BuildGenerateClientsFromEnv()
+	if want := []string{claudeProviderName, provOpenRouter, provGroq}; !reflect.DeepEqual(generateNames(got), want) {
+		t.Errorf("names = %v, want %v", generateNames(got), want)
+	}
+}
+
+func TestBuildGenerateClientsFromEnv_OnlyOpenRouterAndGroq(t *testing.T) {
+	// [F1209-22] a missing Claude key is skipped, not an error.
+	setGenerateEnv(t, map[string]string{"OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "g", "OPENROUTER_MODELS": "a,b"})
+	got := BuildGenerateClientsFromEnv()
+	if want := []string{provOpenRouter, provGroq}; !reflect.DeepEqual(generateNames(got), want) {
+		t.Errorf("names = %v, want %v", generateNames(got), want)
+	}
+	// Separate instances from the Chain's: no shared OpenRouter pointer.
+	chain := BuildChainFromEnv()
+	for _, jc := range chain.providers {
+		if g, ok := any(jc).(GenerateClient); ok && g == got[0] {
+			t.Error("generate client shares a pointer with the Chain's instance")
+		}
+	}
+}
+
+func TestBuildGenerateClientsFromEnv_NoKeys_Empty(t *testing.T) {
+	// [F1209-22]
+	setGenerateEnv(t, nil)
+	got := BuildGenerateClientsFromEnv()
+	if got == nil || len(got) != 0 {
+		t.Errorf("got %v (nil=%v), want a non-nil empty slice", got, got == nil)
+	}
+}
+
+func TestBuildGenerateClientsFromEnv_RespectsOrder(t *testing.T) {
+	// [F1209-22] AI_FALLBACK_PROVIDERS order wins; AI_PROVIDER narrows to one;
+	// openai-compatible is never a candidate.
+	keys := map[string]string{"CLAUDE_API_KEY": "c", "OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "g"}
+	cases := []struct {
+		name string
+		env  map[string]string
+		want []string
+	}{
+		{"fallback_order", map[string]string{"AI_FALLBACK_PROVIDERS": "groq,openrouter"}, []string{provGroq, provOpenRouter}},
+		{"single_provider", map[string]string{"AI_PROVIDER": "groq"}, []string{provGroq}},
+		{"openai_compatible_excluded", map[string]string{
+			"AI_FALLBACK_PROVIDERS":      "openai-compatible,groq",
+			"OPENAI_COMPATIBLE_BASE_URL": "http://public-api.test:11434",
+			"OPENAI_COMPATIBLE_MODEL":    "llama3.2",
+		}, []string{provGroq}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{}
+			for k, v := range keys {
+				env[k] = v
+			}
+			for k, v := range tc.env {
+				env[k] = v
+			}
+			setGenerateEnv(t, env)
+			if got := generateNames(BuildGenerateClientsFromEnv()); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("names = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

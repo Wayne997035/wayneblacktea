@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -633,5 +634,230 @@ func TestProviders429_F1207_32_HeaderOnly(t *testing.T) {
 			})
 		}
 		srv.Close()
+	}
+}
+
+// ---------------------------------------------------------------------------
+// [F1209-07..09] reasoning off by default, mandatory-400 resend
+// ---------------------------------------------------------------------------
+
+// reasoningServer records every request body. When mandatory is true it
+// answers the flint-style 400 for any body that carries a "reasoning" key and
+// 200 for the rest; when false it always answers 200.
+type reasoningServer struct {
+	*httptest.Server
+	mu     sync.Mutex
+	bodies []map[string]any
+}
+
+func newReasoningServer(t *testing.T, mandatory bool) *reasoningServer {
+	t.Helper()
+	rs := &reasoningServer{}
+	rs.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		rs.mu.Lock()
+		rs.bodies = append(rs.bodies, body)
+		rs.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if _, has := body["reasoning"]; mandatory && has {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(mandatoryBody))
+			return
+		}
+		_, _ = w.Write([]byte(makeOpenRouterResponse(reserveOKBody)))
+	}))
+	t.Cleanup(rs.Close)
+	return rs
+}
+
+func (rs *reasoningServer) snapshot() []map[string]any {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return append([]map[string]any(nil), rs.bodies...)
+}
+
+var reasoningReq = JSONRequest{Task: "t", System: "sys", User: "user", MaxTokens: 100, JSONMode: true}
+
+// TestOpenRouter_SendsReasoningDisabledByDefault: a fresh client puts
+// reasoning {enabled:false} on the wire.
+func TestOpenRouter_SendsReasoningDisabledByDefault(t *testing.T) {
+	// [F1209-07]
+	srv := newReasoningServer(t, false)
+	c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
+	if _, err := c.CompleteJSON(context.Background(), reasoningReq); err != nil {
+		t.Fatalf("CompleteJSON: %v", err)
+	}
+	got := srv.snapshot()
+	if len(got) != 1 {
+		t.Fatalf("requests = %d, want 1", len(got))
+	}
+	r, ok := got[0]["reasoning"].(map[string]any)
+	if !ok {
+		t.Fatalf("body has no reasoning object: %#v", got[0])
+	}
+	if r["enabled"] != false || len(r) != 1 {
+		t.Errorf("reasoning = %#v, want exactly {enabled:false}", r)
+	}
+}
+
+// TestOpenRouter_ReasoningMandatory400ResendsWithoutReasoning: the 400 is
+// answered inside the same call by one resend without the key.
+func TestOpenRouter_ReasoningMandatory400ResendsWithoutReasoning(t *testing.T) {
+	// [F1209-08]
+	captureLogsSafe(t)
+	srv := newReasoningServer(t, true)
+	c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
+	out, err := c.CompleteJSON(context.Background(), reasoningReq)
+	if err != nil || out != reserveOKBody {
+		t.Fatalf("out=%q err=%v, want the resent 200", out, err)
+	}
+	got := srv.snapshot()
+	if len(got) != 2 {
+		t.Fatalf("requests = %d, want exactly 2", len(got))
+	}
+	if _, has := got[0]["reasoning"]; !has {
+		t.Error("first request lacks reasoning")
+	}
+	if _, has := got[1]["reasoning"]; has {
+		t.Errorf("resent request still carries reasoning: %#v", got[1]["reasoning"])
+	}
+}
+
+// TestOpenRouter_ReasoningMandatorySticky: after the flag is set a later call
+// is one POST without the key.
+func TestOpenRouter_ReasoningMandatorySticky(t *testing.T) {
+	// [F1209-08]
+	captureLogsSafe(t)
+	srv := newReasoningServer(t, true)
+	c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
+	for i := 0; i < 2; i++ {
+		if _, err := c.CompleteJSON(context.Background(), reasoningReq); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	got := srv.snapshot()
+	if len(got) != 3 {
+		t.Fatalf("requests = %d, want 3 (2 for the first call, 1 for the second)", len(got))
+	}
+	if _, has := got[2]["reasoning"]; has {
+		t.Error("third request carries reasoning despite the sticky flag")
+	}
+	if !c.reasoning.Mandatory() {
+		t.Error("gate not mandatory after the 400")
+	}
+}
+
+// TestOpenRouter_Other400IsNotResent: an unrelated 400 stays http_400, one
+// request, gate untouched.
+func TestOpenRouter_Other400IsNotResent(t *testing.T) {
+	// [F1209-09]
+	var reqs int
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		reqs++
+		mu.Unlock()
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"invalid model"}}`))
+	}))
+	defer srv.Close()
+	c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
+	_, err := c.CompleteJSON(context.Background(), reasoningReq)
+	var re *Retryable
+	if !errors.As(err, &re) || re.Reason != "http_400" {
+		t.Fatalf("err = %v, want *Retryable http_400", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if reqs != 1 {
+		t.Errorf("requests = %d, want 1", reqs)
+	}
+	if c.reasoning.Mandatory() {
+		t.Error("gate marked mandatory by an unrelated 400")
+	}
+}
+
+// TestOpenRouter_MandatoryWarnsOnce: three calls, one "reasoning mandatory" log.
+func TestOpenRouter_MandatoryWarnsOnce(t *testing.T) {
+	// [F1209-08]
+	buf := captureLogsSafe(t)
+	srv := newReasoningServer(t, true)
+	c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
+	for i := 0; i < 3; i++ {
+		if _, err := c.CompleteJSON(context.Background(), reasoningReq); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	if n := countLines(buf.String(), "reasoning mandatory"); n != 1 {
+		t.Errorf("'reasoning mandatory' log lines = %d, want 1; log:\n%s", n, buf.String())
+	}
+
+	// The sequential calls above only reach MarkMandatory once (the flag is
+	// sticky afterwards), so they cannot tell a once-only guard from none.
+	// Hit the gate directly: 5 sequential marks, then 8 concurrent ones.
+	for i := 0; i < 5; i++ {
+		c.reasoning.MarkMandatory(c.Name())
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			c.reasoning.MarkMandatory(c.Name())
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if n := countLines(buf.String(), "reasoning mandatory"); n != 1 {
+		t.Errorf("after repeated and concurrent marks, 'reasoning mandatory' log lines = %d, want 1; log:\n%s", n, buf.String())
+	}
+}
+
+// TestOpenRouter_ReasoningGateConcurrent: 20 callers share one fresh client
+// against a mandatory server. All succeed, and once the flag is visible no
+// request carries the key. Run with -race.
+func TestOpenRouter_ReasoningGateConcurrent(t *testing.T) {
+	// [F1209-08]
+	captureLogsSafe(t)
+	srv := newReasoningServer(t, true)
+	c := newTestOpenRouterClient(t, srv.URL, "openrouter/free", nil)
+	const callers = 20
+	start := make(chan struct{})
+	errs := make(chan error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := c.CompleteJSON(context.Background(), reasoningReq)
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("concurrent call failed: %v", err)
+		}
+	}
+	if !c.reasoning.Mandatory() {
+		t.Fatal("gate not mandatory after the concurrent calls")
+	}
+	before := len(srv.snapshot())
+	if _, err := c.CompleteJSON(context.Background(), reasoningReq); err != nil {
+		t.Fatalf("call after flag: %v", err)
+	}
+	got := srv.snapshot()
+	if len(got) != before+1 {
+		t.Fatalf("post-flag call made %d requests, want 1", len(got)-before)
+	}
+	if _, has := got[len(got)-1]["reasoning"]; has {
+		t.Error("request after the flag still carries reasoning")
 	}
 }

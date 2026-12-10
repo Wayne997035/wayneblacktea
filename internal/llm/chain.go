@@ -212,7 +212,7 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 		return "", ErrNoProviders
 	}
 	attempts := make([]FailedAttempt, 0, len(c.providers))
-	for _, p := range c.providers {
+	for idx, p := range c.providers {
 		// [F1207-33] A provider that answered 429 with a retry time is skipped
 		// until that time. [F1207-34] A skip is not a call and not a failure:
 		// no health record, no ledger row, no INFO/WARN/ERROR, and it does not
@@ -221,16 +221,25 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			attempts = append(attempts, skipped)
 			continue
 		}
+		// [F1209-10] A non-last provider gets the outer deadline minus the
+		// reserve, so a slow one cannot eat the time the last provider needs.
+		// [F1209-11] With <= reserve left it is skipped instead.
+		turnCtx, endTurn, reserved, isReserved := c.reserveForLast(ctx, idx, req.Task, p.Name())
+		if isReserved {
+			attempts = append(attempts, reserved)
+			continue
+		}
 		retried := false
 		for {
 			start := c.now()
-			call := completeWithUsage(ctx, p, req)
+			call := completeWithUsage(turnCtx, p, req)
 			out, usage, err := call.out, call.usage, call.err
 			latency := c.now().Sub(start)
 			// [F1207-08] every provider call is recorded — failures and the
 			// http_400 retry included — so the ledger shows what was spent.
 			c.recordCost(ctx, p, req, usage)
 			if err == nil {
+				endTurn()
 				c.dispatch(ctx, c.health.recordSuccess(p.Name(), modelOf(p), c.now()))
 				slog.Info(
 					"llm: provider ok",
@@ -276,6 +285,7 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			attempts = append(attempts, FailedAttempt{Provider: p.Name(), Reason: reason, Err: err})
 			break
 		}
+		endTurn()
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// Caller cancelled / deadline exceeded — stop trying to be helpful.
 			return "", fmt.Errorf("llm chain aborted: %w", ctxErr)
@@ -300,6 +310,53 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 		"detail", finalErr.Error(),
 	)
 	return "", finalErr
+}
+
+// lastProviderReserve is the slice of the caller's deadline kept back for the
+// last provider in the chain. [F1209-10] Groq's slowest drafter call in
+// production took 4531ms (96 samples), so 6s is that bound plus margin.
+const lastProviderReserve = 6 * time.Second
+
+// reasonDeadlineReserved labels a FailedAttempt for a non-last provider the
+// chain skipped because the caller's remaining time was within the reserve.
+// [F1209-11]
+const reasonDeadlineReserved = "deadline_reserved"
+
+// reserveForLast returns the ctx to run provider idx under, plus the cancel
+// that ends its turn (never nil; call it exactly when the turn is over). The
+// last provider, a single-provider chain and a ctx without a deadline get the
+// outer ctx untouched. [F1209-10] Any other provider gets a sub ctx due at
+// outer deadline - lastProviderReserve, shared by its same-provider http_400
+// retry; the caller still checks the OUTER ctx, so a sub-deadline timeout
+// falls through to the next provider. [F1209-11] When the remaining time is
+// <= the reserve the provider is skipped (reported as the bool): a sub
+// deadline that has already passed would fail instantly and cost a WARN, a
+// health failure and a ledger row for nothing. The skip, like the cooldown
+// skip, is one Debug line and nothing else.
+func (c *Chain) reserveForLast(
+	ctx context.Context, idx int, task, name string,
+) (context.Context, context.CancelFunc, FailedAttempt, bool) {
+	noop := func() {}
+	dl, hasDL := ctx.Deadline()
+	if idx >= len(c.providers)-1 || !hasDL {
+		return ctx, noop, FailedAttempt{}, false
+	}
+	remaining := dl.Sub(c.now())
+	if remaining <= lastProviderReserve {
+		slog.Debug(
+			"llm: provider skipped, deadline reserved for the last provider",
+			"task", task,
+			"provider", name,
+			"remaining_ms", remaining.Milliseconds(),
+		)
+		return ctx, noop, FailedAttempt{
+			Provider: name,
+			Reason:   reasonDeadlineReserved,
+			Err:      &Retryable{Provider: name, Reason: reasonDeadlineReserved},
+		}, true
+	}
+	sub, cancel := context.WithDeadline(ctx, dl.Add(-lastProviderReserve))
+	return sub, cancel, FailedAttempt{}, false
 }
 
 // allCoolingDown reports whether every attempt was a cooldown skip.

@@ -10,7 +10,8 @@
     "calendar": "Calendar",
     "proposals": "Proposals",
     "candidates": "Completion candidates",
-    "vision": "Vision"
+    "vision": "Vision",
+    "presence": "Presence"
   },
   "dashboard": {
     "greeting": {
@@ -512,5 +513,41 @@
     "degraded": "LLM degraded (fallback in use)",
     "degradedWith": "LLM degraded — {{failing}} (fallback in use)",
     "providerFailing": "{{provider}}({{model}}) failing: {{reason}}"
+  },
+  "presence": {
+    "title": "Presence",
+    "placeholder": "Type a message",
+    "send": "Send",
+    "reloadHint": "Reloading starts a new conversation",
+    "degraded": "Connection lost. Reload the page to start a new conversation.",
+    "connecting": "Connecting…",
+    "stepLine": "Working… step {{turn}}",
+    "transcript": "Conversation",
+    "you": "You",
+    "assistant": "Assistant",
+    "error": {
+      "busy": "A reply is still in progress. Please wait.",
+      "invalid_text": "That message could not be sent. Check its length and try again.",
+      "model_error": "The model failed to answer. Please try again.",
+      "runtime_unavailable": "The assistant is not available right now.",
+      "generic": "Something went wrong. Please try again."
+    },
+    "core": {
+      "label": "Presence state",
+      "READY": "Ready",
+      "LISTENING": "Listening",
+      "OBSERVING": "Observing",
+      "RETRIEVING": "Retrieving",
+      "REASONING": "Reasoning",
+      "ACTING": "Acting",
+      "VERIFYING": "Verifying",
+      "WAITING_APPROVAL": "Waiting for approval",
+      "SPEAKING": "Speaking",
+      "DEGRADED": "Degraded",
+      "ERROR": "Error",
+      "CONNECTING": "Connecting",
+      "OFFLINE": "Offline",
+      "UNKNOWN": "Unknown state"
+    }
   }
 }

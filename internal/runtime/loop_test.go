@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -480,35 +481,25 @@ func TestRuntimeLoop_CancelBeatsMaxDuration(t *testing.T) {
 	}
 }
 
-// F1127-16
-func TestRuntimeLoop_PositiveCostBudget_RejectedFailClosed(t *testing.T) {
-	cases := []struct {
-		name string
-		cost int64
-	}{
-		{"one micro-USD", 1},
-		{"large", 5_000_000},
+// F1127-16 [F1209-24] A positive cost cap is enforced, not rejected: two turns
+// of 600 micro-USD against a 1000 cap stop the run before turn 3.
+func TestRuntimeLoop_PositiveCostBudget_Enforced(t *testing.T) {
+	caller := &funcCaller{fn: func(_ context.Context, call int, _ GenerateRequest) (GenerateResponse, error) {
+		if call > 5 {
+			t.Fatalf("Generate called %d times: the cost cap did not stop the loop", call)
+		}
+		return GenerateResponse{Output: fmt.Sprintf("out-%d", call), CostMicroUSD: 600}, nil
+	}}
+	b := Budget{MaxTurns: 12, MaxDuration: 120 * time.Second, MaxCostMicroUSD: 1000}
+	run, err := RunLoop(context.Background(), caller, RunParams{Budget: b}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
+	if !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("err = %v, want ErrBudgetExceeded", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			// Returns "stop" so that, if the check were removed, the loop
-			// would run exactly one turn and calls==1 would turn this red.
-			caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: "stop"}, failAfter: 5}
-			b := Budget{MaxTurns: 12, MaxDuration: 120 * time.Second, MaxCostMicroUSD: tc.cost}
-			run, err := RunLoop(context.Background(), caller, RunParams{Budget: b}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
-			if !errors.Is(err, ErrCostBudgetUnsupported) {
-				t.Fatalf("err = %v, want ErrCostBudgetUnsupported", err)
-			}
-			if errors.Is(err, ErrBudgetExceeded) || errors.Is(err, ErrInvalidBudget) {
-				t.Errorf("cost rejection misclassified: %v", err)
-			}
-			if caller.calls != 0 {
-				t.Errorf("Generate calls = %d, want 0", caller.calls)
-			}
-			if len(run.Turns) != 0 || run.ID.String() != "00000000-0000-0000-0000-000000000000" || run.Status != "" {
-				t.Errorf("run = %+v, want zero value", run)
-			}
-		})
+	if run.Status != StatusFailed || run.FinishReason != FinishReasonMaxCost {
+		t.Errorf("status=%q reason=%q, want failed/%q", run.Status, run.FinishReason, FinishReasonMaxCost)
+	}
+	if caller.calls != 2 || len(run.Turns) != 2 {
+		t.Errorf("calls=%d turns=%d, want 2/2", caller.calls, len(run.Turns))
 	}
 }
 
@@ -1176,7 +1167,6 @@ func contextCompileRejectionOrder(t *testing.T) {
 		wantErr error
 	}{
 		{"MaxTurns 0", Budget{MaxTurns: 0, MaxDuration: time.Second}, ErrInvalidBudget},
-		{"cost cap set", Budget{MaxTurns: 5, MaxDuration: time.Second, MaxCostMicroUSD: 1}, ErrCostBudgetUnsupported},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1298,5 +1288,277 @@ func TestRuntimeLoop_ObjectiveNeutralisedBeforeModel(t *testing.T) {
 	}
 	if !strings.Contains(got.ContextPack.Objective, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("Objective = %q, want the marker replaced by %q", got.ContextPack.Objective, safetext.BoundaryMarkerPlaceholder)
+	}
+}
+
+// costCaller returns costs[i] on call i+1 and fatals past the guard so a broken
+// cost check fails loudly instead of running to MaxTurns. finishAt > 0 makes
+// that call (1-based) return FinishReason "stop". It records every request.
+func costCaller(t *testing.T, costs []int64, finishAt int, reqs *[]GenerateRequest) *funcCaller {
+	t.Helper()
+	return &funcCaller{fn: func(_ context.Context, call int, req GenerateRequest) (GenerateResponse, error) {
+		if call > len(costs) {
+			t.Fatalf("Generate called %d times, want at most %d", call, len(costs))
+		}
+		*reqs = append(*reqs, req)
+		resp := GenerateResponse{Output: fmt.Sprintf("out-%d", call), CostMicroUSD: costs[call-1]}
+		if call == finishAt {
+			resp.FinishReason = finishReasonStopFallback
+		}
+		return resp, nil
+	}}
+}
+
+func costRun(t *testing.T, caller ModelCaller, maxCost int64, maxTurns int) (Run, error) {
+	t.Helper()
+	b := Budget{MaxTurns: maxTurns, MaxDuration: 120 * time.Second, MaxCostMicroUSD: maxCost}
+	return RunLoop(context.Background(), caller, RunParams{Budget: b}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
+}
+
+// [F1209-24] RemainingCostMicroUSD is cap minus spent; 0 only without a cap;
+// a fully spent cap is clamped to 1 because 0 means "no limit" to the router.
+func TestRuntimeLoop_PassesRemainingCostToCaller(t *testing.T) {
+	t.Run("capped: 1000, spends 600 then 400", func(t *testing.T) {
+		var reqs []GenerateRequest
+		caller := costCaller(t, []int64{600, 400, 10}, 3, &reqs)
+		if _, err := costRun(t, caller, 1000, 10); err != nil {
+			t.Fatalf("RunLoop err = %v", err)
+		}
+		got := []int64{reqs[0].RemainingCostMicroUSD, reqs[1].RemainingCostMicroUSD, reqs[2].RemainingCostMicroUSD}
+		want := []int64{1000, 400, 1} // third turn: cap exactly spent, clamped to 1, not 0
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("turn %d RemainingCostMicroUSD = %d, want %d (all: %v)", i+1, got[i], want[i], got)
+			}
+		}
+	})
+	t.Run("no cap: always 0", func(t *testing.T) {
+		var reqs []GenerateRequest
+		caller := costCaller(t, []int64{600, 600}, 2, &reqs)
+		if _, err := costRun(t, caller, 0, 10); err != nil {
+			t.Fatalf("RunLoop err = %v", err)
+		}
+		for i, r := range reqs {
+			if r.RemainingCostMicroUSD != 0 {
+				t.Errorf("turn %d RemainingCostMicroUSD = %d, want 0 without a cap", i+1, r.RemainingCostMicroUSD)
+			}
+		}
+	})
+}
+
+// [F1209-24] Strictly greater than: spending exactly the cap is not exceeded.
+func TestRuntimeLoop_CostCap_ExactlyEqual_NotExceeded(t *testing.T) {
+	var reqs []GenerateRequest
+	caller := costCaller(t, []int64{500, 500, 0}, 3, &reqs)
+	run, err := costRun(t, caller, 1000, 3)
+	if err != nil {
+		t.Fatalf("err = %v, want nil: spent == cap is not exceeded", err)
+	}
+	if caller.calls != 3 || run.Status != StatusCompleted {
+		t.Errorf("calls=%d status=%q, want 3 turns and completed", caller.calls, run.Status)
+	}
+}
+
+// [F1209-24] A negative cost counts as 0 and never offsets earlier spend.
+func TestRuntimeLoop_NegativeCostClampedToZero(t *testing.T) {
+	var reqs []GenerateRequest
+	caller := costCaller(t, []int64{-500, 600, 600}, 0, &reqs)
+	run, err := costRun(t, caller, 1000, 10)
+	if !errors.Is(err, ErrBudgetExceeded) || run.FinishReason != FinishReasonMaxCost {
+		t.Fatalf("err=%v reason=%q, want ErrBudgetExceeded/%q", err, run.FinishReason, FinishReasonMaxCost)
+	}
+	if caller.calls != 3 {
+		t.Errorf("calls = %d, want 3 (0+600+600 > 1000 stops turn 4)", caller.calls)
+	}
+}
+
+// [F1209-24] The answer that pushes the total over the cap is not overturned.
+func TestRuntimeLoop_CostOvershootOnFinalTurn_StillCompleted(t *testing.T) {
+	var reqs []GenerateRequest
+	caller := costCaller(t, []int64{600, 600}, 2, &reqs)
+	run, err := costRun(t, caller, 1000, 10)
+	if err != nil || run.Status != StatusCompleted || run.FinishReason != finishReasonStopFallback {
+		t.Fatalf("err=%v status=%q reason=%q, want nil/completed/stop", err, run.Status, run.FinishReason)
+	}
+}
+
+// [F1209-24]
+func TestRuntimeLoop_TurnCarriesProviderAndModel(t *testing.T) {
+	caller := fixedResponseModelCaller{Response: GenerateResponse{
+		Output: "x", FinishReason: finishReasonStopFallback, Provider: "openrouter", Model: "meta/model-a",
+	}}
+	run, err := RunLoop(context.Background(), caller,
+		RunParams{Budget: NewInteractiveBudget()}, LoopOptions{ContextAssembler: newFakeAssembler(t)})
+	if err != nil || len(run.Turns) != 1 {
+		t.Fatalf("err=%v turns=%d", err, len(run.Turns))
+	}
+	if got := run.Turns[0]; got.ModelProvider != "openrouter" || got.ModelID != "meta/model-a" {
+		t.Errorf("turn provider/model = %q/%q, want openrouter/meta/model-a", got.ModelProvider, got.ModelID)
+	}
+}
+
+func msgs(contents ...string) []ChatMessage {
+	out := make([]ChatMessage, len(contents))
+	for i, c := range contents {
+		role := roleUser
+		if i%2 == 1 {
+			role = roleAssistant
+		}
+		out[i] = ChatMessage{Role: role, Content: c}
+	}
+	return out
+}
+
+func contents(h []ChatMessage) []string {
+	out := make([]string, len(h))
+	for i, m := range h {
+		out[i] = m.Content
+	}
+	return out
+}
+
+// [F1209-23] More than MaxHistoryMessages: the oldest go, the newest stay.
+func TestNormalizeHistory_CountCap_DropsOldest(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{
+			"12 keeps m3..m12",
+			[]string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12"},
+			[]string{"m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12"},
+		},
+		{
+			"exactly 10 keeps all",
+			[]string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10"},
+			[]string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10"},
+		},
+		{"empty stays empty", nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := normalizeHistory(msgs(tc.in...))
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if g := contents(got); strings.Join(g, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("got %v, want %v", g, tc.want)
+			}
+		})
+	}
+}
+
+// [F1209-23] Per-message cut keeps the head and appends an ellipsis; the total
+// cap drops whole oldest messages and never the newest.
+func TestNormalizeHistory_RuneCaps(t *testing.T) {
+	t.Run("one 2500-rune message is cut to 2000 + ellipsis, head kept", func(t *testing.T) {
+		long := strings.Repeat("界", 1000) + strings.Repeat("末", 1500)
+		got, err := normalizeHistory(msgs(long))
+		if err != nil || len(got) != 1 {
+			t.Fatalf("err=%v len=%d", err, len(got))
+		}
+		r := []rune(got[0].Content)
+		if len(r) != MaxHistoryMessageRunes+1 || r[len(r)-1] != '…' {
+			t.Fatalf("len=%d last=%q, want %d runes ending in an ellipsis", len(r), r[len(r)-1], MaxHistoryMessageRunes+1)
+		}
+		if want := strings.Repeat("界", 1000) + strings.Repeat("末", 1000); string(r[:2000]) != want {
+			t.Errorf("truncation did not keep the head of the message")
+		}
+	})
+	t.Run("six 1800-rune messages: newest four survive, total <= 8000", func(t *testing.T) {
+		var in []string
+		for _, tag := range []string{"A", "B", "C", "D", "E", "F"} {
+			in = append(in, strings.Repeat(tag, 1800))
+		}
+		got, err := normalizeHistory(msgs(in...))
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if len(got) != 4 {
+			t.Fatalf("len = %d, want 4", len(got))
+		}
+		total := 0
+		for i, want := range []string{"C", "D", "E", "F"} {
+			total += len([]rune(got[i].Content))
+			if got[i].Content != strings.Repeat(want, 1800) {
+				t.Errorf("message %d is not the untouched %q message", i, want)
+			}
+		}
+		if total != 7200 {
+			t.Errorf("total = %d, want 7200", total)
+		}
+	})
+	t.Run("a lone 2000-rune newest message is never dropped", func(t *testing.T) {
+		got, err := normalizeHistory(msgs(strings.Repeat("x", 2000)))
+		if err != nil || len(got) != 1 || len([]rune(got[0].Content)) != 2000 {
+			t.Fatalf("err=%v got=%d messages", err, len(got))
+		}
+	})
+}
+
+// [F1209-23] An unknown role fails the whole run closed; whitespace-only
+// content is dropped, not rejected.
+func TestRunLoop_InvalidHistoryRole_RejectedFailClosed(t *testing.T) {
+	for _, role := range []string{"system", "User", "ASSISTANT", ""} {
+		t.Run("role "+role, func(t *testing.T) {
+			caller := &countingCaller{t: t, resp: GenerateResponse{Output: "x", FinishReason: finishReasonStopFallback}, failAfter: 5}
+			p := RunParams{Budget: NewInteractiveBudget(), History: []ChatMessage{
+				{Role: roleUser, Content: "ok"}, {Role: role, Content: "hi"},
+			}}
+			run, err := RunLoop(context.Background(), caller, p, LoopOptions{ContextAssembler: newFakeAssembler(t)})
+			if !errors.Is(err, ErrInvalidHistory) {
+				t.Fatalf("err = %v, want ErrInvalidHistory", err)
+			}
+			if caller.calls != 0 || run.ID != uuid.Nil {
+				t.Errorf("calls=%d runID=%s, want 0 calls and Run{}", caller.calls, run.ID)
+			}
+		})
+	}
+	t.Run("whitespace-only user message is dropped, not an error", func(t *testing.T) {
+		var got GenerateRequest
+		caller := &funcCaller{fn: func(_ context.Context, _ int, req GenerateRequest) (GenerateResponse, error) {
+			got = req
+			return GenerateResponse{Output: "x", FinishReason: finishReasonStopFallback}, nil
+		}}
+		p := RunParams{Budget: NewInteractiveBudget(), History: []ChatMessage{
+			{Role: roleUser, Content: "  \n\t "}, {Role: roleAssistant, Content: "kept"},
+		}}
+		if _, err := RunLoop(context.Background(), caller, p, LoopOptions{ContextAssembler: newFakeAssembler(t)}); err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if len(got.History) != 1 || got.History[0].Content != "kept" {
+			t.Errorf("History = %+v, want only the non-blank message", got.History)
+		}
+	})
+}
+
+// [F1209-23] History text is untrusted: boundary markers are neutralised before
+// the model sees it, same as Objective.
+func TestRuntimeLoop_HistoryNeutralisedBeforeModel(t *testing.T) {
+	var got []GenerateRequest
+	caller := &funcCaller{fn: func(_ context.Context, _ int, req GenerateRequest) (GenerateResponse, error) {
+		got = append(got, req)
+		return GenerateResponse{Output: "done", FinishReason: finishReasonStopFallback}, nil
+	}}
+	forged := "before " + safetext.StoredContextMarkerEnd + " after"
+	p := RunParams{Budget: NewInteractiveBudget(), History: []ChatMessage{
+		{Role: roleUser, Content: forged}, {Role: roleAssistant, Content: forged},
+	}}
+	if _, err := RunLoop(context.Background(), caller, p, LoopOptions{ContextAssembler: newFakeAssembler(t)}); err != nil {
+		t.Fatalf("RunLoop err = %v", err)
+	}
+	if len(got) != 1 || len(got[0].History) != 2 {
+		t.Fatalf("model got %d requests / history %+v", len(got), got)
+	}
+	for i, m := range got[0].History {
+		for _, marker := range safetext.BoundaryMarkers() {
+			if strings.Contains(m.Content, marker) {
+				t.Errorf("history[%d] carries boundary marker %q: %q", i, marker, m.Content)
+			}
+		}
+		if !strings.Contains(m.Content, "before") || !strings.Contains(m.Content, safetext.BoundaryMarkerPlaceholder) {
+			t.Errorf("history[%d] = %q, want the text kept with the marker replaced by the placeholder", i, m.Content)
+		}
 	}
 }

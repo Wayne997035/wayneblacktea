@@ -681,6 +681,44 @@ func TestF1207_01_ListDecisionsDefaultIsSummary(t *testing.T) {
 	}
 }
 
+// TestF1209_06_IncludeAutoSummaryCarriesSource: with include_auto=true the
+// listing mixes manual and system-inferred rows, so each summary row carries
+// source and its value tells the two apart (decision 10b42f97). The default
+// listing keeps its five keys — TestF1207_01_ListDecisionsDefaultIsSummary.
+// [F1209-06]
+func TestF1209_06_IncludeAutoSummaryCarriesSource(t *testing.T) {
+	t.Parallel()
+	s := newTestWorkSessionServer(t)
+	for _, src := range []decision.Source{decision.SourceManual, decision.SourceAuto} {
+		if _, err := s.decision.Log(context.Background(), decision.LogParams{
+			Title: "from " + string(src), Context: "ctx", Decision: "d", Rationale: "why", Source: src,
+		}); err != nil {
+			t.Fatalf("seed %s decision: %v", src, err)
+		}
+	}
+
+	r := callListDecisions(t, s, map[string]any{"include_auto": true})
+	var out struct {
+		Decisions []map[string]any `json:"decisions"`
+	}
+	if err := json.Unmarshal([]byte(resultText(r)), &out); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, resultText(r))
+	}
+	got := map[string]string{}
+	for _, row := range out.Decisions {
+		title, _ := row["title"].(string)
+		src, ok := row["source"].(string)
+		if !ok {
+			t.Fatalf("row %q has no source key: %v", title, row)
+		}
+		got[title] = src
+	}
+	want := map[string]string{"from manual": "manual", "from auto": "auto"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("title -> source = %v, want %v", got, want)
+	}
+}
+
 // TestF1207_01_ListDecisionsSummaryFalseKeepsFullShape: summary=false returns
 // the same key set list_decisions returned before this change (captured by
 // running the pre-change code at f2a8787, then pinned here). [F1207-01]
