@@ -166,3 +166,30 @@ func TestF1207_08_ClaudeParsesUsage(t *testing.T) {
 		}
 	})
 }
+
+// [F1210-02] TestDefaultClaudeModel_IsHaiku55 pins the requirement with a
+// literal so a drifted constant cannot pass by comparing the constant to itself.
+func TestDefaultClaudeModel_IsHaiku55(t *testing.T) {
+	t.Parallel()
+	const want = "claude-haiku-5-5"
+	if DefaultClaudeModel != want {
+		t.Fatalf("DefaultClaudeModel = %q; want %q", DefaultClaudeModel, want)
+	}
+	t.Run("NewClaudeClient empty model uses the default", func(t *testing.T) {
+		t.Parallel()
+		c, err := NewClaudeClient(ClaudeConfig{APIKey: "test-key"})
+		if err != nil || c == nil {
+			t.Fatalf("NewClaudeClient = %v, %v", c, err)
+		}
+		if c.model != want {
+			t.Errorf("model = %q; want %q", c.model, want)
+		}
+	})
+	t.Run("NewClaudeClientWithSDK empty model uses the default", func(t *testing.T) {
+		t.Parallel()
+		c := NewClaudeClientWithSDK(&anthropic.Client{}, "")
+		if c.model != want {
+			t.Errorf("model = %q; want %q", c.model, want)
+		}
+	})
+}

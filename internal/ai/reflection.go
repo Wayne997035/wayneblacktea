@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	reflectionModel     = "claude-haiku-4-5"
+	reflectionModel     = llm.DefaultClaudeModel // [F1210-02]
 	reflectionTimeout   = 60 * time.Second
 	reflectionMaxTokens = 1024
 )

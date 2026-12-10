@@ -250,7 +250,7 @@ func captureSlog(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-// [F1209-25] usage 1000/500 on claude-haiku-4-5 is 875 micro-USD; an empty
+// [F1209-25] usage 1000/500 on claude-haiku-4-5 is 3500 micro-USD (official 1/5 price, [F1210-01]); an empty
 // stop reason becomes "stop"; reasoning never travels.
 func TestRouterModelCaller_MapsResponseAndCost(t *testing.T) {
 	t.Run("known rate", mapKnownRate)
@@ -270,8 +270,8 @@ func mapKnownRate(t *testing.T) {
 	if resp.FinishReason != finishReasonStopFallback {
 		t.Errorf("FinishReason = %q, want stop for an empty provider stop reason", resp.FinishReason)
 	}
-	if resp.CostMicroUSD != 875 {
-		t.Errorf("CostMicroUSD = %d, want 875", resp.CostMicroUSD)
+	if resp.CostMicroUSD != 3500 {
+		t.Errorf("CostMicroUSD = %d, want 3500", resp.CostMicroUSD)
 	}
 	if resp.Output != "answer" || resp.Provider != provClaude || resp.Model != modelHaiku ||
 		resp.InputTokens != 1000 || resp.OutputTokens != 500 || resp.RawReasoning != "" {

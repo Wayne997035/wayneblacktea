@@ -15,7 +15,8 @@ var ErrInvalidModel = errors.New("workspace: model not in allowed list")
 // workspace may select. Add new Claude model versions here as they ship; the
 // frontend selector mirrors this list (web/src/types/api.ts ALLOWED_MODELS).
 var AllowedModels = map[string]struct{}{
-	"claude-haiku-4-5":  {},
+	"claude-haiku-4-5":  {}, // legacy: stored preferences must stay valid [F1210-03]
+	"claude-haiku-5-5":  {}, // [F1210-03]
 	"claude-sonnet-4-6": {},
 	"claude-opus-4-8":   {},
 }

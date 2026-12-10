@@ -42,13 +42,18 @@ type ModelRate struct {
 	OutPerMillion float64 // USD per 1M output tokens
 }
 
-// RateUSDPerMillion is the rate table used by costMicroUSD.
-// Sources: https://www.anthropic.com/pricing (2026-06 snapshot).
+// RateUSDPerMillion is the rate table used by costMicroUSD. [F1210-01]
+// Source: https://platform.claude.com/docs/en/about-claude/pricing (2026-12-10,
+// base input / output tokens columns).
+// claude-haiku-5-5 stores only the "prompts up to 100,000 tokens" tier
+// (0.10/0.50); prompts over 100,000 tokens cost 0.50/2.50 and are under-reported
+// 5x, accepted because every haiku caller sends few-K-token prompts.
 // Unknown models produce 0 cost + slog.Warn (see costMicroUSD).
 var RateUSDPerMillion = map[string]ModelRate{
-	"claude-haiku-4-5":  {InPerMillion: 0.25, OutPerMillion: 1.25},
+	"claude-haiku-4-5":  {InPerMillion: 1, OutPerMillion: 5},
+	"claude-haiku-5-5":  {InPerMillion: 0.10, OutPerMillion: 0.50},
 	"claude-sonnet-4-6": {InPerMillion: 3, OutPerMillion: 15},
-	"claude-opus-4-8":   {InPerMillion: 15, OutPerMillion: 75},
+	"claude-opus-4-8":   {InPerMillion: 5, OutPerMillion: 25},
 }
 
 // freeModelSuffix marks an OpenRouter free-tier model id; freeRouterModel is

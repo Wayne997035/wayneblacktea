@@ -19,8 +19,8 @@ const (
 	// Stop-hook summarization is a high-volume cheap classification task —
 	// Haiku is the right cost tier. Sonnet is reserved for callers that
 	// override via CLAUDE_SUMMARY_MODEL.
-	defaultSummarizerModel = "claude-haiku-4-5"
-	maxTranscriptLen       = 64 * 1024 // 64 KB
+	defaultSummarizerModel = llm.DefaultClaudeModel // [F1210-02]
+	maxTranscriptLen       = 64 * 1024              // 64 KB
 
 	// sessionSummaryMaxChars is the character cap for Stop-hook plain-text
 	// summaries written to session_handoffs.summary_text.
@@ -106,7 +106,7 @@ func resolveModel() string {
 
 // New creates a Summarizer with the given API key.
 // The model is selected from the CLAUDE_SUMMARY_MODEL environment variable,
-// defaulting to "claude-haiku-4-5".
+// defaulting to llm.DefaultClaudeModel.
 func New(apiKey string) *Summarizer {
 	// [F1124-75] 1 MiB response cap.
 	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())

@@ -480,6 +480,7 @@ export interface WorkspaceSettings {
  */
 export const ALLOWED_MODELS = [
   'claude-haiku-4-5',
+  'claude-haiku-5-5',
   'claude-sonnet-4-6',
   'claude-opus-4-8',
 ] as const
