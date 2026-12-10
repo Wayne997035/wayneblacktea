@@ -361,31 +361,34 @@ func TestListTasks_RuneBudgetCJKWorstCase(t *testing.T) {
 	}
 }
 
-// TestListTasks_SingleRowExceedsBudget is [F0930-11]'s zero-row edge case:
-// one row's Description alone (gtdBodyMaxRunes=20,000) already exceeds
-// listRuneBudget (8,000). This must be a SUCCESSFUL, empty page — never a
-// tool error — per truncateListByRuneBudget's "only whole trailing rows
-// dropped" contract taken to its limit.
 // TestListTasks_SingleRowExceedsBudget is F197-L2's list_tasks acceptance:
-// the first (and only) row is always kept even when its own description
-// alone exceeds listRuneBudget — a page MUST make forward progress rather
-// than returning empty forever. Nothing was dropped, so has_more and
-// truncated_by_budget must both be false, and the description must come
-// back at its full gtdBodyMaxRunes length, not further shortened.
+// the first (and only) row is always kept even when it alone exceeds
+// listRuneBudget — a page MUST make forward progress rather than returning
+// empty forever. Nothing was dropped, so has_more and truncated_by_budget
+// must both be false, and the oversized field must come back at its full
+// gtdBodyMaxRunes length, not further shortened.
+//
+// [F1210-05] clips description/context to 500 runes in this view, so the
+// oversized row is driven by artifact instead: complete_task's artifact has
+// no schema max and wrapUntrustedTask clips it only to gtdBodyMaxRunes, so a
+// completed task with a long artifact note is the real path to this edge.
 func TestListTasks_SingleRowExceedsBudget(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
-	hugeDescription := strings.Repeat("測", gtdBodyMaxRunes) // alone exceeds listRuneBudget
-	if _, err := s.gtd.CreateTask(ctx, gtd.CreateTaskParams{
-		Title:       "single oversized row",
-		Description: hugeDescription,
-		Assignee:    "claude",
-	}); err != nil {
+	task, err := s.gtd.CreateTask(ctx, gtd.CreateTaskParams{
+		Title:    "single oversized row",
+		Assignee: "claude",
+	})
+	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
+	hugeArtifact := strings.Repeat("測", gtdBodyMaxRunes) // alone exceeds listRuneBudget
+	if _, err := s.gtd.CompleteTask(ctx, task.ID, &hugeArtifact); err != nil {
+		t.Fatalf("CompleteTask: %v", err)
+	}
 
-	r := callListTasks(t, s, map[string]any{"summary": false, "limit": float64(100)})
+	r := callListTasks(t, s, map[string]any{"status": "completed", "summary": false, "limit": float64(100)})
 	if r.IsError {
 		t.Fatalf("a single oversized row must still be a successful page, got error: %s", resultText(r))
 	}
@@ -402,14 +405,14 @@ func TestListTasks_SingleRowExceedsBudget(t *testing.T) {
 		t.Fatalf("returned = %d (tasks len %d), want 1 — the first row must always be kept, "+
 			"even over budget, so offset+returned pagination can advance", out.Returned, len(out.Tasks))
 	}
-	var task struct {
-		Description string `json:"description"`
+	var row struct {
+		Artifact string `json:"artifact"`
 	}
-	if err := json.Unmarshal(out.Tasks[0], &task); err != nil {
+	if err := json.Unmarshal(out.Tasks[0], &row); err != nil {
 		t.Fatalf("unmarshal task: %v (%s)", err, out.Tasks[0])
 	}
-	if gotLen := utf8.RuneCountInString(task.Description); gotLen != gtdBodyMaxRunes {
-		t.Errorf("description rune length = %d, want %d — the row must be returned as-is, not further truncated", gotLen, gtdBodyMaxRunes)
+	if gotLen := utf8.RuneCountInString(row.Artifact); gotLen != gtdBodyMaxRunes {
+		t.Errorf("artifact rune length = %d, want %d — the row must be returned as-is, not further truncated", gotLen, gtdBodyMaxRunes)
 	}
 	if out.HasMore {
 		t.Error("has_more = true, want false — the only row was returned, nothing is left")
