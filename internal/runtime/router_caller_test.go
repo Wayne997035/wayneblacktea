@@ -492,14 +492,14 @@ func TestRenderUserPrompt_UnicodeLineBreaksStayOnOneLine(t *testing.T) {
 	splitAll := func(s string) []string {
 		return strings.FieldsFunc(s, func(r rune) bool {
 			switch r {
-			case '\n', '\r', '\v', '\f', '\u0085', ' ', ' ':
+			case '\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029':
 				return true
 			}
 			return false
 		})
 	}
 	for name, sep := range map[string]string{
-		"LS U+2028": " ", "PS U+2029": " ", "NEL U+0085": "\u0085", "VT": "\v", "FF": "\f",
+		"LS U+2028": "\u2028", "PS U+2029": "\u2029", "NEL U+0085": "\u0085", "VT": "\v", "FF": "\f",
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := GenerateRequest{

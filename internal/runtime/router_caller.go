@@ -154,7 +154,7 @@ func renderUserPrompt(req GenerateRequest) string {
 // stays on the line it was written into. [SE229-01] [SE229-R2-01]
 var lineBreaks = strings.NewReplacer(
 	"\r\n", " ⏎ ", "\r", " ⏎ ", "\n", " ⏎ ",
-	"\v", " ⏎ ", "\f", " ⏎ ", "\u0085", " ⏎ ", " ", " ⏎ ", " ", " ⏎ ",
+	"\v", " ⏎ ", "\f", " ⏎ ", "\u0085", " ⏎ ", "\u2028", " ⏎ ", "\u2029", " ⏎ ",
 )
 
 func oneLine(s string) string { return lineBreaks.Replace(s) }
