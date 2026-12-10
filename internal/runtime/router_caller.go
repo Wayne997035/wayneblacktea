@@ -149,8 +149,12 @@ func renderUserPrompt(req GenerateRequest) string {
 	return b.String()
 }
 
-// lineBreaks turns every line break into a visible marker, so untrusted text
-// stays on the line it was written into. [SE229-01]
-var lineBreaks = strings.NewReplacer("\r\n", " ⏎ ", "\r", " ⏎ ", "\n", " ⏎ ")
+// lineBreaks turns every mandatory line break (UAX #14 BK / CR / LF / NL:
+// CRLF, CR, LF, VT, FF, NEL, LS, PS) into a visible marker, so untrusted text
+// stays on the line it was written into. [SE229-01] [SE229-R2-01]
+var lineBreaks = strings.NewReplacer(
+	"\r\n", " ⏎ ", "\r", " ⏎ ", "\n", " ⏎ ",
+	"\v", " ⏎ ", "\f", " ⏎ ", "\u0085", " ⏎ ", " ", " ⏎ ", " ", " ⏎ ",
+)
 
 func oneLine(s string) string { return lineBreaks.Replace(s) }
