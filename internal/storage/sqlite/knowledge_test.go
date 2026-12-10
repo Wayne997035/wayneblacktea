@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/google/uuid"
@@ -190,6 +191,49 @@ func TestKnowledgeStore_SearchFTS5(t *testing.T) {
 			t.Errorf("expected nil for special-char query, got %d items", len(got))
 		}
 	})
+}
+
+// [r3-qa-01] A search string is user text: no character in it may turn the
+// FTS5 MATCH expression into a syntax error. FTS5 barewords allow only ASCII
+// letters, digits, '_' and codepoints > 127, and "AND" / "OR" / "NOT" are
+// operators (https://www.sqlite.org/fts5.html section 3.1). A syntax error makes
+// contextpack drop the knowledge source silently.
+func TestKnowledgeStore_SearchToleratesPunctuationAndKeywords(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openKnowledgeStore(t, ":memory:", "")
+	if _, err := s.AddItem(ctx, knowledge.AddItemParams{
+		Type: "til", Title: "FTS5 configuration guide", Content: "tokenizer notes",
+	}); err != nil {
+		t.Fatalf("AddItem: %v", err)
+	}
+
+	searches := map[string]func(context.Context, string, int) ([]db.KnowledgeItem, error){
+		"Search": s.Search, "SearchReadOnly": s.SearchReadOnly, "SearchCoarse": s.SearchCoarse,
+	}
+	mustHit := []string{"conf?", "conf, guide!", "conf@#$%&=<>[]~|", "`conf`"}
+	noError := []string{"what is conf?", "a;b/conf", "AND", "conf OR", "NOT conf", "GUIDE AND conf"}
+
+	for name, search := range searches {
+		for _, q := range mustHit {
+			t.Run(name+"/hit/"+q, func(t *testing.T) {
+				got, err := search(ctx, q, 10)
+				if err != nil {
+					t.Fatalf("%s(%q): %v", name, q, err)
+				}
+				if len(got) != 1 || got[0].Title != "FTS5 configuration guide" {
+					t.Fatalf("%s(%q) = %d items, want the configuration guide", name, q, len(got))
+				}
+			})
+		}
+		for _, q := range noError {
+			t.Run(name+"/no-error/"+q, func(t *testing.T) {
+				if _, err := search(ctx, q, 10); err != nil {
+					t.Fatalf("%s(%q): %v", name, q, err)
+				}
+			})
+		}
+	}
 }
 
 func TestKnowledgeStore_SearchCoarseFTS5(t *testing.T) {
