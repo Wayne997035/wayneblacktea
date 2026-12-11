@@ -18,9 +18,10 @@ const (
 	defaultAtomizerModel = llm.DefaultClaudeModel // [F1210-02]
 	maxAtomizeInputChars = 4000
 
-	// atomizeMaxTokens is the output ceiling for Atomize. A 2,456-char decision
-	// measured up to 1200 output tokens for its answer, which a 1024 ceiling
-	// would cut off. It is only a ceiling: unused tokens are not billed.
+	// atomizeMaxTokens is the output ceiling for Atomize. With no ceiling
+	// applied, the answer for a 2,456-char decision measured up to 1200 output
+	// tokens, so a 1024 ceiling would cut it off. It is only a ceiling: unused
+	// tokens are not billed.
 	// Consolidate keeps its own 512. [F1213-02]
 	atomizeMaxTokens = 2048
 )

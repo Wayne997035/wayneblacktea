@@ -55,10 +55,11 @@ const markerFragmentMinRunes = 4
 // runes) that is the opening of a boundary marker, keeping the trailing
 // ClipMarker. Only called on results ClipSafe actually clipped.
 //
-// [F1213-08] Allocation-free: every candidate is a suffix of the same body, so
-// candidates nest and the longest in bytes is the longest in runes. i walks the
-// rune-start offsets of m, so m[:i] is always a whole-rune proper prefix and n
-// is its rune count. Output is byte-identical to the former []rune version
+// [F1213-08] The search does not allocate; only a dropped fragment builds a new
+// string. Every candidate is a suffix of the same body, so candidates nest and
+// the longest in bytes is the longest in runes. i walks the rune-start offsets
+// of m, so m[:i] is always a whole-rune proper prefix and n is its rune count.
+// Output is byte-identical to the former []rune version
 // (TestClipSafe_MatchesReferenceImplementation).
 func dropMarkerFragment(clipped string) string {
 	body, ok := strings.CutSuffix(clipped, ClipMarker)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -230,7 +231,7 @@ func TestBuildAtomClusters_FiltersConsolidated(t *testing.T) {
 func TestConsolidateCluster_RedactsKeywordsAndTags(t *testing.T) {
 	tokK := "ghp_" + strings.Repeat("a", 30)
 	tokT := "ghp_" + strings.Repeat("b", 30)
-	reply := `{"content":"c","keywords":["` + tokK + `","go"],"tags":["` + tokT + `","ops"]}`
+	reply := `{"content":"c","keywords":["` + tokK + `","go","` + tokK + `"],"tags":["` + tokT + `","ops","` + tokT + `"]}`
 	body, err := json.Marshal(map[string]any{
 		"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-haiku-4-5",
 		"content":     []map[string]any{{"type": "text", "text": reply}},
@@ -258,10 +259,12 @@ func TestConsolidateCluster_RedactsKeywordsAndTags(t *testing.T) {
 		t.Fatalf("AddAtom calls = %d, want 1", len(store.addedAtoms))
 	}
 	got := store.addedAtoms[0]
-	if len(got.Keywords) != 2 || got.Keywords[0] != "[REDACTED:github-token]" || got.Keywords[1] != "go" {
-		t.Errorf("Keywords = %v, want [[REDACTED:github-token] go]", got.Keywords)
+	// Credentials sit first and last, so redacting only one position fails.
+	const masked = "[REDACTED:github-token]"
+	if want := []string{masked, "go", masked}; !slices.Equal(got.Keywords, want) {
+		t.Errorf("Keywords = %v, want %v", got.Keywords, want)
 	}
-	if len(got.Tags) != 2 || got.Tags[0] != "[REDACTED:github-token]" || got.Tags[1] != "ops" {
-		t.Errorf("Tags = %v, want [[REDACTED:github-token] ops]", got.Tags)
+	if want := []string{masked, "ops", masked}; !slices.Equal(got.Tags, want) {
+		t.Errorf("Tags = %v, want %v", got.Tags, want)
 	}
 }

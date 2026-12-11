@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -553,7 +554,7 @@ func TestAtomizeAndPersist_RedactsKeywordsAndTags(t *testing.T) {
 	tokK := "ghp_" + strings.Repeat("a", 30)
 	tokT := "ghp_" + strings.Repeat("b", 30)
 	reply := `{"atoms":[` +
-		`{"content":"c","keywords":["` + tokK + `","go"],"tags":["` + tokT + `"]},` +
+		`{"content":"c","keywords":["` + tokK + `","go","` + tokK + `"],"tags":["` + tokT + `","ops","` + tokT + `"]},` +
 		`{"content":"d"}],"links":[]}`
 	store := &p230aAtomStore{}
 	atomizeAndPersist(context.Background(), p230aAtomizerFor(t, reply), store, nil, "skills", uuid.New(), "text")
@@ -562,11 +563,13 @@ func TestAtomizeAndPersist_RedactsKeywordsAndTags(t *testing.T) {
 		t.Fatalf("AddAtom calls = %d, want 2", len(store.added))
 	}
 	first, second := store.added[0], store.added[1]
-	if len(first.Keywords) != 2 || first.Keywords[0] != "[REDACTED:github-token]" || first.Keywords[1] != "go" {
-		t.Errorf("Keywords = %v, want [[REDACTED:github-token] go]", first.Keywords)
+	// Credentials sit first and last, so redacting only one position fails.
+	const masked = "[REDACTED:github-token]"
+	if want := []string{masked, "go", masked}; !slices.Equal(first.Keywords, want) {
+		t.Errorf("Keywords = %v, want %v", first.Keywords, want)
 	}
-	if len(first.Tags) != 1 || first.Tags[0] != "[REDACTED:github-token]" {
-		t.Errorf("Tags = %v, want [[REDACTED:github-token]]", first.Tags)
+	if want := []string{masked, "ops", masked}; !slices.Equal(first.Tags, want) {
+		t.Errorf("Tags = %v, want %v", first.Tags, want)
 	}
 	if second.Keywords != nil || second.Tags != nil {
 		t.Errorf("nil keywords/tags changed: %v / %v", second.Keywords, second.Tags)

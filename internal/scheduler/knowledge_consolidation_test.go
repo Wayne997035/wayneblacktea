@@ -211,7 +211,7 @@ func TestRunKnowledgeConsolidation_ReflectorError(t *testing.T) {
 
 // TestRunKnowledgeConsolidation_ProposalStoreError verifies that a DB write
 // failure for one proposal is logged (own message/field shape —
-// "tags"/"title", not runProposalLoop's "item_id" template, proploop spec
+// "tags"/"title_len", not runProposalLoop's "item_id" template, proploop spec
 // Acceptance criteria) and skipped without aborting.
 func TestRunKnowledgeConsolidation_ProposalStoreError(t *testing.T) {
 	buf := captureSlogWarn(t)
@@ -221,7 +221,7 @@ func TestRunKnowledgeConsolidation_ProposalStoreError(t *testing.T) {
 	ps := &stubProposalStore{createErr: errors.New("DB write failed")}
 	reflector := &stubReflector{
 		proposals: []ai.KnowledgeProposal{
-			{Title: "t", Content: "c"},
+			{Title: p230SecretTitle, Content: "c"},
 		},
 	}
 
@@ -244,11 +244,12 @@ func TestRunKnowledgeConsolidation_ProposalStoreError(t *testing.T) {
 	if !containsStr(out, "go") || !containsStr(out, "testing") {
 		t.Errorf("warn output missing shared tag values, got: %s", out)
 	}
-	// [F1213-05] the model-given title is never logged, only its byte length.
-	if !containsStr(out, "title_len=1") {
+	// [F1213-05] the model-given title is never logged under any key, only its
+	// byte length.
+	if !containsStr(out, "title_len=21") {
 		t.Errorf("warn output missing title_len field, got: %s", out)
 	}
-	if containsStr(out, "title=") {
+	if containsStr(out, p230SecretTitle) {
 		t.Errorf("warn output must not carry the model-given title, got: %s", out)
 	}
 	if containsStr(out, "item_id=") {

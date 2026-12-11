@@ -242,6 +242,31 @@ func TestClipSafe_MatchesReferenceImplementation(t *testing.T) {
 	}
 }
 
+// [F1213-08] The random corpus rarely builds a long opening, so walk every
+// marker at every opening length, clipped right after it, and compare with the
+// reference. The last drop per marker must happen at its full length minus one.
+func TestClipSafe_MatchesReferenceOnEveryMarkerPrefix(t *testing.T) {
+	const lead = "字字"
+	for _, m := range safetext.BoundaryMarkers() {
+		mr := []rune(m)
+		longestDropped := 0
+		for k := 1; k < len(mr); k++ {
+			in := lead + string(mr[:k]) + "zz"
+			limit := len([]rune(lead)) + k // the clip glyph is added on top of the limit
+			want, kind := p230bRefClipSafe(in, limit)
+			if got := safetext.ClipSafe(in, limit); got != want {
+				t.Fatalf("marker %q opening %d: ClipSafe = %q, reference %q", m, k, got, want)
+			}
+			if kind == p230bKindDropped {
+				longestDropped = k
+			}
+		}
+		if longestDropped != len(mr)-1 {
+			t.Errorf("marker %q: longest dropped opening = %d, want %d", m, longestDropped, len(mr)-1)
+		}
+	}
+}
+
 // [F1213-08] An unclipped field that merely ends in a marker-looking fragment
 // plus the clip glyph is real text and must come back untouched. The existing
 // "note: === END P" case lacks the trailing glyph, so CutSuffix fails first and

@@ -10,12 +10,15 @@ import (
 // nil and empty as they are, and never mutates its input.
 func TestRedactCredentialSlice(t *testing.T) {
 	token := "ghp_" + strings.Repeat("a", 30)
+	const masked = "[REDACTED:github-token]"
 	tests := []struct {
 		name string
 		in   []string
 		want []string
 	}{
-		{"credential and clean", []string{token, "go"}, []string{"[REDACTED:github-token]", "go"}},
+		{"credential and clean", []string{token, "go"}, []string{masked, "go"}},
+		{"credential last", []string{"go", token}, []string{"go", masked}},
+		{"credential first and last", []string{token, "go", token}, []string{masked, "go", masked}},
 		{"all clean", []string{"go", "sql"}, []string{"go", "sql"}},
 		{"nil stays nil", nil, nil},
 		{"empty stays non-nil empty", []string{}, []string{}},

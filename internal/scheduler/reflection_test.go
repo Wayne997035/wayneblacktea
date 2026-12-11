@@ -533,7 +533,7 @@ func TestRunReflection_PayloadFieldMapping(t *testing.T) {
 }
 
 // TestRunReflection_WarnLogFieldsPreserved verifies that a Create failure
-// logs runReflection's own pre-refactor message/field shape ("title", not
+// logs runReflection's own pre-refactor message/field shape ("title_len", not
 // "item_id") — no existing Create-error test covers this file (proploop
 // spec Acceptance criteria). If the refactor accidentally routed this file
 // through runProposalLoop's hooks instead of its own, "item_id=" would
@@ -550,7 +550,7 @@ func TestRunReflection_WarnLogFieldsPreserved(t *testing.T) {
 	propStore := &stubProposalStore{createErr: errors.New("db write failed")}
 	reflector := &stubReflector{
 		proposals: []ai.KnowledgeProposal{
-			{Title: "T1", Content: "C1"},
+			{Title: p230SecretTitle, Content: "C1"},
 		},
 	}
 
@@ -561,17 +561,22 @@ func TestRunReflection_WarnLogFieldsPreserved(t *testing.T) {
 	if !containsStr(out, "reflection: creating pending proposal failed") {
 		t.Errorf("warn output missing expected message, got: %s", out)
 	}
-	// [F1213-05] the model-given title is never logged, only its byte length.
-	if !containsStr(out, "title_len=2") {
+	// [F1213-05] the model-given title is never logged under any key, only its
+	// byte length.
+	if !containsStr(out, "title_len=21") {
 		t.Errorf("warn output missing title_len field, got: %s", out)
 	}
-	if containsStr(out, "title=") {
+	if containsStr(out, p230SecretTitle) {
 		t.Errorf("warn output must not carry the model-given title, got: %s", out)
 	}
 	if containsStr(out, "item_id=") {
 		t.Errorf("warn output must NOT contain item_id= (runProposalLoop's template), got: %s", out)
 	}
 }
+
+// p230SecretTitle is a model-given title (21 bytes) unlike anything else in the
+// log, so a test can assert on the value itself instead of on one key name.
+const p230SecretTitle = "SECRET-PROPOSAL-TITLE"
 
 func containsStr(s, substr string) bool {
 	return len(s) >= len(substr) && func() bool {
