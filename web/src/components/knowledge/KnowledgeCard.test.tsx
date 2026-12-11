@@ -86,6 +86,72 @@ describe('KnowledgeCard long source', () => {
   })
 })
 
+// [F1213-21] A tag is data (backend allows up to 50 bytes, unbroken), so it
+// must clip inside the card and keep the full value in its title.
+describe('KnowledgeCard long tag', () => {
+  it('clips a 50-char tag and keeps the full value in its title', () => {
+    const tag = 'a'.repeat(50)
+    render(<KnowledgeCard item={{ ...baseItem, tags: [tag] }} />)
+    const el = screen.getByTitle(`#${tag}`)
+    expect(el).toHaveTextContent(`#${tag}`)
+    expect(el).toHaveClass('truncate', 'max-w-full')
+  })
+})
+
+// [F1213-22] A source longer than 20 chars is a toggle button so keyboard and
+// touch users can read the full text; shorter ones stay plain text.
+describe('KnowledgeCard source expand', () => {
+  const longSource = 'x'.repeat(200)
+
+  it('toggles on click', async () => {
+    const user = userEvent.setup()
+    render(<KnowledgeCard item={{ ...baseItem, source: longSource }} />)
+    const button = screen.getByRole('button', { name: longSource })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    expect(button).toHaveClass('truncate')
+
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    expect(button).not.toHaveClass('truncate')
+    expect(button).toHaveClass('whitespace-normal', 'break-all')
+
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    expect(button).toHaveClass('truncate')
+  })
+
+  it('toggles with Enter and Space', async () => {
+    const user = userEvent.setup()
+    render(<KnowledgeCard item={{ ...baseItem, source: longSource }} />)
+    const button = screen.getByRole('button', { name: longSource })
+    button.focus()
+
+    await user.keyboard('{Enter}')
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard(' ')
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('uses the source text as its accessible name', () => {
+    render(<KnowledgeCard item={{ ...baseItem, source: longSource }} />)
+    const button = screen.getByRole('button', { name: longSource })
+    expect(button).not.toHaveAttribute('aria-label')
+    expect(button).toHaveAttribute('title', longSource)
+  })
+
+  it('keeps a short source as plain text', () => {
+    const atLimit = 's'.repeat(20)
+    const { unmount } = render(<KnowledgeCard item={{ ...baseItem, source: atLimit }} />)
+    expect(screen.queryByRole('button', { name: atLimit })).toBeNull()
+    expect(screen.getByTitle(atLimit)).toBeInTheDocument()
+    unmount()
+
+    const overLimit = 's'.repeat(21)
+    render(<KnowledgeCard item={{ ...baseItem, source: overLimit }} />)
+    expect(screen.getByRole('button', { name: overLimit })).toBeInTheDocument()
+  })
+})
+
 // [F0929-51] Rating and add-to-learning must surface visible, retryable
 // errors instead of silently swallowing a failed mutation — same contract
 // as ReviewCard.tsx (F0925-20).

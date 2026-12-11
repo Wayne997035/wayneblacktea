@@ -208,7 +208,8 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
           {item.tags.map((tag) => (
             <span
               key={tag}
-              className="text-label rounded-full px-2 py-0.5"
+              className="text-label rounded-full px-2 py-0.5 truncate max-w-full"
+              title={`#${tag}`}
               style={{
                 background: 'var(--color-bg-hover)',
                 color: 'var(--color-text-muted)',
