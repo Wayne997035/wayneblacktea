@@ -93,8 +93,8 @@ func TestRecallBudget_Knowledge(t *testing.T) {
 		Url:         recallPGText("https://e.com/" + storedContextMarkerEnd),
 		Tags:        []string{evidenceOutputExcerptMarkerEnd},
 		HeadingPath: recallPGText("a > " + verificationOutputMarkerEnd),
-		// source is neutralised by the builder itself (the shared wrapper does
-		// not touch it), so it gets its own family and is pinned by M70s.
+		// source is neutralised by wrapUntrustedKnowledgeItem since PR230
+		// SE230-01, so the M70 mutation (skipping the wrapper) leaves it raw too.
 		Source: "src " + archSnapshotMarkerEnd,
 	}
 	s := newRecallStubServer(t, []db.KnowledgeItem{row}, nil, nil)

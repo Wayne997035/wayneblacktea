@@ -130,6 +130,7 @@ var storedDataReaders = []storedDataReader{
 	{file: "tools_knowledge.go", tool: "search_knowledge", status: readerPass},
 	{file: "tools_knowledge.go", tool: "search_knowledge", status: readerPass},
 	{file: "tools_knowledge.go", tool: "list_knowledge", status: readerPass},
+	{file: "tools_knowledge.go", tool: "get_knowledge", status: readerPass},
 	// tools_knowledge_nav.go
 	{file: "tools_knowledge_nav.go", tool: "navigate_knowledge", status: readerPass},
 	{file: "tools_knowledge_nav.go", tool: "navigate_knowledge", status: readerPass},
@@ -336,7 +337,7 @@ var storedDataSelfDefinitionExclusions = map[string]int{
 // 94 -> 95: restore_project's success response (tools_gtd_restore.go, F191-07)
 // echoes the restored project's stored name, clipSafe'd — same reasoning as
 // delete_project's row directly above it.
-const wantStoredDataReaderTotal = 95
+const wantStoredDataReaderTotal = 96
 
 // TestStoredDataReaderInventory_TotalMatchesDocumentedCount pins
 // storedDataReaders' length against the inventory doc. If someone edits the
@@ -436,7 +437,7 @@ func TestStoredDataReaderInventory_GrepCountMatchesCode(t *testing.T) {
 	// 113 -> 114: handleRestoreProject's success response (tools_gtd_restore.go,
 	// F191-07). Accounted for as a storedDataReaders row — it echoes the
 	// restored project's stored name, clipSafe'd.
-	const wantTotal = 114
+	const wantTotal = 115
 	if total != wantTotal {
 		t.Errorf("jsonText(/marshalResource( call-site count in internal/mcp/*.go (excluding _test.go) "+
 			"= %d, want %d — storedDataReaders above needs updating to match the current code before "+

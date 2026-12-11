@@ -204,8 +204,8 @@ func TestSchemaValidation_ValidCallsPassEveryTool(t *testing.T) {
 			schemaValWantReaches(t, ms, stubs[name], name, args)
 		}
 	}
-	if len(names) != 94 || rows != 282 {
-		t.Errorf("swept %d tools / %d rows, want 94 / 282 (a new tool or field must be checked here before the constant moves)",
+	if len(names) != 95 || rows != 285 {
+		t.Errorf("swept %d tools / %d rows, want 95 / 285 (a new tool or field must be checked here before the constant moves)",
 			len(names), rows)
 	}
 }
@@ -576,8 +576,8 @@ func TestSchemaValidation_ErrorTextNeverEchoesValues(t *testing.T) {
 			scenWantNoEcho(t, ms, stubs[name], name, field, args)
 		}
 	}
-	if typeRows != 305 || enumRows != 8 {
-		t.Errorf("rows: type=%d enum=%d, want 305 and 8 (a new field or enum must be checked here before the constants move)",
+	if typeRows != 307 || enumRows != 8 {
+		t.Errorf("rows: type=%d enum=%d, want 307 and 8 (a new field or enum must be checked here before the constants move)",
 			typeRows, enumRows)
 	}
 }

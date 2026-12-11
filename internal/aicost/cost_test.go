@@ -26,8 +26,8 @@ func TestCostMicroUSD(t *testing.T) {
 			model:        "claude-haiku-4-5",
 			inputTokens:  1_000_000,
 			outputTokens: 1_000_000,
-			// in: 0.25 * 1 = 0.25 USD, out: 1.25 * 1 = 1.25 USD → total 1.5 USD = 1_500_000 micro
-			wantCost: 1_500_000,
+			// official price 1/5 USD per MTok [F1210-01]: in 1 USD + out 5 USD = 6 USD = 6_000_000 micro
+			wantCost: 6_000_000,
 		},
 		{
 			name:         "sonnet 100k in + 10k out",
@@ -57,8 +57,8 @@ func TestCostMicroUSD(t *testing.T) {
 			model:        "claude-opus-4-8",
 			inputTokens:  1000,
 			outputTokens: 500,
-			// in: 15 * 0.001 = 0.015 = 15_000 micro; out: 75 * 0.0005 = 0.0375 = 37_500 micro → 52_500
-			wantCost: 52_500,
+			// official price 5/25 USD per MTok [F1210-01]: in 5 * 0.001 = 0.005 = 5_000 micro; out 25 * 0.0005 = 0.0125 = 12_500 micro → 17_500
+			wantCost: 17_500,
 		},
 	}
 
@@ -69,6 +69,35 @@ func TestCostMicroUSD(t *testing.T) {
 			if got != tc.wantCost {
 				t.Errorf("costMicroUSD(%q, %d, %d) = %d; want %d",
 					tc.model, tc.inputTokens, tc.outputTokens, got, tc.wantCost)
+			}
+		})
+	}
+}
+
+// TestCostMicroUSD_Haiku55 pins the haiku-5-5 official price for prompts up to
+// 100,000 tokens: 0.10 / 0.50 USD per MTok. [F1210-01]
+func TestCostMicroUSD_Haiku55(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		in, out   int64
+		wantMicro int64
+	}{
+		// 0.10 USD + 0.50 USD = 0.60 USD = 600_000 micro
+		{"1M in + 1M out", 1_000_000, 1_000_000, 600_000},
+		// 0.10 * 0.001 = 100 micro; 0.50 * 0.0005 = 250 micro
+		{"1000 in + 500 out", 1000, 500, 350},
+		{"zero tokens", 0, 0, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			micro, known := CostMicroUSD("claude-haiku-5-5", tc.in, tc.out)
+			if !known {
+				t.Fatalf("claude-haiku-5-5 must have a known rate")
+			}
+			if micro != tc.wantMicro {
+				t.Errorf("CostMicroUSD(haiku-5-5, %d, %d) = %d; want %d", tc.in, tc.out, micro, tc.wantMicro)
 			}
 		})
 	}
@@ -97,7 +126,7 @@ func TestNopRecorder(t *testing.T) {
 // spec are present in the rate table.
 func TestRateTableContainsRequiredModels(t *testing.T) {
 	t.Parallel()
-	required := []string{"claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-8"}
+	required := []string{"claude-haiku-4-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-opus-4-8"}
 	for _, m := range required {
 		if _, ok := RateUSDPerMillion[m]; !ok {
 			t.Errorf("RateUSDPerMillion: missing required model %q", m)
@@ -114,7 +143,7 @@ func TestCostMicroUSD_KnownUnknownAndFree(t *testing.T) {
 		wantMicro int64
 		wantKnown bool
 	}{
-		{"known haiku", "claude-haiku-4-5", 1_500_000, true},
+		{"known haiku", "claude-haiku-4-5", 6_000_000, true},
 		{"free suffix is known zero", "meta-llama/llama-3.3-70b-instruct:free", 0, true},
 		{"openrouter/free is known zero", "openrouter/free", 0, true},
 		{"unknown model", "totally-unknown-model", 0, false},

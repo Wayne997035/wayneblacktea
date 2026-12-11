@@ -71,6 +71,21 @@ describe('KnowledgeCard link safety', () => {
   })
 })
 
+// [PR230 QA-R2-01] POST /api/knowledge does not bound `source`, so one row's
+// unbroken source string used to stretch the whole knowledge grid sideways
+// (scrollWidth 32,851 vs clientWidth 992). The badge now clips to one line
+// and keeps the full value in its title. jsdom does no layout, so this pins
+// the clip and the full-text title; the width itself is checked in a browser.
+describe('KnowledgeCard long source', () => {
+  it('clips the source badge to one line and keeps the full value in its title', () => {
+    const longSource = 'x'.repeat(370)
+    render(<KnowledgeCard item={{ ...baseItem, source: longSource }} />)
+    const badge = screen.getByTitle(longSource)
+    expect(badge).toHaveTextContent(longSource)
+    expect(badge).toHaveClass('truncate', 'max-w-full')
+  })
+})
+
 // [F0929-51] Rating and add-to-learning must surface visible, retryable
 // errors instead of silently swallowing a failed mutation — same contract
 // as ReviewCard.tsx (F0925-20).

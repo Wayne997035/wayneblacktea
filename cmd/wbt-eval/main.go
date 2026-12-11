@@ -2,8 +2,9 @@
 // It runs the same deterministic graders internal/evals/*_test.go already
 // exercises through `go test` / `task check`, but through
 // internal/evals.ProviderEvalSuite instead — kept as a separate binary.
-// [F0906-24] Its unit tests (this file's _test.go: six top-level tests
-// covering validateFlags' allowlist, runEval's no-API-key early return, and
+// [F0906-24] Its unit tests (this file's _test.go: seven top-level tests
+// covering defineFlags' --model default, validateFlags' allowlist, runEval's
+// no-API-key early return, and
 // writeResults' JSON shape and exit codes) ARE wired into build/Taskfile.yml's
 // lint and test targets. They are safe there for a specific reason, and it is
 // not "they only check flags": they never execute the built binary, and the
@@ -20,7 +21,7 @@
 //
 // Usage:
 //
-//	wbt-eval [--provider=claude] [--model=claude-haiku-4-5] [--category=all]
+//	wbt-eval [--provider=claude] [--model=<llm.DefaultClaudeModel>] [--category=all]
 //
 // Exit codes: 0 when every graded case passes, or when ANTHROPIC_API_KEY is
 // unset (see below); 1 when any case fails or a flag/fixture error occurs.
@@ -45,6 +46,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/evals"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 )
 
 // allowedProviders is the exhaustive client-side allowlist for --provider
@@ -68,11 +70,7 @@ func run() int {
 	// watching run.
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
-	provider := flag.String("provider", "claude",
-		"LLM provider name for provider-backed eval cases (allowed: "+strings.Join(allowedProviders, ", ")+")")
-	model := flag.String("model", "claude-haiku-4-5", "model identifier passed to the provider client")
-	category := flag.String("category", evals.CategoryAll,
-		"eval category to run: "+evals.CategoryAll+", "+strings.Join(evals.ProviderEvalCategories, ", "))
+	provider, model, category := defineFlags(flag.CommandLine)
 	flag.Parse()
 
 	if err := validateFlags(*provider, *model, *category); err != nil {
@@ -81,6 +79,19 @@ func run() int {
 	}
 
 	return runEval(*category, os.Stdout, os.Stderr)
+}
+
+// defineFlags registers wbt-eval's flags on fs. Split from run() so the
+// defaults are unit-testable on a fresh FlagSet, without flag.Parse()'s
+// process-global os.Args. [PR230 TRC2-01]
+func defineFlags(fs *flag.FlagSet) (provider, model, category *string) {
+	provider = fs.String("provider", "claude",
+		"LLM provider name for provider-backed eval cases (allowed: "+strings.Join(allowedProviders, ", ")+")")
+	// [PR230 R1-02] default follows production's single source, not a literal.
+	model = fs.String("model", llm.DefaultClaudeModel, "model identifier passed to the provider client")
+	category = fs.String("category", evals.CategoryAll,
+		"eval category to run: "+evals.CategoryAll+", "+strings.Join(evals.ProviderEvalCategories, ", "))
+	return provider, model, category
 }
 
 // runEval executes the configured eval category (once flags are validated)

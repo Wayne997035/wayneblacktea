@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	defaultAtomizerModel = "claude-haiku-4-5"
+	defaultAtomizerModel = llm.DefaultClaudeModel // [F1210-02]
 	maxAtomizeInputChars = 4000
 )
 

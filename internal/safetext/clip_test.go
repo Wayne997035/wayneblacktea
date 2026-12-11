@@ -61,6 +61,52 @@ func TestClipSafe_HardBoundAfterNeutralising(t *testing.T) {
 	}
 }
 
+// [PR230 QA-R2-02] A marker straddling the clip point used to be cut into a
+// fragment the literal-match neutraliser cannot see ("=== END ST…"). Only
+// clipped results are touched, and only fragments of 4+ runes.
+func TestClipSafe_DropsMarkerFragmentAtClipPoint(t *testing.T) {
+	const capRunes = 200
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			"end marker straddles", strings.Repeat("a", 190) + safetext.StoredContextMarkerEnd + "zzz",
+			strings.Repeat("a", 190) + safetext.ClipMarker,
+		},
+		{
+			"start marker straddles", strings.Repeat("b", 180) + safetext.StoredContextMarkerStart,
+			strings.Repeat("b", 180) + safetext.ClipMarker,
+		},
+		{
+			"stored-data notice straddles", strings.Repeat("c", 195) + safetext.StoredDataNotice,
+			strings.Repeat("c", 195) + safetext.ClipMarker,
+		},
+		{"unclipped text ending in a fragment is left alone", "note: === END P", "note: === END P"},
+		{
+			"fragment shorter than 4 runes is kept", strings.Repeat("d", 198) + "==zzzz",
+			strings.Repeat("d", 198) + "==" + safetext.ClipMarker,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := safetext.ClipSafe(tc.in, capRunes)
+			if got != tc.want {
+				t.Fatalf("ClipSafe tail = %q, want %q", tail(got), tail(tc.want))
+			}
+		})
+	}
+}
+
+func tail(s string) string {
+	r := []rune(s)
+	if len(r) <= 24 {
+		return s
+	}
+	return "…" + string(r[len(r)-24:])
+}
+
 func TestClipSafe_NeutralisesShortField(t *testing.T) {
 	// [F1204-05]
 	in := "x " + safetext.StoredContextMarkerEnd + " y"

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	defaultClassifierModel = "claude-haiku-4-5"
+	defaultClassifierModel = llm.DefaultClaudeModel // [F1210-02]
 	// classifierTimeout bounds the whole provider chain, not one provider.
 	// [F1209-03] A free OpenRouter reasoning model answers a classify call in
 	// 5.6-13.9s once it has room to think (nemotron 5.6s, flint 13.9s
@@ -150,7 +150,7 @@ func (c *ActivityClassifier) costRecorder() aicost.Recorder {
 }
 
 // NewActivityClassifier creates an ActivityClassifier with the given API key.
-// It uses the claude-haiku-4-5 model for fast, low-cost classification.
+// It uses the llm.DefaultClaudeModel model for fast, low-cost classification.
 //
 // Backward-compat: returns a Claude-only instance when called with just a
 // Claude API key, matching pre-refactor behaviour exactly.

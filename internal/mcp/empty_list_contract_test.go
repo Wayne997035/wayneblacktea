@@ -137,7 +137,8 @@ func TestEmptyListContract_MCP_SQLite(t *testing.T) {
 			run: func(t *testing.T, s *Server) *mcpmsg.CallToolResult {
 				return callListKnowledgeContract(t, s, map[string]any{})
 			},
-			wantBareArray: true,
+			// [F1210-06] list_knowledge is an envelope now, items never null.
+			wantField: "items",
 		},
 		{
 			// Second gap found while building this table (beyond the assigned

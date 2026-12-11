@@ -70,7 +70,7 @@ type DecisionDraftInput struct {
 }
 
 const (
-	defaultDrafterModel = "claude-haiku-4-5"
+	defaultDrafterModel = llm.DefaultClaudeModel // [F1210-02]
 	// drafterTimeout bounds the whole provider chain. [F1209-04] A free
 	// OpenRouter reasoning model took 8.2s and 15.4s for a draft once it had
 	// room to think (nemotron, two samples); 15s cut the slow one off and left

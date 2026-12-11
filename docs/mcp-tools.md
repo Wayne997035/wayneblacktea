@@ -64,6 +64,7 @@ tools can be invoked by name at any time, expanded or not — pinned by
 | `add_knowledge` | Knowledge | W | No | No |
 | `search_knowledge` | Knowledge | R | No | No |
 | `list_knowledge` | Knowledge | R | No | No |
+| `get_knowledge` | Knowledge | R | No | No |
 | `sync_to_notion` | Knowledge | W | No | No |
 | `get_due_reviews` | Learning | R | No | No |
 | `submit_review` | Learning | W | No | No |
@@ -196,6 +197,8 @@ Return an **object**, not a bare array: `projects` / `goals`, plus `returned`, `
 ### `list_tasks`
 Optional `project_id` (UUID) filter. `limit` default 10, max 100. With `summary=true` (default) each row omits `updated_at` and `due_date` is `YYYY-MM-DD`; use `summary=false` or `get_task` for full timestamps. `truncated_by_budget` (see below). Optional `q`: case-insensitive substring match on task title (2-200 chars); omit for no filter.
 
+With `summary=false`, `description` and `context` are each clipped to 500 runes, flagged independently by `description_truncated` / `context_truncated` on the rows that were cut. `get_task` returns the full text. Never write a clipped `description` or `context` back through `update_task` — it replaces the stored value.
+
 ### `list_decisions`
 Optional: `repo_name` (string), `project_id` (UUID), `limit` (default 10, max 40), `offset` (default 0), `summary` (bool, default **true**). Call before scanning code.
 
@@ -204,7 +207,12 @@ By default each row carries only `id`, `title`, `decision` (clipped to 300 runes
 Returns an **object**, not a bare array: `decisions`, `returned`, `limit`, `offset`, `has_more`, `truncated_by_budget`.
 
 ### `list_knowledge`
-Optional: `limit` (default 20), `offset`.
+Optional: `limit` (default 20, max 200), `offset`.
+
+Returns an **object**, not a bare array: `items`, `returned`, `limit`, `offset`, `has_more`, `truncated_by_budget`. Each item's `content` is clipped to 800 runes and the page stops at the 8,000-rune list budget (`truncated_by_budget: true` → call again with a smaller `limit` and the same `offset`). Use `get_knowledge` for one item's full content.
+
+### `get_knowledge`
+Read-only, hidden (knowledge group — `expand_tools` first). Required: `knowledge_id` (UUID). Returns one knowledge item with its full content, archived items included. Use it when `list_knowledge` or `search_knowledge` clipped the content.
 
 ### `list_pending_proposals`
 Read-only. Optional: `limit` (default 50, max 200), `offset` (default 0). Newest first.
@@ -399,10 +407,12 @@ Call after reading 3+ `internal/` files. **Significant.**
 
 `slug` (repo name) and `summary` (max 8000 chars) required.
 Optional `file_map` (JSON object, max 128 KB), `last_commit_sha`.
+Never pass a `summary` read back from `get_project_arch` with `summary_truncated: true` — it replaces the stored summary; re-read with `include_full_summary=true` first.
 
 ### `get_project_arch`
 
 `slug` required. Compare `last_commit_sha` with `git rev-parse HEAD` to check staleness.
+By default `summary` is clipped to 1,200 runes and the response carries `summary_truncated: true` when it was cut. Optional `include_full_summary` (bool, default false) returns the whole stored summary.
 
 ---
 

@@ -17,6 +17,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -183,6 +184,18 @@ func TestNeutralizeCreatedEntity_AllKnownTypes(t *testing.T) {
 		{"decision", &db.Decision{Title: forged("decision title")}, []string{"decision title"}},
 		{"concept", &db.Concept{Title: forged("concept title")}, []string{"concept title"}},
 		{"knowledge item", &db.KnowledgeItem{Title: forged("knowledge title")}, []string{"knowledge title"}},
+		{
+			// [PR230 525b65a6] every caller-authored text field, not just Title/Content.
+			"knowledge item, url/heading_path/tags/source",
+			&db.KnowledgeItem{
+				Title:       "k",
+				Url:         pgtype.Text{String: forged("https://e.com/k"), Valid: true},
+				HeadingPath: pgtype.Text{String: forged("a / b"), Valid: true},
+				Tags:        []string{forged("tag-one")},
+				Source:      forged("src-label"),
+			},
+			[]string{"https://e.com/k", "a / b", "tag-one", "src-label"},
+		},
 		{"playbook", &playbook.Playbook{TriggerPattern: forged("trigger pattern")}, []string{"trigger pattern"}},
 		{
 			"sqlite-tx map[string]string (goal/project/concept/decision)",

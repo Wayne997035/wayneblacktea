@@ -141,7 +141,7 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
   return (
     <article
       aria-label={item.title}
-      className="rounded-lg p-4"
+      className="rounded-lg p-4 min-w-0"
       style={{
         background: 'var(--color-bg-card)',
         border: '1px solid var(--color-border)',
@@ -188,10 +188,13 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
 
       {/* Footer row */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Source badge */}
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
+          {/* Source badge — [PR230 QA-R2-01] POST /api/knowledge does not bound
+              source, so clip it to one line like the title (min-w-0 up the
+              chain) and keep the full value in the title attribute. */}
           <span
-            className="text-label rounded-full px-2 py-0.5"
+            className="text-label rounded-full px-2 py-0.5 truncate max-w-full"
+            title={item.source}
             style={{
               background: item.source === 'discord' ? 'var(--color-accent-blue-tint)' : 'var(--color-bg-hover)', // [F0925-25]
               color: item.source === 'discord' ? 'var(--color-accent-blue)' : 'var(--color-text-muted)',

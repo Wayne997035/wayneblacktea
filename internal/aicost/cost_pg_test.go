@@ -173,8 +173,8 @@ func TestPgRecorder_Record_WritesRow(t *testing.T) {
 	if cacheWriteTokens != 100 {
 		t.Errorf("cache_write_tokens = %d; want %d", cacheWriteTokens, 100)
 	}
-	// Expected cost: haiku 1M in @0.25 + 1M out @1.25 = 1.5 USD = 1_500_000 micro
-	wantCost := int64(1_500_000)
+	// Expected cost [F1210-01]: haiku 1M in @1 + 1M out @5 = 6 USD = 6_000_000 micro
+	wantCost := int64(6_000_000)
 	if costUSDMicro != wantCost {
 		t.Errorf("cost_usd_micro = %d; want %d", costUSDMicro, wantCost)
 	}
@@ -257,7 +257,7 @@ func seedAICostLast30dFixture(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 	wsID := uuid.New()
 	rec := newTestRecorder(pool)
 
-	// 2× haiku rows: cost each = 1M@0.25 + 1M@1.25 = 1_500_000 micro → total 3_000_000.
+	// 2× haiku rows: cost each = 1M@1 + 1M@5 = 6_000_000 micro → total 12_000_000.
 	for i := 0; i < 2; i++ {
 		if err := rec.writeSync(ctx, &wsID, RecordParams{
 			Caller:       "test.last30d.haiku",
@@ -305,8 +305,8 @@ func seedAICostLast30dFixture(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 func assertAICostLast30dRows(t *testing.T, rows []CostRow, grandTotal int64) {
 	t.Helper()
 	const (
-		wantHaikuMicro  = int64(3_000_000) // 2 rows × 1_500_000
-		wantSonnetMicro = int64(450_000)   // 100k@3 + 10k@15
+		wantHaikuMicro  = int64(12_000_000) // 2 rows × 6_000_000
+		wantSonnetMicro = int64(450_000)    // 100k@3 + 10k@15
 	)
 	if len(rows) != 2 {
 		t.Fatalf("len(rows) = %d; want 2 (got: %+v)", len(rows), rows)

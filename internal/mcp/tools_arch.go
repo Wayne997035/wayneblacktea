@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
@@ -107,7 +108,9 @@ func (s *Server) registerArchTools(ms *server.MCPServer) {
 		// coreToolSerializedMaxBytes.
 		mcp.WithString("summary", mcp.Description(
 			`Human-readable architecture description. Omit to leave untouched; `+
-				`pass "" to clear, or any other string to replace it.`,
+				`pass "" to clear, or any other string to replace it. `+
+				// [F1210-04]
+				`NEVER pass a summary_truncated one.`,
 		)),
 		mcp.WithString("file_map", mcp.Description(
 			`JSON object mapping file path to purpose. Omit to leave untouched; `+
@@ -127,9 +130,15 @@ func (s *Server) registerArchTools(ms *server.MCPServer) {
 			"Retrieve the stored architecture snapshot for a project. This server "+
 				"does not track drift itself — compare the returned last_commit_sha "+
 				"with `git rev-parse HEAD` yourself to see whether a refresh is due. "+
-				"Returns an error when no snapshot has been stored yet.",
+				"Returns an error when no snapshot has been stored yet. "+
+				// [F1210-04]
+				"summary is clipped to 1200 runes (summary_truncated=true); include_full_summary=true "+
+				"returns all. NEVER upsert_project_arch a truncated summary.",
 		),
 		mcp.WithString("slug", mcp.Description("Repository/project identifier"), mcp.Required()),
+		mcp.WithBoolean("include_full_summary", mcp.Description(
+			"Return the full summary (default: clipped).",
+		)),
 		mcp.WithBoolean("include_file_map", mcp.Description(
 			"Include the file_map in the response (default false). file_map is the largest "+
 				"field in this tool's response; call with include_file_map=true only when you "+
@@ -356,7 +365,38 @@ func (s *Server) handleGetProjectArch(ctx context.Context, req mcp.CallToolReque
 	}
 
 	includeFileMap := boolArg(args, "include_file_map")
-	return jsonText(wrapUntrustedArchSnapshot(snap, includeFileMap))
+	return jsonText(buildArchResponse(snap, includeFileMap, boolArg(args, "include_full_summary")))
+}
+
+// archSummaryDefaultMaxRunes caps the summary get_project_arch returns by
+// default. [F1210-04] The stored summary can reach maxSummaryLen (8,000) and
+// this tool runs at every session start; callers that need the whole text
+// pass include_full_summary=true.
+const archSummaryDefaultMaxRunes = 1200
+
+// archResponse is get_project_arch's wire type: the (already wrapped)
+// snapshot plus a flag that makes a clipped summary visible. omitempty keeps
+// the key absent when nothing was cut, same convention as description_truncated.
+type archResponse struct {
+	*arch.Snapshot
+	SummaryTruncated bool `json:"summary_truncated,omitempty"`
+}
+
+// buildArchResponse clips the stored summary (unless includeFullSummary)
+// BEFORE wrapUntrustedArchSnapshot fences it, so the closing fence marker
+// always survives the clip. [F1210-04] The truncation test is on the stored
+// summary's rune count, not on string inequality: neutralisation can change
+// length.
+func buildArchResponse(snap *arch.Snapshot, includeFileMap, includeFullSummary bool) archResponse {
+	truncated := false
+	src := snap
+	if !includeFullSummary && utf8.RuneCountInString(snap.Summary) > archSummaryDefaultMaxRunes {
+		cp := *snap
+		cp.Summary = clipSafe(snap.Summary, archSummaryDefaultMaxRunes)
+		src = &cp
+		truncated = true
+	}
+	return archResponse{Snapshot: wrapUntrustedArchSnapshot(src, includeFileMap), SummaryTruncated: truncated}
 }
 
 // wrapUntrustedArchSnapshot returns a copy of snap with its untrusted free

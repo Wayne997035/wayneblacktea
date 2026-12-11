@@ -13,6 +13,7 @@ import { EmptyState } from '../components/ui/EmptyState'
 // ALLOWED_MODELS without a label here is a compile error.
 const MODEL_LABELS: Record<AllowedModel, string> = {
   'claude-haiku-4-5': 'Haiku 4.5',
+  'claude-haiku-5-5': 'Haiku 5.5',
   'claude-sonnet-4-6': 'Sonnet 4.6',
   'claude-opus-4-8': 'Opus 4.8',
 }

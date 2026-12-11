@@ -27,7 +27,7 @@ import (
 const (
 	// snapshotModel is intentionally Haiku — status summaries are a cheap,
 	// high-volume classification task.
-	snapshotModel        = "claude-haiku-4-5"
+	snapshotModel        = llm.DefaultClaudeModel // [F1210-02]
 	snapshotMaxTokens    = 1024
 	snapshotLookback     = 7 * 24 * time.Hour
 	snapshotMaxDecisions = 30

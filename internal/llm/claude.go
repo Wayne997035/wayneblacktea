@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	// defaultClaudeModel matches the existing internal/ai default
-	// (claude-haiku-4-5) so the chain has parity with the legacy
-	// classifier/reviewer/analyzer call sites.
-	defaultClaudeModel = "claude-haiku-4-5"
+	// DefaultClaudeModel is the single source for the default Claude model of
+	// every direct-call feature (atomizer, drafter, reflection, summarizer,
+	// reviewer, classifier, snapshot, llm fallback). [F1210-02]
+	DefaultClaudeModel = "claude-haiku-5-5"
 	claudeTimeout      = 30 * time.Second
 	claudeMaxBody      = 1 << 20 // response cap, same as groqMaxBody [F1124-60]
 
@@ -35,7 +35,7 @@ type ClaudeClient struct {
 }
 
 // ClaudeConfig holds construction inputs read from env. Empty Model defaults
-// to defaultClaudeModel.
+// to DefaultClaudeModel.
 type ClaudeConfig struct {
 	APIKey string
 	Model  string
@@ -49,7 +49,7 @@ func NewClaudeClient(cfg ClaudeConfig) (*ClaudeClient, error) {
 	}
 	model := cfg.Model
 	if model == "" {
-		model = defaultClaudeModel
+		model = DefaultClaudeModel
 	}
 	return newClaudeClientOpts(cfg, model), nil
 }
@@ -86,7 +86,7 @@ func capResponseBody(req *http.Request, next option.MiddlewareNext) (*http.Respo
 // API-key check.
 func NewClaudeClientWithSDK(client *anthropic.Client, model string) *ClaudeClient {
 	if model == "" {
-		model = defaultClaudeModel
+		model = DefaultClaudeModel
 	}
 	return &ClaudeClient{client: client, model: model}
 }
