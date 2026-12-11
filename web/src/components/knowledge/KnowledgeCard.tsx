@@ -204,14 +204,15 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
               source, so clip it to one line like the title (min-w-0 up the
               chain) and keep the full value in the title attribute. */}
           {/* [F1213-22] Over SOURCE_EXPAND_MIN_CHARS the badge is a toggle so
-              keyboard/touch users can read the full text; shorter stays a span. */}
+              keyboard/touch users can read the full text; shorter stays a span.
+              Expanded, the pill radius would cut into multi-line text. */}
           {item.source.length > SOURCE_EXPAND_MIN_CHARS ? (
             <button
               type="button"
               aria-expanded={sourceExpanded}
               onClick={() => setSourceExpanded((v) => !v)}
-              className={`text-label rounded-full px-2 py-0.5 max-w-full text-left ${
-                sourceExpanded ? 'whitespace-normal break-all' : 'truncate'
+              className={`text-label px-2 py-0.5 max-w-full text-left ${
+                sourceExpanded ? 'rounded-lg whitespace-normal break-words' : 'rounded-full truncate'
               }`}
               title={item.source}
               style={{ ...sourceStyle, cursor: 'pointer' }}
@@ -228,7 +229,8 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
             </span>
           )}
 
-          {/* Tags */}
+          {/* Tags — [F1213-21] a tag can be 50 unbroken characters: clip it to
+              one line and keep the full value in the title attribute. */}
           {item.tags.map((tag) => (
             <span
               key={tag}

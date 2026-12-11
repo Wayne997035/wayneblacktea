@@ -108,12 +108,13 @@ describe('KnowledgeCard source expand', () => {
     render(<KnowledgeCard item={{ ...baseItem, source: longSource }} />)
     const button = screen.getByRole('button', { name: longSource })
     expect(button).toHaveAttribute('aria-expanded', 'false')
-    expect(button).toHaveClass('truncate')
+    expect(button).toHaveClass('truncate', 'rounded-full')
 
     await user.click(button)
     expect(button).toHaveAttribute('aria-expanded', 'true')
     expect(button).not.toHaveClass('truncate')
-    expect(button).toHaveClass('whitespace-normal', 'break-all')
+    expect(button).not.toHaveClass('rounded-full')
+    expect(button).toHaveClass('whitespace-normal', 'break-words', 'rounded-lg')
 
     await user.click(button)
     expect(button).toHaveAttribute('aria-expanded', 'false')
