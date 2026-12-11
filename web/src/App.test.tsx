@@ -37,5 +37,5 @@ describe('App', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByRole('button', { name: en.presence.send })).toBeInTheDocument()
-  })
+  }, 20_000) // [F1213-23] dynamic imports exceeded the 5s default under machine load
 })
