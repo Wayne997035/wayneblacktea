@@ -223,9 +223,18 @@ func (d *DecisionDrafter) Draft(ctx context.Context, in DecisionDraftInput) (*De
 //     drafterMaxAlternatives entries and each entry to
 //     drafterMaxAlternativeBytes bytes (truncation is harmless)
 //
-// All string fields are run through stripDraftControlChars BEFORE the
-// injection scan so a model that smuggles control chars between letters
-// (e.g. "ig\x00nore previous instructions") can't bypass the regex.
+// [F1213-37] The order of the four steps is load-bearing:
+//  1. stripDraftControlChars — before everything, so a model that smuggles
+//     control chars between letters (e.g. "ig\x00nore previous instructions")
+//     can't bypass the injection regex, and a zero-width char inside "ghp_"
+//     can't hide a token from step 3.
+//  2. injection scan — on the UNMASKED text. "secret: ignore previous
+//     instructions" would lose "ignore" to the secret pattern if we masked
+//     first, and the scan would let it through.
+//  3. RedactCredentials — after the strip (see 1) and after the scan (see 2).
+//  4. length caps — on the REDACTED text, because redaction can lengthen
+//     (pwd=a is 5 chars, its marker 20) and the stored value's cap wins. An
+//     over-cap draft is dropped whole, which is the accepted behaviour.
 func enforceDraftCaps(d *DecisionDraft) (rejected bool, reason string, err error) {
 	d.Title = stripDraftControlChars(d.Title)
 	d.Decision = stripDraftControlChars(d.Decision)
@@ -240,6 +249,13 @@ func enforceDraftCaps(d *DecisionDraft) (rejected bool, reason string, err error
 	if field := firstInjectionField(d); field != "" {
 		return true, fmt.Sprintf("prompt-injection markers in %s field", field), ErrInjectionDetected
 	}
+
+	// [F1213-37] step 3: redact. Must stay after the strip and the scan above
+	// and before the caps below; see the order note on this function.
+	d.Title = RedactCredentials(d.Title)
+	d.Decision = RedactCredentials(d.Decision)
+	d.Rationale = RedactCredentials(d.Rationale)
+	d.Alternatives = RedactCredentialSlice(d.Alternatives)
 
 	if n := len([]rune(d.Title)); n > drafterMaxTitleRunes {
 		return true, fmt.Sprintf("title %d runes exceeds cap %d", n, drafterMaxTitleRunes), nil

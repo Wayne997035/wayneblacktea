@@ -158,6 +158,13 @@ func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, er
 	}
 
 	CapAtomizeResult(&result)
+	// [F1213-34] Redact at the exit. The caller's AddAtom also redacts; that
+	// stays as the downstream line, this makes the producer safe on its own.
+	for i := range result.Atoms {
+		result.Atoms[i].Content = RedactCredentials(result.Atoms[i].Content)
+		result.Atoms[i].Keywords = RedactCredentialSlice(result.Atoms[i].Keywords)
+		result.Atoms[i].Tags = RedactCredentialSlice(result.Atoms[i].Tags)
+	}
 	return &result, nil
 }
 
@@ -228,6 +235,13 @@ func (a *Atomizer) Consolidate(ctx context.Context, text string) (*ConsolidatedA
 	if err := llm.UnmarshalModelJSON(rawText, &result); err != nil {
 		return nil, fmt.Errorf("consolidator: parse JSON response: %w", err)
 	}
+
+	// [F1213-35] Redact BEFORE the 200-rune cap: cutting first would leave a
+	// token fragment below the 30-char floor in the clear. The downstream
+	// AddAtom redaction stays. Keyword/tag count caps below are order-free.
+	result.Content = RedactCredentials(result.Content)
+	result.Keywords = RedactCredentialSlice(result.Keywords)
+	result.Tags = RedactCredentialSlice(result.Tags)
 
 	// Cap content to 200 chars.
 	if len([]rune(result.Content)) > 200 {

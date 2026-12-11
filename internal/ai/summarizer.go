@@ -219,6 +219,12 @@ func (s *Summarizer) Summarize(ctx context.Context, transcript []Message) Summar
 		return SummaryResult{}
 	}
 
+	// [F1213-31] Redact at the producing function's exit: the summary lands in
+	// session_handoffs, the tasks in tasks.title. Doing it here covers every
+	// caller instead of one write point.
+	result.Summary = RedactCredentials(result.Summary)
+	result.Decisions = RedactCredentialSlice(result.Decisions)
+	result.Tasks = RedactCredentialSlice(result.Tasks)
 	return result
 }
 
@@ -271,6 +277,12 @@ func (s *Summarizer) SummarizeSession(ctx context.Context, transcript []Message)
 		return "", fmt.Errorf("session summary: empty response from API")
 	}
 
+	// [F1213-32] Redact BEFORE the cap: cutting first would leave a token
+	// fragment shorter than the 30-char floor that no pattern matches. The
+	// text lands in session_handoffs.summary_text, an embedding and
+	// knowledge_items.
+	text = RedactCredentials(text)
+
 	if len([]rune(text)) > sessionSummaryMaxChars {
 		runes := []rune(text)
 		text = string(runes[:sessionSummaryMaxChars])
@@ -288,7 +300,11 @@ func buildPromptText(transcript []Message) string {
 	var total int
 	var lines []byte
 	for _, m := range transcript {
-		line := m.Role + ": " + m.Content + "\n"
+		// [F1213-51] Redact role and content together, BEFORE the cap check, so
+		// the cap measures the text actually sent (redaction can lengthen it).
+		// The role is covered too: doctor reads it from stdin unvalidated.
+		// Summarize and SummarizeSession both come through here.
+		line := RedactCredentials(m.Role+": "+m.Content) + "\n"
 		if total+len(line) > maxTranscriptLen {
 			break
 		}

@@ -116,7 +116,17 @@ func (r *ConceptReviewer) ReviewConcepts(ctx context.Context, concepts []ReviewI
 	if len(concepts) > reviewerMaxConceptBatch {
 		concepts = concepts[:reviewerMaxConceptBatch]
 	}
-	payload, err := json.Marshal(concepts)
+	// [F1213-57] Redact Title and Content field by field into a NEW slice. Not
+	// the caller's slice (it is theirs and is later matched by ID), and not the
+	// marshalled JSON (a pattern would eat the closing quote and break it).
+	// Both provider paths share this payload.
+	redacted := make([]ReviewInput, len(concepts))
+	for i, c := range concepts {
+		c.Title = RedactCredentials(c.Title)
+		c.Content = RedactCredentials(c.Content)
+		redacted[i] = c
+	}
+	payload, err := json.Marshal(redacted)
 	if err != nil {
 		slog.Warn("concept reviewer: failed to marshal concepts", "error", err)
 		return nil

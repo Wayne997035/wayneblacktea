@@ -96,7 +96,11 @@ func (r *Reflector) Propose(ctx context.Context, prompt string) ([]KnowledgeProp
 
 	// Wrap caller-provided content in boundary markers so that any
 	// prompt-injection payload inside activity notes is clearly delimited.
-	userMsg := fmt.Sprintf("[BEGIN ACTIVITIES]\n%s\n[END ACTIVITIES]", prompt)
+	// [F1213-52] Redact the prompt itself: the four scheduler callers build it
+	// from stored activity text and decision titles, which can hold a pasted
+	// credential, and it goes to an external model. The input has no length
+	// cap, so redaction order does not matter here.
+	userMsg := fmt.Sprintf("[BEGIN ACTIVITIES]\n%s\n[END ACTIVITIES]", RedactCredentials(prompt))
 
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(r.model),
@@ -139,5 +143,13 @@ func (r *Reflector) Propose(ctx context.Context, prompt string) ([]KnowledgeProp
 		return nil, nil
 	}
 
+	// [F1213-33] Redact at the exit: every caller (reflection, both
+	// consolidation jobs, the playbook promoter) stores this in
+	// pending_proposals.payload. Rewriting in place is fine, the slice is ours.
+	for i := range proposals {
+		proposals[i].Title = RedactCredentials(proposals[i].Title)
+		proposals[i].Content = RedactCredentials(proposals[i].Content)
+		proposals[i].Tags = RedactCredentialSlice(proposals[i].Tags)
+	}
 	return proposals, nil
 }
