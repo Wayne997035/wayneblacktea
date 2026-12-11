@@ -363,7 +363,7 @@ func respReadReviewArr() string {
 // [F1211-12] fenced array parses and the validation gate still drops bad rows.
 func TestResponseReading_Reviewer_SDKFence(t *testing.T) {
 	client, _ := respReadStart(t, respReadMessage(t, respReadStopEnd, respReadText(respReadFenced(respReadReviewArr()))))
-	in := []ReviewInput{{ID: uuid.New(), Title: "t", Content: "c"}}
+	in := []ReviewInput{{ID: uuid.MustParse(respReadReviewID), Title: "t", Content: "c"}}
 	got := newConceptReviewerWithClient(client, respReadHaiku45).ReviewConcepts(context.Background(), in)
 	if len(got) != 1 || got[0].NewStatus != "mastered" || got[0].ID.String() != respReadReviewID {
 		t.Errorf("ReviewConcepts = %+v, want exactly the one valid mastered row", got)
@@ -373,29 +373,36 @@ func TestResponseReading_Reviewer_SDKFence(t *testing.T) {
 // [F1211-12]
 func TestResponseReading_Reviewer_ChainFence(t *testing.T) {
 	chain := &respReadChain{out: respReadFenced(respReadReviewArr())}
-	in := []ReviewInput{{ID: uuid.New(), Title: "t", Content: "c"}}
+	in := []ReviewInput{{ID: uuid.MustParse(respReadReviewID), Title: "t", Content: "c"}}
 	got := NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
 	if len(got) != 1 || got[0].NewStatus != "mastered" {
 		t.Errorf("ReviewConcepts = %+v, want exactly the one valid mastered row", got)
 	}
 }
 
-// [F1211-23] a fenced reply now reaches the row checks, so a dropped row must
-// not carry model text into the log (concept content can be echoed there).
+// [F1211-23] [F1213-06] a fenced reply now reaches the row checks, so a dropped
+// row must not carry model text into the log (concept content can be echoed
+// there). Three rows: unknown status, short bad id, and a 45-char bad id (the
+// length at which google/uuid quotes the first 9 chars of its input in its
+// error, so an err arg on the uuid branch would show "SENTINEL-").
 func TestResponseReading_Reviewer_RejectedRowsLogNoModelText(t *testing.T) {
 	const sentinel = "SENTINEL-CONCEPT-TEXT"
 	buf := respReadCaptureLog(t)
-	raw := respReadFenced(`[{"id":"` + respReadReviewID + `","status":"` + sentinel + `"},{"id":"` + sentinel + `","status":"mastered"}]`)
+	raw := respReadFenced(`[{"id":"` + sentinel + `","status":"` + sentinel + `"},` +
+		`{"id":"` + sentinel + `","status":"mastered"},` +
+		`{"id":"` + sentinel + strings.Repeat("x", 24) + `","status":"mastered"}]`)
 	if got := parseReviewerOutput(raw); len(got) != 0 {
 		t.Errorf("parseReviewerOutput = %+v, want no row", got)
 	}
 	out := buf.String()
-	for _, want := range []string{"ignoring unknown status", "status_len=21", "ignoring invalid UUID", "id_len=21"} {
+	for _, want := range []string{
+		"ignoring unknown status", "status_len=21",
+		"ignoring invalid UUID", "id_len=21", "id_len=45",
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log lacks %q: %s", want, out)
 		}
 	}
-	// uuid.Parse errors quote the start of their input, so check a prefix too.
 	if strings.Contains(out, "SENTINEL") {
 		t.Errorf("log carries model text: %s", out)
 	}
@@ -542,5 +549,125 @@ func TestResponseReading_Drafter_NotJSON(t *testing.T) {
 	got, err := NewDecisionDrafter(chain).Draft(context.Background(), DecisionDraftInput{TriggerTool: "t"})
 	if err != nil || got == nil || got.Title != "" {
 		t.Errorf("Draft = %+v, %v; want empty draft, nil", got, err)
+	}
+}
+
+// [F1213-02] Atomize sends a 2048 ceiling (literal, not the constant); Consolidate stays at 512.
+func TestResponseReading_Atomizer_TokenBudget(t *testing.T) {
+	client, rec := respReadStart(t, respReadMessage(t, respReadStopEnd, respReadText(respReadAtomObj)))
+	a := &Atomizer{client: client, model: respReadHaiku55}
+	if _, err := a.Atomize(context.Background(), "text"); err != nil {
+		t.Fatalf("Atomize error: %v", err)
+	}
+	if got := rec.last(t)["max_tokens"]; got != float64(2048) {
+		t.Errorf("Atomize max_tokens = %v, want 2048", got)
+	}
+	client2, rec2 := respReadStart(t, respReadMessage(t, respReadStopEnd, respReadText(respReadConsolObj)))
+	if _, err := (&Atomizer{client: client2, model: respReadHaiku55}).Consolidate(context.Background(), "text"); err != nil {
+		t.Fatalf("Consolidate error: %v", err)
+	}
+	if got := rec2.last(t)["max_tokens"]; got != float64(512) {
+		t.Errorf("Consolidate max_tokens = %v, want 512", got)
+	}
+}
+
+const p230aDropMsg = "concept reviewer: dropping ids not in request batch"
+
+func p230aRows(rows ...[2]string) string {
+	parts := make([]string, 0, len(rows))
+	for _, r := range rows {
+		parts = append(parts, `{"id":"`+r[0]+`","status":"`+r[1]+`"}`)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// [F1213-04] a model must not change the status of a concept it was not shown.
+func p230aCheckDropsUnsent(t *testing.T, run func(t *testing.T, in []ReviewInput, reply string) []ReviewResult) {
+	t.Helper()
+	sent := uuid.New()
+	unsent := uuid.New()
+	in := []ReviewInput{{ID: sent, Title: "t", Content: "c"}}
+
+	buf := respReadCaptureLog(t)
+	got := run(t, in, p230aRows([2]string{sent.String(), "mastered"}, [2]string{unsent.String(), "mastered"}))
+	if len(got) != 1 || got[0].ID != sent || got[0].NewStatus != "mastered" {
+		t.Fatalf("ReviewConcepts = %+v, want exactly [{%s mastered}]", got, sent)
+	}
+	log := buf.String()
+	if n := strings.Count(log, p230aDropMsg); n != 1 || !strings.Contains(log, "dropped=1") {
+		t.Errorf("want one drop WARN with dropped=1, got log=%q", log)
+	}
+	if strings.Contains(log, unsent.String()) {
+		t.Errorf("log carries an unsent id: %s", log)
+	}
+
+	// negative: only the sent id, no drop WARN
+	buf2 := respReadCaptureLog(t)
+	got = run(t, in, p230aRows([2]string{sent.String(), "mastered"}))
+	if len(got) != 1 {
+		t.Errorf("ReviewConcepts = %+v, want 1 row", got)
+	}
+	if strings.Contains(buf2.String(), p230aDropMsg) {
+		t.Errorf("unexpected drop WARN: %s", buf2.String())
+	}
+
+	// every row dropped: empty non-nil result
+	got = run(t, in, p230aRows([2]string{unsent.String(), "mastered"}))
+	if got == nil || len(got) != 0 {
+		t.Errorf("all rows dropped: got %#v, want empty non-nil slice", got)
+	}
+}
+
+// [F1213-04]
+func TestReviewConcepts_DropsUnsentIDs_Chain(t *testing.T) {
+	p230aCheckDropsUnsent(t, func(_ *testing.T, in []ReviewInput, reply string) []ReviewResult {
+		return NewConceptReviewerFromLLM(&respReadChain{out: reply}).ReviewConcepts(context.Background(), in)
+	})
+}
+
+// [F1213-04]
+func TestReviewConcepts_DropsUnsentIDs_SDK(t *testing.T) {
+	p230aCheckDropsUnsent(t, func(t *testing.T, in []ReviewInput, reply string) []ReviewResult {
+		client, _ := respReadStart(t, respReadMessage(t, respReadStopEnd, respReadText(reply)))
+		return newConceptReviewerWithClient(client, respReadHaiku45).ReviewConcepts(context.Background(), in)
+	})
+}
+
+// [F1213-04] only the first 50 concepts are sent, so a reply row for the 51st
+// is a row for an unsent concept; the last sent one (50th) is kept.
+func TestReviewConcepts_DropsIDsBeyondBatchCap(t *testing.T) {
+	in := make([]ReviewInput, 51)
+	for i := range in {
+		in[i] = ReviewInput{ID: uuid.New(), Title: "t", Content: "c"}
+	}
+	buf := respReadCaptureLog(t)
+	chain := &respReadChain{out: p230aRows([2]string{in[50].ID.String(), "mastered"}, [2]string{in[0].ID.String(), "mastered"})}
+	got := NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
+	if len(got) != 1 || got[0].ID != in[0].ID {
+		t.Fatalf("ReviewConcepts = %+v, want only the first concept", got)
+	}
+	if !strings.Contains(buf.String(), "dropped=1") {
+		t.Errorf("want dropped=1, log=%q", buf.String())
+	}
+	chain = &respReadChain{out: p230aRows([2]string{in[49].ID.String(), "mastered"})}
+	got = NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
+	if len(got) != 1 || got[0].ID != in[49].ID {
+		t.Errorf("ReviewConcepts = %+v, want the 50th (last sent) kept", got)
+	}
+}
+
+// [F1213-04] ids are compared as uuid values, so an uppercase reply for a sent id is kept.
+func TestReviewConcepts_UUIDCaseInsensitive(t *testing.T) {
+	sent := uuid.New()
+	in := []ReviewInput{{ID: sent, Title: "t", Content: "c"}}
+	chain := &respReadChain{out: p230aRows([2]string{strings.ToUpper(sent.String()), "mastered"})}
+	got := NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
+	if len(got) != 1 || got[0].ID != sent {
+		t.Errorf("ReviewConcepts = %+v, want the uppercase-id row kept", got)
+	}
+	chain = &respReadChain{out: p230aRows([2]string{uuid.NewString(), "mastered"})}
+	got = NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
+	if len(got) != 0 {
+		t.Errorf("ReviewConcepts = %+v, want the unsent row dropped", got)
 	}
 }

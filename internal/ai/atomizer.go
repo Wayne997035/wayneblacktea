@@ -17,6 +17,12 @@ import (
 const (
 	defaultAtomizerModel = llm.DefaultClaudeModel // [F1210-02]
 	maxAtomizeInputChars = 4000
+
+	// atomizeMaxTokens is the output ceiling for Atomize. A 2,456-char decision
+	// measured up to 1200 output tokens for its answer, which a 1024 ceiling
+	// would cut off. It is only a ceiling: unused tokens are not billed.
+	// Consolidate keeps its own 512. [F1213-02]
+	atomizeMaxTokens = 2048
 )
 
 // ErrEmptyAtomizeResponse is returned when the LLM returns an empty response
@@ -115,7 +121,7 @@ func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, er
 
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(a.model),
-		MaxTokens: 1024,
+		MaxTokens: atomizeMaxTokens,
 		System: []anthropic.TextBlockParam{
 			{Text: atomizeSystemPrompt},
 		},
