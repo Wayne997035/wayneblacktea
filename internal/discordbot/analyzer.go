@@ -109,7 +109,14 @@ func (a *Analyzer) Analyze(ctx context.Context, content string) (*AnalysisResult
 	// cannot close the boundary block early and inject instructions into the
 	// trusted prompt context (M-5 prompt-injection boundary escape defence).
 	// This mirrors the escapeUntrusted pattern in internal/snapshot/generator.go.
-	safeContent := strings.ReplaceAll(content, "[END UNTRUSTED CONTENT]", "[END UNTRUSTED CONTENT (escaped)]")
+	//
+	// [F1213-54] Redact first, then escape: the content is an external page or
+	// pasted text going to an external model. FetchURL already cut a page to
+	// 8000 bytes before it gets here, so a token straddling that cut leaves a
+	// fragment (at most the prefix plus 29 chars) that no pattern matches;
+	// fetcher.go is left alone on purpose (the fragment is the page's own text).
+	// Plain pasted text is never cut, so it is covered in full.
+	safeContent := strings.ReplaceAll(ai.RedactCredentials(content), "[END UNTRUSTED CONTENT]", "[END UNTRUSTED CONTENT (escaped)]")
 	safeContent = strings.ReplaceAll(safeContent, "[BEGIN UNTRUSTED CONTENT]", "[BEGIN UNTRUSTED CONTENT (escaped)]")
 	wrapped := "[BEGIN UNTRUSTED CONTENT]\n" + safeContent + "\n[END UNTRUSTED CONTENT]"
 	out, err := a.llm.CompleteJSON(ctx, llm.JSONRequest{
@@ -141,6 +148,13 @@ func (a *Analyzer) Analyze(ctx context.Context, content string) (*AnalysisResult
 	if err := json.Unmarshal([]byte(jsonStr), &result); err != nil {
 		return nil, fmt.Errorf("parse analysis json: %w", err)
 	}
+	// [F1213-39] Redact the model-written text at the exit: bot.go saves it
+	// through POST /api/knowledge and echoes it to the Discord user. The
+	// numbers, the type and the boolean are not text and are left alone.
+	result.Summary = ai.RedactCredentials(result.Summary)
+	result.SkipReason = ai.RedactCredentials(result.SkipReason)
+	result.KeyConcepts = ai.RedactCredentialSlice(result.KeyConcepts)
+	result.Tags = ai.RedactCredentialSlice(result.Tags)
 	// Enforce code-level threshold: LV≥2 always worth_saving regardless of model output.
 	if result.LearningValue >= 2 {
 		result.WorthSaving = true
