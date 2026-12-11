@@ -100,6 +100,7 @@ func runReflection(deps reflectionDeps) {
 			slog.Warn("reflection: marshaling proposal payload failed", "err", err)
 		},
 		func(kp ai.KnowledgeProposal, err error) {
+			// [F1213-05] kp.Title is model output: log its byte length, never the text.
 			slog.Warn("reflection: creating pending proposal failed", "title_len", len(kp.Title), "err", err)
 		},
 	)

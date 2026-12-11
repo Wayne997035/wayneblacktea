@@ -104,6 +104,7 @@ func runConsolidation(deps consolidationDeps) {
 				slog.Warn("consolidation: marshaling payload failed", "cluster", cl.key, "err", err)
 			},
 			func(kp ai.KnowledgeProposal, err error) {
+				// [F1213-05] kp.Title is model output: log its byte length, never the text.
 				slog.Warn("consolidation: creating pending proposal failed", "cluster", cl.key, "title_len", len(kp.Title), "err", err)
 			},
 		)
