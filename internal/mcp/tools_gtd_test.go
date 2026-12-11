@@ -1256,7 +1256,7 @@ func TestAddTask_CreateFailureLogsNoTitle(t *testing.T) {
 	// Not parallel: swaps slog.Default() for a capture logger.
 	buf := bufferLogger(t)
 	s := newTestWorkSessionServer(t)
-	s.gtd = redactBFailingCreateGTD{StoreIface: s.gtd, err: errors.New("creating task (title_len=16): db down")}
+	s.gtd = redactBFailingCreateGTD{StoreIface: s.gtd, err: errors.New("creating task: db down")}
 
 	r := callAddTask(t, s, map[string]any{
 		"title":       "SECRET-ADD-TITLE",
@@ -1267,11 +1267,22 @@ func TestAddTask_CreateFailureLogsNoTitle(t *testing.T) {
 		t.Fatalf("a failing CreateTask must surface as a tool error, got: %s", resultText(r))
 	}
 	out := buf.String()
-	if !strings.Contains(out, "title_len=16") {
-		t.Errorf("log missing title_len=16, got: %s", out)
+	// Judge the add_task line itself: the same failure also reaches the
+	// storeErrorResult line, which would mask a missing "err" on this one.
+	var line string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "add_task: CreateTask failed") {
+			line = l
+		}
 	}
-	if !strings.Contains(out, "db down") {
-		t.Errorf("log lost the failure reason, got: %s", out)
+	if line == "" {
+		t.Fatalf("no add_task: CreateTask failed line in the log, got: %s", out)
+	}
+	if !strings.Contains(line, "title_len=16") {
+		t.Errorf("add_task line missing title_len=16, got: %s", line)
+	}
+	if !strings.Contains(line, "db down") {
+		t.Errorf("add_task line lost the failure reason, got: %s", line)
 	}
 	if strings.Contains(out, "SECRET-ADD-TITLE") {
 		t.Errorf("log leaks the task title, got: %s", out)

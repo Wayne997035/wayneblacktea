@@ -144,7 +144,7 @@ func moduleRoot(t *testing.T) string {
 func TestNoTitleLeakInLogsAndErrors(t *testing.T) {
 	root := moduleRoot(t)
 	fset := token.NewFileSet()
-	scanned := 0
+	scannedByTop := map[string]int{}
 	var leaks []leak
 	for _, top := range []string{"internal", "cmd"} {
 		walkErr := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
@@ -173,7 +173,7 @@ func TestNoTitleLeakInLogsAndErrors(t *testing.T) {
 			if parseErr != nil {
 				return fmt.Errorf("parse %s: %w", rel, parseErr)
 			}
-			scanned++
+			scannedByTop[top]++
 			leaks = append(leaks, findTitleLeaks(fset, f)...)
 			return nil
 		})
@@ -181,8 +181,17 @@ func TestNoTitleLeakInLogsAndErrors(t *testing.T) {
 			t.Fatalf("walking %s: %v", top, walkErr)
 		}
 	}
-	if scanned <= 100 {
-		t.Fatalf("scanned only %d files; module root %q is probably wrong", scanned, root)
+	// [F1213-48] The expected directories are a fixed list of their own, NOT
+	// derived from the list that was walked: dropping a directory from the
+	// walk must fail here instead of silently shrinking the guard.
+	for _, want := range []struct {
+		dir string
+		min int // the count must be strictly greater than this
+	}{{"internal", 100}, {"cmd", 0}} {
+		if got := scannedByTop[want.dir]; got <= want.min {
+			t.Fatalf("scanned %d files under %s, want more than %d; module root %q is probably wrong or the directory was dropped",
+				got, want.dir, want.min, root)
+		}
 	}
 	if len(leaks) > 0 {
 		sort.Slice(leaks, func(i, j int) bool { return leaks[i].Loc < leaks[j].Loc })

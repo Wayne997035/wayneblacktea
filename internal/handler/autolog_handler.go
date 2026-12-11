@@ -248,8 +248,10 @@ func (h *AutologHandler) AutoHandoff(c echo.Context) error {
 	if err != nil {
 		if errors.Is(err, sanitize.ErrTagNoise) {
 			// [F1213-44] the error's near "..." excerpt is a slice of the model
-			// summary; log a fixed sentence instead.
-			c.Logger().Error("AutoHandoff SetHandoff: rejected tool-call fragment in summary")
+			// output. SetHandoff validates Intent (which carries task titles)
+			// before ContextSummary, so the fragment may sit in either; log a
+			// fixed sentence naming both instead.
+			c.Logger().Error("AutoHandoff SetHandoff: rejected tool-call fragment in intent or summary")
 		} else {
 			c.Logger().Errorf("AutoHandoff SetHandoff: %v", err)
 		}

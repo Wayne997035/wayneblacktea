@@ -1394,7 +1394,7 @@ func TestAutoHandoff_TagNoiseLogHasNoExcerpt(t *testing.T) {
 	if code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", code)
 	}
-	if !strings.Contains(out, "rejected tool-call fragment in summary") {
+	if !strings.Contains(out, "rejected tool-call fragment in intent or summary") {
 		t.Errorf("log missing the fixed tag-noise sentence, got: %s", out)
 	}
 	if strings.Contains(out, "</parameter>") || strings.Contains(out, "near") {
