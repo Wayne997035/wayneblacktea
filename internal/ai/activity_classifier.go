@@ -21,7 +21,7 @@ const (
 	// measured); 10s cut the slow one off and left no time for the Groq
 	// fallback.
 	classifierTimeout   = 30 * time.Second
-	classifierMaxTokens = 1024 // [F1211-22] was 384; haiku-5-5 classify output reached 617 tokens (modelcompare.md)
+	classifierMaxTokens = 1024 // [F1211-22] was 384; 9 of 39 haiku-5-5 classify replies went over it (max 617)
 )
 
 // ClassifierAutoAcceptThreshold is the minimum ClassifyResult.Confidence value
