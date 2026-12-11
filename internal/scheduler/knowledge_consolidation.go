@@ -109,8 +109,9 @@ func runKnowledgeConsolidation(deps knowledgeConsolidationDeps) {
 					"tags", cl.sharedTags, "err", err)
 			},
 			func(kp ai.KnowledgeProposal, err error) {
+				// [F1213-05] kp.Title is model output: log its byte length, never the text.
 				slog.Warn("knowledge consolidation: creating pending proposal failed",
-					"tags", cl.sharedTags, "title", kp.Title, "err", err)
+					"tags", cl.sharedTags, "title_len", len(kp.Title), "err", err)
 			},
 		)
 	}

@@ -131,7 +131,15 @@ RUN set -eu; \
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # [F1211-24] The pinned base lags the package repository, so take its current
-# security fixes at build time.
+# security fixes at build time. [F1213-07] A RUN layer is cached by its text, so
+# without a changing input a later build would reuse an old upgrade. The ARG
+# below changes with every commit, which re-runs the upgrade. That only holds
+# when Railway injects the SHA (GitHub-triggered deploys); a deploy without it
+# (`railway up`) can still hit the cache and get an older upgrade.
+# ARG scope is per stage, so the builder-stage ARG does not reach this stage.
+# It exists only to change the cache key: the empty default keeps a plain
+# `docker build` unchanged, and it is not copied into ENV.
+ARG RAILWAY_GIT_COMMIT_SHA=
 RUN apk --no-cache upgrade && \
     apk --no-cache add ca-certificates && \
     addgroup -S appgroup && \

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -312,7 +313,10 @@ func (h *AutologHandler) enrichSummary(ctx context.Context, c echo.Context, mech
 	// [F1208-63] result.Decisions is deliberately not persisted (decision 6a0c8d60).
 	for _, t := range result.Tasks {
 		if createErr := h.autoCreateTask(ctx, t); createErr != nil {
-			c.Logger().Warnf("AutoHandoff: failed to auto-create task %q: %v", t, createErr)
+			// [F1213-05] t is model-given: log only its byte length. The error
+			// text is kept for the failure reason; autoCreateTask has already
+			// replaced the title inside it.
+			c.Logger().Warnf("AutoHandoff: failed to auto-create task (title_len=%d): %v", len(t), createErr)
 		}
 	}
 	if result.Summary != "" {
@@ -358,7 +362,10 @@ func (h *AutologHandler) autoCreateTask(ctx context.Context, title string) error
 		Description: "auto-captured from activity log",
 	})
 	if err != nil {
-		return fmt.Errorf("auto-create task: %w", err)
+		// [F1213-05] gtd quotes the title into its error with %q. Replace it here,
+		// where the trimmed and clipped title actually sent is known. Not
+		// wrapped with %w: no caller does errors.Is/As on this error.
+		return fmt.Errorf("auto-create task: %s", strings.ReplaceAll(err.Error(), strconv.Quote(title), "<title>"))
 	}
 	return nil
 }

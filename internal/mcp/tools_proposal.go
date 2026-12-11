@@ -131,11 +131,11 @@ func wrapUntrustedProposals(props []db.PendingProposal) []db.PendingProposal {
 // switch over every shape those functions actually produce, not a single
 // wrapUntrusted* call. Reuses wrapUntrustedProject/wrapUntrustedTask/
 // wrapUntrustedDecision (tools_gtd.go / tools_decision.go) where a shared
-// helper already exists; db.Goal/db.Concept/db.KnowledgeItem/
-// playbook.Playbook get an inline clipSafe here because no shared wrapper
-// exists yet for their own tools (tracked separately as PENDING in the U13
-// inventory — this does not change THEIR jsonText call sites, only the copy
-// embedded in confirm_proposal's response).
+// helper already exists. [F1213-09] db.KnowledgeItem goes through
+// wrapUntrustedKnowledgeItem (tools_knowledge.go); db.Goal, db.Concept and
+// playbook.Playbook go through neutralizeProposalGoal / neutralizeProposalConcept
+// / neutralizeProposalPlaybook (below). This changes only the copy embedded in
+// confirm_proposal's response, not those tools' own jsonText call sites.
 func neutralizeCreatedEntity(created any) any {
 	switch v := created.(type) {
 	case nil:
