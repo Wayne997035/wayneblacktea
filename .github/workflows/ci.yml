@@ -158,13 +158,10 @@ jobs:
       # database lists no fixed version for it; once the database records a
       # fix, the ID blocks again until the dependency is upgraded, and the
       # step warns when an allowed ID stops appearing so it can be removed.
-      #   GO-2026-6875 (GHSA-99jh-6h7p-pp36) and GO-2026-6872
-      #   (GHSA-246p-cpwv-v3jq): fixed upstream in echo v4.16.3 (go.mod pins
-      #   v4.16.6), but the database still lists every echo/v4 version as
-      #   affected. Moving to echo v5 also removes them.
+      # Give each ID a comment with its advisory and why no fix applies.
       - name: Install and run govulncheck
         env:
-          ALLOWED_VULNS: GO-2026-6875 GO-2026-6872
+          ALLOWED_VULNS: ""
         run: |
           set -euo pipefail
           go install golang.org/x/vuln/cmd/govulncheck@v1.3.0

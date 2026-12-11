@@ -232,9 +232,10 @@ func TestOpenRouter_EmptyChoicesRetryable(t *testing.T) {
 
 // [F1209-01] A reasoning model's thinking counts against max_tokens, so the
 // body must carry the caller's answer budget plus the reasoning headroom.
-// The expected numbers are literal: classify asks for 384 and the production
-// models needed about 650 thinking tokens before answering, so 384 alone
-// returned empty content every time.
+// The expected numbers are literal: classify asked for 384 when this was
+// measured and the production models needed about 650 thinking tokens before
+// answering, so 384 alone returned empty content every time. The classifier
+// budget is now 1024 [F1211-22]; the cases below stay as measured.
 func TestF1209_01_MaxTokensAddsReasoningHeadroom(t *testing.T) {
 	cases := []struct {
 		name   string

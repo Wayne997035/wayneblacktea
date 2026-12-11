@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"time"
@@ -22,7 +21,7 @@ const (
 	// measured); 10s cut the slow one off and left no time for the Groq
 	// fallback.
 	classifierTimeout   = 30 * time.Second
-	classifierMaxTokens = 384
+	classifierMaxTokens = 1024 // [F1211-22] was 384; 9 of 39 haiku-5-5 classify replies went over it (max 617)
 )
 
 // ClassifierAutoAcceptThreshold is the minimum ClassifyResult.Confidence value
@@ -106,7 +105,7 @@ type ClassifyResult struct {
 // Values outside the range — including negative, > 1, or NaN — are floored
 // to 0.0 (the conservative default that disables auto-accept). This is the
 // single source of truth for confidence validation; both the LLM JSONClient
-// and the legacy SDK path call it after json.Unmarshal succeeds.
+// and the legacy SDK path call it after the JSON decode succeeds.
 func clampConfidence(c float64) float64 {
 	// NaN comparisons are always false, so the math.IsNaN check is implicit:
 	// any NaN value will fail the `c >= 0 && c <= 1` test and be reset to 0.
@@ -222,7 +221,8 @@ func (c *ActivityClassifier) classifyViaLLM(ctx context.Context, prompt string) 
 		return ClassifyResult{}
 	}
 	var result ClassifyResult
-	if err := json.Unmarshal([]byte(out), &result); err != nil {
+	// [F1211-11] accept a fenced answer on the chain path too.
+	if err := llm.UnmarshalModelJSON(out, &result); err != nil {
 		slog.Warn("activity_classifier: failed to parse LLM response as JSON", "error", err)
 		return ClassifyResult{}
 	}
@@ -235,7 +235,7 @@ func (c *ActivityClassifier) classifyViaLLM(ctx context.Context, prompt string) 
 func (c *ActivityClassifier) classifyViaSDK(ctx context.Context, prompt string) ClassifyResult {
 	ctx, cancel := context.WithTimeout(ctx, classifierTimeout)
 	defer cancel()
-	resp, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: classifierMaxTokens,
 		System: []anthropic.TextBlockParam{
@@ -244,7 +244,9 @@ func (c *ActivityClassifier) classifyViaSDK(ctx context.Context, prompt string) 
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(prompt)),
 		},
-	})
+	}
+	llm.ApplyThinkingOff(&params, c.model) // [F1211-07]
+	resp, err := c.client.Messages.New(ctx, params)
 	if err != nil {
 		// [F1127-71] raw *anthropic.Error carries URL userinfo + response body; sanitise.
 		slog.Warn("activity_classifier: API call failed", "error", llm.SanitiseProviderErr(err))
@@ -258,12 +260,15 @@ func (c *ActivityClassifier) classifyViaSDK(ctx context.Context, prompt string) 
 		CacheReadTokens:  resp.Usage.CacheReadInputTokens,
 		CacheWriteTokens: resp.Usage.CacheCreationInputTokens,
 	})
-	if len(resp.Content) == 0 {
+	llm.NoteTruncation("classifier.Classify", c.model, resp, params.MaxTokens) // [F1211-09]
+	text := llm.ResponseText(resp)                                             // [F1211-01]
+	if text == "" {
 		slog.Warn("activity_classifier: empty response from API")
 		return ClassifyResult{}
 	}
 	var result ClassifyResult
-	if err := json.Unmarshal([]byte(resp.Content[0].Text), &result); err != nil {
+	// [F1211-11] answer may be fenced and followed by prose.
+	if err := llm.UnmarshalModelJSON(text, &result); err != nil {
 		slog.Warn("activity_classifier: failed to parse API response as JSON", "error", err)
 		return ClassifyResult{}
 	}

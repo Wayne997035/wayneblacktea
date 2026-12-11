@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -179,7 +178,7 @@ func (s *Summarizer) Summarize(ctx context.Context, transcript []Message) Summar
 	promptText := buildPromptText(transcript)
 
 	callModel := s.modelForCall(ctx)
-	resp, err := s.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(callModel),
 		MaxTokens: 1024,
 		System: []anthropic.TextBlockParam{
@@ -188,7 +187,10 @@ func (s *Summarizer) Summarize(ctx context.Context, transcript []Message) Summar
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(promptText)),
 		},
-	})
+	}
+	// [F1211-07] key off the model of THIS call (workspace preference), not s.model.
+	llm.ApplyThinkingOff(&params, callModel)
+	resp, err := s.client.Messages.New(ctx, params)
 	if err != nil {
 		// [F1127-73] raw *anthropic.Error carries URL userinfo + response body; sanitise.
 		slog.Warn("summarizer: API call failed", "error", llm.SanitiseProviderErr(err))
@@ -203,14 +205,16 @@ func (s *Summarizer) Summarize(ctx context.Context, transcript []Message) Summar
 		CacheWriteTokens: resp.Usage.CacheCreationInputTokens,
 	})
 
-	if len(resp.Content) == 0 {
+	llm.NoteTruncation("summarizer.Summarize", callModel, resp, params.MaxTokens) // [F1211-09]
+	rawText := llm.ResponseText(resp)                                             // [F1211-01]
+	if rawText == "" {
 		slog.Warn("summarizer: empty response from API")
 		return SummaryResult{}
 	}
 
 	var result SummaryResult
-	rawText := resp.Content[0].Text
-	if err := json.Unmarshal([]byte(rawText), &result); err != nil {
+	// [F1211-14]
+	if err := llm.UnmarshalModelJSON(rawText, &result); err != nil {
 		slog.Warn("summarizer: failed to parse API response as JSON", "error", err)
 		return SummaryResult{}
 	}
@@ -232,7 +236,7 @@ func (s *Summarizer) SummarizeSession(ctx context.Context, transcript []Message)
 	promptText := buildPromptText(transcript)
 
 	sessionModel := s.modelForCall(ctx)
-	resp, err := s.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(sessionModel),
 		MaxTokens: 256,
 		System: []anthropic.TextBlockParam{
@@ -241,7 +245,9 @@ func (s *Summarizer) SummarizeSession(ctx context.Context, transcript []Message)
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(promptText)),
 		},
-	})
+	}
+	llm.ApplyThinkingOff(&params, sessionModel) // [F1211-07]
+	resp, err := s.client.Messages.New(ctx, params)
 	if err != nil {
 		// [F1127-74] raw *anthropic.Error carries URL userinfo + response body; sanitise.
 		slog.Warn("summarizer: SummarizeSession API call failed", "error", llm.SanitiseProviderErr(err))
@@ -257,12 +263,14 @@ func (s *Summarizer) SummarizeSession(ctx context.Context, transcript []Message)
 		CacheWriteTokens: resp.Usage.CacheCreationInputTokens,
 	})
 
-	if len(resp.Content) == 0 {
+	llm.NoteTruncation("summarizer.SummarizeSession", sessionModel, resp, params.MaxTokens) // [F1211-09]
+	// [F1211-15] plain text: select the text block by type; NEVER strip a fence here.
+	text := llm.ResponseText(resp)
+	if text == "" {
 		slog.Warn("summarizer: SummarizeSession empty response")
 		return "", fmt.Errorf("session summary: empty response from API")
 	}
 
-	text := resp.Content[0].Text
 	if len([]rune(text)) > sessionSummaryMaxChars {
 		runes := []rune(text)
 		text = string(runes[:sessionSummaryMaxChars])

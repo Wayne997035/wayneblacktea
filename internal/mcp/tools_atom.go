@@ -271,7 +271,8 @@ func persistLinks(ctx context.Context, store atom.StoreIface, atomIDs []uuid.UUI
 			continue
 		}
 		if !allowedLinkTypes[l.LinkType] {
-			slog.Warn("atomize: invalid link_type from LLM", "link_type", l.LinkType)
+			// [F1211-23] model output: log its length, never the text.
+			slog.Warn("atomize: invalid link_type from LLM", "link_type_len", len(l.LinkType))
 			continue
 		}
 		// Clamp confidence to [0, 1] (M2).

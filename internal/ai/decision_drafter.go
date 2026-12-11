@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -182,7 +181,8 @@ func (d *DecisionDrafter) Draft(ctx context.Context, in DecisionDraftInput) (*De
 		return nil, fmt.Errorf("decision drafter complete: %w", err)
 	}
 	var draft DecisionDraft
-	if err := json.Unmarshal([]byte(raw), &draft); err != nil {
+	// [F1211-19]
+	if err := llm.UnmarshalModelJSON(raw, &draft); err != nil {
 		// Log + return empty draft so a single bad model response doesn't
 		// crash the tool call. The middleware drops empty drafts already.
 		slog.Warn(

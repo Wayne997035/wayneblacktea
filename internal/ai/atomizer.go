@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -114,7 +113,7 @@ func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, er
 
 	userMsg := "[BEGIN TEXT]\n" + text + "\n[END TEXT]"
 
-	resp, err := a.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(a.model),
 		MaxTokens: 1024,
 		System: []anthropic.TextBlockParam{
@@ -123,7 +122,9 @@ func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, er
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(userMsg)),
 		},
-	})
+	}
+	llm.ApplyThinkingOff(&params, a.model) // [F1211-07]
+	resp, err := a.client.Messages.New(ctx, params)
 	if err != nil {
 		// [F1127-76] raw *anthropic.Error carries URL userinfo + response body; sanitise.
 		return nil, fmt.Errorf("atomizer: API call failed: %w", llm.SanitiseProviderErr(err))
@@ -137,17 +138,15 @@ func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, er
 		CacheWriteTokens: resp.Usage.CacheCreationInputTokens,
 	})
 
-	if len(resp.Content) == 0 {
-		return nil, ErrEmptyAtomizeResponse
-	}
-
-	rawText := resp.Content[0].Text
+	llm.NoteTruncation("atomizer.Atomize", a.model, resp, params.MaxTokens) // [F1211-09]
+	rawText := llm.ResponseText(resp)                                       // [F1211-01]
 	if rawText == "" {
 		return nil, ErrEmptyAtomizeResponse
 	}
 
 	var result AtomizeResult
-	if err := json.Unmarshal([]byte(rawText), &result); err != nil {
+	// [F1211-13]
+	if err := llm.UnmarshalModelJSON(rawText, &result); err != nil {
 		return nil, fmt.Errorf("atomizer: parse JSON response: %w", err)
 	}
 
@@ -186,7 +185,7 @@ func (a *Atomizer) Consolidate(ctx context.Context, text string) (*ConsolidatedA
 
 	userMsg := "[BEGIN ATOMS]\n" + text + "\n[END ATOMS]"
 
-	resp, err := a.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(a.model),
 		MaxTokens: 512,
 		System: []anthropic.TextBlockParam{
@@ -195,7 +194,9 @@ func (a *Atomizer) Consolidate(ctx context.Context, text string) (*ConsolidatedA
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(userMsg)),
 		},
-	})
+	}
+	llm.ApplyThinkingOff(&params, a.model) // [F1211-07]
+	resp, err := a.client.Messages.New(ctx, params)
 	if err != nil {
 		// [F1127-77] raw *anthropic.Error carries URL userinfo + response body; sanitise.
 		return nil, fmt.Errorf("consolidator: API call failed: %w", llm.SanitiseProviderErr(err))
@@ -209,17 +210,15 @@ func (a *Atomizer) Consolidate(ctx context.Context, text string) (*ConsolidatedA
 		CacheWriteTokens: resp.Usage.CacheCreationInputTokens,
 	})
 
-	if len(resp.Content) == 0 {
-		return nil, ErrEmptyAtomizeResponse
-	}
-
-	rawText := resp.Content[0].Text
+	llm.NoteTruncation("atomizer.Consolidate", a.model, resp, params.MaxTokens) // [F1211-09]
+	rawText := llm.ResponseText(resp)                                           // [F1211-01]
 	if rawText == "" {
 		return nil, ErrEmptyAtomizeResponse
 	}
 
 	var result ConsolidatedAtom
-	if err := json.Unmarshal([]byte(rawText), &result); err != nil {
+	// [F1211-13]
+	if err := llm.UnmarshalModelJSON(rawText, &result); err != nil {
 		return nil, fmt.Errorf("consolidator: parse JSON response: %w", err)
 	}
 

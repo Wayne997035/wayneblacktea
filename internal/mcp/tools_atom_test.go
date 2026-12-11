@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -454,5 +456,28 @@ func TestF1207_04_SearchAtomsClipsContent(t *testing.T) {
 	}
 	if out[1].Content != "short" {
 		t.Errorf("short content altered: %q", out[1].Content)
+	}
+}
+
+// [F1211-23] a link type outside the allow-list is model text: the link is
+// dropped and only its length is logged. Must not run in parallel (swaps the
+// default slog handler).
+func TestPersistLinks_InvalidLinkTypeLogsLengthOnly(t *testing.T) {
+	const sentinel = "SENTINEL-LINK-TYPE"
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	// A nil store proves the link is dropped before any write.
+	persistLinks(context.Background(), nil, []uuid.UUID{uuid.New(), uuid.New()},
+		[]ai.LinkCandidate{{FromIdx: 0, ToIdx: 1, LinkType: sentinel, Confidence: 0.5}})
+
+	out := buf.String()
+	if !strings.Contains(out, "invalid link_type from LLM") || !strings.Contains(out, "link_type_len=18") {
+		t.Errorf("log lacks the dropped-link warning with its length: %s", out)
+	}
+	if strings.Contains(out, sentinel) {
+		t.Errorf("log carries model text: %s", out)
 	}
 }

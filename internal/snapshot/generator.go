@@ -2,7 +2,6 @@ package snapshot
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -133,7 +132,7 @@ func (g *Generator) Generate(
 
 	prompt := buildSnapshotPrompt(slug, decisions, activities, tasks)
 
-	resp, err := g.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(g.model),
 		MaxTokens: snapshotMaxTokens,
 		System: []anthropic.TextBlockParam{
@@ -142,21 +141,28 @@ func (g *Generator) Generate(
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(prompt)),
 		},
-	})
+	}
+	llm.ApplyThinkingOff(&params, g.model) // [F1211-16]
+	resp, err := g.client.Messages.New(ctx, params)
 	if err != nil {
 		// [F1127-79] raw *anthropic.Error carries URL userinfo + response body; sanitise.
 		return nil, fmt.Errorf("snapshot generator: Haiku API call for %q: %w", slug, llm.SanitiseProviderErr(err))
 	}
 
-	if len(resp.Content) == 0 {
+	// [F1211-16] note truncation before the empty check so a thinking-only
+	// response that hit max_tokens still leaves a WARN.
+	llm.NoteTruncation("snapshot.Generate", g.model, resp, params.MaxTokens)
+
+	raw := strings.TrimSpace(llm.ResponseText(resp))
+	if raw == "" {
 		return nil, fmt.Errorf("snapshot generator: empty response from Haiku for %q", slug)
 	}
 
-	raw := strings.TrimSpace(resp.Content[0].Text)
 	var result StatusResult
-	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+	if err := llm.UnmarshalModelJSON(raw, &result); err != nil {
+		// [F1211-17] model output is untrusted: log its length only.
 		slog.Warn("snapshot generator: failed to parse Haiku JSON response",
-			"slug", slug, "raw", raw, "err", err)
+			"slug", slug, "raw_len", len(raw), "err", err)
 		return nil, fmt.Errorf("snapshot generator: parsing Haiku response for %q: %w", slug, err)
 	}
 
