@@ -66,5 +66,6 @@ func ExtractJSON(raw string) string {
 // returned as-is (not wrapped) because every call site already adds its own
 // prefix and tests depend on those strings. [F1211-06]
 func UnmarshalModelJSON(raw string, v any) error {
-	return json.Unmarshal([]byte(ExtractJSON(raw)), v) //nolint:wrapcheck // call sites add their own prefix; wrapping would change existing error strings
+	//nolint:wrapcheck // callers add their own prefix; wrapping changes existing error strings
+	return json.Unmarshal([]byte(ExtractJSON(raw)), v)
 }

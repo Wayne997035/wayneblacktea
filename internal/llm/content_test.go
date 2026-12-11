@@ -111,7 +111,11 @@ func TestApplyThinkingOff_Haiku55SendsDisabled(t *testing.T) {
 
 // [F1211-07]
 func TestApplyThinkingOff_OtherModelsUnset(t *testing.T) {
-	for _, model := range []string{respReadHaiku45, "claude-sonnet-4-6", "claude-opus-4-8", "claude-opus-5-5", "", "foo", "Claude-Haiku-5-5", "claude-haiku-5-5 "} {
+	models := []string{
+		respReadHaiku45, "claude-sonnet-4-6", "claude-opus-4-8", "claude-opus-5-5",
+		"", "foo", "Claude-Haiku-5-5", "claude-haiku-5-5 ",
+	}
+	for _, model := range models {
 		t.Run("model="+model, func(t *testing.T) {
 			p := respReadParams()
 			ApplyThinkingOff(&p, model)

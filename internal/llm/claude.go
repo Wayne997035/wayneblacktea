@@ -99,8 +99,9 @@ func (c *ClaudeClient) Name() string { return claudeProviderName }
 // provider named "claude" exists. [GTD ab472814]
 func (c *ClaudeClient) Model() string { return c.model }
 
-// CompleteJSON sends a single Messages.New call and returns the first text
-// block. Errors are wrapped in *Retryable so the chain falls through.
+// CompleteJSON sends a single Messages.New call and returns the concatenated
+// text of all text blocks, unmodified (fences are the caller's to unwrap).
+// Errors are wrapped in *Retryable so the chain falls through.
 func (c *ClaudeClient) CompleteJSON(ctx context.Context, req JSONRequest) (string, error) {
 	out, _, err := c.CompleteJSONUsage(ctx, req)
 	return out, err
@@ -124,7 +125,7 @@ func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage 
 	if maxTokens <= 0 {
 		maxTokens = 1024
 	}
-	resp, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: int64(maxTokens),
 		System: []anthropic.TextBlockParam{
@@ -133,7 +134,9 @@ func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage 
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(req.User)),
 		},
-	})
+	}
+	ApplyThinkingOff(&params, c.model) // [F1211-10]
+	resp, err := c.client.Messages.New(ctx, params)
 	if err != nil {
 		// Use Anthropic SDK's own error-classification surface. Most
 		// transport / 5xx errors come back as plain errors; we tag the
@@ -143,12 +146,13 @@ func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage 
 	}
 	// Tokens were spent even if the content below turns out empty.
 	*usage = Usage{InputTokens: int(resp.Usage.InputTokens), OutputTokens: int(resp.Usage.OutputTokens)}
-	if len(resp.Content) == 0 {
-		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no content blocks")}
-	}
-	text := resp.Content[0].Text
+	// req.Task is a log label only (client.go JSONRequest). [F1211-10]
+	NoteTruncation(req.Task, c.model, resp, params.MaxTokens)
+	// Select text blocks by type: a thinking block may come first. The raw text
+	// is returned; callers unwrap fences at their parse point (UnmarshalModelJSON).
+	text := ResponseText(resp)
 	if text == "" {
-		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("empty text block")}
+		return "", &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no text content")}
 	}
 	return text, nil
 }
