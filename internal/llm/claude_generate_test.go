@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -330,4 +331,73 @@ func TestClaudeProvider_Generate_RequestMapping(t *testing.T) {
 	if !reflect.DeepEqual(is, map[string]any{"type": "object"}) {
 		t.Errorf("input_schema = %v, want only type=object", is)
 	}
+}
+
+// [F1213-01] Generate turns thinking off on models that think by default, and
+// leaves other models' request bodies without a thinking key.
+func TestClaudeProvider_Generate_ThinkingOffForHaiku55(t *testing.T) {
+	cases := []struct {
+		model string
+		want  bool
+	}{
+		{respReadHaiku55, true},
+		{respReadHaiku45, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.model, func(t *testing.T) {
+			srv, cap := newGenServer(t, 200, genResponse([]map[string]any{{"type": "text", "text": "ok"}}, "end_turn"))
+			c := respReadClient(srv.URL, tc.model)
+			if _, err := c.Generate(context.Background(), GenerateRequest{Task: "gen-test", User: "hi"}); err != nil {
+				t.Fatalf("Generate: %v", err)
+			}
+			cap.mu.Lock()
+			body := string(cap.bodies[len(cap.bodies)-1])
+			cap.mu.Unlock()
+			if got := strings.Contains(body, `"thinking":{"type":"disabled"}`); got != tc.want {
+				t.Errorf("thinking disabled present = %v, want %v; body=%s", got, tc.want, body)
+			}
+			if !tc.want && strings.Contains(body, `"thinking"`) {
+				t.Errorf("unexpected thinking key: %s", body)
+			}
+		})
+	}
+}
+
+// [F1213-01] An empty reply cut off by max_tokens logs exactly one truncation
+// WARN and still fails as empty_content (never a fake success). A normal reply
+// logs none.
+func TestClaudeProvider_Generate_EmptyMaxTokensWarnsOnce(t *testing.T) {
+	t.Run("truncated", func(t *testing.T) {
+		buf := respReadCaptureLog(t)
+		srv, _ := newGenServer(t, 200, genResponse([]map[string]any{}, "max_tokens"))
+		c := respReadClient(srv.URL, respReadHaiku55)
+		_, err := c.Generate(context.Background(), GenerateRequest{Task: "gen-test", User: "hi", MaxTokens: 77})
+		var retry *Retryable
+		if !errors.As(err, &retry) {
+			t.Fatalf("err type = %T (%v), want *Retryable", err, err)
+		}
+		if retry.Reason != reasonEmptyContent {
+			t.Errorf("reason = %q, want %q", retry.Reason, reasonEmptyContent)
+		}
+		log := buf.String()
+		if n := strings.Count(log, respReadWarnMsg); n != 1 {
+			t.Fatalf("WARN count = %d, want 1; log=%q", n, log)
+		}
+		for _, want := range []string{"caller=gen-test", "max_tokens=77", "text_blocks=0"} {
+			if !strings.Contains(log, want) {
+				t.Errorf("log lacks %q: %q", want, log)
+			}
+		}
+	})
+	t.Run("normal reply logs no truncation", func(t *testing.T) {
+		buf := respReadCaptureLog(t)
+		srv, _ := newGenServer(t, 200, genResponse([]map[string]any{{"type": "text", "text": "ok"}}, "end_turn"))
+		c := respReadClient(srv.URL, respReadHaiku55)
+		if _, err := c.Generate(context.Background(), GenerateRequest{Task: "gen-test", User: "hi"}); err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if n := strings.Count(buf.String(), respReadWarnMsg); n != 0 {
+			t.Errorf("WARN count = %d, want 0", n)
+		}
+	})
 }
