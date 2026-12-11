@@ -380,6 +380,27 @@ func TestResponseReading_Reviewer_ChainFence(t *testing.T) {
 	}
 }
 
+// [F1211-23] a fenced reply now reaches the row checks, so a dropped row must
+// not carry model text into the log (concept content can be echoed there).
+func TestResponseReading_Reviewer_RejectedRowsLogNoModelText(t *testing.T) {
+	const sentinel = "SENTINEL-CONCEPT-TEXT"
+	buf := respReadCaptureLog(t)
+	raw := respReadFenced(`[{"id":"` + respReadReviewID + `","status":"` + sentinel + `"},{"id":"` + sentinel + `","status":"mastered"}]`)
+	if got := parseReviewerOutput(raw); len(got) != 0 {
+		t.Errorf("parseReviewerOutput = %+v, want no row", got)
+	}
+	out := buf.String()
+	for _, want := range []string{"ignoring unknown status", "status_len=21", "ignoring invalid UUID", "id_len=21"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q: %s", want, out)
+		}
+	}
+	// uuid.Parse errors quote the start of their input, so check a prefix too.
+	if strings.Contains(out, "SENTINEL") {
+		t.Errorf("log carries model text: %s", out)
+	}
+}
+
 // [F1211-12]
 func TestResponseReading_Reviewer_WrongShape(t *testing.T) {
 	client, _ := respReadStart(t, respReadMessage(t, respReadStopEnd, respReadText(respReadFenced(`{"id":"x"}`))))

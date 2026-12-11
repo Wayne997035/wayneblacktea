@@ -306,7 +306,7 @@ docker build --build-arg VITE_API_KEY="${API_KEY}" -f build/Dockerfile -t wayneb
 docker run --rm -p "${PORT:-8420}:${PORT:-8420}" --env-file .env wayneblacktea
 ```
 
-Three-stage build: Node 22-alpine builds the React dashboard → golang:1.26.12-alpine builds the Go binary with the dashboard embedded → alpine:3.21 runtime (non-root, `ca-certificates` only). Healthcheck: `GET /health` returns `200 OK`.
+Three-stage build: Node 22-alpine builds the React dashboard → golang:1.26.12-alpine builds the Go binary with the dashboard embedded → alpine:3.24 runtime (non-root, `ca-certificates` only). Healthcheck: `GET /health` returns `200 OK`.
 
 ## Railway / production deploy
 

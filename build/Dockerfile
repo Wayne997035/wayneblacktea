@@ -128,9 +128,12 @@ RUN set -eu; \
     -o /app/server ./cmd/server/
 
 # Stage 3: Minimal runtime image
-FROM alpine:3.21@sha256:ce64758a109eb420d874a118f87920e625e12d3634e03b4a5573fd9f6e5d3507
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-RUN apk --no-cache add ca-certificates && \
+# [F1211-24] The pinned base lags the package repository, so take its current
+# security fixes at build time.
+RUN apk --no-cache upgrade && \
+    apk --no-cache add ca-certificates && \
     addgroup -S appgroup && \
     adduser -S appuser -G appgroup
 

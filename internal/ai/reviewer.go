@@ -211,15 +211,17 @@ func parseReviewerOutput(raw string) []ReviewResult {
 	results := make([]ReviewResult, 0, len(rows))
 	for _, item := range rows {
 		if _, ok := validConceptStatuses[item.Status]; !ok {
+			// [F1211-23] both fields are model output: log lengths, never the text.
 			slog.Warn("concept reviewer: ignoring unknown status from API",
-				"id", item.ID,
-				"status", item.Status,
+				"id_len", len(item.ID),
+				"status_len", len(item.Status),
 			)
 			continue
 		}
 		id, err := uuid.Parse(item.ID)
 		if err != nil {
-			slog.Warn("concept reviewer: ignoring invalid UUID from API", "id", item.ID, "error", err)
+			// [F1211-23] uuid errors quote the start of the input, so err is left out too.
+			slog.Warn("concept reviewer: ignoring invalid UUID from API", "id_len", len(item.ID))
 			continue
 		}
 		results = append(results, ReviewResult{ID: id, NewStatus: item.Status})
