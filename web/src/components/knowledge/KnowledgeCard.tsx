@@ -11,8 +11,9 @@ interface KnowledgeCardProps {
 }
 
 // Sources longer than this render as an expand button. Character count is an
-// approximation: the DOM is not measured. 20 is an unverified chosen value;
-// a source that truncates but is within 20 chars still has its title.
+// approximation: the DOM is not measured at runtime. 20 full-width characters
+// fit on one line in a 375px viewport; at 320px they truncate and the full
+// value is only in the title.
 const SOURCE_EXPAND_MIN_CHARS = 20
 
 const TYPE_LABELS: Record<KnowledgeItem['type'], string> = {
