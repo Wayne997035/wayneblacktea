@@ -270,6 +270,29 @@ func TestConsolidateCluster_RedactsKeywordsAndTags(t *testing.T) {
 	}
 }
 
+// [F1213-03] The stored row is redacted even when the condensed atom arrives
+// raw, so the write stays safe if a producer ever forgets its own redaction.
+func TestCondensedAtomParams_RedactsRawAtom(t *testing.T) {
+	tok := "ghp_" + strings.Repeat("a", 30)
+	const masked = "[REDACTED:github-token]"
+	ws := uuid.New()
+	got := condensedAtomParams(&ws, &ai.ConsolidatedAtom{
+		Content: "key " + tok, Keywords: []string{tok, "go", tok}, Tags: []string{tok, "ops", tok},
+	})
+	if got.Content != "key "+masked {
+		t.Errorf("Content = %q, want %q", got.Content, "key "+masked)
+	}
+	if want := []string{masked, "go", masked}; !slices.Equal(got.Keywords, want) {
+		t.Errorf("Keywords = %v, want %v", got.Keywords, want)
+	}
+	if want := []string{masked, "ops", masked}; !slices.Equal(got.Tags, want) {
+		t.Errorf("Tags = %v, want %v", got.Tags, want)
+	}
+	if got.WorkspaceID != &ws || got.ParentTable != "consolidated_cluster" || got.ParentID != uuid.Nil {
+		t.Errorf("row identity changed: %+v", got)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // [F1213-46] a legacy keyword may carry a credential: log its length only,
 // and mask it in the prompt sent to the model. The clustering key stays raw.

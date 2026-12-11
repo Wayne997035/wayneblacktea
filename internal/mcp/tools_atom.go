@@ -235,14 +235,7 @@ func atomizeAndPersist(
 	}
 	atomIDs := make([]uuid.UUID, 0, len(result.Atoms))
 	for _, c := range result.Atoms {
-		a, err := store.AddAtom(ctx, atom.AddAtomParams{
-			WorkspaceID: wsID,
-			ParentTable: parentTable,
-			ParentID:    parentID,
-			Content:     ai.RedactCredentials(c.Content),      // M1: scrub before persist
-			Keywords:    ai.RedactCredentialSlice(c.Keywords), // [F1213-03]
-			Tags:        ai.RedactCredentialSlice(c.Tags),     // [F1213-03]
-		})
+		a, err := store.AddAtom(ctx, atomParams(wsID, parentTable, parentID, c))
 		if err != nil {
 			slog.Warn("atomize: persist atom failed", "err", err)
 			continue
@@ -254,6 +247,20 @@ func atomizeAndPersist(
 	}
 
 	persistLinks(ctx, store, atomIDs, result.Links)
+}
+
+// atomParams builds the stored row for one model-written candidate, redacting
+// every text field. [F1213-03] Atomize already redacts at its exit, so a test
+// that goes through Atomize cannot see this second layer; it is tested directly.
+func atomParams(wsID *uuid.UUID, parentTable string, parentID uuid.UUID, c ai.AtomCandidate) atom.AddAtomParams {
+	return atom.AddAtomParams{
+		WorkspaceID: wsID,
+		ParentTable: parentTable,
+		ParentID:    parentID,
+		Content:     ai.RedactCredentials(c.Content), // M1: scrub before persist
+		Keywords:    ai.RedactCredentialSlice(c.Keywords),
+		Tags:        ai.RedactCredentialSlice(c.Tags),
+	}
 }
 
 // allowedLinkTypes is the Go-layer allowlist for LLM-emitted link types (M2).

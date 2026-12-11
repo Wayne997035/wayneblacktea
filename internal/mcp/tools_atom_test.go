@@ -575,3 +575,26 @@ func TestAtomizeAndPersist_RedactsKeywordsAndTags(t *testing.T) {
 		t.Errorf("nil keywords/tags changed: %v / %v", second.Keywords, second.Tags)
 	}
 }
+
+// [F1213-03] The stored row is redacted even when the candidate arrives raw,
+// so the write stays safe if a producer ever forgets its own redaction.
+func TestAtomParams_RedactsRawCandidate(t *testing.T) {
+	tok := "ghp_" + strings.Repeat("a", 30)
+	const masked = "[REDACTED:github-token]"
+	ws, parent := uuid.New(), uuid.New()
+	got := atomParams(&ws, "skills", parent, ai.AtomCandidate{
+		Content: "key " + tok, Keywords: []string{tok, "go", tok}, Tags: []string{tok, "ops", tok},
+	})
+	if got.Content != "key "+masked {
+		t.Errorf("Content = %q, want %q", got.Content, "key "+masked)
+	}
+	if want := []string{masked, "go", masked}; !slices.Equal(got.Keywords, want) {
+		t.Errorf("Keywords = %v, want %v", got.Keywords, want)
+	}
+	if want := []string{masked, "ops", masked}; !slices.Equal(got.Tags, want) {
+		t.Errorf("Tags = %v, want %v", got.Tags, want)
+	}
+	if got.WorkspaceID != &ws || got.ParentTable != "skills" || got.ParentID != parent {
+		t.Errorf("row identity changed: %+v", got)
+	}
+}

@@ -267,15 +267,7 @@ func consolidateCluster(ctx context.Context, deps atomConsolidDeps, cl atomClust
 	}
 
 	// Persist the condensed atom.
-	// parent_table='consolidated_cluster' per M9 acceptance criterion 9.
-	condensed, err := deps.store.AddAtom(ctx, atom.AddAtomParams{
-		WorkspaceID: deps.workspaceID,
-		ParentTable: "consolidated_cluster",
-		ParentID:    uuid.Nil, // no single parent; represents the cluster
-		Content:     ai.RedactCredentials(result.Content),
-		Keywords:    ai.RedactCredentialSlice(result.Keywords), // [F1213-03]
-		Tags:        ai.RedactCredentialSlice(result.Tags),     // [F1213-03]
-	})
+	condensed, err := deps.store.AddAtom(ctx, condensedAtomParams(deps.workspaceID, result))
 	if err != nil {
 		return fmt.Errorf("persisting condensed atom: %w", err)
 	}
@@ -299,6 +291,22 @@ func consolidateCluster(ctx context.Context, deps atomConsolidDeps, cl atomClust
 		"condensed_atom_id", condensed.ID,
 	)
 	return nil
+}
+
+// condensedAtomParams builds the stored row for the condensed atom, redacting
+// every model-written field. [F1213-03] Consolidate already redacts at its exit,
+// so a test that goes through Consolidate cannot see this second layer; it is
+// tested directly.
+// parent_table='consolidated_cluster' per M9 acceptance criterion 9.
+func condensedAtomParams(wsID *uuid.UUID, c *ai.ConsolidatedAtom) atom.AddAtomParams {
+	return atom.AddAtomParams{
+		WorkspaceID: wsID,
+		ParentTable: "consolidated_cluster",
+		ParentID:    uuid.Nil, // no single parent; represents the cluster
+		Content:     ai.RedactCredentials(c.Content),
+		Keywords:    ai.RedactCredentialSlice(c.Keywords),
+		Tags:        ai.RedactCredentialSlice(c.Tags),
+	}
 }
 
 // buildConsolidationPrompt renders cluster atoms into a prompt for the Haiku
