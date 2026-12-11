@@ -571,7 +571,10 @@ func TestResponseReading_Atomizer_TokenBudget(t *testing.T) {
 	}
 }
 
-const p230aDropMsg = "concept reviewer: dropping ids not in request batch"
+const (
+	p230aDropMsg  = "concept reviewer: dropping ids not in request batch"
+	p230aMastered = "mastered"
+)
 
 func p230aRows(rows ...[2]string) string {
 	parts := make([]string, 0, len(rows))
@@ -589,8 +592,8 @@ func p230aCheckDropsUnsent(t *testing.T, run func(t *testing.T, in []ReviewInput
 	in := []ReviewInput{{ID: sent, Title: "t", Content: "c"}}
 
 	buf := respReadCaptureLog(t)
-	got := run(t, in, p230aRows([2]string{sent.String(), "mastered"}, [2]string{unsent.String(), "mastered"}))
-	if len(got) != 1 || got[0].ID != sent || got[0].NewStatus != "mastered" {
+	got := run(t, in, p230aRows([2]string{sent.String(), p230aMastered}, [2]string{unsent.String(), p230aMastered}))
+	if len(got) != 1 || got[0].ID != sent || got[0].NewStatus != p230aMastered {
 		t.Fatalf("ReviewConcepts = %+v, want exactly [{%s mastered}]", got, sent)
 	}
 	log := buf.String()
@@ -603,7 +606,7 @@ func p230aCheckDropsUnsent(t *testing.T, run func(t *testing.T, in []ReviewInput
 
 	// negative: only the sent id, no drop WARN
 	buf2 := respReadCaptureLog(t)
-	got = run(t, in, p230aRows([2]string{sent.String(), "mastered"}))
+	got = run(t, in, p230aRows([2]string{sent.String(), p230aMastered}))
 	if len(got) != 1 {
 		t.Errorf("ReviewConcepts = %+v, want 1 row", got)
 	}
@@ -612,7 +615,7 @@ func p230aCheckDropsUnsent(t *testing.T, run func(t *testing.T, in []ReviewInput
 	}
 
 	// every row dropped: empty non-nil result
-	got = run(t, in, p230aRows([2]string{unsent.String(), "mastered"}))
+	got = run(t, in, p230aRows([2]string{unsent.String(), p230aMastered}))
 	if got == nil || len(got) != 0 {
 		t.Errorf("all rows dropped: got %#v, want empty non-nil slice", got)
 	}
@@ -641,7 +644,7 @@ func TestReviewConcepts_DropsIDsBeyondBatchCap(t *testing.T) {
 		in[i] = ReviewInput{ID: uuid.New(), Title: "t", Content: "c"}
 	}
 	buf := respReadCaptureLog(t)
-	chain := &respReadChain{out: p230aRows([2]string{in[50].ID.String(), "mastered"}, [2]string{in[0].ID.String(), "mastered"})}
+	chain := &respReadChain{out: p230aRows([2]string{in[50].ID.String(), p230aMastered}, [2]string{in[0].ID.String(), p230aMastered})}
 	got := NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
 	if len(got) != 1 || got[0].ID != in[0].ID {
 		t.Fatalf("ReviewConcepts = %+v, want only the first concept", got)
@@ -649,7 +652,7 @@ func TestReviewConcepts_DropsIDsBeyondBatchCap(t *testing.T) {
 	if !strings.Contains(buf.String(), "dropped=1") {
 		t.Errorf("want dropped=1, log=%q", buf.String())
 	}
-	chain = &respReadChain{out: p230aRows([2]string{in[49].ID.String(), "mastered"})}
+	chain = &respReadChain{out: p230aRows([2]string{in[49].ID.String(), p230aMastered})}
 	got = NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
 	if len(got) != 1 || got[0].ID != in[49].ID {
 		t.Errorf("ReviewConcepts = %+v, want the 50th (last sent) kept", got)
@@ -660,12 +663,12 @@ func TestReviewConcepts_DropsIDsBeyondBatchCap(t *testing.T) {
 func TestReviewConcepts_UUIDCaseInsensitive(t *testing.T) {
 	sent := uuid.New()
 	in := []ReviewInput{{ID: sent, Title: "t", Content: "c"}}
-	chain := &respReadChain{out: p230aRows([2]string{strings.ToUpper(sent.String()), "mastered"})}
+	chain := &respReadChain{out: p230aRows([2]string{strings.ToUpper(sent.String()), p230aMastered})}
 	got := NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
 	if len(got) != 1 || got[0].ID != sent {
 		t.Errorf("ReviewConcepts = %+v, want the uppercase-id row kept", got)
 	}
-	chain = &respReadChain{out: p230aRows([2]string{uuid.NewString(), "mastered"})}
+	chain = &respReadChain{out: p230aRows([2]string{uuid.NewString(), p230aMastered})}
 	got = NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
 	if len(got) != 0 {
 		t.Errorf("ReviewConcepts = %+v, want the unsent row dropped", got)
