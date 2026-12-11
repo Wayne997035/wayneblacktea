@@ -159,7 +159,7 @@ func (r *ConceptReviewer) reviewViaLLM(ctx context.Context, payload []byte) []Re
 
 // reviewViaSDK preserves the legacy direct-Claude path.
 func (r *ConceptReviewer) reviewViaSDK(ctx context.Context, payload []byte) []ReviewResult {
-	resp, err := r.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(r.model),
 		MaxTokens: 2048,
 		System: []anthropic.TextBlockParam{
@@ -168,7 +168,9 @@ func (r *ConceptReviewer) reviewViaSDK(ctx context.Context, payload []byte) []Re
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(string(payload))),
 		},
-	})
+	}
+	llm.ApplyThinkingOff(&params, r.model) // [F1211-07]
+	resp, err := r.client.Messages.New(ctx, params)
 	if err != nil {
 		// [F1127-72] raw *anthropic.Error carries URL userinfo + response body; sanitise.
 		slog.Warn("concept reviewer: API call failed", "error", llm.SanitiseProviderErr(err))
@@ -182,11 +184,13 @@ func (r *ConceptReviewer) reviewViaSDK(ctx context.Context, payload []byte) []Re
 		CacheReadTokens:  resp.Usage.CacheReadInputTokens,
 		CacheWriteTokens: resp.Usage.CacheCreationInputTokens,
 	})
-	if len(resp.Content) == 0 {
+	llm.NoteTruncation("reviewer.ReviewConcepts", r.model, resp, params.MaxTokens) // [F1211-09]
+	text := llm.ResponseText(resp)                                                 // [F1211-01]
+	if text == "" {
 		slog.Warn("concept reviewer: empty response from API")
 		return nil
 	}
-	return parseReviewerOutput(resp.Content[0].Text)
+	return parseReviewerOutput(text)
 }
 
 // parseReviewerOutput decodes the LLM JSON-array response and validates each
@@ -199,7 +203,8 @@ func parseReviewerOutput(raw string) []ReviewResult {
 		Status string `json:"status"`
 	}
 	var rows []rawResult
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
+	// [F1211-12] shared by the SDK and chain paths; row validation below is unchanged.
+	if err := llm.UnmarshalModelJSON(raw, &rows); err != nil {
 		slog.Warn("concept reviewer: failed to parse API response as JSON", "error", err)
 		return nil
 	}

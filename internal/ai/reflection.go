@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -99,7 +98,7 @@ func (r *Reflector) Propose(ctx context.Context, prompt string) ([]KnowledgeProp
 	// prompt-injection payload inside activity notes is clearly delimited.
 	userMsg := fmt.Sprintf("[BEGIN ACTIVITIES]\n%s\n[END ACTIVITIES]", prompt)
 
-	resp, err := r.client.Messages.New(ctx, anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(r.model),
 		MaxTokens: reflectionMaxTokens,
 		System: []anthropic.TextBlockParam{
@@ -108,7 +107,9 @@ func (r *Reflector) Propose(ctx context.Context, prompt string) ([]KnowledgeProp
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(userMsg)),
 		},
-	})
+	}
+	llm.ApplyThinkingOff(&params, r.model) // [F1211-07]
+	resp, err := r.client.Messages.New(ctx, params)
 	if err != nil {
 		// [F1127-78] raw *anthropic.Error carries URL userinfo + response body; sanitise.
 		return nil, fmt.Errorf("reflection API call: %w", llm.SanitiseProviderErr(err))
@@ -122,15 +123,19 @@ func (r *Reflector) Propose(ctx context.Context, prompt string) ([]KnowledgeProp
 		CacheWriteTokens: resp.Usage.CacheCreationInputTokens,
 	})
 
-	if len(resp.Content) == 0 {
+	llm.NoteTruncation("reflector.Propose", r.model, resp, params.MaxTokens) // [F1211-09]
+	text := llm.ResponseText(resp)                                           // [F1211-01]
+	if text == "" {
 		slog.Warn("reflection: empty response from API")
 		return nil, nil
 	}
 
-	raw := strings.TrimSpace(resp.Content[0].Text)
+	raw := strings.TrimSpace(text)
 	var proposals []KnowledgeProposal
-	if err := json.Unmarshal([]byte(raw), &proposals); err != nil {
-		slog.Warn("reflection: failed to parse JSON response", "raw", raw, "err", err)
+	// [F1211-12] fenced array accepted; an object where an array is expected still fails.
+	if err := llm.UnmarshalModelJSON(raw, &proposals); err != nil {
+		// [F1211-17] model output is untrusted and may echo the prompt: log its length only.
+		slog.Warn("reflection: failed to parse JSON response", "raw_len", len(raw), "err", err)
 		return nil, nil
 	}
 
