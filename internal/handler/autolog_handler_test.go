@@ -21,7 +21,6 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/labstack/gommon/log"
 )
 
 // ---- fake stores for AutologHandler ----
@@ -1313,6 +1312,12 @@ func TestShouldAutoAccept_LueAllowlist(t *testing.T) {
 	}
 }
 
+// p230bEchoWarnLevel is gommon v0.5.0 log.WARN. The constant is spelled out
+// instead of importing github.com/labstack/gommon/log, because importing it
+// would turn an indirect dependency into a direct one and fail the CI mod_tidy
+// step (go mod tidy && git diff --exit-code go.mod go.sum).
+const p230bEchoWarnLevel = 3
+
 // p230bAutoHandoffWarnLog runs AutoHandoff with one summarised task whose
 // create call fails with createErr, and returns the echo logger output.
 func p230bAutoHandoffWarnLog(t *testing.T, taskTitle string, createErr error) string {
@@ -1326,7 +1331,7 @@ func p230bAutoHandoffWarnLog(t *testing.T, taskTitle string, createErr error) st
 	e := newEcho()
 	var buf bytes.Buffer
 	e.Logger.SetOutput(&buf)
-	e.Logger.SetLevel(log.WARN)
+	e.Logger.SetLevel(p230bEchoWarnLevel)
 	h := handler.NewAutologHandlerForTest(gtdStore, sess, &fakeAutologDecisionStore{}, stub)
 	e.POST("/api/auto-handoff", h.AutoHandoff)
 
