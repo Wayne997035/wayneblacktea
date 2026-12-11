@@ -273,8 +273,8 @@ func consolidateCluster(ctx context.Context, deps atomConsolidDeps, cl atomClust
 		ParentTable: "consolidated_cluster",
 		ParentID:    uuid.Nil, // no single parent; represents the cluster
 		Content:     ai.RedactCredentials(result.Content),
-		Keywords:    result.Keywords,
-		Tags:        result.Tags,
+		Keywords:    ai.RedactCredentialSlice(result.Keywords), // [F1213-03]
+		Tags:        ai.RedactCredentialSlice(result.Tags),     // [F1213-03]
 	})
 	if err != nil {
 		return fmt.Errorf("persisting condensed atom: %w", err)

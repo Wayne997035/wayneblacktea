@@ -239,9 +239,9 @@ func atomizeAndPersist(
 			WorkspaceID: wsID,
 			ParentTable: parentTable,
 			ParentID:    parentID,
-			Content:     ai.RedactCredentials(c.Content), // M1: scrub before persist
-			Keywords:    c.Keywords,
-			Tags:        c.Tags,
+			Content:     ai.RedactCredentials(c.Content),      // M1: scrub before persist
+			Keywords:    ai.RedactCredentialSlice(c.Keywords), // [F1213-03]
+			Tags:        ai.RedactCredentialSlice(c.Tags),     // [F1213-03]
 		})
 		if err != nil {
 			slog.Warn("atomize: persist atom failed", "err", err)

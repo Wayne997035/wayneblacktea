@@ -2,10 +2,14 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
 	"github.com/google/uuid"
 )
@@ -218,5 +222,46 @@ func TestBuildAtomClusters_FiltersConsolidated(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("active atom %v should be included in clusters", activeID)
+	}
+}
+
+// [F1213-03] model-emitted keywords and tags of the condensed atom are
+// redacted before persist; clean values stay.
+func TestConsolidateCluster_RedactsKeywordsAndTags(t *testing.T) {
+	tokK := "ghp_" + strings.Repeat("a", 30)
+	tokT := "ghp_" + strings.Repeat("b", 30)
+	reply := `{"content":"c","keywords":["` + tokK + `","go"],"tags":["` + tokT + `","ops"]}`
+	body, err := json.Marshal(map[string]any{
+		"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-haiku-4-5",
+		"content":     []map[string]any{{"type": "text", "text": reply}},
+		"stop_reason": "end_turn", "stop_sequence": nil,
+		"usage": map[string]any{"input_tokens": 1, "output_tokens": 1},
+	})
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("CLAUDE_API_KEY", "k")
+	t.Setenv("ANTHROPIC_BASE_URL", srv.URL)
+
+	store := &stubAtomStore{}
+	deps := atomConsolidDeps{store: store, atomizer: ai.NewAtomizer()}
+	cl := atomCluster{keyword: "go", atoms: []atom.Atom{{ID: uuid.New(), Content: "a"}, {ID: uuid.New(), Content: "b"}}}
+	if err := consolidateCluster(context.Background(), deps, cl); err != nil {
+		t.Fatalf("consolidateCluster: %v", err)
+	}
+	if len(store.addedAtoms) != 1 {
+		t.Fatalf("AddAtom calls = %d, want 1", len(store.addedAtoms))
+	}
+	got := store.addedAtoms[0]
+	if len(got.Keywords) != 2 || got.Keywords[0] != "[REDACTED:github-token]" || got.Keywords[1] != "go" {
+		t.Errorf("Keywords = %v, want [[REDACTED:github-token] go]", got.Keywords)
+	}
+	if len(got.Tags) != 2 || got.Tags[0] != "[REDACTED:github-token]" || got.Tags[1] != "ops" {
+		t.Errorf("Tags = %v, want [[REDACTED:github-token] ops]", got.Tags)
 	}
 }
