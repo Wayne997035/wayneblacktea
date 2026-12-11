@@ -128,7 +128,9 @@ func (a *Analyzer) Analyze(ctx context.Context, content string) (*AnalysisResult
 	}
 
 	// Extract JSON object in case the model prepends explanatory text.
-	jsonStr := out
+	// [F1211-18] unwrap a Markdown fence first; the brace trimming below stays
+	// for unfenced "preamble + JSON + postscript" output.
+	jsonStr := llm.ExtractJSON(out)
 	if i := strings.Index(jsonStr, "{"); i > 0 {
 		jsonStr = jsonStr[i:]
 	}
