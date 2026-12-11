@@ -110,7 +110,7 @@ func runKnowledgeConsolidation(deps knowledgeConsolidationDeps) {
 			},
 			func(kp ai.KnowledgeProposal, err error) {
 				slog.Warn("knowledge consolidation: creating pending proposal failed",
-					"tags", cl.sharedTags, "title", kp.Title, "err", err)
+					"tags", cl.sharedTags, "title_len", len(kp.Title), "err", err)
 			},
 		)
 	}

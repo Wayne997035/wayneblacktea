@@ -134,3 +134,121 @@ func TestClipSafeSlice(t *testing.T) {
 		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }
+
+// p230bRefDropKind classifies what the reference dropMarkerFragment did.
+type p230bRefDropKind int
+
+const (
+	p230bKindNone    p230bRefDropKind = iota // not a fragment case at all
+	p230bKindDropped                         // a 4+ rune marker opening was removed
+	p230bKindKept3                           // a 3-rune "===" tail was kept
+)
+
+// p230bRefDropMarkerFragment is the rune-based dropMarkerFragment copied
+// verbatim from master db0b71b. [F1213-08] It is the oracle the allocation-free
+// rewrite must match byte for byte.
+func p230bRefDropMarkerFragment(clipped string) (string, p230bRefDropKind) {
+	body, ok := strings.CutSuffix(clipped, safetext.ClipMarker)
+	if !ok {
+		return clipped, p230bKindNone
+	}
+	r := []rune(body)
+	longest := 0
+	for _, m := range safetext.BoundaryMarkers() {
+		mr := []rune(m)
+		for k := min(len(mr)-1, len(r)); k > longest && k >= 4; k-- {
+			if string(r[len(r)-k:]) == string(mr[:k]) {
+				longest = k
+				break
+			}
+		}
+	}
+	if longest == 0 {
+		if strings.HasSuffix(body, "===") {
+			return clipped, p230bKindKept3
+		}
+		return clipped, p230bKindNone
+	}
+	return string(r[:len(r)-longest]) + safetext.ClipMarker, p230bKindDropped
+}
+
+// p230bRefClipSafe re-implements ClipSafe on top of the public pieces and the
+// reference dropMarkerFragment.
+func p230bRefClipSafe(s string, maxRunes int) (string, p230bRefDropKind) {
+	first := safetext.ClipRunes(s, maxRunes)
+	neutral := safetext.NeutralizeBoundaryMarkers(first)
+	out := safetext.ClipRunes(neutral, maxRunes)
+	if first == s && out == neutral {
+		return out, p230bKindNone
+	}
+	return p230bRefDropMarkerFragment(out)
+}
+
+// p230bRng is a fixed-seed splitmix64 generator. math/rand is on the repo's
+// depguard deny list, and the corpus only needs to be reproducible.
+type p230bRng struct{ state uint64 }
+
+func (r *p230bRng) intn(n int) int {
+	r.state += 0x9e3779b97f4a7c15
+	z := r.state
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	z ^= z >> 31
+	return int(z % uint64(n)) //nolint:gosec // G115: n is a small positive constant, no overflow
+}
+
+// [F1213-08] The suffix-comparison rewrite must give the same bytes as the old
+// rune-slice implementation for every input, including the multi-byte "—" in
+// StoredDataNotice. The corpus must hit all three outcomes or the test could
+// pass on an easy set.
+func TestClipSafe_MatchesReferenceImplementation(t *testing.T) {
+	rng := &p230bRng{state: 1}
+	fillers := []string{"a", "b", "字", "x y", "測試", "=", "== ", "…"}
+	caps := []int{5, 20, 200}
+	markers := safetext.BoundaryMarkers()
+	var dropped, kept3, none int
+	for i := 0; i < 20000; i++ {
+		var sb strings.Builder
+		for n := rng.intn(60); n > 0; n-- {
+			sb.WriteString(fillers[rng.intn(len(fillers))])
+		}
+		if rng.intn(4) != 0 {
+			mr := []rune(markers[rng.intn(len(markers))])
+			sb.WriteString(string(mr[:1+rng.intn(len(mr)-1)]))
+		}
+		switch rng.intn(3) {
+		case 0:
+			sb.WriteString(safetext.ClipMarker)
+		case 1:
+			sb.WriteString(strings.Repeat("z", rng.intn(40)))
+		}
+		in := sb.String()
+		c := caps[rng.intn(len(caps))]
+		want, kind := p230bRefClipSafe(in, c)
+		switch kind {
+		case p230bKindDropped:
+			dropped++
+		case p230bKindKept3:
+			kept3++
+		case p230bKindNone:
+			none++
+		}
+		if got := safetext.ClipSafe(in, c); got != want {
+			t.Fatalf("case %d ClipSafe(%q, %d) = %q, reference %q", i, in, c, got, want)
+		}
+	}
+	if dropped == 0 || kept3 == 0 || none == 0 {
+		t.Fatalf("corpus too easy: dropped=%d kept3=%d none=%d, each must be > 0", dropped, kept3, none)
+	}
+}
+
+// [F1213-08] An unclipped field that merely ends in a marker-looking fragment
+// plus the clip glyph is real text and must come back untouched. The existing
+// "note: === END P" case lacks the trailing glyph, so CutSuffix fails first and
+// it cannot catch a dropped `first == s && out == neutral` guard.
+func TestClipSafe_UnclippedTrailingMarkerFragmentKept(t *testing.T) {
+	const in = "note: === END P…"
+	if got := safetext.ClipSafe(in, 200); got != in {
+		t.Fatalf("ClipSafe(%q, 200) = %q, want unchanged", in, got)
+	}
+}

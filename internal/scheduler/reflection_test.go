@@ -561,8 +561,12 @@ func TestRunReflection_WarnLogFieldsPreserved(t *testing.T) {
 	if !containsStr(out, "reflection: creating pending proposal failed") {
 		t.Errorf("warn output missing expected message, got: %s", out)
 	}
-	if !containsStr(out, "title=T1") {
-		t.Errorf("warn output missing title field, got: %s", out)
+	// [F1213-05] the model-given title is never logged, only its byte length.
+	if !containsStr(out, "title_len=2") {
+		t.Errorf("warn output missing title_len field, got: %s", out)
+	}
+	if containsStr(out, "title=") {
+		t.Errorf("warn output must not carry the model-given title, got: %s", out)
 	}
 	if containsStr(out, "item_id=") {
 		t.Errorf("warn output must NOT contain item_id= (runProposalLoop's template), got: %s", out)

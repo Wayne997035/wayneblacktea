@@ -54,26 +54,31 @@ const markerFragmentMinRunes = 4
 // dropMarkerFragment removes the longest tail (at least markerFragmentMinRunes
 // runes) that is the opening of a boundary marker, keeping the trailing
 // ClipMarker. Only called on results ClipSafe actually clipped.
+//
+// [F1213-08] Allocation-free: every candidate is a suffix of the same body, so
+// candidates nest and the longest in bytes is the longest in runes. i walks the
+// rune-start offsets of m, so m[:i] is always a whole-rune proper prefix and n
+// is its rune count. Output is byte-identical to the former []rune version
+// (TestClipSafe_MatchesReferenceImplementation).
 func dropMarkerFragment(clipped string) string {
 	body, ok := strings.CutSuffix(clipped, ClipMarker)
 	if !ok {
 		return clipped
 	}
-	r := []rune(body)
-	longest := 0
+	cut := 0
 	for _, m := range BoundaryMarkers() {
-		mr := []rune(m)
-		for k := min(len(mr)-1, len(r)); k > longest && k >= markerFragmentMinRunes; k-- {
-			if string(r[len(r)-k:]) == string(mr[:k]) {
-				longest = k
-				break
+		n := 0
+		for i := range m {
+			if n >= markerFragmentMinRunes && i > cut && strings.HasSuffix(body, m[:i]) {
+				cut = i
 			}
+			n++
 		}
 	}
-	if longest == 0 {
+	if cut == 0 {
 		return clipped
 	}
-	return string(r[:len(r)-longest]) + ClipMarker
+	return body[:len(body)-cut] + ClipMarker
 }
 
 // ClipSafeSlice applies ClipSafe to every element. nil in, nil out; an empty

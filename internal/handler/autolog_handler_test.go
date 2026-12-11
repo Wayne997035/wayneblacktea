@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/labstack/gommon/log"
 )
 
 // ---- fake stores for AutologHandler ----
@@ -1308,5 +1310,65 @@ func TestShouldAutoAccept_LueAllowlist(t *testing.T) {
 				t.Errorf("shouldAutoAccept(%v, %q) = %v; want %v", tc.confidence, tc.description, got, tc.want)
 			}
 		})
+	}
+}
+
+// p230bAutoHandoffWarnLog runs AutoHandoff with one summarised task whose
+// create call fails with createErr, and returns the echo logger output.
+func p230bAutoHandoffWarnLog(t *testing.T, taskTitle string, createErr error) string {
+	t.Helper()
+	sess := &fakeAutologSessionStore{result: &db.SessionHandoff{
+		ID:     uuid.New(),
+		Intent: "Auto-handoff: in_progress=[] recent_decisions=[]",
+	}}
+	gtdStore := &fakeAutologGTDStore{createTaskErr: createErr}
+	stub := &stubSummarizer{result: ai.SummaryResult{Summary: "done", Tasks: []string{taskTitle}}}
+	e := newEcho()
+	var buf bytes.Buffer
+	e.Logger.SetOutput(&buf)
+	e.Logger.SetLevel(log.WARN)
+	h := handler.NewAutologHandlerForTest(gtdStore, sess, &fakeAutologDecisionStore{}, stub)
+	e.POST("/api/auto-handoff", h.AutoHandoff)
+
+	body := `{"transcript":[{"role":"user","content":"We need a task."}]}`
+	rec := performRequest(e, http.MethodPost, "/api/auto-handoff", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	return buf.String()
+}
+
+// [F1213-05] A model-given task title must not reach the log, but the reason
+// the create failed must (gtd wraps the title into its error with %q).
+func TestAutoHandoff_EnrichSummaryLogsNoTaskTitle(t *testing.T) {
+	out := p230bAutoHandoffWarnLog(t, "SECRET-TASK-TITLE",
+		errors.New("creating task \"SECRET-TASK-TITLE\": boom"))
+	if !strings.Contains(out, "title_len=17") {
+		t.Errorf("log missing title_len=17, got: %s", out)
+	}
+	if !strings.Contains(out, "boom") {
+		t.Errorf("log lost the failure reason, got: %s", out)
+	}
+	if !strings.Contains(out, "<title>") {
+		t.Errorf("log missing <title> placeholder, got: %s", out)
+	}
+	if strings.Contains(out, "SECRET-TASK-TITLE") {
+		t.Errorf("log leaks the task title, got: %s", out)
+	}
+}
+
+// [F1213-05] autoCreateTask trims and clips the title before gtd quotes it, so
+// the scrub must target the title actually sent, not the raw model string. The
+// summarizer hands in two spaces either side; gtd's error quotes the trimmed
+// form. (Driven through AutoHandoff: autoCreateTask is unexported and this
+// dispatch may not touch export_test.go.)
+func TestAutoCreateTask_ScrubsTrimmedTitle(t *testing.T) {
+	out := p230bAutoHandoffWarnLog(t, "  SECRET-TASK-TITLE  ",
+		errors.New("creating task \"SECRET-TASK-TITLE\": boom"))
+	if strings.Contains(out, "SECRET-TASK-TITLE") {
+		t.Errorf("log leaks the trimmed task title, got: %s", out)
+	}
+	if !strings.Contains(out, "boom") {
+		t.Errorf("log lost the failure reason, got: %s", out)
 	}
 }
