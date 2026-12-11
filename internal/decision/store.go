@@ -84,7 +84,9 @@ func (s *Store) Log(ctx context.Context, p LogParams) (*db.Decision, error) {
 		ConfirmedByHuman: p.ConfirmedByHuman,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("logging decision %q: %w", p.Title, err)
+		// [F1213-49] length only: a decision title can carry a credential and
+		// this error reaches logToolErrorRef and the finish_work log.
+		return nil, fmt.Errorf("logging decision (title_len=%d): %w", len(p.Title), err)
 	}
 	return &row, nil
 }

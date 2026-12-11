@@ -1342,7 +1342,7 @@ func (s *Server) logFinishWorkDecisions(ctx context.Context, sessID uuid.UUID, r
 			slog.Warn(
 				"finish_work: failed to log decision",
 				"session_id", sessID,
-				"title", logTitle,
+				"title_len", len(title), // [F1213-45] length only: a decision title can carry a credential
 				"err", logErr,
 			)
 			result.Skipped = append(result.Skipped, fmt.Sprintf("%q: log failed", logTitle))

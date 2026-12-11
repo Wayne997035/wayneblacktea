@@ -345,7 +345,9 @@ type failingDecisionStore struct {
 func (f *failingDecisionStore) Log(_ context.Context, p decision.LogParams) (*db.Decision, error) {
 	f.calls++
 	if f.calls > f.failAfter {
-		return nil, fmt.Errorf("stub failure logging decision %q (call %d)", p.Title, f.calls)
+		// [F1213-56] the stub error must not carry the title: the tests below
+		// assert the title is absent from the log.
+		return nil, fmt.Errorf("stub failure (call %d)", f.calls)
 	}
 	return &db.Decision{Title: p.Title}, nil
 }
@@ -435,6 +437,188 @@ func TestHandleConfirmPlan_SequentialFallback_PartialDecisionFailure_TasksAndPri
 	}
 	if strings.Contains(text, "• Decision 2") {
 		t.Errorf("decision that failed to log must not appear in the logged-decisions list, got: %s", text)
+	}
+}
+
+// [F1213-50] confirm_plan's task-creation error names the phase position and
+// the title length, never the title: the error is logged by logToolError.
+// Not parallel: swaps slog.Default() for a capture logger.
+func TestConfirmPlan_TaskFailureLogHasPhaseNoTitle(t *testing.T) {
+	buf := bufferLogger(t)
+	s := newMinimalPlanServer(t)
+	s.sqliteGTD = nil // force materializePlanSequential
+	// priority=99 violates the priority CHECK on the THIRD entry; the empty
+	// title in the middle is skipped but still occupies position 2.
+	r := callConfirmPlan(t, s, map[string]any{
+		"phases": `[{"title":"Do A","priority":1},{"title":""},{"title":"SECRET-PHASE-B","priority":99}]`,
+	})
+	if !r.IsError {
+		t.Fatalf("expected an error for the out-of-range priority, got: %s", resultText(r))
+	}
+	out := buf.String()
+	if !strings.Contains(out, "creating task (phase 3, title_len=14) (1 already created)") {
+		t.Errorf("log lacks the phase/title_len wrap, got: %s", out)
+	}
+	if strings.Contains(out, "SECRET-PHASE-B") {
+		t.Errorf("log leaks the phase title, got: %s", out)
+	}
+	text := resultText(r)
+	if !regexp.MustCompile(`Do A \(id: [0-9a-fA-F-]{36}\)`).MatchString(text) || !strings.Contains(text, "tasks (1)") {
+		t.Errorf("the caller-facing partial-progress listing changed, got: %s", text)
+	}
+}
+
+// [F1213-56] the decision-logging error names the decision position and the
+// title length, never the title. Position 2 is skipped (empty title) and still
+// counts. Not parallel: swaps slog.Default().
+func TestConfirmPlan_DecisionFailureLogHasIndexNoTitle(t *testing.T) {
+	buf := bufferLogger(t)
+	s := newMinimalPlanServer(t)
+	s.sqliteGTD = nil // force materializePlanSequential
+	s.decision = &failingDecisionStore{failAfter: 1}
+	r := callConfirmPlan(t, s, map[string]any{
+		"phases": `[{"title":"Do A","priority":1}]`,
+		"decisions": `[{"title":"Decision 1","decision":"Use X"},` +
+			`{"title":"","decision":"x"},{"title":"SECRET-DEC-B","decision":"Use Y"}]`,
+	})
+	if !r.IsError {
+		t.Fatalf("expected the stub decision failure, got: %s", resultText(r))
+	}
+	out := buf.String()
+	if !strings.Contains(out, "logging decision (decision 3, title_len=12) (1 already logged)") {
+		t.Errorf("log lacks the decision/title_len wrap, got: %s", out)
+	}
+	if strings.Contains(out, "SECRET-DEC-B") {
+		t.Errorf("log leaks the decision title, got: %s", out)
+	}
+}
+
+// [F1213-56] on a tag-noise rejection the caller sees WHICH decision (by
+// position) was rejected, plus the bounded near "..." excerpt.
+func TestConfirmPlan_TagNoiseNamesDecisionIndex(t *testing.T) {
+	t.Parallel()
+	s := newMinimalPlanServer(t)
+	r := callConfirmPlan(t, s, map[string]any{
+		"phases":    `[{"title":"T","description":"d","priority":1}]`,
+		"decisions": `[{"title":"T1","decision":"Use X"},{"title":"T2","decision":"Use Y</decision>"}]`,
+	})
+	if !r.IsError {
+		t.Fatalf("expected tag-noise rejection, got success: %s", resultText(r))
+	}
+	text := resultText(r)
+	if !strings.Contains(text, "decision 2, title_len=2") {
+		t.Errorf("error should name decision 2 and the title length, got: %s", text)
+	}
+	if !strings.Contains(text, `near "`) {
+		t.Errorf("error should keep the bounded excerpt, got: %s", text)
+	}
+}
+
+// intLit reports whether e is the integer literal want.
+func intLit(e ast.Expr, want string) bool {
+	lit, ok := e.(*ast.BasicLit)
+	return ok && lit.Kind == token.INT && lit.Value == want
+}
+
+// isIPlusOne reports whether e is exactly the expression `i + 1`. Only a
+// BinaryExpr check would let len(created)+1 through, which shifts the number
+// off the caller's array position.
+func isIPlusOne(e ast.Expr) bool {
+	bin, ok := e.(*ast.BinaryExpr)
+	if !ok || bin.Op != token.ADD {
+		return false
+	}
+	left, ok := bin.X.(*ast.Ident)
+	return ok && left.Name == "i" && intLit(bin.Y, "1")
+}
+
+// isLenOfTitle reports whether e is len(<x>.Title).
+func isLenOfTitle(e ast.Expr) bool {
+	call, ok := e.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return false
+	}
+	fn, ok := call.Fun.(*ast.Ident)
+	if !ok || fn.Name != "len" {
+		return false
+	}
+	sel, ok := call.Args[0].(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Title"
+}
+
+// TestPlanWrapsUseIndexAndTitleLen pins [F1213-50] and [F1213-56] on the
+// source shape, because the Postgres transaction wraps do not run under
+// `go test -short`: exactly three `creating task (` and three
+// `logging decision (` wraps, each with title_len=%d, the caller's array
+// position as `i+1` (second argument) and len(<x>.Title) (third argument).
+// The plural "logging decisions (...not wired)" wrap takes no arguments and is
+// not counted.
+func TestPlanWrapsUseIndexAndTitleLen(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "tools_plan.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parsing tools_plan.go: %v", err)
+	}
+	var taskWraps, decisionWraps int
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		format, isErrorf := errorfFormat(call)
+		if !isErrorf {
+			return true
+		}
+		var posVerb string
+		switch {
+		case strings.Contains(format, "creating task ("):
+			taskWraps++
+			posVerb = "phase %d"
+		case strings.Contains(format, "logging decision ("):
+			decisionWraps++
+			posVerb = "decision %d"
+		default:
+			return true
+		}
+		checkPlanWrap(t, fset.Position(call.Pos()).Line, call, format, posVerb)
+		return true
+	})
+	if taskWraps != 3 || decisionWraps != 3 {
+		t.Errorf("found %d task wraps and %d decision wraps in tools_plan.go, want 3 and 3", taskWraps, decisionWraps)
+	}
+}
+
+// errorfFormat returns the unquoted format string of a fmt.Errorf call whose
+// first argument is a string literal.
+func errorfFormat(call *ast.CallExpr) (string, bool) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Errorf" || len(call.Args) < 1 {
+		return "", false
+	}
+	if pkg, isIdent := sel.X.(*ast.Ident); !isIdent || pkg.Name != "fmt" {
+		return "", false
+	}
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	format, err := strconv.Unquote(lit.Value)
+	return format, err == nil
+}
+
+// checkPlanWrap asserts one confirm_plan wrap carries title_len=%d, the
+// position verb, `i+1` as the position and len(<x>.Title) as the length.
+func checkPlanWrap(t *testing.T, line int, call *ast.CallExpr, format, posVerb string) {
+	t.Helper()
+	if !strings.Contains(format, "title_len=%d") || !strings.Contains(format, posVerb) {
+		t.Errorf("tools_plan.go:%d: wrap format %q must carry %q and title_len=%%d", line, format, posVerb)
+	}
+	if len(call.Args) < 3 || !isIPlusOne(call.Args[1]) {
+		t.Errorf("tools_plan.go:%d: the position argument must be exactly i+1", line)
+	}
+	if len(call.Args) < 3 || !isLenOfTitle(call.Args[2]) {
+		t.Errorf("tools_plan.go:%d: the length argument must be len(<x>.Title)", line)
 	}
 }
 
@@ -599,134 +783,6 @@ func TestConfirmPlan_TagNoiseSurvivesLongTitle(t *testing.T) {
 	if n := utf8.RuneCountInString(text); n >= 5000 {
 		t.Errorf("response text is %d runes, want < 5000 — the 5000-rune title must not survive unclipped", n)
 	}
-}
-
-// TestPlanErrorTitleClip pins AC-13: planErrorTitleMaxRunes must actually
-// bound clipSafe's output at cap+1 runes (clipRunes appends the single-rune
-// clipMarker only when it shortens — tools_context.go:171-180), and must
-// leave an exactly-cap-length title untouched with no marker. The bound is
-// cap+1, NOT cap: asserting <= cap would make a correct implementation red.
-func TestPlanErrorTitleClip(t *testing.T) {
-	t.Parallel()
-	// trc-1: the assertions below derive every expectation from
-	// planErrorTitleMaxRunes itself, so they are structurally blind to the
-	// constant CHANGING — 80 → 40 leaves them all green (measured). AC-13's
-	// "Revert this" column lists a different value as one of its two
-	// mutations, so that half needs an anchor that does not come from the
-	// constant. This is it.
-	//
-	// t.Errorf, NOT t.Fatalf: Fatalf would abort before the clipSafe
-	// assertions run, which would silently destroy the coverage AC-13's
-	// OTHER half depends on (clipSafe → bare truncateRunes must still be
-	// caught here). Recording the failure and continuing keeps both anchors.
-	if planErrorTitleMaxRunes != 80 {
-		t.Errorf("planErrorTitleMaxRunes = %d, want 80 — this value is pinned by "+
-			"AC-13 of the validation-layer spec; change that contract first",
-			planErrorTitleMaxRunes)
-	}
-
-	long := strings.Repeat("A", 5000)
-	got := clipSafe(long, planErrorTitleMaxRunes)
-	if want := planErrorTitleMaxRunes + utf8.RuneCountInString(clipMarker); utf8.RuneCountInString(got) != want {
-		t.Errorf("clipSafe(5000-rune input, %d) = %d runes, want %d (cap + clipMarker)",
-			planErrorTitleMaxRunes, utf8.RuneCountInString(got), want)
-	}
-	if !strings.HasSuffix(got, clipMarker) {
-		t.Errorf("clipped result must end with clipMarker, got: %q", got)
-	}
-
-	exact := strings.Repeat("B", planErrorTitleMaxRunes)
-	gotExact := clipSafe(exact, planErrorTitleMaxRunes)
-	if gotExact != exact {
-		t.Errorf("a title of exactly %d runes must return unchanged, got: %q", planErrorTitleMaxRunes, gotExact)
-	}
-	if strings.HasSuffix(gotExact, clipMarker) {
-		t.Errorf("a title of exactly the cap must not carry clipMarker, got: %q", gotExact)
-	}
-}
-
-// TestPlanDecisionWrapsClipTitle pins AC-12: every fmt.Errorf in
-// tools_plan.go whose format string contains "logging decision %q" must
-// pass clipSafe(<x>.Title, planErrorTitleMaxRunes) as its %q argument, and
-// there must be exactly 3 such wraps (materializePlanPg :261,
-// materializePlanSQLite :333, logPlanDecisions :420).
-//
-// AST-based, not a line scan: the wrap lines are long enough that
-// build/.golangci.yml's lll:140 forces them across multiple lines, and
-// parser.ParseFile is called WITHOUT parser.ParseComments so a
-// `// clipSafe(...)` comment on the wrap line cannot satisfy this check —
-// only a real clipSafe(...) call expression can. This is the only probe for
-// materializePlanPg's own clip site: newPgPlanTestServer
-// (tools_plan_pg_test.go) skips under testing.Short(), and the gate runs
-// `go test -short` (build/Taskfile.yml).
-func TestPlanDecisionWrapsClipTitle(t *testing.T) {
-	t.Parallel()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "tools_plan.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parsing tools_plan.go: %v", err)
-	}
-
-	const needle = "logging decision %q"
-	total, clipped := 0, 0
-	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Errorf" {
-			return true
-		}
-		pkgIdent, ok := sel.X.(*ast.Ident)
-		if !ok || pkgIdent.Name != "fmt" {
-			return true
-		}
-		if len(call.Args) < 2 {
-			return true
-		}
-		lit, ok := call.Args[0].(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			return true
-		}
-		format, unquoteErr := strconv.Unquote(lit.Value)
-		if unquoteErr != nil || !strings.Contains(format, needle) {
-			return true
-		}
-		total++
-		if isClipSafeTitleCall(call.Args[1]) {
-			clipped++
-		}
-		return true
-	})
-
-	if total != 3 {
-		t.Fatalf("found %d fmt.Errorf(%q...) calls in tools_plan.go, want exactly 3", total, needle)
-	}
-	if clipped != total {
-		t.Errorf("clipped=%d, total=%d — every %q wrap must pass clipSafe(<x>.Title, planErrorTitleMaxRunes)"+
-			" as its %%q argument, not the raw field", clipped, total, needle)
-	}
-}
-
-// isClipSafeTitleCall reports whether arg is a call expression shaped
-// clipSafe(<x>.Title, planErrorTitleMaxRunes) — the exact form F0911-07
-// requires, not merely "some call to clipSafe".
-func isClipSafeTitleCall(arg ast.Expr) bool {
-	call, ok := arg.(*ast.CallExpr)
-	if !ok || len(call.Args) != 2 {
-		return false
-	}
-	fn, ok := call.Fun.(*ast.Ident)
-	if !ok || fn.Name != "clipSafe" {
-		return false
-	}
-	sel, ok := call.Args[0].(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Title" {
-		return false
-	}
-	capIdent, ok := call.Args[1].(*ast.Ident)
-	return ok && capIdent.Name == "planErrorTitleMaxRunes"
 }
 
 // ---- [F0930-15] confirm_plan response carries task/decision ids ----

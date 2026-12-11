@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -247,7 +246,13 @@ func (h *AutologHandler) AutoHandoff(c echo.Context) error {
 		ContextSummary: contextSummary,
 	})
 	if err != nil {
-		c.Logger().Errorf("AutoHandoff SetHandoff: %v", err)
+		if errors.Is(err, sanitize.ErrTagNoise) {
+			// [F1213-44] the error's near "..." excerpt is a slice of the model
+			// summary; log a fixed sentence instead.
+			c.Logger().Error("AutoHandoff SetHandoff: rejected tool-call fragment in summary")
+		} else {
+			c.Logger().Errorf("AutoHandoff SetHandoff: %v", err)
+		}
 		return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
 	}
 	return c.JSON(http.StatusOK, map[string]string{
@@ -314,8 +319,8 @@ func (h *AutologHandler) enrichSummary(ctx context.Context, c echo.Context, mech
 	for _, t := range result.Tasks {
 		if createErr := h.autoCreateTask(ctx, t); createErr != nil {
 			// [F1213-05] t is model-given: log only its byte length. The error
-			// text is kept for the failure reason; autoCreateTask has already
-			// replaced the title inside it.
+			// text is kept for the failure reason; the store error carries
+			// title_len only (F1213-41), so no title is in it.
 			c.Logger().Warnf("AutoHandoff: failed to auto-create task (title_len=%d): %v", len(t), createErr)
 		}
 	}
@@ -362,10 +367,9 @@ func (h *AutologHandler) autoCreateTask(ctx context.Context, title string) error
 		Description: "auto-captured from activity log",
 	})
 	if err != nil {
-		// [F1213-05] gtd quotes the title into its error with %q. Replace it here,
-		// where the trimmed and clipped title actually sent is known. Not
-		// wrapped with %w: no caller does errors.Is/As on this error.
-		return fmt.Errorf("auto-create task: %s", strings.ReplaceAll(err.Error(), strconv.Quote(title), "<title>"))
+		// [F1213-42] The store error carries title_len only (F1213-41), so no
+		// title scrubbing is needed here and the cause stays wrapped.
+		return fmt.Errorf("auto-create task: %w", err)
 	}
 	return nil
 }

@@ -173,11 +173,13 @@ func processPlaybookProposals(
 			return "", nil, false
 		}
 		if err := sanitize.ValidateNoTagNoise(kp.Title); err != nil {
-			slog.Warn("playbook promoter: tag noise in AI title, skipping", "err", err)
+			// [F1213-44] no "err": its near "..." excerpt is a slice of the title.
+			slog.Warn("playbook promoter: tag noise in AI title, skipping")
 			return "", nil, false
 		}
 		if err := sanitize.ValidateNoTagNoise(kp.Content); err != nil {
-			slog.Warn("playbook promoter: tag noise in AI content, skipping", "err", err)
+			// [F1213-44] no "err": its near "..." excerpt is a slice of the content.
+			slog.Warn("playbook promoter: tag noise in AI content, skipping")
 			return "", nil, false
 		}
 		var srcIDs []uuid.UUID
@@ -198,7 +200,7 @@ func processPlaybookProposals(
 	logCreateFail := func(kp ai.KnowledgeProposal, err error) {
 		slog.Warn(
 			"playbook promoter: creating pending proposal failed",
-			"trigger_pattern", kp.Title,
+			"trigger_len", len(kp.Title), // [F1213-43] length only: the title is model-given
 			"err", err,
 		)
 	}

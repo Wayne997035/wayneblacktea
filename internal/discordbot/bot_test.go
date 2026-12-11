@@ -1,15 +1,76 @@
 package discordbot
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
+
+// redactBCaptureSlog swaps slog.Default for a buffer-backed logger and
+// restores it on cleanup. Tests using it must not call t.Parallel().
+func redactBCaptureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	buf := &bytes.Buffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return buf
+}
+
+// TestRunAnalyze_FetchLogHasHostOnly pins F1213-45: the "fetched URL" log
+// carries the host and the title length, never the URL's userinfo, path or
+// query, nor the external page title.
+func TestRunAnalyze_FetchLogHasHostOnly(t *testing.T) {
+	buf := redactBCaptureSlog(t)
+	prev := fetchURL
+	fetchURL = func(context.Context, string) (string, string, error) {
+		return "SECRET-PAGE-TITLE", "short", nil
+	}
+	t.Cleanup(func() { fetchURL = prev })
+
+	got := newTestBot("").runAnalyze("https://u:p@example.com/a?token=x")
+	if !strings.Contains(got, "extracted content too short") {
+		t.Fatalf("runAnalyze should stop at the short-content guard, got: %q", got)
+	}
+	out := buf.String()
+	for _, want := range []string{"url_host=example.com", "title_len=17", "content_len=5"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log missing %q, got: %s", want, out)
+		}
+	}
+	for _, leak := range []string{"u:p", "token=", "/a", "SECRET-PAGE-TITLE"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("log leaks %q, got: %s", leak, out)
+		}
+	}
+}
+
+// TestHostOf pins F1213-45: hostOf keeps the hostname only.
+func TestHostOf(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{"userinfo, port, path and query dropped", "https://u:p@example.com:8443/a?token=x", "example.com"},
+		{"plain url", "http://example.org/x", "example.org"},
+		{"unparseable yields empty, not the raw text", "%%", ""},
+		{"no host", "/just/a/path", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hostOf(tc.in); got != tc.want {
+				t.Errorf("hostOf(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
 
 // newTestBot constructs a *Bot wired to the given apiURL without opening a
 // Discord WebSocket (session and analyzer are intentionally nil — only the

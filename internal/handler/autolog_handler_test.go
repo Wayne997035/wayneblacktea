@@ -18,6 +18,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -1343,37 +1344,99 @@ func p230bAutoHandoffWarnLog(t *testing.T, taskTitle string, createErr error) st
 	return buf.String()
 }
 
-// [F1213-05] A model-given task title must not reach the log, but the reason
-// the create failed must (gtd wraps the title into its error with %q).
+// [F1213-05][F1213-42] A model-given task title must not reach the log, but the
+// reason the create failed must. The title is kept out at the source now
+// (gtd's error carries title_len only), so the stub error deliberately does
+// not carry title_len: the title_len=17 in the log can only come from the
+// enrichSummary line itself, which is what this test guards.
 func TestAutoHandoff_EnrichSummaryLogsNoTaskTitle(t *testing.T) {
-	out := p230bAutoHandoffWarnLog(t, "SECRET-TASK-TITLE",
-		errors.New("creating task \"SECRET-TASK-TITLE\": boom"))
+	out := p230bAutoHandoffWarnLog(t, "SECRET-TASK-TITLE", errors.New("creating task: boom"))
 	if !strings.Contains(out, "title_len=17") {
 		t.Errorf("log missing title_len=17, got: %s", out)
 	}
 	if !strings.Contains(out, "boom") {
 		t.Errorf("log lost the failure reason, got: %s", out)
 	}
-	if !strings.Contains(out, "<title>") {
-		t.Errorf("log missing <title> placeholder, got: %s", out)
+	if strings.Contains(out, "<title>") {
+		t.Errorf("log still carries the retired <title> placeholder, got: %s", out)
 	}
 	if strings.Contains(out, "SECRET-TASK-TITLE") {
 		t.Errorf("log leaks the task title, got: %s", out)
 	}
 }
 
-// [F1213-05] autoCreateTask trims and clips the title before gtd quotes it, so
-// the scrub must target the title actually sent, not the raw model string. The
-// summarizer hands in two spaces either side; gtd's error quotes the trimmed
-// form. (Driven through AutoHandoff: autoCreateTask is unexported and this
-// dispatch may not touch export_test.go.)
-func TestAutoCreateTask_ScrubsTrimmedTitle(t *testing.T) {
-	out := p230bAutoHandoffWarnLog(t, "  SECRET-TASK-TITLE  ",
-		errors.New("creating task \"SECRET-TASK-TITLE\": boom"))
-	if strings.Contains(out, "SECRET-TASK-TITLE") {
-		t.Errorf("log leaks the trimmed task title, got: %s", out)
+// p230bAutoHandoffSetHandoffLog runs AutoHandoff with a summary and a session
+// store whose SetHandoff fails with setErr; returns the echo log and status.
+func p230bAutoHandoffSetHandoffLog(t *testing.T, summary string, setErr error) (string, int) {
+	t.Helper()
+	sess := &fakeAutologSessionStore{err: setErr}
+	stub := &stubSummarizer{result: ai.SummaryResult{Summary: summary}}
+	e := newEcho()
+	var buf bytes.Buffer
+	e.Logger.SetOutput(&buf)
+	e.Logger.SetLevel(p230bEchoWarnLevel)
+	h := handler.NewAutologHandlerForTest(&fakeAutologGTDStore{}, sess, &fakeAutologDecisionStore{}, stub)
+	e.POST("/api/auto-handoff", h.AutoHandoff)
+
+	body := `{"transcript":[{"role":"user","content":"We need a task."}]}`
+	rec := performRequest(e, http.MethodPost, "/api/auto-handoff", body)
+	return buf.String(), rec.Code
+}
+
+// TestAutoHandoff_TagNoiseLogHasNoExcerpt pins F1213-44: when SetHandoff
+// rejects the model summary for a tool-call fragment, the log carries a fixed
+// sentence, not the near "..." excerpt (which is a slice of the summary).
+func TestAutoHandoff_TagNoiseLogHasNoExcerpt(t *testing.T) {
+	const noisy = "x </parameter> y"
+	noiseErr := fmt.Errorf("%w: near %q", sanitize.ErrTagNoise, noisy)
+
+	out, code := p230bAutoHandoffSetHandoffLog(t, noisy, noiseErr)
+	if code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", code)
 	}
-	if !strings.Contains(out, "boom") {
-		t.Errorf("log lost the failure reason, got: %s", out)
+	if !strings.Contains(out, "rejected tool-call fragment in summary") {
+		t.Errorf("log missing the fixed tag-noise sentence, got: %s", out)
+	}
+	if strings.Contains(out, "</parameter>") || strings.Contains(out, "near") {
+		t.Errorf("log leaks the tag-noise excerpt, got: %s", out)
+	}
+
+	// Other SetHandoff failures must not be swallowed.
+	out, code = p230bAutoHandoffSetHandoffLog(t, "clean summary", errors.New("db down"))
+	if code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", code)
+	}
+	if !strings.Contains(out, "db down") {
+		t.Errorf("a non-tag-noise SetHandoff error must still be logged, got: %s", out)
+	}
+}
+
+// [F1213-42] autoCreateTask wraps the store error with %w again (the F1213-05
+// string replacement is gone), so callers can still errors.Is the cause.
+func TestAutoCreateTask_KeepsWrappedCause(t *testing.T) {
+	cause := errors.New("creating task: boom")
+	h := handler.NewAutologHandlerForTest(&fakeAutologGTDStore{createTaskErr: cause},
+		&fakeAutologSessionStore{}, &fakeAutologDecisionStore{}, &stubSummarizer{})
+
+	err := h.AutoCreateTaskForTest(context.Background(), "  a task title  ")
+	if err == nil {
+		t.Fatal("AutoCreateTaskForTest must return the store error")
+	}
+	if !errors.Is(err, cause) {
+		t.Errorf("errors.Is(err, cause) = false; the cause was flattened: %v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "auto-create task: ") {
+		t.Errorf("error text %q lost the auto-create task prefix", err.Error())
+	}
+
+	// A nil store error must stay nil.
+	ok := handler.NewAutologHandlerForTest(&fakeAutologGTDStore{},
+		&fakeAutologSessionStore{}, &fakeAutologDecisionStore{}, &stubSummarizer{})
+	if got := ok.AutoCreateTaskForTest(context.Background(), "a task title"); got != nil {
+		t.Errorf("AutoCreateTaskForTest with a healthy store = %v, want nil", got)
+	}
+	// Whitespace-only titles are skipped without calling the store.
+	if got := h.AutoCreateTaskForTest(context.Background(), "   "); got != nil {
+		t.Errorf("blank title = %v, want nil", got)
 	}
 }

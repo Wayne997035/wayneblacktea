@@ -1239,6 +1239,63 @@ func TestAddTask_ValidDueDate_TaskCreated(t *testing.T) {
 	}
 }
 
+// redactBFailingCreateGTD fails CreateTask and delegates everything else to
+// the embedded real store.
+type redactBFailingCreateGTD struct {
+	gtd.StoreIface
+	err error
+}
+
+func (f redactBFailingCreateGTD) CreateTask(context.Context, gtd.CreateTaskParams) (*db.Task, error) {
+	return nil, f.err
+}
+
+// TestAddTask_CreateFailureLogsNoTitle pins F1213-45: the add_task failure
+// log carries the title length and the reason, never the caller's title.
+func TestAddTask_CreateFailureLogsNoTitle(t *testing.T) {
+	// Not parallel: swaps slog.Default() for a capture logger.
+	buf := bufferLogger(t)
+	s := newTestWorkSessionServer(t)
+	s.gtd = redactBFailingCreateGTD{StoreIface: s.gtd, err: errors.New("creating task (title_len=16): db down")}
+
+	r := callAddTask(t, s, map[string]any{
+		"title":       "SECRET-ADD-TITLE",
+		"description": "this description is deliberately long enough to pass the vagueness check",
+		"due_date":    "2026-12-31T00:00:00Z",
+	})
+	if !r.IsError {
+		t.Fatalf("a failing CreateTask must surface as a tool error, got: %s", resultText(r))
+	}
+	out := buf.String()
+	if !strings.Contains(out, "title_len=16") {
+		t.Errorf("log missing title_len=16, got: %s", out)
+	}
+	if !strings.Contains(out, "db down") {
+		t.Errorf("log lost the failure reason, got: %s", out)
+	}
+	if strings.Contains(out, "SECRET-ADD-TITLE") {
+		t.Errorf("log leaks the task title, got: %s", out)
+	}
+	if strings.Contains(resultText(r), "SECRET-ADD-TITLE") {
+		t.Errorf("tool result leaks the task title: %s", resultText(r))
+	}
+
+	// A successful create must not emit the failure warning.
+	ok := bufferLogger(t)
+	s2 := newTestWorkSessionServer(t)
+	r2 := callAddTask(t, s2, map[string]any{
+		"title":       "fine task",
+		"description": "this description is deliberately long enough to pass the vagueness check",
+		"due_date":    "2026-12-31T00:00:00Z",
+	})
+	if r2.IsError {
+		t.Fatalf("clean add_task failed: %s", resultText(r2))
+	}
+	if strings.Contains(ok.String(), "add_task: CreateTask failed") {
+		t.Errorf("successful create logged a failure: %s", ok.String())
+	}
+}
+
 // addTaskAckKeys is the exact key set add_task answers with. [F1208-72]
 var addTaskAckKeys = []string{"assignee", "id", "kind", "priority", "status"}
 

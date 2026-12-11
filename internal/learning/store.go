@@ -67,7 +67,8 @@ func (s *Store) CreateConcept(ctx context.Context, title, content string, tags [
 		WorkspaceID: s.workspaceID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("creating concept %q: %w", title, err)
+		// [F1213-55] length only: a concept title can carry a credential.
+		return nil, fmt.Errorf("creating concept (title_len=%d): %w", len(title), err)
 	}
 
 	if _, err := s.q.CreateReviewSchedule(ctx, db.CreateReviewScheduleParams{

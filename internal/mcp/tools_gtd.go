@@ -1417,7 +1417,8 @@ func (s *Server) handleAddTask(ctx context.Context, args AddTaskArgs) (*mcp.Call
 		if errors.Is(err, gtd.ErrProjectNotFound) {
 			return mcp.NewToolResultError("project not found"), nil
 		}
-		slog.Warn("add_task: CreateTask failed", "title", args.Title, "err", err)
+		// [F1213-45] length only: the caller-given title can carry a credential.
+		slog.Warn("add_task: CreateTask failed", "title_len", len(args.Title), "err", err)
 		return storeErrorResult("creating task", err), nil
 	}
 

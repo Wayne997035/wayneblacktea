@@ -64,7 +64,7 @@ func goalsDueFromRows(goals []db.Goal, now time.Time) ([]DeliveryGoal, error) {
 		}
 		days, err := DaysLeftTaipei(g.DueDate.Time, now)
 		if err != nil {
-			return nil, fmt.Errorf("goals_due days_left for goal %q: %w", g.Title, err)
+			return nil, fmt.Errorf("goals_due days_left for goal (title_len=%d): %w", len(g.Title), err) // [F1213-55]
 		}
 		dated = append(dated, withDays{goal: g, days: days})
 	}
