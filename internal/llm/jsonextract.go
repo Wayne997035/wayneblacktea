@@ -43,7 +43,7 @@ func isFenceLangChar(r rune) bool {
 // The model output is untrusted: acceptance is widened only for the
 // fence-first shape and only to the first complete value; downstream
 // validation is unchanged. No regex; one pass, bounded by the caller's
-// response-size cap. [F1211-02..05]
+// response-size cap. [F1211-02] [F1211-03] [F1211-04] [F1211-05]
 func ExtractJSON(raw string) string {
 	s := strings.TrimLeft(raw, jsonLeadingTrim)
 	if !strings.HasPrefix(s, jsonFence) {
