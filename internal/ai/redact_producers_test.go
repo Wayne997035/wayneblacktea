@@ -272,6 +272,17 @@ func TestPropose_RedactsTitleContentTags(t *testing.T) {
 			}},
 		},
 		{
+			name: "first and last of three are redacted, middle is clean",
+			raw: `[{"title":"T1 ` + redactAG(30) + `","content":"C1 ` + redactAG(30) + `","tags":["` + redactAG(30) + `"]},` +
+				`{"title":"mid","content":"mid body","tags":["` + uuidTag + `"]},` +
+				`{"title":"T3 ` + redactAG(30) + `","content":"C3 ` + redactAG(30) + `","tags":["` + redactAG(30) + `"]}]`,
+			want: []KnowledgeProposal{
+				{Title: "T1 " + redactAGHMarker, Content: "C1 " + redactAGHMarker, Tags: []string{redactAGHMarker}},
+				{Title: "mid", Content: "mid body", Tags: []string{uuidTag}},
+				{Title: "T3 " + redactAGHMarker, Content: "C3 " + redactAGHMarker, Tags: []string{redactAGHMarker}},
+			},
+		},
+		{
 			name: "nil tags stay nil, clean text untouched",
 			raw:  `[{"title":"Use PKCE","content":"because"}]`,
 			want: []KnowledgeProposal{{Title: "Use PKCE", Content: "because"}},
@@ -332,27 +343,34 @@ func TestPropose_SendsRedactedPrompt(t *testing.T) {
 // downstream AddAtom redaction stays, this is the source side). Links carry no
 // free text and must be untouched.
 func TestAtomize_RedactsAtThePoint(t *testing.T) {
-	raw := `{"atoms":[` +
-		`{"content":"c ` + redactAG(30) + `","keywords":["` + redactAG(30) + `"],"tags":["` + redactAG(30) + `"]},` +
-		`{"content":"go","keywords":null,"tags":["x"]}],` +
+	dirty := func(tag string) string {
+		return `{"content":"` + tag + ` ` + redactAG(30) + `","keywords":["` + redactAG(30) + `"],"tags":["` + redactAG(30) + `"]}`
+	}
+	// First and last atoms carry tokens; the middle one is clean. A loop that
+	// only handles the first atom (or stops early) must fail this.
+	raw := `{"atoms":[` + dirty("first") + `,` +
+		`{"content":"go","keywords":null,"tags":["x"]},` + dirty("last") + `],` +
 		`"links":[{"from_idx":0,"to_idx":1,"link_type":"related","confidence":0.5}]}`
 	c, _ := respReadStart(t, respReadMessage(t, respReadStopEnd, respReadText(raw)))
 	got, err := (&Atomizer{client: c, model: respReadHaiku45}).Atomize(context.Background(), "text")
 	if err != nil {
 		t.Fatalf("Atomize error: %v", err)
 	}
-	if len(got.Atoms) != 2 {
-		t.Fatalf("atoms = %d, want 2", len(got.Atoms))
+	if len(got.Atoms) != 3 {
+		t.Fatalf("atoms = %d, want 3", len(got.Atoms))
 	}
-	a0 := got.Atoms[0]
-	if a0.Content != "c "+redactAGHMarker {
-		t.Errorf("Content = %q, want %q", a0.Content, "c "+redactAGHMarker)
-	}
-	if !reflect.DeepEqual(a0.Keywords, []string{redactAGHMarker}) {
-		t.Errorf("Keywords = %q, want [%s]", a0.Keywords, redactAGHMarker)
-	}
-	if !reflect.DeepEqual(a0.Tags, []string{redactAGHMarker}) {
-		t.Errorf("Tags = %q, want [%s]", a0.Tags, redactAGHMarker)
+	for _, idx := range []int{0, 2} {
+		a := got.Atoms[idx]
+		want := []string{"first", "", "last"}[idx] + " " + redactAGHMarker
+		if a.Content != want {
+			t.Errorf("atom %d Content = %q, want %q", idx, a.Content, want)
+		}
+		if !reflect.DeepEqual(a.Keywords, []string{redactAGHMarker}) {
+			t.Errorf("atom %d Keywords = %q, want [%s]", idx, a.Keywords, redactAGHMarker)
+		}
+		if !reflect.DeepEqual(a.Tags, []string{redactAGHMarker}) {
+			t.Errorf("atom %d Tags = %q, want [%s]", idx, a.Tags, redactAGHMarker)
+		}
 	}
 	a1 := got.Atoms[1]
 	if a1.Content != "go" || a1.Keywords != nil || !reflect.DeepEqual(a1.Tags, []string{"x"}) {
@@ -371,24 +389,27 @@ func TestConsolidate_RedactsBeforeCap(t *testing.T) {
 	tests := []struct {
 		name        string
 		raw         string
-		wantContent string
+		wantContent string // exact; empty = use the cap checks below
 		wantRunes   int
 		wantSuffix  string
-		wantKW      int
+		wantKeyword []string
+		wantTags    []string
 	}{
 		{
-			name:       "token straddles the 200 cap",
-			raw:        `{"content":"` + long + `","keywords":["k"],"tags":["t"]}`,
-			wantRunes:  200,
-			wantSuffix: redactAGHMarker[:200-191],
-			wantKW:     1,
+			name:        "token straddles the 200 cap, keywords and tags carry tokens",
+			raw:         `{"content":"` + long + `","keywords":["` + redactAG(30) + `","k2"],"tags":["` + redactAG(30) + `"]}`,
+			wantRunes:   200,
+			wantSuffix:  redactAGHMarker[:200-191],
+			wantKeyword: []string{redactAGHMarker, "k2"},
+			wantTags:    []string{redactAGHMarker},
 		},
 		{
 			name:        "clean content kept, extra keywords capped at 5",
 			raw:         `{"content":"c","keywords":["1","2","3","4","5","6"],"tags":["t"]}`,
 			wantContent: "c",
 			wantRunes:   1,
-			wantKW:      5,
+			wantKeyword: []string{"1", "2", "3", "4", "5"},
+			wantTags:    []string{"t"},
 		},
 	}
 	for _, tc := range tests {
@@ -410,8 +431,11 @@ func TestConsolidate_RedactsBeforeCap(t *testing.T) {
 			if tc.wantSuffix != "" && !strings.HasSuffix(got.Content, tc.wantSuffix) {
 				t.Errorf("content does not end with marker prefix %q: %q", tc.wantSuffix, got.Content[len(got.Content)-30:])
 			}
-			if len(got.Keywords) != tc.wantKW {
-				t.Errorf("keywords = %d, want %d", len(got.Keywords), tc.wantKW)
+			if !reflect.DeepEqual(got.Keywords, tc.wantKeyword) {
+				t.Errorf("Keywords = %q, want %q", got.Keywords, tc.wantKeyword)
+			}
+			if !reflect.DeepEqual(got.Tags, tc.wantTags) {
+				t.Errorf("Tags = %q, want %q", got.Tags, tc.wantTags)
 			}
 		})
 	}
@@ -510,14 +534,14 @@ func TestClassify_SendsRedactedPrompt(t *testing.T) {
 // redactAReviewSent decodes the JSON array a reviewer put in the request and
 // checks the shape on the way: it must still be valid JSON, so redaction ran
 // on the fields, not on the marshalled text (that would eat the quotes).
-func redactAReviewSent(t *testing.T, user string) []map[string]any {
+func redactAReviewSent(t *testing.T, user string, n int) []map[string]any {
 	t.Helper()
 	var sent []map[string]any
 	if err := json.Unmarshal([]byte(user), &sent); err != nil {
 		t.Fatalf("request user text is not a JSON array: %v\n%s", err, user)
 	}
-	if len(sent) != 1 {
-		t.Fatalf("sent %d concepts, want 1: %s", len(sent), user)
+	if len(sent) != n {
+		t.Fatalf("sent %d concepts, want %d: %s", len(sent), n, user)
 	}
 	return sent
 }
@@ -526,23 +550,44 @@ func redactAReviewSent(t *testing.T, user string) []map[string]any {
 // the batch goes to the model, on both provider paths, without touching the
 // caller's slice.
 func TestReviewConcepts_SendsRedactedConcepts(t *testing.T) {
-	id := uuid.MustParse("123e4567-e89b-12d3-a456-426614174000")
+	ids := []uuid.UUID{
+		uuid.MustParse("123e4567-e89b-12d3-a456-426614174000"),
+		uuid.MustParse("123e4567-e89b-12d3-a456-426614174001"),
+		uuid.MustParse("123e4567-e89b-12d3-a456-426614174002"),
+	}
+	// First and last carry secrets in both text fields; the middle is clean.
+	// A loop that only handles the first concept must fail this.
 	newInput := func() []ReviewInput {
-		return []ReviewInput{{ID: id, Title: "t " + redactAG(30), Content: "c password=x", ReviewCount: 3, Stability: 1.5}}
+		return []ReviewInput{
+			{ID: ids[0], Title: "t1 " + redactAG(30), Content: "c1 password=x", ReviewCount: 3, Stability: 1.5},
+			{ID: ids[1], Title: "Use PKCE", Content: "because", ReviewCount: 1},
+			{ID: ids[2], Title: "t3 " + redactAG(30), Content: "c3 password=y", ReviewCount: 5, Stability: 2.5},
+		}
 	}
 	check := func(t *testing.T, user string, in []ReviewInput) {
 		t.Helper()
-		sent := redactAReviewSent(t, user)[0]
-		if sent["title"] != "t "+redactAGHMarker {
-			t.Errorf("title = %v, want %q", sent["title"], "t "+redactAGHMarker)
+		sent := redactAReviewSent(t, user, 3)
+		wantText := [][2]string{
+			{"t1 " + redactAGHMarker, "c1 " + redactAKVMarker},
+			{"Use PKCE", "because"},
+			{"t3 " + redactAGHMarker, "c3 " + redactAKVMarker},
 		}
-		if sent["content"] != "c "+redactAKVMarker {
-			t.Errorf("content = %v, want %q", sent["content"], "c "+redactAKVMarker)
+		for i, w := range wantText {
+			if sent[i]["title"] != w[0] {
+				t.Errorf("concept %d title = %v, want %q", i, sent[i]["title"], w[0])
+			}
+			if sent[i]["content"] != w[1] {
+				t.Errorf("concept %d content = %v, want %q", i, sent[i]["content"], w[1])
+			}
+			if sent[i]["id"] != ids[i].String() {
+				t.Errorf("concept %d id changed: %v", i, sent[i]["id"])
+			}
 		}
-		if sent["review_count"] != float64(3) || sent["id"] != id.String() || sent["stability"] != 1.5 {
+		if sent[0]["review_count"] != float64(3) || sent[0]["stability"] != 1.5 ||
+			sent[2]["review_count"] != float64(5) || sent[2]["stability"] != 2.5 {
 			t.Errorf("non-text fields changed: %v", sent)
 		}
-		if strings.Contains(user, redactAGHPrefix) || strings.Contains(user, "password=x") {
+		if strings.Contains(user, redactAGHPrefix) || strings.Contains(user, "password=") {
 			t.Errorf("request still carries a secret: %s", user)
 		}
 		if !reflect.DeepEqual(in, newInput()) {
@@ -564,8 +609,8 @@ func TestReviewConcepts_SendsRedactedConcepts(t *testing.T) {
 	t.Run("clean concept is unchanged", func(t *testing.T) {
 		stub := &stubJSONClient{out: "[]"}
 		NewConceptReviewerFromLLM(stub).ReviewConcepts(context.Background(),
-			[]ReviewInput{{ID: id, Title: "Use PKCE", Content: "because", ReviewCount: 1}})
-		sent := redactAReviewSent(t, stub.gotR.User)[0]
+			[]ReviewInput{{ID: ids[0], Title: "Use PKCE", Content: "because", ReviewCount: 1}})
+		sent := redactAReviewSent(t, stub.gotR.User, 1)[0]
 		if sent["title"] != "Use PKCE" || sent["content"] != "because" {
 			t.Errorf("clean concept changed: %v", sent)
 		}

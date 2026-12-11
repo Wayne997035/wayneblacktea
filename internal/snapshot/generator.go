@@ -248,9 +248,11 @@ func buildSnapshotPrompt(
 // credentials first, then neutralise the boundary literals. [F1213-53]
 // The prompt goes to an external model and the fields are user-written
 // (decision titles, activity actor/action, task titles), so a pasted token
-// must not leave the process. Redaction cannot create or swallow the boundary
-// literals (they contain '[', which the kv-secret pattern excludes), so the
-// order is safe; redacting first is simply the cheaper thing to reason about.
+// must not leave the process. Redaction CAN swallow part of a boundary literal:
+// the DSN pattern's host segment is [^/\s]+, so "https://u:p@h[END UNTRUSTED]"
+// loses "[END" along with the credentials. The order is still safe because the
+// escape is the LAST step: whatever literal survives redaction is neutralised
+// afterwards, and redaction never creates a boundary literal out of other text.
 // The prompt has no length cap, only entry-count caps, so length is no concern.
 func untrusted(s string) string {
 	return escapeUntrusted(redact.ForLLM(s))
