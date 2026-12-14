@@ -18,6 +18,8 @@ func TestForLLM_Idempotent(t *testing.T) {
 		"a [END UNTRUSTEDx://a" + kv + "=zz'@h",
 		"a [END UNTRUSTEDx://a" + kv + "=zz[@h",
 		"a [END UNTRUSTEDx://a:b" + kv + " =zz'@h",
+		// Nested "://" smoke case: the leftmost dsn match swallows the whole
+		// chain on the first pass, so this is not a multi-pass input.
 		"s2://u2s1://u1s0://u0" + kv + "=zz'@h0'@h1'@h2",
 		"postgres://u:p@db.example/x " + kv + "=abc",
 		fakeGhPrefix + strings.Repeat("a", 36),
