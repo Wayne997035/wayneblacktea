@@ -16,6 +16,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
@@ -200,7 +201,8 @@ func (h *AutologHandler) maybeClassifyAsync(actor, action, notes string) {
 			}
 		}()
 	default:
-		slog.Warn("auto-classify: goroutine cap reached, skipping", "actor", actor)
+		// [F1213-67] length only: actor is HTTP free text.
+		slog.Warn("auto-classify: goroutine cap reached, skipping", "actor_len", len(actor))
 	}
 }
 
@@ -274,7 +276,12 @@ func prepareAutoHandoffTranscript(transcript []ai.Message) error {
 		if len([]byte(msg.Content)) > maxAutoHandoffMessageBytes {
 			return fmt.Errorf("transcript message too large")
 		}
-		msg.Content = fmt.Sprintf(untrustedTranscriptBeginFmt, i+1) + msg.Content + untrustedTranscriptEnd
+		// [F1213-65] The size check above looks at the raw content; neutralising
+		// forged UNTRUSTED markers comes after it and before the real fence is
+		// added. Neutralise-then-redact is safe: redaction (downstream, in
+		// buildPromptText) never creates a fence literal (TestForLLMNeverCreatesPromptFence).
+		msg.Content = fmt.Sprintf(untrustedTranscriptBeginFmt, i+1) +
+			safetext.NeutralizePromptFence(msg.Content, safetext.FenceUntrusted) + untrustedTranscriptEnd
 	}
 	return nil
 }
@@ -450,7 +457,7 @@ func (h *AutologHandler) autoCreateTaskFromClassifier(
 		slog.Info(
 			"autoCreateTaskFromClassifier: auto-accepted task (high confidence)",
 			"task_id", task.ID.String(),
-			"actor", actor,
+			"actor_len", len(actor), // [F1213-67]
 			"confidence", confidence,
 		)
 		return nil
@@ -474,7 +481,7 @@ func (h *AutologHandler) autoCreateTaskFromClassifier(
 	slog.Info(
 		"autoCreateTaskFromClassifier: enqueued task proposal",
 		"proposal_id", row.ID.String(),
-		"actor", actor,
+		"actor_len", len(actor), // [F1213-67]
 		"confidence", confidence,
 	)
 	return nil
@@ -551,7 +558,7 @@ func enqueueTaskProposal(
 	}
 	if len(encoded) > proposal.MaxTaskPayloadBytes {
 		slog.Warn("enqueueTaskProposal: payload exceeds cap, skipping",
-			"actor", actor, "bytes", len(encoded), "cap", proposal.MaxTaskPayloadBytes)
+			"actor_len", len(actor), "bytes", len(encoded), "cap", proposal.MaxTaskPayloadBytes) // [F1213-67]
 		return nil, errProposalPayloadOversize
 	}
 	row, err := createFn(ctx, proposal.CreateParams{

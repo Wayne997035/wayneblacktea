@@ -380,7 +380,7 @@ func TestAnalyze_SendsRedactedContent(t *testing.T) {
 		if !strings.Contains(user, "see "+redactAGHMarker+" here") {
 			t.Errorf("request does not carry the redacted text: %q", user)
 		}
-		if !strings.Contains(user, "[END UNTRUSTED CONTENT (escaped)]") {
+		if !strings.Contains(user, "[ESCAPED_END_MARKER CONTENT]") {
 			t.Errorf("embedded end marker was not escaped: %q", user)
 		}
 		if strings.Contains(user, redactAGHPrefix) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // typeBookmark is the suggested_type value for bookmark knowledge items.
@@ -116,8 +117,11 @@ func (a *Analyzer) Analyze(ctx context.Context, content string) (*AnalysisResult
 	// fragment (at most the prefix plus 29 chars) that no pattern matches;
 	// fetcher.go is left alone on purpose (the fragment is the page's own text).
 	// Plain pasted text is never cut, so it is covered in full.
-	safeContent := strings.ReplaceAll(ai.RedactCredentials(content), "[END UNTRUSTED CONTENT]", "[END UNTRUSTED CONTENT (escaped)]")
-	safeContent = strings.ReplaceAll(safeContent, "[BEGIN UNTRUSTED CONTENT]", "[BEGIN UNTRUSTED CONTENT (escaped)]")
+	//
+	// [F1213-63] The escape is the shared helper (UNTRUSTED family; "UNTRUSTED
+	// CONTENT" shares the prefix), so case / spacing / full-width variants of
+	// the markers are neutralised, not just the exact literals.
+	safeContent := safetext.NeutralizePromptFence(ai.RedactCredentials(content), safetext.FenceUntrusted)
 	wrapped := "[BEGIN UNTRUSTED CONTENT]\n" + safeContent + "\n[END UNTRUSTED CONTENT]"
 	out, err := a.llm.CompleteJSON(ctx, llm.JSONRequest{
 		Task:        "analyze",

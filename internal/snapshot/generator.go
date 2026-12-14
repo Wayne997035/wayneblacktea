@@ -12,6 +12,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -258,14 +259,13 @@ func untrusted(s string) string {
 	return escapeUntrusted(redact.ForLLM(s))
 }
 
-// escapeUntrusted neutralises an embedded "[END UNTRUSTED]" or "[BEGIN
-// UNTRUSTED]" literal in user-authored content so a crafted decision title
-// (etc.) cannot close the boundary block early and inject instructions into
-// the trusted prompt context.
+// escapeUntrusted neutralises an embedded BEGIN / END UNTRUSTED marker in
+// user-authored content (any case, spacing, separator, full-width or
+// zero-width variant) so a crafted decision title (etc.) cannot close the
+// boundary block early and inject instructions into the trusted prompt
+// context. [F1213-63] Delegates to the shared helper; no private copy.
 func escapeUntrusted(s string) string {
-	s = strings.ReplaceAll(s, "[END UNTRUSTED]", "[END_UNTRUSTED_ESC]")
-	s = strings.ReplaceAll(s, "[BEGIN UNTRUSTED]", "[BEGIN_UNTRUSTED_ESC]")
-	return s
+	return safetext.NeutralizePromptFence(s, safetext.FenceUntrusted)
 }
 
 func filterPendingTasks(tasks []db.Task) []db.Task {

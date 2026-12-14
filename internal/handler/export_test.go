@@ -1,6 +1,12 @@
 package handler
 
-import "context"
+import (
+	"context"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+)
 
 // Exported wrappers for internal functions — only compiled in test builds.
 
@@ -64,4 +70,55 @@ func NewAutologHandlerWithClassifierAndProposalForTest(
 		gtd: g, sess: s, decision: d, summarizer: sum,
 		classifier: clf, proposalStore: proposalStore,
 	}
+}
+
+// PrepareAutoHandoffTranscriptForTest exposes prepareAutoHandoffTranscript so
+// a test can pin the exact per-message fence text ([F1213-65]).
+func PrepareAutoHandoffTranscriptForTest(transcript []ai.Message) error {
+	return prepareAutoHandoffTranscript(transcript)
+}
+
+// MaybeClassifyAsyncForTest exposes maybeClassifyAsync ([F1213-67] cap log).
+func (h *AutologHandler) MaybeClassifyAsyncForTest(actor, action, notes string) {
+	h.maybeClassifyAsync(actor, action, notes)
+}
+
+// FillClassifySemForTest occupies every free classifySem slot and returns the
+// function that gives exactly those slots back ([F1213-67]).
+func FillClassifySemForTest() (release func()) {
+	n := 0
+	for {
+		select {
+		case classifySem <- struct{}{}:
+			n++
+			continue
+		default:
+		}
+		break
+	}
+	return func() {
+		for i := 0; i < n; i++ {
+			<-classifySem
+		}
+	}
+}
+
+// AutoCreateTaskFromClassifierForTest exposes autoCreateTaskFromClassifier
+// ([F1213-67] success-path logs).
+func (h *AutologHandler) AutoCreateTaskFromClassifierForTest(
+	ctx context.Context,
+	title, actor, action, notes, rationale string,
+	confidence float64,
+) error {
+	return h.autoCreateTaskFromClassifier(ctx, title, actor, action, notes, rationale, confidence)
+}
+
+// EnqueueTaskProposalForTest exposes enqueueTaskProposal ([F1213-67] oversize log).
+func EnqueueTaskProposalForTest(
+	ctx context.Context,
+	createFn func(context.Context, proposal.CreateParams) (*db.PendingProposal, error),
+	payload proposal.TaskPayload,
+	actor string,
+) (*db.PendingProposal, error) {
+	return enqueueTaskProposal(ctx, createFn, payload, actor)
 }

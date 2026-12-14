@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/transform"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // ErrInjectionDetected is returned by enforceDraftCaps (and surfaced by
@@ -156,9 +157,15 @@ func (d *DecisionDrafter) Draft(ctx context.Context, in DecisionDraftInput) (*De
 	if d == nil || d.client == nil {
 		return &DecisionDraft{}, nil
 	}
+	// [F1213-64] args / result are caller-controlled; neutralise forged UNTRUSTED
+	// markers so they cannot close the fence. Credentials are already redacted
+	// by the caller (middleware_decision_proposer.go redact.ForLLM), so this
+	// only neutralises. TriggerTool is a registered tool name and stays outside.
 	user := fmt.Sprintf(
 		"Trigger tool: %s\n[BEGIN UNTRUSTED]\nargs: %s\nresult: %s\n[END UNTRUSTED]",
-		in.TriggerTool, in.ArgsSummary, in.ResultSummary,
+		in.TriggerTool,
+		safetext.NeutralizePromptFence(in.ArgsSummary, safetext.FenceUntrusted),
+		safetext.NeutralizePromptFence(in.ResultSummary, safetext.FenceUntrusted),
 	)
 	req := llm.JSONRequest{
 		Task:        "decision_draft",
