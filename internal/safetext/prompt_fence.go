@@ -49,12 +49,13 @@ func init() {
 	}
 }
 
-// [F1214-01] invisible lists characters that render as nothing (or as blank space), so
-// they can sit between the letters of a marker, or in the gap after BEGIN /
-// END, without changing what a model reads: format characters (\p{Cf}: zero
-// width space and joiners, word joiner, BOM), non-spacing marks (\p{Mn}:
-// combining grapheme joiner, variation selectors) and the Hangul / Braille
-// fillers U+115F, U+1160, U+3164, U+FFA0 and U+2800.
+// [F1214-01] invisible lists characters that can sit between the letters of a
+// marker, or in the gap after BEGIN / END, without changing which letters a
+// model reads: format characters (\p{Cf}: zero width space and joiners, word
+// joiner, BOM), non-spacing marks that attach to the previous letter (\p{Mn}:
+// combining grapheme joiner, variation selectors, accents) and the Hangul /
+// Braille fillers U+115F, U+1160, U+3164, U+FFA0 and U+2800, which render as
+// blank space.
 const invisible = `\p{Cf}\p{Mn}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}`
 
 // fenceWord renders a word so every letter matches ASCII upper / lower case
