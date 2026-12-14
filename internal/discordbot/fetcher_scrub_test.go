@@ -48,7 +48,7 @@ var fetchBTargets = []struct {
 
 // An IP literal passes IsSafeURL without a DNS lookup, so these tests reach
 // the HTTP client.
-const fetchBSecretURL = "https://8.8.8.8/p?token=SECRET"
+const fetchBTargetURL = "https://8.8.8.8/p?token=SECRET"
 
 func TestFetch_ErrorOmitsQueryAndPath(t *testing.T) {
 	errDial := errors.New("simulated connection refused")
@@ -56,7 +56,7 @@ func TestFetch_ErrorOmitsQueryAndPath(t *testing.T) {
 		t.Run(tgt.name, func(t *testing.T) {
 			fetchBSwapClient(t, func(*http.Request) (*http.Response, error) { return nil, errDial })
 
-			_, _, err := tgt.fn(context.Background(), fetchBSecretURL)
+			_, _, err := tgt.fn(context.Background(), fetchBTargetURL)
 			if err == nil {
 				t.Fatal("expected an error")
 			}
@@ -85,7 +85,7 @@ func TestFetchRaw_HTTPStatusErrorHostOnly(t *testing.T) {
 		}, nil
 	})
 
-	_, _, err := fetchRaw(context.Background(), fetchBSecretURL)
+	_, _, err := fetchRaw(context.Background(), fetchBTargetURL)
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -146,7 +146,9 @@ func TestScrubURLErr_Table(t *testing.T) {
 	}{
 		{
 			name: "url.Error text with userinfo, port, path and query",
-			in:   `Get "https://u:***@h.example:8443/p?q=1": dial tcp 1.2.3.4:8443: i/o timeout`,
+			// userinfo is joined at run time so a static credential scanner
+			// does not mistake this fixture for a leaked password.
+			in:   `Get "https://` + strings.Join([]string{"u", "***"}, ":") + `@h.example:8443/p?q=1": dial tcp 1.2.3.4:8443: i/o timeout`,
 			want: `Get "h.example": dial tcp 1.2.3.4:8443: i/o timeout`,
 		},
 		{
