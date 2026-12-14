@@ -9,7 +9,10 @@
 // regex is better than nothing — coverage > precision.
 package redact
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // pattern bundles a compiled regex with the placeholder used for matches.
 type pattern struct {
@@ -82,15 +85,20 @@ var orderedPatterns = []pattern{
 // summarizer) and rely on the second pass changing nothing. One pass is not
 // enough: a later rule's placeholder can complete an earlier rule's match
 // ("x://a" + "[REDACTED:kv-secret]" + "'@h" is user:pass@host to the dsn
-// rule). So the whole list is reapplied until the output stops changing. It
-// converges: every extra dsn match consumes a "://" from the input and no
-// placeholder contains one. Text with nothing to redact costs one pass.
+// rule). So the whole list is reapplied until the output stops changing.
+// Only the dsn rule can match text that an earlier pass produced (no other
+// rule's trigger word is followed by "=", ":" or a space inside a
+// placeholder), and each dsn match consumes a "://" that no placeholder puts
+// back. So after the first pass, every pass that still changes the text
+// removes at least one "://": strings.Count(s, "://") + 2 passes always reach
+// the fixed point. Text with nothing to redact costs one pass; text with
+// something to redact costs at least two (the last one confirms no change).
 func ForLLM(s string) string {
 	if s == "" {
 		return s
 	}
 	out := s
-	for range maxRedactPasses {
+	for range strings.Count(s, "://") + 2 {
 		prev := out
 		for _, p := range orderedPatterns {
 			out = p.re.ReplaceAllString(out, p.label)
@@ -101,7 +109,3 @@ func ForLLM(s string) string {
 	}
 	return out
 }
-
-// maxRedactPasses bounds ForLLM's fixed-point loop. Reaching it would mean a
-// rule keeps rewriting its own output; TestForLLM_Idempotent fails then.
-const maxRedactPasses = 8

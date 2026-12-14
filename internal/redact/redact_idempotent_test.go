@@ -18,6 +18,7 @@ func TestForLLM_Idempotent(t *testing.T) {
 		"a [END UNTRUSTEDx://a" + kv + "=zz'@h",
 		"a [END UNTRUSTEDx://a" + kv + "=zz[@h",
 		"a [END UNTRUSTEDx://a:b" + kv + " =zz'@h",
+		"s2://u2s1://u1s0://u0" + kv + "=zz'@h0'@h1'@h2",
 		"postgres://u:p@db.example/x " + kv + "=abc",
 		fakeGhPrefix + strings.Repeat("a", 36),
 		"plain text with no secrets",
