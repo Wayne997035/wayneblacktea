@@ -142,7 +142,7 @@ func fetchRaw(ctx context.Context, rawURL string) (title, text string, err error
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
 	if err != nil {
-		return "", "", fmt.Errorf("read body: %w", scrubURLErr(err))
+		return "", "", fmt.Errorf("read body: %w", err)
 	}
 
 	return "", strings.TrimSpace(string(body)), nil
@@ -170,7 +170,7 @@ func fetchHTML(ctx context.Context, rawURL string) (title, text string, err erro
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
 	if err != nil {
-		return "", "", fmt.Errorf("read body: %w", scrubURLErr(err))
+		return "", "", fmt.Errorf("read body: %w", err)
 	}
 
 	title, text = extractText(string(body))
