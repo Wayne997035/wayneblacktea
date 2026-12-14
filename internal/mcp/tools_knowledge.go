@@ -271,7 +271,8 @@ func (s *Server) handleAddKnowledge(ctx context.Context, req mcp.CallToolRequest
 	}
 	item, err := s.knowledge.AddItem(ctx, addParams)
 	if err != nil {
-		return storeErrorResult("adding knowledge item", err), nil
+		// [F1213-68] a duplicate bookmark names the owner's existing item.
+		return knowledgeStoreErrorResult("adding knowledge item", err), nil
 	}
 
 	atomsQueued := s.atomizer != nil && s.atom != nil
