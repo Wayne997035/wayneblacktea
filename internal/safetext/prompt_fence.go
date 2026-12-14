@@ -80,11 +80,17 @@ func fenceWord(w string) string {
 // promptFencePattern: opening bracket (ASCII, full-width, lenticular), a gap
 // of whitespace / separators / underscore / dot / hyphen / invisible
 // characters, BEGIN or END, a gap, the family word, then a word-boundary
-// check. Groups: 1 = BEGIN, 2 = END, 3 = family word.
+// check. Groups: 1 = BEGIN, 2 = END, 3 = family word. [F1214-09] The gap's
+// whitespace is every unicode.IsSpace character: RE2's \s lacks \v and U+0085.
 //
 // The boundary only requires that the family word does not run on into
 // another letter or digit: "[END TEXTURE]" is not a TEXT marker, while
 // "[END_UNTRUSTED_CONTENT]" (underscore after the word) is an UNTRUSTED one.
+// [F1214-06] Only zero-width characters (Cf, Mn) are skipped before the
+// boundary; the fillers render as blank space, so they are the boundary
+// ("[END UNTRUSTED" + U+2800 + "CONTENT]" reads as the analyzer's real end
+// marker). U+2800 is So and already falls in the negated class; the other
+// four are letters (Lo) and are listed.
 // It is spelled out (not \b) because RE2's \b is ASCII-only and would fail
 // after a full-width final letter; the boundary character is consumed by the
 // match but never replaced.
@@ -93,11 +99,11 @@ func fenceWord(w string) string {
 // (Cyrillic U+0415 for E), mathematical alphanumerics, angle brackets and markdown
 // emphasis around the word.
 func promptFencePattern(word string) string {
-	const gap = `[\s\p{Z}_.\-` + invisible + `]*`
+	const gap = `[\s\v\x{85}\p{Z}_.\-` + invisible + `]*`
 	return `[\[［【]` + gap +
 		`(?:(` + fenceWord("BEGIN") + `)|(` + fenceWord("END") + `))` + gap +
 		`(` + fenceWord(word) + `)` +
-		`[` + invisible + `]*(?:\z|[^\p{L}\p{N}` + invisible + `])`
+		`[\p{Cf}\p{Mn}]*(?:\z|[^\p{L}\p{N}\p{Cf}\p{Mn}]|[\x{115F}\x{1160}\x{3164}\x{FFA0}])`
 }
 
 // NeutralizePromptFence rewrites every forged BEGIN / END marker of family f
