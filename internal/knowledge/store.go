@@ -331,8 +331,10 @@ func (s *Store) fanOutSections(ctx context.Context, root *db.KnowledgeItem, p Ad
 			HeadingLevel: sec.Level,
 		}
 		if _, err := s.AddItem(ctx, childP); err != nil {
+			// [F1213-60] The heading path is made of the item's own section
+			// titles: log its length only, like every other title.
 			slog.Warn("knowledge fan-out child insert failed",
-				"root_id", root.ID, "heading", sec.HeadingPath, "err", err)
+				"root_id", root.ID, "heading_len", len(sec.HeadingPath), "err", err)
 		}
 	}
 	return nil

@@ -306,6 +306,22 @@ func TestKnowledgeHandler_AddKnowledge_Atomizer(t *testing.T) {
 	})
 }
 
+// [F1213-59] The 409 still tells the owner which item they already saved,
+// even though ErrDuplicate.Error() no longer carries the title.
+func TestKnowledgeHandler_AddKnowledge_DuplicateNamesExistingItem(t *testing.T) {
+	e := echo.New()
+	dup := knowledge.ErrDuplicate{ExistingTitle: "SECRET-KB-TITLE", Similarity: 0.93}
+	h := handler.NewKnowledgeHandler(&fakeKnowledgeStore{err: dup}, nil)
+	e.POST("/api/knowledge", h.AddKnowledge)
+	rec := performRequest(e, http.MethodPost, "/api/knowledge", `{"type":"til","title":"new"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("want 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if want := `similar content already saved: \"SECRET-KB-TITLE\" (93% match)`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("409 body = %s, want it to contain %s", rec.Body.String(), want)
+	}
+}
+
 // ---- SearchKnowledge tests ----
 
 func TestKnowledgeHandler_SearchKnowledge(t *testing.T) {
