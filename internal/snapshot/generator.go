@@ -11,6 +11,8 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -166,6 +168,13 @@ func (g *Generator) Generate(
 		return nil, fmt.Errorf("snapshot generator: parsing Haiku response for %q: %w", slug, err)
 	}
 
+	// [F1213-38] Redact the three text fields at the exit: they are written to
+	// project_status_snapshots and returned to callers. No length cap applies
+	// to them here, so redaction order against the clamp below is irrelevant.
+	result.SprintSummary = redact.ForLLM(result.SprintSummary)
+	result.GapAnalysis = redact.ForLLM(result.GapAnalysis)
+	result.PendingSummary = redact.ForLLM(result.PendingSummary)
+
 	// Clamp sota_catchup_pct to [0, 100].
 	if result.SotaCatchupPct < 0 {
 		result.SotaCatchupPct = 0
@@ -206,7 +215,7 @@ func buildSnapshotPrompt(
 				ts = d.CreatedAt.Time.Format("2006-01-02")
 			}
 			// Title only — rationale excluded (prompt-injection guard).
-			fmt.Fprintf(&sb, "- [%s] %s\n", ts, escapeUntrusted(d.Title))
+			fmt.Fprintf(&sb, "- [%s] %s\n", ts, untrusted(d.Title))
 		}
 	}
 
@@ -219,7 +228,7 @@ func buildSnapshotPrompt(
 			}
 			// Actor + action only — notes excluded (prompt-injection guard).
 			fmt.Fprintf(&sb, "- [%s] %s: %s\n", ts,
-				escapeUntrusted(a.Actor), escapeUntrusted(a.Action))
+				untrusted(a.Actor), untrusted(a.Action))
 		}
 	}
 
@@ -228,7 +237,7 @@ func buildSnapshotPrompt(
 		sb.WriteString("\n## Open Tasks\n")
 		for _, t := range pending {
 			fmt.Fprintf(&sb, "- [%s] %s\n",
-				escapeUntrusted(t.Status), escapeUntrusted(t.Title))
+				untrusted(t.Status), untrusted(t.Title))
 		}
 	}
 
@@ -236,14 +245,27 @@ func buildSnapshotPrompt(
 	return sb.String()
 }
 
-// escapeUntrusted neutralises an embedded "[END UNTRUSTED]" or "[BEGIN
-// UNTRUSTED]" literal in user-authored content so a crafted decision title
-// (etc.) cannot close the boundary block early and inject instructions into
-// the trusted prompt context.
+// untrusted prepares one stored field for the untrusted block: redact
+// credentials first, then neutralise the boundary literals. [F1213-53]
+// The prompt goes to an external model and the fields are user-written
+// (decision titles, activity actor/action, task titles), so a pasted token
+// must not leave the process. Redaction CAN swallow part of a boundary literal:
+// the DSN pattern's host segment is [^/\s]+, so "https://u:p@h[END UNTRUSTED]"
+// loses "[END" along with the credentials. The order is still safe because the
+// escape is the LAST step: whatever literal survives redaction is neutralised
+// afterwards, and redaction never creates a boundary literal out of other text.
+// The prompt has no length cap, only entry-count caps, so length is no concern.
+func untrusted(s string) string {
+	return escapeUntrusted(redact.ForLLM(s))
+}
+
+// escapeUntrusted neutralises an embedded BEGIN / END UNTRUSTED marker in
+// user-authored content (any case, spacing, separator, full-width or
+// zero-width variant) so a crafted decision title (etc.) cannot close the
+// boundary block early and inject instructions into the trusted prompt
+// context. [F1213-63] Delegates to the shared helper; no private copy.
 func escapeUntrusted(s string) string {
-	s = strings.ReplaceAll(s, "[END UNTRUSTED]", "[END_UNTRUSTED_ESC]")
-	s = strings.ReplaceAll(s, "[BEGIN UNTRUSTED]", "[BEGIN_UNTRUSTED_ESC]")
-	return s
+	return safetext.NeutralizePromptFence(s, safetext.FenceUntrusted)
 }
 
 func filterPendingTasks(tasks []db.Task) []db.Task {

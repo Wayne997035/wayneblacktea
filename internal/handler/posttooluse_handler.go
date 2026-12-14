@@ -85,8 +85,9 @@ func (h *PostToolUseHandler) PostToolUse(c echo.Context) error {
 		// enqueued successfully
 	default:
 		slog.Warn("posttooluse: channel full, dropping event",
-			"actor", req.Actor,
-			"action", req.Action,
+			// [F1213-67] lengths only: actor / action are caller free text.
+			"actor_len", len(req.Actor),
+			"action_len", len(req.Action),
 		)
 	}
 
@@ -126,8 +127,9 @@ func (h *PostToolUseHandler) writeOne(evt postToolUseEvent) {
 
 	if err := h.gtd.LogActivity(ctx, evt.Actor, evt.Action, nil, evt.Notes); err != nil {
 		slog.Warn("posttooluse: failed to log activity",
-			"actor", evt.Actor,
-			"action", evt.Action,
+			// [F1213-67] lengths only: actor / action are caller free text.
+			"actor_len", len(evt.Actor),
+			"action_len", len(evt.Action),
 			"err", err,
 		)
 	}

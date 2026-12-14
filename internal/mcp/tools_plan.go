@@ -210,18 +210,6 @@ func (s *Server) handleConfirmPlan(ctx context.Context, req mcp.CallToolRequest)
 // logToolError.
 const planFailedHeadline = "Plan confirmation failed."
 
-// planErrorTitleMaxRunes caps a caller-supplied decision title at 80 runes
-// wherever it is folded into a "logging decision %q" error wrap
-// (F0911-07) — same value and purpose as truncateForFinishWorkLog
-// (tools_worksession.go:1337-1346). The %w chain that follows the title in
-// each of those wraps is NOT capped by this constant: it is this package's
-// own bounded ErrTagNoise text (sanitize/tagnoise.go), and capping the
-// title is what keeps an oversized title from pushing that diagnostic out
-// of a length-limited response — the defect a prior round of this spec
-// caught (an upper bound on the WHOLE message truncates the field name and
-// excerpt, not the harmless title).
-const planErrorTitleMaxRunes = 80
-
 // planResultText renders confirm_plan's response text for both the success
 // path (failed == false) and the partial-failure path (failed == true).
 //
@@ -333,7 +321,7 @@ func (s *Server) materializePlanPg(
 	gtdTx := s.pgGTD.WithTx(tx)
 	var created []string
 	var ids []uuid.UUID
-	for _, phase := range phases {
+	for i, phase := range phases {
 		if phase.Title == "" {
 			continue
 		}
@@ -348,7 +336,12 @@ func (s *Server) materializePlanPg(
 			Priority:    priority,
 		})
 		if terr != nil {
-			return nil, nil, nil, nil, fmt.Errorf("creating task %q (transaction rolled back, no changes made): %w", phase.Title, terr)
+			// [F1213-50] phase position (1-based, skipped entries count) and title
+			// length only: this error is logged and a title can carry a credential.
+			return nil, nil, nil, nil, fmt.Errorf(
+				"creating task (phase %d, title_len=%d) (transaction rolled back, no changes made): %w",
+				i+1, len(phase.Title), terr,
+			)
 		}
 		created = append(created, task.Title)
 		ids = append(ids, task.ID)
@@ -357,7 +350,7 @@ func (s *Server) materializePlanPg(
 	decTx := s.pgDecision.WithTx(tx)
 	var logged []string
 	var decIDs []uuid.UUID
-	for _, d := range decisions {
+	for i, d := range decisions {
 		if d.Title == "" || d.Decision == "" {
 			continue
 		}
@@ -374,8 +367,9 @@ func (s *Server) materializePlanPg(
 		})
 		if derr != nil {
 			return nil, nil, nil, nil, fmt.Errorf(
-				"logging decision %q (transaction rolled back, no changes made): %w",
-				clipSafe(d.Title, planErrorTitleMaxRunes), derr,
+				// [F1213-56] decision position and title length only (see F1213-50).
+				"logging decision (decision %d, title_len=%d) (transaction rolled back, no changes made): %w",
+				i+1, len(d.Title), derr,
 			)
 		}
 		logged = append(logged, dec.Title)
@@ -409,7 +403,7 @@ func (s *Server) materializePlanSQLite(
 
 	var created []string
 	var ids []uuid.UUID
-	for _, phase := range phases {
+	for i, phase := range phases {
 		if phase.Title == "" {
 			continue
 		}
@@ -424,7 +418,10 @@ func (s *Server) materializePlanSQLite(
 			Priority:    priority,
 		})
 		if terr != nil {
-			return nil, nil, nil, nil, fmt.Errorf("creating task %q (transaction rolled back, no changes made): %w", phase.Title, terr)
+			return nil, nil, nil, nil, fmt.Errorf( // [F1213-50]
+				"creating task (phase %d, title_len=%d) (transaction rolled back, no changes made): %w",
+				i+1, len(phase.Title), terr,
+			)
 		}
 		created = append(created, phase.Title)
 		ids = append(ids, taskID)
@@ -435,7 +432,7 @@ func (s *Server) materializePlanSQLite(
 	}
 	var logged []string
 	var decIDs []uuid.UUID
-	for _, d := range decisions {
+	for i, d := range decisions {
 		if d.Title == "" || d.Decision == "" {
 			continue
 		}
@@ -455,8 +452,8 @@ func (s *Server) materializePlanSQLite(
 		})
 		if derr != nil {
 			return nil, nil, nil, nil, fmt.Errorf(
-				"logging decision %q (transaction rolled back, no changes made): %w",
-				clipSafe(d.Title, planErrorTitleMaxRunes), derr,
+				"logging decision (decision %d, title_len=%d) (transaction rolled back, no changes made): %w", // [F1213-56]
+				i+1, len(d.Title), derr,
 			)
 		}
 		logged = append(logged, d.Title)
@@ -501,7 +498,7 @@ func (s *Server) materializePlanSequential(
 func (s *Server) createPhaseTasksWithIDs(ctx context.Context, phases []phaseInput, projectID *uuid.UUID) ([]string, []uuid.UUID, error) {
 	var created []string
 	var ids []uuid.UUID
-	for _, phase := range phases {
+	for i, phase := range phases {
 		if phase.Title == "" {
 			continue
 		}
@@ -516,7 +513,10 @@ func (s *Server) createPhaseTasksWithIDs(ctx context.Context, phases []phaseInpu
 			Priority:    priority,
 		})
 		if err != nil {
-			return created, ids, fmt.Errorf("creating task %q (%d already created): %w", phase.Title, len(created), err)
+			return created, ids, fmt.Errorf( // [F1213-50]
+				"creating task (phase %d, title_len=%d) (%d already created): %w",
+				i+1, len(phase.Title), len(created), err,
+			)
 		}
 		created = append(created, task.Title)
 		ids = append(ids, task.ID)
@@ -535,7 +535,7 @@ func (s *Server) logPlanDecisions(
 ) ([]string, []uuid.UUID, error) {
 	var logged []string
 	var ids []uuid.UUID
-	for _, d := range decisions {
+	for i, d := range decisions {
 		if d.Title == "" || d.Decision == "" {
 			continue
 		}
@@ -552,8 +552,8 @@ func (s *Server) logPlanDecisions(
 		})
 		if err != nil {
 			return logged, ids, fmt.Errorf(
-				"logging decision %q (%d already logged): %w",
-				clipSafe(d.Title, planErrorTitleMaxRunes), len(logged), err,
+				"logging decision (decision %d, title_len=%d) (%d already logged): %w", // [F1213-56]
+				i+1, len(d.Title), len(logged), err,
 			)
 		}
 		logged = append(logged, dec.Title)

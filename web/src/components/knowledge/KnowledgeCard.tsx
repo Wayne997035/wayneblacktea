@@ -10,6 +10,12 @@ interface KnowledgeCardProps {
   item: KnowledgeItem;
 }
 
+// Sources longer than this render as an expand button. Character count is an
+// approximation: the DOM is not measured at runtime. 20 full-width characters
+// fit on one line in a 375px viewport; at 320px they truncate and the full
+// value is only in the title.
+const SOURCE_EXPAND_MIN_CHARS = 20
+
 const TYPE_LABELS: Record<KnowledgeItem['type'], string> = {
   article: 'Article',
   til: 'TIL',
@@ -123,6 +129,12 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
   // [F0925-22] Guard item.url through the scheme allowlist before it can
   // become a clickable href — see lib/safeHref.ts.
   const href = safeHref(item.url ?? undefined)
+  const [sourceExpanded, setSourceExpanded] = useState(false)
+  const sourceStyle = {
+    background: item.source === 'discord' ? 'var(--color-accent-blue-tint)' : 'var(--color-bg-hover)', // [F0925-25]
+    color: item.source === 'discord' ? 'var(--color-accent-blue)' : 'var(--color-text-muted)',
+    border: `1px solid ${item.source === 'discord' ? 'var(--color-accent-blue)' : 'var(--color-border)'}`,
+  }
 
   function handleAddToLearning() {
     setAddError(false)
@@ -192,23 +204,39 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
           {/* Source badge — [PR230 QA-R2-01] POST /api/knowledge does not bound
               source, so clip it to one line like the title (min-w-0 up the
               chain) and keep the full value in the title attribute. */}
-          <span
-            className="text-label rounded-full px-2 py-0.5 truncate max-w-full"
-            title={item.source}
-            style={{
-              background: item.source === 'discord' ? 'var(--color-accent-blue-tint)' : 'var(--color-bg-hover)', // [F0925-25]
-              color: item.source === 'discord' ? 'var(--color-accent-blue)' : 'var(--color-text-muted)',
-              border: `1px solid ${item.source === 'discord' ? 'var(--color-accent-blue)' : 'var(--color-border)'}`,
-            }}
-          >
-            {item.source}
-          </span>
+          {/* [F1213-22] Over SOURCE_EXPAND_MIN_CHARS the badge is a toggle so
+              keyboard/touch users can read the full text; shorter stays a span.
+              Expanded, the pill radius would cut into multi-line text. */}
+          {item.source.length > SOURCE_EXPAND_MIN_CHARS ? (
+            <button
+              type="button"
+              aria-expanded={sourceExpanded}
+              onClick={() => setSourceExpanded((v) => !v)}
+              className={`text-label px-2 py-0.5 max-w-full text-left ${
+                sourceExpanded ? 'rounded-lg whitespace-normal break-words' : 'rounded-full truncate'
+              }`}
+              title={item.source}
+              style={{ ...sourceStyle, cursor: 'pointer' }}
+            >
+              {item.source}
+            </button>
+          ) : (
+            <span
+              className="text-label rounded-full px-2 py-0.5 truncate max-w-full"
+              title={item.source}
+              style={sourceStyle}
+            >
+              {item.source}
+            </span>
+          )}
 
-          {/* Tags */}
+          {/* Tags — [F1213-21] a tag can be 50 unbroken characters: clip it to
+              one line and keep the full value in the title attribute. */}
           {item.tags.map((tag) => (
             <span
               key={tag}
-              className="text-label rounded-full px-2 py-0.5"
+              className="text-label rounded-full px-2 py-0.5 truncate max-w-full"
+              title={`#${tag}`}
               style={{
                 background: 'var(--color-bg-hover)',
                 color: 'var(--color-text-muted)',

@@ -290,6 +290,9 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	if len(tools) > 0 {
 		params.Tools = tools
 	}
+	// [F1213-01] Same as completeJSON: a model that thinks by default must not
+	// spend the output cap on thinking before it answers.
+	ApplyThinkingOff(&params, c.model)
 
 	start := time.Now()
 	resp, err := c.client.Messages.New(ctx, params)
@@ -298,6 +301,8 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 		res.ErrorClass = classifyClaudeErr(err)
 		return res, &Retryable{Provider: c.Name(), Reason: res.ErrorClass, Err: sanitiseClaudeErr(err)}
 	}
+	// [F1213-01] Before the empty-content return so a cut-off empty reply is logged once.
+	NoteTruncation(req.Task, c.model, resp, params.MaxTokens)
 	if len(resp.Content) == 0 {
 		res.ErrorClass = reasonEmptyContent
 		return res, &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no content blocks")}

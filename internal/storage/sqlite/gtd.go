@@ -1016,7 +1016,9 @@ func (s *GTDStore) CreateTask(ctx context.Context, p gtd.CreateTaskParams) (*db.
 	if strings.TrimSpace(assignee) != "" {
 		normalized, nerr := gtd.NormalizeActor(assignee)
 		if nerr != nil {
-			return nil, fmt.Errorf("creating task %q: %w", p.Title, nerr)
+			// [F1213-41] length only: the title can carry a credential and this
+			// error is logged by several callers.
+			return nil, fmt.Errorf("creating task (title_len=%d): %w", len(p.Title), nerr)
 		}
 		assignee = normalized
 	}
@@ -1087,7 +1089,7 @@ func (s *GTDStore) CreateTaskTx(ctx context.Context, tx *sql.Tx, p gtd.CreateTas
 	if strings.TrimSpace(assignee) != "" {
 		normalized, nerr := gtd.NormalizeActor(assignee)
 		if nerr != nil {
-			return uuid.UUID{}, fmt.Errorf("creating task %q: %w", p.Title, nerr)
+			return uuid.UUID{}, fmt.Errorf("creating task (title_len=%d): %w", len(p.Title), nerr) // [F1213-41]
 		}
 		assignee = normalized
 	}

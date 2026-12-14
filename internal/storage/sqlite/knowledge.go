@@ -311,8 +311,10 @@ func (s *KnowledgeStore) fanOutSections(ctx context.Context, root *db.KnowledgeI
 			HeadingLevel: sec.Level,
 		}
 		if _, err := s.AddItem(ctx, childP); err != nil {
+			// [F1213-60] Section titles make up the heading path: log its
+			// length only, same as the Postgres store.
 			slog.Warn("sqlite knowledge fan-out child insert failed",
-				"root_id", root.ID, "heading", sec.HeadingPath, "err", err)
+				"root_id", root.ID, "heading_len", len(sec.HeadingPath), "err", err)
 		}
 	}
 }

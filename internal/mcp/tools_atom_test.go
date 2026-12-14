@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -479,5 +482,119 @@ func TestPersistLinks_InvalidLinkTypeLogsLengthOnly(t *testing.T) {
 	}
 	if strings.Contains(out, sentinel) {
 		t.Errorf("log carries model text: %s", out)
+	}
+}
+
+// p230aAtomStore is a recording atom.StoreIface for the F1213-03 test.
+type p230aAtomStore struct {
+	mu    sync.Mutex
+	added []atom.AddAtomParams
+}
+
+var _ atom.StoreIface = (*p230aAtomStore)(nil)
+
+func (s *p230aAtomStore) AddAtom(_ context.Context, p atom.AddAtomParams) (*atom.Atom, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.added = append(s.added, p)
+	return &atom.Atom{ID: uuid.New()}, nil
+}
+func (s *p230aAtomStore) AddLink(context.Context, atom.AddLinkParams) error { return nil }
+func (s *p230aAtomStore) ListByParent(context.Context, string, uuid.UUID) ([]atom.Atom, error) {
+	return nil, nil
+}
+
+func (s *p230aAtomStore) Traverse(context.Context, uuid.UUID, int) (*atom.TraverseResult, error) {
+	return &atom.TraverseResult{}, nil
+}
+
+func (s *p230aAtomStore) Search(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
+	return nil, nil
+}
+func (s *p230aAtomStore) PruneAtoms(context.Context, time.Time) (int64, error) { return 0, nil }
+func (s *p230aAtomStore) SetDigestStatus(context.Context, uuid.UUID, string, string) error {
+	return nil
+}
+
+func (s *p230aAtomStore) CountByDigestStatus(context.Context, *uuid.UUID, string) (int64, error) {
+	return 0, nil
+}
+
+func (s *p230aAtomStore) ListByDigestStatus(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
+	return nil, nil
+}
+func (s *p230aAtomStore) CountTotal(context.Context, *uuid.UUID) (int64, error) { return 0, nil }
+
+// p230aAtomizerFor points ai.NewAtomizer at a fake Anthropic server whose single
+// text block is text (fake key, fake server; no real API call).
+func p230aAtomizerFor(t *testing.T, text string) *ai.Atomizer {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-haiku-4-5",
+		"content":     []map[string]any{{"type": "text", "text": text}},
+		"stop_reason": "end_turn", "stop_sequence": nil,
+		"usage": map[string]any{"input_tokens": 1, "output_tokens": 1},
+	})
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("CLAUDE_API_KEY", "k")
+	t.Setenv("ANTHROPIC_BASE_URL", srv.URL)
+	return ai.NewAtomizer()
+}
+
+// [F1213-03] model-emitted keywords and tags are redacted before persist; clean
+// values and nil slices are left as they are.
+func TestAtomizeAndPersist_RedactsKeywordsAndTags(t *testing.T) {
+	tokK := "ghp_" + strings.Repeat("a", 30)
+	tokT := "ghp_" + strings.Repeat("b", 30)
+	reply := `{"atoms":[` +
+		`{"content":"c","keywords":["` + tokK + `","go","` + tokK + `"],"tags":["` + tokT + `","ops","` + tokT + `"]},` +
+		`{"content":"d"}],"links":[]}`
+	store := &p230aAtomStore{}
+	atomizeAndPersist(context.Background(), p230aAtomizerFor(t, reply), store, nil, "skills", uuid.New(), "text")
+
+	if len(store.added) != 2 {
+		t.Fatalf("AddAtom calls = %d, want 2", len(store.added))
+	}
+	first, second := store.added[0], store.added[1]
+	// Credentials sit first and last, so redacting only one position fails.
+	const masked = "[REDACTED:github-token]"
+	if want := []string{masked, "go", masked}; !slices.Equal(first.Keywords, want) {
+		t.Errorf("Keywords = %v, want %v", first.Keywords, want)
+	}
+	if want := []string{masked, "ops", masked}; !slices.Equal(first.Tags, want) {
+		t.Errorf("Tags = %v, want %v", first.Tags, want)
+	}
+	if second.Keywords != nil || second.Tags != nil {
+		t.Errorf("nil keywords/tags changed: %v / %v", second.Keywords, second.Tags)
+	}
+}
+
+// [F1213-03] The stored row is redacted even when the candidate arrives raw,
+// so the write stays safe if a producer ever forgets its own redaction.
+func TestAtomParams_RedactsRawCandidate(t *testing.T) {
+	tok := "ghp_" + strings.Repeat("a", 30)
+	const masked = "[REDACTED:github-token]"
+	ws, parent := uuid.New(), uuid.New()
+	got := atomParams(&ws, "skills", parent, ai.AtomCandidate{
+		Content: "key " + tok, Keywords: []string{tok, "go", tok}, Tags: []string{tok, "ops", tok},
+	})
+	if got.Content != "key "+masked {
+		t.Errorf("Content = %q, want %q", got.Content, "key "+masked)
+	}
+	if want := []string{masked, "go", masked}; !slices.Equal(got.Keywords, want) {
+		t.Errorf("Keywords = %v, want %v", got.Keywords, want)
+	}
+	if want := []string{masked, "ops", masked}; !slices.Equal(got.Tags, want) {
+		t.Errorf("Tags = %v, want %v", got.Tags, want)
+	}
+	if got.WorkspaceID != &ws || got.ParentTable != "skills" || got.ParentID != parent {
+		t.Errorf("row identity changed: %+v", got)
 	}
 }

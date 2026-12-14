@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
@@ -93,6 +94,33 @@ func storeErrorResult(op string, err error) *mcp.CallToolResult {
 	return mcp.NewToolResultError(storeErrorText(op, err))
 }
 
+// knowledgeStoreErrorResult is storeErrorResult for the knowledge AddItem call
+// site. [F1213-68] It is a separate wrapper (declared here, in the gate's
+// sanctioned exit set) so the call site never has to put an error-shaped
+// identifier inside its own NewToolResultError argument list.
+func knowledgeStoreErrorResult(op string, err error) *mcp.CallToolResult {
+	return mcp.NewToolResultError(knowledgeStoreErrorText(op, err))
+}
+
+// knowledgeStoreErrorText is storeErrorText for a knowledge AddItem failure.
+// [F1213-68] A duplicate bookmark is not a server fault: the owner is told
+// which of their own items already holds the content, the same text the HTTP
+// handler returns. Anything else takes storeErrorText's generic path.
+//
+// The log gets err (ErrDuplicate.Error(): title_len and the match percentage),
+// never UserMessage() and never the title. The title in the reply is stored
+// user data (an external page <title> or a pasted post), so it goes through
+// clipSafe: bounded length, forged boundary markers replaced.
+func knowledgeStoreErrorText(op string, err error) string {
+	var dup knowledge.ErrDuplicate
+	if !errors.As(err, &dup) {
+		return storeErrorText(op, err)
+	}
+	logToolErrorRef(op, newErrorRef(), err)
+	dup.ExistingTitle = clipSafe(dup.ExistingTitle, knowledgeTitleMaxRunes)
+	return op + ": " + dup.UserMessage()
+}
+
 // tagNoiseDetailMaxRunes bounds the caller-facing length of the ErrTagNoise
 // chain text storeErrorText and withTagNoiseDetail return ([SEC175-01]).
 // sanitize.ValidateNoTagNoise's excerpt is only margin-bounded —
@@ -105,17 +133,13 @@ func storeErrorResult(op string, err error) *mcp.CallToolResult {
 //
 // 500, not something closer to excerptWindowRunes, because
 // withTagNoiseDetail's confirm_plan caller wraps the chain behind its own
-// `logging decision %q (transaction rolled back, no changes made): ` prefix
-// (tools_plan.go) plus a clipSafe'd title of up to planErrorTitleMaxRunes+1
-// runes — together ~230 runes before any excerpt content starts. A cap near
-// that boundary would silently reproduce the exact defect
-// planErrorTitleMaxRunes's own doc comment (tools_plan.go) already warns
-// against: "an upper bound on the WHOLE message truncates the field name
-// and excerpt, not the harmless title." 500 leaves room for that worst-case
-// prefix plus a meaningful slice of the excerpt while remaining a hard,
-// caller-input-independent bound — unrelated to planErrorTitleMaxRunes,
-// which caps only a TITLE before it enters that prefix, not the whole
-// caller-facing text.
+// `logging decision (decision N, title_len=M) (transaction rolled back, no
+// changes made): ` prefix (tools_plan.go) — fixed text plus two numbers, about
+// 100 runes before any excerpt content starts [F1213-56]. The title itself no
+// longer enters that prefix. A cap near the excerpt window would silently
+// truncate the field name and excerpt that the caller needs to locate the
+// rejected field; 500 leaves room for the prefix plus a meaningful slice of
+// the excerpt while remaining a hard, caller-input-independent bound.
 //
 // Caller-facing only, same as storeErrorResult's redaction above: err is
 // still unclipped when logToolError writes it to the server log.

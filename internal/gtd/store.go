@@ -723,7 +723,9 @@ func (s *Store) CreateTask(ctx context.Context, p CreateTaskParams) (*db.Task, e
 	if strings.TrimSpace(assignee) != "" {
 		normalized, err := NormalizeActor(assignee)
 		if err != nil {
-			return nil, fmt.Errorf("creating task %q: %w", p.Title, err)
+			// [F1213-41] length only: this error is logged by many callers and a
+			// title can carry a credential.
+			return nil, fmt.Errorf("creating task (title_len=%d): %w", len(p.Title), err)
 		}
 		assignee = normalized
 	}
@@ -755,14 +757,14 @@ func (s *Store) CreateTask(ctx context.Context, p CreateTaskParams) (*db.Task, e
 		s.workspaceID, pgconv.ToUUID(p.VisionItemID), area,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("creating task %q: %w", p.Title, err)
+		return nil, fmt.Errorf("creating task (title_len=%d): %w", len(p.Title), err) // [F1213-41]
 	}
 	defer rows.Close()
 	if !rows.Next() {
 		if rErr := rows.Err(); rErr != nil {
-			return nil, fmt.Errorf("iterating create task %q: %w", p.Title, rErr)
+			return nil, fmt.Errorf("iterating create task (title_len=%d): %w", len(p.Title), rErr) // [F1213-41]
 		}
-		return nil, fmt.Errorf("creating task %q: no row returned", p.Title)
+		return nil, fmt.Errorf("creating task (title_len=%d): no row returned", len(p.Title)) // [F1213-41]
 	}
 	var t db.Task
 	if err := rows.Scan(
@@ -770,7 +772,7 @@ func (s *Store) CreateTask(ctx context.Context, p CreateTaskParams) (*db.Task, e
 		&t.DueDate, &t.Artifact, &t.CreatedAt, &t.UpdatedAt, &t.WorkspaceID, &t.Importance, &t.Context, &t.Checklist, &t.Kind,
 		&t.BranchName, &t.PRUrl, &t.CommitSHAs, &t.VisionItemID, &t.Area,
 	); err != nil {
-		return nil, fmt.Errorf("scanning created task %q: %w", p.Title, err)
+		return nil, fmt.Errorf("scanning created task (title_len=%d): %w", len(p.Title), err) // [F1213-41]
 	}
 	return &t, nil
 }
@@ -1097,7 +1099,7 @@ func (s *Store) CreateGoal(ctx context.Context, p CreateGoalParams) (*db.Goal, e
 		WorkspaceID: s.workspaceID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("creating goal %q: %w", p.Title, err)
+		return nil, fmt.Errorf("creating goal (title_len=%d): %w", len(p.Title), err) // [F1213-55]
 	}
 	return &row, nil
 }

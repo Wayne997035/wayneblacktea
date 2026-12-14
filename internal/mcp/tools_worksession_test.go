@@ -3,9 +3,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
@@ -889,6 +892,52 @@ func TestHandleFinishWork_WithDecisions(t *testing.T) {
 	skipped, _ := result2["decisions_skipped"].([]any)
 	if len(skipped) != 1 {
 		t.Errorf("decisions_skipped: got %v, want exactly 1 entry for the noisy title", result2["decisions_skipped"])
+	}
+}
+
+// redactBLogFailDecision fails Log and delegates nothing else (the paths under
+// test only call Log).
+type redactBLogFailDecision struct {
+	decision.StoreIface
+	err error
+}
+
+func (f redactBLogFailDecision) Log(context.Context, decision.LogParams) (*db.Decision, error) {
+	return nil, f.err
+}
+
+// TestFinishWork_LogFailureLogsNoTitle pins F1213-45: when logging a
+// finish_work decision fails, the log carries title_len and the reason, never
+// the decision title.
+func TestFinishWork_LogFailureLogsNoTitle(t *testing.T) {
+	// Not parallel: swaps slog.Default() for a capture logger.
+	buf := bufferLogger(t)
+	s := &Server{decision: redactBLogFailDecision{err: errors.New("db down")}}
+
+	res := s.logFinishWorkDecisions(context.Background(), uuid.New(), `["SECRET-FW-TITLE"]`, "repo")
+	if len(res.Skipped) != 1 {
+		t.Fatalf("Skipped = %v, want exactly one entry for the failed Log", res.Skipped)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "title_len=15") {
+		t.Errorf("log missing title_len=15, got: %s", out)
+	}
+	if !strings.Contains(out, "db down") {
+		t.Errorf("log lost the failure reason, got: %s", out)
+	}
+	if strings.Contains(out, "SECRET-FW-TITLE") {
+		t.Errorf("log leaks the decision title, got: %s", out)
+	}
+
+	// A decision that logs fine must not emit the failure warning.
+	okBuf := bufferLogger(t)
+	okSrv := &Server{decision: &failingDecisionStore{failAfter: 1}}
+	okRes := okSrv.logFinishWorkDecisions(context.Background(), uuid.New(), `["fine title"]`, "repo")
+	if len(okRes.Skipped) != 0 {
+		t.Errorf("clean decision was skipped: %v", okRes.Skipped)
+	}
+	if strings.Contains(okBuf.String(), "failed to log decision") {
+		t.Errorf("successful log emitted the failure warning: %s", okBuf.String())
 	}
 }
 

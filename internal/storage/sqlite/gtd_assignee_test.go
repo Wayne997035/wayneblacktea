@@ -28,6 +28,31 @@ func TestGTDStore_CreateTask_InvalidAssignee_SQLite(t *testing.T) {
 	}
 }
 
+// TestGTDStore_CreateTask_ErrorHasNoTitle_SQLite pins F1213-41: the error for
+// an unrecognized assignee carries the title length, never the title.
+func TestGTDStore_CreateTask_ErrorHasNoTitle_SQLite(t *testing.T) {
+	t.Parallel()
+	s := openMem(t, "")
+	const title = "SECRET-TITLE-9"
+
+	_, err := s.CreateTask(context.Background(), gtd.CreateTaskParams{Title: title, Assignee: "gemini"})
+	if err == nil {
+		t.Fatal("CreateTask with unrecognized assignee must error")
+	}
+	if !errors.Is(err, gtd.ErrInvalidAssignee) {
+		t.Errorf("errors.Is(ErrInvalidAssignee) = false, err: %v", err)
+	}
+	if strings.Contains(err.Error(), title) {
+		t.Errorf("error text leaks the title: %v", err)
+	}
+	if want := "creating task (title_len=14): "; !strings.Contains(err.Error(), want) {
+		t.Errorf("error text %q lacks %q", err.Error(), want)
+	}
+	if !strings.Contains(err.Error(), "assignee is not a recognized actor") {
+		t.Errorf("error text %q lost the reason", err.Error())
+	}
+}
+
 // TestGTDStore_CreateTask_ValidAssigneeNormalized_SQLite verifies an alias
 // spelling ("claude-code") is normalized to its canonical form ("claude")
 // before persisting, matching the MCP-layer behaviour.

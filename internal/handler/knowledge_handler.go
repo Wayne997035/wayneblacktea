@@ -151,7 +151,9 @@ func (h *KnowledgeHandler) AddKnowledge(c echo.Context) error {
 	if err != nil {
 		var dupErr knowledge.ErrDuplicate
 		if errors.As(err, &dupErr) {
-			return c.JSON(http.StatusConflict, errResp(dupErr.Error()))
+			// [F1213-59] The owner sees which item they already saved; Error()
+			// no longer carries the title because it also reaches logs.
+			return c.JSON(http.StatusConflict, errResp(dupErr.UserMessage()))
 		}
 		c.Logger().Errorf("AddKnowledge: %v", err)
 		return c.JSON(http.StatusInternalServerError, errResp("internal server error"))

@@ -399,6 +399,21 @@ func (b *Bot) runReview(title, content, tagsRaw string) string {
 	return fmt.Sprintf("Concept saved — first review due now\n%s%s", title, tagSuffix)
 }
 
+// fetchURL is a package variable so a test can stub the network fetch
+// ([F1213-45]); production always uses FetchURL.
+var fetchURL = FetchURL
+
+// hostOf returns only the hostname of raw ([F1213-45]): no userinfo, port,
+// path or query string, all of which can carry a credential. A string that
+// does not parse yields "" rather than the raw text.
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
 func (b *Bot) runAnalyze(input string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -408,11 +423,13 @@ func (b *Bot) runAnalyze(input string) string {
 
 	if isURL {
 		var err error
-		title, content, err = FetchURL(ctx, input)
+		title, content, err = fetchURL(ctx, input)
 		if err != nil {
 			return fmt.Sprintf("Fetch failed: %v", err)
 		}
-		slog.Info("fetched URL", "url", input, "title", title, "content_len", len(content))
+		// [F1213-45] host and length only: the URL can carry userinfo or a token in
+		// its query, and the title is external page text.
+		slog.Info("fetched URL", "url_host", hostOf(input), "title_len", len(title), "content_len", len(content))
 		if len(content) < 100 {
 			return fmt.Sprintf("Fetch failed: extracted content too short (%d chars) — page may require login or is JS-rendered", len(content))
 		}

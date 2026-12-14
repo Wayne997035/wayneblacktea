@@ -54,28 +54,71 @@ func FetchURL(ctx context.Context, rawURL string) (title, text string, err error
 	return fetchHTML(ctx, rawURL)
 }
 
+// urlInErrText finds a URL inside error text. [F1213-69]
+var urlInErrText = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s"']+`)
+
+// scrubbedErr is an error whose text has had its URLs reduced to host names,
+// while Unwrap still reaches the original error. [F1213-69]
+type scrubbedErr struct {
+	msg string
+	err error
+}
+
+func (e *scrubbedErr) Error() string { return e.msg }
+func (e *scrubbedErr) Unwrap() error { return e.err }
+
+// hostOrPlaceholder is hostOf with "<url>" for a value that has no host.
+func hostOrPlaceholder(raw string) string {
+	if h := hostOf(raw); h != "" {
+		return h
+	}
+	return "<url>"
+}
+
+// scrubURLErr returns err with every URL in its text replaced by that URL's
+// host name (or "<url>" when it has none). [F1213-69]
+//
+// The text of a fetch error is shown to the Discord user who sent the URL, and
+// the URL may carry a token or credentials. http.Client.Do returns a *url.Error
+// whose text embeds the whole URL (query string and userinfo included), and so
+// do url.Parse failures, so rewriting only the "fetch %s" argument is not
+// enough. The rewrite is done on the text, not by unpacking *url.Error,
+// because the URL can sit in the middle of a chain (a redirect target, a
+// "URL blocked: parse URL: parse ..." nesting).
+//
+// Unwrap returns the original error, so errors.As(*ErrSSRF) and the "blocked"
+// wording keep working. Text without a URL is unchanged.
+func scrubURLErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := urlInErrText.ReplaceAllStringFunc(err.Error(), hostOrPlaceholder)
+	return &scrubbedErr{msg: msg, err: err}
+}
+
 // fetchRaw fetches a plain-text URL (e.g. raw.githubusercontent.com) and
 // returns its content as title="" and text=body.
 func fetchRaw(ctx context.Context, rawURL string) (title, text string, err error) {
 	// Gate: validate URL scheme and resolve DNS before opening any connection.
+	// [F1213-69] Every error below reaches the Discord user: host name only.
 	if _, ssrfErr := IsSafeURL(ctx, rawURL); ssrfErr != nil {
-		return "", "", fmt.Errorf("URL blocked: %w", ssrfErr)
+		return "", "", fmt.Errorf("URL blocked: %w", scrubURLErr(ssrfErr))
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "", "", fmt.Errorf("build request: %w", err)
+		return "", "", fmt.Errorf("build request: %w", scrubURLErr(err))
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 wayneblacktea-bot/1.0")
 
 	resp, err := fetchClient.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("fetch %s: %w", rawURL, err)
+		return "", "", fmt.Errorf("fetch %s: %w", hostOrPlaceholder(rawURL), scrubURLErr(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 400 {
-		return "", "", fmt.Errorf("fetch %s: HTTP %d", rawURL, resp.StatusCode)
+		return "", "", fmt.Errorf("fetch %s: HTTP %d", hostOrPlaceholder(rawURL), resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
@@ -89,19 +132,20 @@ func fetchRaw(ctx context.Context, rawURL string) (title, text string, err error
 // fetchHTML fetches an HTML URL and extracts title and text via HTML parsing.
 func fetchHTML(ctx context.Context, rawURL string) (title, text string, err error) {
 	// Gate: validate URL scheme and resolve DNS before opening any connection.
+	// [F1213-69] Every error below reaches the Discord user: host name only.
 	if _, ssrfErr := IsSafeURL(ctx, rawURL); ssrfErr != nil {
-		return "", "", fmt.Errorf("URL blocked: %w", ssrfErr)
+		return "", "", fmt.Errorf("URL blocked: %w", scrubURLErr(ssrfErr))
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "", "", fmt.Errorf("build request: %w", err)
+		return "", "", fmt.Errorf("build request: %w", scrubURLErr(err))
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 wayneblacktea-bot/1.0")
 
 	resp, err := fetchClient.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("fetch %s: %w", rawURL, err)
+		return "", "", fmt.Errorf("fetch %s: %w", hostOrPlaceholder(rawURL), scrubURLErr(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 

@@ -89,8 +89,9 @@ func runKnowledgeConsolidation(deps knowledgeConsolidationDeps) {
 
 		proposals, perr := deps.reflector.Propose(ctx, prompt)
 		if perr != nil {
+			// [F1213-66] shared tags are stored user text: log the count only.
 			slog.Warn("knowledge consolidation: AI proposal failed",
-				"tags", cl.sharedTags, "cluster_size", len(cl.items), "err", perr)
+				"shared_tag_count", len(cl.sharedTags), "cluster_size", len(cl.items), "err", perr)
 			continue
 		}
 
@@ -105,12 +106,14 @@ func runKnowledgeConsolidation(deps knowledgeConsolidationDeps) {
 		total += runProposalTail(
 			ctx, deps.proposal, nil, "knowledge-consolidation-cron", proposals, build,
 			func(kp ai.KnowledgeProposal, err error) {
+				// [F1213-66] count only, never the tag text.
 				slog.Warn("knowledge consolidation: marshaling payload failed",
-					"tags", cl.sharedTags, "err", err)
+					"shared_tag_count", len(cl.sharedTags), "err", err)
 			},
 			func(kp ai.KnowledgeProposal, err error) {
+				// [F1213-05] kp.Title is model output: log its byte length, never the text.
 				slog.Warn("knowledge consolidation: creating pending proposal failed",
-					"tags", cl.sharedTags, "title", kp.Title, "err", err)
+					"shared_tag_count", len(cl.sharedTags), "title_len", len(kp.Title), "err", err)
 			},
 		)
 	}
@@ -242,12 +245,16 @@ func sharedTagsForCluster(idxs []int, items []db.KnowledgeItem) []string {
 }
 
 // buildKnowledgeClusterPrompt renders a knowledge cluster into a prompt for Haiku.
+//
+// [F1213-74] No fence of its own: ai.Reflector.Propose wraps the whole prompt
+// in the ACTIVITIES fence and neutralises forged markers in it. A second
+// [BEGIN ACTIVITIES] here would be a nested duplicate that the exit would
+// rewrite as if it were forged.
 func buildKnowledgeClusterPrompt(cl knowledgeCluster) string {
 	return fmt.Sprintf(
 		"These %d knowledge items all share the tags %v. "+
 			"Merge into 1 consolidated knowledge entry capturing the key takeaway. "+
-			"Output a JSON array with exactly 1 object: {\"title\": ..., \"content\": ..., \"tags\": [...]}.\n\n"+
-			"[BEGIN ACTIVITIES]\n%s[END ACTIVITIES]",
+			"Output a JSON array with exactly 1 object: {\"title\": ..., \"content\": ..., \"tags\": [...]}.\n\n%s",
 		len(cl.items), cl.sharedTags,
 		buildKnowledgeSummary(cl.items),
 	)

@@ -344,10 +344,77 @@ func TestRunPlaybookPromoter_WarnLogFieldsPreserved(t *testing.T) {
 	if !containsStr(out, "playbook promoter: creating pending proposal failed") {
 		t.Errorf("warn output missing expected message, got: %s", out)
 	}
-	if !containsStr(out, "trigger_pattern=Trigger1") {
-		t.Errorf("warn output missing trigger_pattern field, got: %s", out)
+	// [F1213-43] the trigger is a model-given title: log its length only.
+	if !containsStr(out, "trigger_len=8") {
+		t.Errorf("warn output missing trigger_len=8, got: %s", out)
+	}
+	if containsStr(out, "Trigger1") {
+		t.Errorf("warn output leaks the trigger text, got: %s", out)
+	}
+	if containsStr(out, "trigger_pattern=") {
+		t.Errorf("warn output still carries trigger_pattern=, got: %s", out)
 	}
 	if containsStr(out, "item_id=") {
 		t.Errorf("warn output must NOT contain item_id= (runProposalLoop's template), got: %s", out)
 	}
+}
+
+// TestProcessPlaybookProposals_TagNoiseLogHasNoExcerpt pins F1213-44: the
+// tag-noise skip logs a fixed message only. ValidateNoTagNoise's error carries
+// a near "..." excerpt of the title or content, which must not reach the log.
+func TestProcessPlaybookProposals_TagNoiseLogHasNoExcerpt(t *testing.T) {
+	cases := []struct {
+		name     string
+		proposal ai.KnowledgeProposal
+		wantMsg  string
+	}{
+		{
+			"noise in title",
+			ai.KnowledgeProposal{Title: "a </parameter> b", Content: "Action1"},
+			"playbook promoter: tag noise in AI title, skipping",
+		},
+		{
+			"noise in content",
+			ai.KnowledgeProposal{Title: "Trigger1", Content: "x </parameter> y"},
+			"playbook promoter: tag noise in AI content, skipping",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureSlogWarn(t)
+			propStore := &stubProposalStore{}
+			deps := playbookDeps{
+				decision:  &stubDecisionStore{decisions: []db.Decision{makeDecision("D1"), makeDecision("D2"), makeDecision("D3")}},
+				playbook:  &stubPlaybookStore{},
+				proposal:  propStore,
+				reflector: &stubReflector{proposals: []ai.KnowledgeProposal{tc.proposal}},
+			}
+			runPlaybookPromoter(deps)
+
+			out := buf.String()
+			if !containsStr(out, tc.wantMsg) {
+				t.Errorf("warn output missing %q, got: %s", tc.wantMsg, out)
+			}
+			if containsStr(out, "near") || containsStr(out, "</parameter>") {
+				t.Errorf("warn output leaks the tag-noise excerpt, got: %s", out)
+			}
+			if len(propStore.created) != 0 {
+				t.Errorf("a tag-noise proposal must be skipped, created %d", len(propStore.created))
+			}
+		})
+	}
+
+	t.Run("clean proposal logs no tag-noise warning", func(t *testing.T) {
+		buf := captureSlogWarn(t)
+		deps := playbookDeps{
+			decision:  &stubDecisionStore{decisions: []db.Decision{makeDecision("D1"), makeDecision("D2"), makeDecision("D3")}},
+			playbook:  &stubPlaybookStore{},
+			proposal:  &stubProposalStore{},
+			reflector: &stubReflector{proposals: []ai.KnowledgeProposal{{Title: "Trigger1", Content: "Action1"}}},
+		}
+		runPlaybookPromoter(deps)
+		if containsStr(buf.String(), "tag noise") {
+			t.Errorf("clean proposal must not warn about tag noise, got: %s", buf.String())
+		}
+	})
 }

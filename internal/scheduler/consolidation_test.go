@@ -192,7 +192,7 @@ func TestSaturdayReflection_NilDeps(t *testing.T) {
 }
 
 // TestRunConsolidation_ProposalStoreError verifies that a DB write failure for
-// one proposal is logged (own message/field shape — "cluster"/"title", not
+// one proposal is logged (own message/field shape — "cluster"/"title_len", not
 // runProposalLoop's "item_id" template, proploop spec Acceptance criteria)
 // and skipped without aborting the whole job.
 func TestRunConsolidation_ProposalStoreError(t *testing.T) {
@@ -203,7 +203,7 @@ func TestRunConsolidation_ProposalStoreError(t *testing.T) {
 	propStore := &stubProposalStore{createErr: errors.New("DB write failed")}
 	reflector := &stubReflector{
 		proposals: []ai.KnowledgeProposal{
-			{Title: "t", Content: "c"},
+			{Title: p230SecretTitle, Content: "c"},
 		},
 	}
 
@@ -221,8 +221,13 @@ func TestRunConsolidation_ProposalStoreError(t *testing.T) {
 	if !containsStr(out, "cluster=wayne") {
 		t.Errorf("warn output missing cluster field, got: %s", out)
 	}
-	if !containsStr(out, "title=t") {
-		t.Errorf("warn output missing title field, got: %s", out)
+	// [F1213-05] the model-given title is never logged under any key, only its
+	// byte length.
+	if !containsStr(out, "title_len=21") {
+		t.Errorf("warn output missing title_len field, got: %s", out)
+	}
+	if containsStr(out, p230SecretTitle) {
+		t.Errorf("warn output must not carry the model-given title, got: %s", out)
 	}
 	if containsStr(out, "item_id=") {
 		t.Errorf("warn output must NOT contain item_id= (runProposalLoop's template), got: %s", out)

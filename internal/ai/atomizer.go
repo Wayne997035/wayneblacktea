@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -17,6 +18,13 @@ import (
 const (
 	defaultAtomizerModel = llm.DefaultClaudeModel // [F1210-02]
 	maxAtomizeInputChars = 4000
+
+	// atomizeMaxTokens is the output ceiling for Atomize. With no ceiling
+	// applied, the answer for a 2,456-char decision measured up to 1200 output
+	// tokens, so a 1024 ceiling would cut it off. It is only a ceiling: unused
+	// tokens are not billed.
+	// Consolidate keeps its own 512. [F1213-02]
+	atomizeMaxTokens = 2048
 )
 
 // ErrEmptyAtomizeResponse is returned when the LLM returns an empty response
@@ -104,6 +112,11 @@ func NewAtomizer() *Atomizer {
 // Returns nil AtomizeResult with nil error when the model returns an empty response.
 // Input text is capped at maxAtomizeInputChars to limit token usage.
 func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, error) {
+	// [F1213-72] Neutralise forged TEXT markers BEFORE the cap below:
+	// neutralising lengthens the text ("[END TEXT]" 10 -> 20 runes), so doing it
+	// after the cut would break the hard cap. Credentials are already redacted
+	// by the only caller (mcp/tools_atom.go).
+	text = safetext.NeutralizePromptFence(text, safetext.FenceText)
 	// Cap input to avoid excessive token use.
 	runes := []rune(text)
 	if len(runes) > maxAtomizeInputChars {
@@ -115,7 +128,7 @@ func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, er
 
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(a.model),
-		MaxTokens: 1024,
+		MaxTokens: atomizeMaxTokens,
 		System: []anthropic.TextBlockParam{
 			{Text: atomizeSystemPrompt},
 		},
@@ -151,6 +164,13 @@ func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, er
 	}
 
 	CapAtomizeResult(&result)
+	// [F1213-34] Redact at the exit. The caller's AddAtom also redacts; that
+	// stays as the downstream line, this makes the producer safe on its own.
+	for i := range result.Atoms {
+		result.Atoms[i].Content = RedactCredentials(result.Atoms[i].Content)
+		result.Atoms[i].Keywords = RedactCredentialSlice(result.Atoms[i].Keywords)
+		result.Atoms[i].Tags = RedactCredentialSlice(result.Atoms[i].Tags)
+	}
 	return &result, nil
 }
 
@@ -177,6 +197,11 @@ type ConsolidatedAtom struct {
 // Uses a distinct system prompt from Atomize to guarantee single-atom output.
 // Input text is capped at maxAtomizeInputChars to limit token usage.
 func (a *Atomizer) Consolidate(ctx context.Context, text string) (*ConsolidatedAtom, error) {
+	// [F1213-73] This function owns the ATOMS fence: neutralise forged ATOMS
+	// markers in everything the caller built (atom content, keywords, tags,
+	// keyword), BEFORE the cap below (neutralising lengthens the text).
+	// Credentials are already redacted by scheduler.buildConsolidationPrompt.
+	text = safetext.NeutralizePromptFence(text, safetext.FenceAtoms)
 	runes := []rune(text)
 	if len(runes) > maxAtomizeInputChars {
 		runes = runes[:maxAtomizeInputChars]
@@ -221,6 +246,13 @@ func (a *Atomizer) Consolidate(ctx context.Context, text string) (*ConsolidatedA
 	if err := llm.UnmarshalModelJSON(rawText, &result); err != nil {
 		return nil, fmt.Errorf("consolidator: parse JSON response: %w", err)
 	}
+
+	// [F1213-35] Redact BEFORE the 200-rune cap: cutting first would leave a
+	// token fragment below the 30-char floor in the clear. The downstream
+	// AddAtom redaction stays. Keyword/tag count caps below are order-free.
+	result.Content = RedactCredentials(result.Content)
+	result.Keywords = RedactCredentialSlice(result.Keywords)
+	result.Tags = RedactCredentialSlice(result.Tags)
 
 	// Cap content to 200 chars.
 	if len([]rune(result.Content)) > 200 {

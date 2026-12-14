@@ -159,7 +159,7 @@ func runAtomConsolidation(deps atomConsolidDeps) {
 	for _, cl := range clusters {
 		if err := consolidateCluster(ctx, deps, cl); err != nil {
 			slog.Warn("atom consolidation: cluster consolidation failed",
-				"keyword", cl.keyword, "cluster_size", len(cl.atoms), "err", err)
+				"keyword_len", len(cl.keyword), "cluster_size", len(cl.atoms), "err", err) // [F1213-46] legacy keywords may carry a credential
 			continue
 		}
 		consolidated++
@@ -216,7 +216,7 @@ func buildAtomClusters(ctx context.Context, deps atomConsolidDeps, keywords []st
 		atoms, err := deps.store.Search(ctx, deps.workspaceID, kw, atomConsolidSearchLimit)
 		if err != nil {
 			slog.Warn("atom consolidation: search failed for keyword",
-				"keyword", kw, "err", err)
+				"keyword_len", len(kw), "err", err) // [F1213-46] legacy keywords may carry a credential
 			continue
 		}
 
@@ -267,15 +267,7 @@ func consolidateCluster(ctx context.Context, deps atomConsolidDeps, cl atomClust
 	}
 
 	// Persist the condensed atom.
-	// parent_table='consolidated_cluster' per M9 acceptance criterion 9.
-	condensed, err := deps.store.AddAtom(ctx, atom.AddAtomParams{
-		WorkspaceID: deps.workspaceID,
-		ParentTable: "consolidated_cluster",
-		ParentID:    uuid.Nil, // no single parent; represents the cluster
-		Content:     ai.RedactCredentials(result.Content),
-		Keywords:    result.Keywords,
-		Tags:        result.Tags,
-	})
+	condensed, err := deps.store.AddAtom(ctx, condensedAtomParams(deps.workspaceID, result))
 	if err != nil {
 		return fmt.Errorf("persisting condensed atom: %w", err)
 	}
@@ -294,16 +286,37 @@ func consolidateCluster(ctx context.Context, deps atomConsolidDeps, cl atomClust
 	}
 
 	slog.Info("atom consolidation: cluster consolidated",
-		"keyword", cl.keyword,
+		"keyword_len", len(cl.keyword), // [F1213-46] legacy keywords may carry a credential
 		"original_count", len(cl.atoms),
 		"condensed_atom_id", condensed.ID,
 	)
 	return nil
 }
 
+// condensedAtomParams builds the stored row for the condensed atom, redacting
+// every model-written field. [F1213-03] Consolidate already redacts at its exit,
+// so a test that goes through Consolidate cannot see this second layer; it is
+// tested directly.
+// parent_table='consolidated_cluster' per M9 acceptance criterion 9.
+func condensedAtomParams(wsID *uuid.UUID, c *ai.ConsolidatedAtom) atom.AddAtomParams {
+	return atom.AddAtomParams{
+		WorkspaceID: wsID,
+		ParentTable: "consolidated_cluster",
+		ParentID:    uuid.Nil, // no single parent; represents the cluster
+		Content:     ai.RedactCredentials(c.Content),
+		Keywords:    ai.RedactCredentialSlice(c.Keywords),
+		Tags:        ai.RedactCredentialSlice(c.Tags),
+	}
+}
+
 // buildConsolidationPrompt renders cluster atoms into a prompt for the Haiku
 // consolidation call. Content, keywords, and tags are credential-scrubbed before
 // sending.
+//
+// [F1213-73] No ATOMS fence of its own: Atomizer.Consolidate owns the one fence
+// and neutralises forged ATOMS markers in everything built here (content,
+// keywords, tags, keyword). A second fence inside would be rewritten by that
+// neutralisation as if it were forged.
 func buildConsolidationPrompt(cl atomCluster) string {
 	summary := ""
 	for _, a := range cl.atoms {
@@ -321,8 +334,10 @@ func buildConsolidationPrompt(cl atomCluster) string {
 	}
 	return fmt.Sprintf(
 		"These %d memory atoms all relate to the keyword '%s'. "+
-			"Merge into one concise summary atom.\n\n"+
-			"[BEGIN ATOMS]\n%s[END ATOMS]",
-		len(cl.atoms), cl.keyword, summary,
+			"Merge into one concise summary atom.\n\n%s",
+		// [F1213-46] the cluster keyword comes from stored atoms and may carry a
+		// credential; mask it like the content, keywords and tags above. The
+		// clustering key itself (cl.keyword, used for Search) stays raw.
+		len(cl.atoms), redact.ForLLM(cl.keyword), summary,
 	)
 }

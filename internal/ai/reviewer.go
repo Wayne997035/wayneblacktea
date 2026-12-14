@@ -116,15 +116,53 @@ func (r *ConceptReviewer) ReviewConcepts(ctx context.Context, concepts []ReviewI
 	if len(concepts) > reviewerMaxConceptBatch {
 		concepts = concepts[:reviewerMaxConceptBatch]
 	}
-	payload, err := json.Marshal(concepts)
+	// [F1213-57] Redact Title and Content field by field into a NEW slice. Not
+	// the caller's slice (it is theirs and is later matched by ID), and not the
+	// marshalled JSON (a pattern would eat the closing quote and break it).
+	// Both provider paths share this payload.
+	redacted := make([]ReviewInput, len(concepts))
+	for i, c := range concepts {
+		c.Title = RedactCredentials(c.Title)
+		c.Content = RedactCredentials(c.Content)
+		redacted[i] = c
+	}
+	payload, err := json.Marshal(redacted)
 	if err != nil {
 		slog.Warn("concept reviewer: failed to marshal concepts", "error", err)
 		return nil
 	}
+	var results []ReviewResult
 	if r.llm != nil {
-		return r.reviewViaLLM(ctx, payload)
+		results = r.reviewViaLLM(ctx, payload)
+	} else {
+		results = r.reviewViaSDK(ctx, payload)
 	}
-	return r.reviewViaSDK(ctx, payload)
+	return keepSentConceptIDs(results, concepts)
+}
+
+// keepSentConceptIDs drops rows whose id is not in the batch that was actually
+// sent (concepts is already trimmed to the 50-cap). The model must not be able
+// to change the status of a concept it was not shown. nil stays nil (parse
+// failure path). The WARN carries a count only, never an id or status.
+// ids are compared as uuid.UUID values, so letter case in the reply is moot. [F1213-04]
+func keepSentConceptIDs(results []ReviewResult, sent []ReviewInput) []ReviewResult {
+	if results == nil {
+		return nil
+	}
+	sentIDs := make(map[uuid.UUID]struct{}, len(sent))
+	for _, c := range sent {
+		sentIDs[c.ID] = struct{}{}
+	}
+	kept := make([]ReviewResult, 0, len(results))
+	for _, res := range results {
+		if _, ok := sentIDs[res.ID]; ok {
+			kept = append(kept, res)
+		}
+	}
+	if dropped := len(results) - len(kept); dropped > 0 {
+		slog.Warn("concept reviewer: dropping ids not in request batch", "dropped", dropped)
+	}
+	return kept
 }
 
 // reviewViaLLM uses the provider-neutral abstraction.

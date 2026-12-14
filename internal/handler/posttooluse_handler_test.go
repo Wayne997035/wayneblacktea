@@ -279,3 +279,85 @@ func TestPostToolUseHandler_SanitizesActorActionNotes(t *testing.T) {
 		})
 	}
 }
+
+// fenceABlockingStore parks every LogActivity call until release is closed, so
+// a test can fill the queue deterministically.
+type fenceABlockingStore struct {
+	fakePostToolUseGTDStore
+	release chan struct{}
+}
+
+func (b *fenceABlockingStore) LogActivity(ctx context.Context, actor, action string, id *uuid.UUID, notes string) error {
+	<-b.release
+	return b.fakePostToolUseGTDStore.LogActivity(ctx, actor, action, id, notes)
+}
+
+const (
+	fenceASecretActor  = "bob-SECRETNAME"  // 14 bytes
+	fenceASecretAction = "do-SECRETACTION" // 15 bytes
+	fenceAPostBody     = `{"actor":"bob-SECRETNAME","tool_name":"do-SECRETACTION","notes":"n"}`
+)
+
+// [F1213-67] 67-a: the queue-full drop log carries lengths, not the text.
+func TestPostToolUse_ChannelFullLogHasLengthsOnly(t *testing.T) {
+	logs := fenceACaptureSlog(t)
+	store := &fenceABlockingStore{release: make(chan struct{})}
+	h := handler.NewPostToolUseHandler(store)
+	e := newEcho()
+	e.POST("/api/activity/posttooluse", h.PostToolUse)
+
+	// 1 event parks in the worker, 1000 fill the queue, the rest are dropped.
+	for i := 0; i < 1005; i++ {
+		rec := performRequest(e, http.MethodPost, "/api/activity/posttooluse", fenceAPostBody)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("request %d: got %d, want 202", i, rec.Code)
+		}
+	}
+	close(store.release)
+	h.Stop()
+
+	out := logs.String()
+	if !strings.Contains(out, "channel full") {
+		t.Fatalf("no channel-full log was written, got: %s", out)
+	}
+	for _, want := range []string{"actor_len=14", "action_len=15"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q, got: %s", want, out)
+		}
+	}
+	for _, bad := range []string{fenceASecretActor, "SECRETACTION"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("log leaks %q, got: %s", bad, out)
+		}
+	}
+}
+
+// [F1213-67] 67-b: the write-failure log carries lengths and still has err.
+func TestPostToolUse_WriteFailureLogHasLengthsOnly(t *testing.T) {
+	logs := fenceACaptureSlog(t)
+	store := &fakePostToolUseGTDStore{logErr: errors.New("db write fail")}
+	h := handler.NewPostToolUseHandler(store)
+	e := newEcho()
+	e.POST("/api/activity/posttooluse", h.PostToolUse)
+
+	rec := performRequest(e, http.MethodPost, "/api/activity/posttooluse", fenceAPostBody)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("got %d, want 202", rec.Code)
+	}
+	if !waitForLogged(store, 1, 2*time.Second) {
+		t.Fatal("event never reached the store")
+	}
+	h.Stop()
+
+	out := logs.String()
+	for _, want := range []string{"failed to log activity", "actor_len=14", "action_len=15", "db write fail"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q, got: %s", want, out)
+		}
+	}
+	for _, bad := range []string{fenceASecretActor, "SECRETACTION"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("log leaks %q, got: %s", bad, out)
+		}
+	}
+}

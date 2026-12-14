@@ -407,3 +407,15 @@ func TestTryAcquireContextPackEmbedToken_DrainsAndRefills(t *testing.T) {
 		t.Error("call after window expiry should refill and succeed")
 	}
 }
+
+// [F1213-59] Error() reaches logs (logToolErrorRef, the proposal accept
+// paths), so it carries the title length only; UserMessage names the item.
+func TestErrDuplicate_ErrorHasNoTitle(t *testing.T) {
+	e := knowledge.ErrDuplicate{ExistingTitle: "SECRET-KB-TITLE", Similarity: 0.93}
+	if got, want := e.Error(), "similar content already saved (title_len=15, 93% match)"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+	if got, want := e.UserMessage(), `similar content already saved: "SECRET-KB-TITLE" (93% match)`; got != want {
+		t.Errorf("UserMessage() = %q, want %q", got, want)
+	}
+}
