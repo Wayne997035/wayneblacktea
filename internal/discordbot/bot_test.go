@@ -62,6 +62,13 @@ func TestHostOf(t *testing.T) {
 		{"plain url", "http://example.org/x", "example.org"},
 		{"unparseable yields empty, not the raw text", "%%", ""},
 		{"no host", "/just/a/path", ""},
+		// [F1213-70] IPv6 literals: brackets, port, zone and userinfo go; a
+		// missing ']' fails to parse and yields "".
+		{"ipv6 with port, path and query", "http://[2001:db8::1]:8080/p?x=1", "2001:db8::1"},
+		{"ipv6 loopback", "https://[::1]/", "::1"},
+		{"ipv6 with zone id", "http://[fe80::1%25eth0]/x", "fe80::1%eth0"},
+		{"ipv4-mapped ipv6 with userinfo and port", "http://u:p@[::ffff:1.2.3.4]:80/", "::ffff:1.2.3.4"},
+		{"ipv6 missing closing bracket", "http://[::1", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
