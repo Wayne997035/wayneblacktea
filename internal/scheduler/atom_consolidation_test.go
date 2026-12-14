@@ -109,8 +109,11 @@ func TestBuildConsolidationPrompt_Shape(t *testing.T) {
 
 	prompt := buildConsolidationPrompt(cl)
 
-	if !strings.Contains(prompt, "testing") {
-		t.Errorf("prompt missing cluster keyword 'testing', got:\n%s", prompt)
+	// [F1214-04] Check the keyword in its own slot: "testing" also appears in
+	// the atoms' keywords, so a bare substring check stays green even when
+	// the cluster keyword is dropped from the prompt.
+	if !strings.Contains(prompt, "the keyword 'testing'") {
+		t.Errorf("prompt missing cluster keyword slot \"the keyword 'testing'\", got:\n%s", prompt)
 	}
 	if !strings.Contains(prompt, "unit test best practices") {
 		t.Errorf("prompt missing first atom content, got:\n%s", prompt)
