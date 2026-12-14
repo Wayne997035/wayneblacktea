@@ -184,6 +184,18 @@ func TestScrubURLErr_Table(t *testing.T) {
 			in:   `Get "http://h.example/a'b\"c d?token=SECRET": dial tcp: i/o timeout`,
 			want: `Get "h.example": dial tcp: i/o timeout`,
 		},
+		// [F1214-10] A missing "?" puts the query in the port position, and
+		// url.Parse quotes it separately (real url.Parse output below).
+		{
+			name: "token parsed as a port",
+			in:   `parse "https://example.com:8443&token=SECRET": invalid port ":8443&token=SECRET" after host`,
+			want: `parse "<url>": invalid port "<port>" after host`,
+		},
+		{
+			name: "token parsed as a port, with an escaped quote",
+			in:   `parse "https://example.com:84\"x&token=SECRET": invalid port ":84\"x&token=SECRET" after host`,
+			want: `parse "<url>": invalid port "<port>" after host`,
+		},
 		{
 			name: "error without a url is returned unchanged",
 			in:   "dial tcp 8.8.8.8:80: i/o timeout",

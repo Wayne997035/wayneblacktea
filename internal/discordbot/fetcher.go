@@ -64,6 +64,11 @@ var urlInErrText = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s"']+`)
 // the rest of the query in the text.
 var quotedInErrText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
+// portInErrText finds url.Parse's `invalid port %q after host`. [F1214-10]
+// With the "?" missing, the query lands in the port position and is quoted on
+// its own, without a "://" for scrubQuotedURL to recognise.
+var portInErrText = regexp.MustCompile(`invalid port "(?:[^"\\]|\\.)*"`)
+
 // scrubQuotedURL replaces a quoted string that holds a URL with the quoted
 // host (or "<url>"); any other quoted string, including one that does not
 // unquote, is returned unchanged for urlInErrText to handle.
@@ -111,6 +116,7 @@ func scrubURLErr(err error) error {
 		return nil
 	}
 	msg := quotedInErrText.ReplaceAllStringFunc(err.Error(), scrubQuotedURL)
+	msg = portInErrText.ReplaceAllString(msg, `invalid port "<port>"`)
 	msg = urlInErrText.ReplaceAllStringFunc(msg, hostOrPlaceholder)
 	return &scrubbedErr{msg: msg, err: err}
 }
