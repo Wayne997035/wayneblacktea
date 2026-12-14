@@ -225,3 +225,65 @@ func TestScrubURLErr_Table(t *testing.T) {
 		}
 	})
 }
+
+// TestPlausibleHost pins [F1214-11]: a host passes only when every rune can be
+// part of a host name (letters, digits, combining marks, '.', '-', '_'), or it
+// is an IP literal with such a zone; a query folded into it fails.
+func TestPlausibleHost(t *testing.T) {
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{"example.com", true},
+		{"my_host.example", true},
+		{"例え.jp", true},
+		{"उदाहरण.भारत", true},
+		{"example.com.", true},
+		{"fe80::1%eth0", true},
+		{"", true},
+		{"example.com&token=SECRET", false},
+		{"fe80::1%en0&token=SECRET", false},
+		{"h<S>.example", false},
+		{"a b", false},
+		{"a/b", false},
+	}
+	for _, tc := range cases {
+		if got := plausibleHost(tc.host); got != tc.want {
+			t.Errorf("plausibleHost(%q) = %v, want %v", tc.host, got, tc.want)
+		}
+	}
+}
+
+// TestPageText_NoTitleUsesURLWithoutSecrets pins [F1214-11]: a page with no
+// <title> gets scheme and host as its title, never the URL's userinfo, path
+// or query; a page with a <title> keeps it.
+func TestPageText_NoTitleUsesURLWithoutSecrets(t *testing.T) {
+	const raw = "https://u:p@example.com:8443/a/b?token=SECRET#frag"
+	if title, _ := pageText("<html><body><p>enough text</p></body></html>", raw); title != "https://example.com:8443" {
+		t.Errorf("no-<title> page: title = %q, want %q", title, "https://example.com:8443")
+	}
+	if title, _ := pageText("<html><head><title>Real title</title></head><body>x</body></html>", raw); title != "Real title" {
+		t.Errorf("page with <title>: title = %q, want %q", title, "Real title")
+	}
+}
+
+// TestDisplayURL pins [F1214-11]: scheme and host (port kept), at most 80
+// bytes; "<url>" for input that does not parse or has an implausible host.
+func TestDisplayURL(t *testing.T) {
+	long := "https://" + strings.Repeat("a", 200) + ".example"
+	cases := []struct{ name, in, want string }{
+		{"userinfo, path, query and fragment dropped", "https://u:p@example.com:8443/a?token=SECRET#f", "https://example.com:8443"},
+		{"query in the path after a missing ?", "https://api.example.com/v1/data&api_key=SECRET", "https://api.example.com"},
+		{"internationalised host kept as typed", "https://例え.jp/x", "https://例え.jp"},
+		{"long host cut like truncate", long + "/x", truncate(long, 80)},
+		{"does not parse", "http://[::1/a", "<url>"},
+		{"implausible host", "https://example.com&token=SECRET", "<url>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := displayURL(tc.in); got != tc.want {
+				t.Errorf("displayURL(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

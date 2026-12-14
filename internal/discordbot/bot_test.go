@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,17 +26,60 @@ func redactBCaptureSlog(t *testing.T) *bytes.Buffer {
 	return buf
 }
 
-// TestRunAnalyze_FetchErrorReplyHasNoQuery pins [F1214-03]: when the URL does
-// not parse, the reply shown to the Discord user carries no part of its query.
+// TestRunAnalyze_FetchErrorReplyHasNoQuery pins [F1214-03] and [F1214-11]:
+// whatever field url.Parse puts a query in (the "?" missing, it lands in the
+// host or an IPv6 zone), the reply shown to the Discord user carries no part
+// of it. None of these inputs reaches DNS.
 func TestRunAnalyze_FetchErrorReplyHasNoQuery(t *testing.T) {
-	got := newTestBot("").runAnalyze("http://[::1/a'&token=SECRET")
-	if !strings.HasPrefix(got, "Fetch failed:") {
-		t.Fatalf("want a fetch failure reply, got: %q", got)
+	for _, in := range []string{
+		"http://[::1/a'&token=SECRET",
+		"https://api.example.com&api_key=SECRET",
+		"https://user:pw@example.com&token=SECRET",
+		"https://[fe80::1&token=SECRET]",
+		"https://[fe80::1%25en0&token=SECRET]/x",
+		"https://h<SECRET>.example",
+		"Https://api.example.com&api_key=SECRET",
+	} {
+		t.Run(in, func(t *testing.T) {
+			got := newTestBot("").runAnalyze(in)
+			if !strings.HasPrefix(got, "Fetch failed:") {
+				t.Fatalf("want a fetch failure reply, got: %q", got)
+			}
+			for _, leak := range []string{"token=", "api_key", "SECRET", "'&"} {
+				if strings.Contains(got, leak) {
+					t.Errorf("reply leaks %q: %q", leak, got)
+				}
+			}
+		})
 	}
-	for _, leak := range []string{"token=", "SECRET", "'&"} {
-		if strings.Contains(got, leak) {
-			t.Errorf("reply leaks %q: %q", leak, got)
-		}
+}
+
+// TestRunAnalyze_URLInputIsNormalisedBeforeFetch pins [F1214-11]: a URL with
+// surrounding spaces, a capitalised scheme or Discord's angle brackets is
+// fetched as a URL, not analysed (and echoed) as text.
+func TestRunAnalyze_URLInputIsNormalisedBeforeFetch(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"  Https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"},
+		{"<https://example.com/a?b=c>", "https://example.com/a?b=c"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.in, func(t *testing.T) {
+			var got []string
+			prev := fetchURL
+			fetchURL = func(_ context.Context, u string) (string, string, error) {
+				got = append(got, u)
+				return "", "", errors.New("stub")
+			}
+			t.Cleanup(func() { fetchURL = prev })
+
+			newTestBot("").runAnalyze(tc.in)
+			if len(got) != 1 {
+				t.Fatalf("fetchURL called %d times, want 1 (input took the text path)", len(got))
+			}
+			if got[0] != tc.want {
+				t.Errorf("fetchURL got %q, want %q", got[0], tc.want)
+			}
+		})
 	}
 }
 
@@ -83,6 +127,14 @@ func TestHostOf(t *testing.T) {
 		{"ipv6 with zone id", "http://[fe80::1%25eth0]/x", "fe80::1%eth0"},
 		{"ipv4-mapped ipv6 with userinfo and port", "http://u:p@[::ffff:1.2.3.4]:80/", "::ffff:1.2.3.4"},
 		{"ipv6 missing closing bracket", "http://[::1", ""},
+		// [F1214-11] With the "?" missing, url.Parse folds the query into the
+		// hostname or an IPv6 zone; such a host yields "". Real names with an
+		// underscore, kana or Devanagari vowel signs are kept.
+		{"query folded into the host", "https://example.com&token=SECRET", ""},
+		{"query folded into an ipv6 zone", "https://[fe80::1%25en0&token=SECRET]/x", ""},
+		{"underscore kept", "https://my_host.example/", "my_host.example"},
+		{"kana host kept", "https://例え.jp/x", "例え.jp"},
+		{"devanagari host kept", "https://उदाहरण.भारत/x", "उदाहरण.भारत"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -464,6 +516,63 @@ func TestRunSaveAnyway_duplicate(t *testing.T) {
 	msg := b.runSaveAnyway("https://example.com/duplicate")
 	if !strings.Contains(strings.ToLower(msg), "already") && !strings.Contains(strings.ToLower(msg), "saved") {
 		t.Errorf("runSaveAnyway duplicate should mention already saved, got: %q", msg)
+	}
+}
+
+// TestRunSaveAnyway_URLTitleHasNoSecrets pins [F1214-11]: the bookmark title
+// shown in the reply and saved is scheme and host only, while the saved
+// content and url keep the whole URL (capitalised scheme lower-cased).
+func TestRunSaveAnyway_URLTitleHasNoSecrets(t *testing.T) {
+	cases := []struct{ in, saved string }{
+		{"https://u:p@example.com/a/data&api_key=SECRET", "https://u:p@example.com/a/data&api_key=SECRET"},
+		{"Https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.in, func(t *testing.T) {
+			var sent map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				w.WriteHeader(http.StatusCreated)
+			}))
+			defer srv.Close()
+
+			msg := newTestBot(srv.URL).runSaveAnyway(tc.in)
+			for _, leak := range []string{"SECRET", "u:p", "/a"} {
+				if strings.Contains(msg, leak) {
+					t.Errorf("reply leaks %q: %q", leak, msg)
+				}
+			}
+			if sent["title"] != "https://example.com" {
+				t.Errorf("saved title = %v, want %q", sent["title"], "https://example.com")
+			}
+			if sent["content"] != tc.saved || sent["url"] != tc.saved {
+				t.Errorf("saved content / url = %v / %v, want %q", sent["content"], sent["url"], tc.saved)
+			}
+		})
+	}
+}
+
+// TestNormalizeURLInput pins [F1214-11]: only surrounding space, Discord's
+// angle brackets around an http(s) URL and the scheme's letter case change.
+func TestNormalizeURLInput(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"Https://x", "https://x"},
+		{"HTTP://x/A?B", "http://x/A?B"},
+		{"  https://x  ", "https://x"},
+		{"<Https://x/a?b>", "https://x/a?b"},
+		{"https://x", "https://x"},
+		{"ftp://x", "ftp://x"},
+		{"xhttps://x", "xhttps://x"},
+		{"HTTPS:/x", "HTTPS:/x"},
+		{"<ftp://x>", "<ftp://x>"},
+		{"<https://x", "<https://x"},
+		{" 看這個 https://x ", "看這個 https://x"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := normalizeURLInput(tc.in); got != tc.want {
+			t.Errorf("normalizeURLInput(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 

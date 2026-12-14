@@ -405,18 +405,54 @@ var fetchURL = FetchURL
 
 // hostOf returns only the hostname of raw ([F1213-45]): no userinfo, port,
 // path or query string, all of which can carry a credential. A string that
-// does not parse yields "" rather than the raw text.
+// does not parse yields "" rather than the raw text, and so does a host that
+// holds characters no host has ([F1214-11]): with the "?" missing, url.Parse
+// folds "&token=…" into the hostname.
 func hostOf(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return ""
 	}
-	return u.Hostname()
+	h := u.Hostname()
+	if !plausibleHost(h) {
+		return ""
+	}
+	return h
+}
+
+// normalizeURLInput trims s and, when what is left is an http(s) URL, drops
+// Discord's preview-suppressing angle brackets and lower-cases the scheme.
+// [F1214-11] "Https://…" and "<https://…>" are URLs; without this they take
+// the text path, whose title is the input itself, query included. Lower-case
+// matters beyond the check: saveKnowledge and the knowledge API accept only
+// "http://" and "https://". Anything else is returned trimmed.
+func normalizeURLInput(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && s[0] == '<' && s[len(s)-1] == '>' {
+		if inner, ok := lowerHTTPScheme(s[1 : len(s)-1]); ok {
+			return inner
+		}
+	}
+	out, _ := lowerHTTPScheme(s)
+	return out
+}
+
+// lowerHTTPScheme returns s with a leading "http://" or "https://", in any
+// letter case, lower-cased, and whether s had one.
+func lowerHTTPScheme(s string) (string, bool) {
+	for _, p := range []string{"https://", "http://"} {
+		if len(s) >= len(p) && strings.EqualFold(s[:len(p)], p) {
+			return p + s[len(p):], true
+		}
+	}
+	return s, false
 }
 
 func (b *Bot) runAnalyze(input string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+
+	input = normalizeURLInput(input)
 
 	var title, content string
 	isURL := strings.HasPrefix(input, "http://") || strings.HasPrefix(input, "https://")
@@ -490,7 +526,7 @@ func (b *Bot) runAnalyze(input string) string {
 // bookmark with LearningValue=0 (null equivalent). Intended for cases where
 // the analyzer would skip something the user explicitly wants to keep.
 func (b *Bot) runSaveAnyway(input string) string {
-	input = strings.TrimSpace(input)
+	input = normalizeURLInput(input)
 	if input == "" {
 		return "Please provide a URL or text to save."
 	}
@@ -503,6 +539,9 @@ func (b *Bot) runSaveAnyway(input string) string {
 	rawURL := ""
 	if strings.HasPrefix(input, "http://") || strings.HasPrefix(input, "https://") {
 		rawURL = input
+		// [F1214-11] The title is the reply's second line and the saved title:
+		// scheme and host only, never the URL's userinfo, path or query.
+		title = displayURL(input)
 	}
 
 	if err := b.saveKnowledge(ctx, saveParams{
