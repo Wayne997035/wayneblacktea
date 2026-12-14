@@ -161,6 +161,29 @@ func TestScrubURLErr_Table(t *testing.T) {
 			in:   `parse "http://[::1/?token=SECRET": missing ']' in host`,
 			want: `parse "<url>": missing ']' in host`,
 		},
+		// [F1214-03] url.Error and url.Parse quote the URL with %q: a single
+		// quote, an escaped double quote or a space inside it must not stop
+		// the scrub halfway (texts below are real url.Parse / url.Error output).
+		{
+			name: "quoted url with a single quote",
+			in:   `parse "http://[::1/a'&token=SECRET": missing ']' in host`,
+			want: `parse "<url>": missing ']' in host`,
+		},
+		{
+			name: "quoted url with an escaped double quote",
+			in:   `parse "http://[::1/a\"b?token=SECRET": missing ']' in host`,
+			want: `parse "<url>": missing ']' in host`,
+		},
+		{
+			name: "quoted url with a space, and a quoted space after it",
+			in:   `parse "http://h ex/a?token=SECRET": invalid character " " in host name`,
+			want: `parse "<url>": invalid character " " in host name`,
+		},
+		{
+			name: "url.Error with all three in a parseable url keeps the host",
+			in:   `Get "http://h.example/a'b\"c d?token=SECRET": dial tcp: i/o timeout`,
+			want: `Get "h.example": dial tcp: i/o timeout`,
+		},
 		{
 			name: "error without a url is returned unchanged",
 			in:   "dial tcp 8.8.8.8:80: i/o timeout",

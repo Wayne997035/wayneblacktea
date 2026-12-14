@@ -28,6 +28,20 @@ func redactBCaptureSlog(t *testing.T) *bytes.Buffer {
 // TestRunAnalyze_FetchLogHasHostOnly pins F1213-45: the "fetched URL" log
 // carries the host and the title length, never the URL's userinfo, path or
 // query, nor the external page title.
+// [F1214-03] An unparseable URL with a single quote before its token: the
+// reply shown to the Discord user carries no part of the query.
+func TestRunAnalyze_FetchErrorReplyHasNoQuery(t *testing.T) {
+	got := newTestBot("").runAnalyze("http://[::1/a'&token=SECRET")
+	if !strings.HasPrefix(got, "Fetch failed:") {
+		t.Fatalf("want a fetch failure reply, got: %q", got)
+	}
+	for _, leak := range []string{"token=", "SECRET", "'&"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("reply leaks %q: %q", leak, got)
+		}
+	}
+}
+
 func TestRunAnalyze_FetchLogHasHostOnly(t *testing.T) {
 	buf := redactBCaptureSlog(t)
 	prev := fetchURL

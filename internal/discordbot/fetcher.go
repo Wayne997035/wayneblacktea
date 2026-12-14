@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -57,6 +58,23 @@ func FetchURL(ctx context.Context, rawURL string) (title, text string, err error
 // urlInErrText finds a URL inside error text. [F1213-69]
 var urlInErrText = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s"']+`)
 
+// quotedInErrText finds a Go double-quoted string, escapes included, inside
+// error text. [F1214-03] url.Error and url.Parse quote the whole URL with %q,
+// and urlInErrText alone stops at the first quote or space inside it, leaving
+// the rest of the query in the text.
+var quotedInErrText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// scrubQuotedURL replaces a quoted string that holds a URL with the quoted
+// host (or "<url>"); any other quoted string, including one that does not
+// unquote, is returned unchanged for urlInErrText to handle.
+func scrubQuotedURL(q string) string {
+	unq, err := strconv.Unquote(q)
+	if err != nil || !strings.Contains(unq, "://") {
+		return q
+	}
+	return strconv.Quote(hostOrPlaceholder(unq))
+}
+
 // scrubbedErr is an error whose text has had its URLs reduced to host names,
 // while Unwrap still reaches the original error. [F1213-69]
 type scrubbedErr struct {
@@ -92,7 +110,8 @@ func scrubURLErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	msg := urlInErrText.ReplaceAllStringFunc(err.Error(), hostOrPlaceholder)
+	msg := quotedInErrText.ReplaceAllStringFunc(err.Error(), scrubQuotedURL)
+	msg = urlInErrText.ReplaceAllStringFunc(msg, hostOrPlaceholder)
 	return &scrubbedErr{msg: msg, err: err}
 }
 
@@ -123,7 +142,7 @@ func fetchRaw(ctx context.Context, rawURL string) (title, text string, err error
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
 	if err != nil {
-		return "", "", fmt.Errorf("read body: %w", err)
+		return "", "", fmt.Errorf("read body: %w", scrubURLErr(err))
 	}
 
 	return "", strings.TrimSpace(string(body)), nil
@@ -151,7 +170,7 @@ func fetchHTML(ctx context.Context, rawURL string) (title, text string, err erro
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
 	if err != nil {
-		return "", "", fmt.Errorf("read body: %w", err)
+		return "", "", fmt.Errorf("read body: %w", scrubURLErr(err))
 	}
 
 	title, text = extractText(string(body))
