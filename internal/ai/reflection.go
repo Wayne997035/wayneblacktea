@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -100,7 +101,12 @@ func (r *Reflector) Propose(ctx context.Context, prompt string) ([]KnowledgeProp
 	// from stored activity text and decision titles, which can hold a pasted
 	// credential, and it goes to an external model. The input has no length
 	// cap, so redaction order does not matter here.
-	userMsg := fmt.Sprintf("[BEGIN ACTIVITIES]\n%s\n[END ACTIVITIES]", RedactCredentials(prompt))
+	// [F1213-74] Then neutralise forged ACTIVITIES markers, as the LAST step:
+	// redaction may eat part of a marker (a DSN host segment), so neutralising
+	// what is left is what guarantees no forged marker survives. Propose owns
+	// this fence, so the four callers' prompts carry no fence of their own.
+	userMsg := fmt.Sprintf("[BEGIN ACTIVITIES]\n%s\n[END ACTIVITIES]",
+		safetext.NeutralizePromptFence(RedactCredentials(prompt), safetext.FenceActivities))
 
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(r.model),

@@ -245,12 +245,16 @@ func sharedTagsForCluster(idxs []int, items []db.KnowledgeItem) []string {
 }
 
 // buildKnowledgeClusterPrompt renders a knowledge cluster into a prompt for Haiku.
+//
+// [F1213-74] No fence of its own: ai.Reflector.Propose wraps the whole prompt
+// in the ACTIVITIES fence and neutralises forged markers in it. A second
+// [BEGIN ACTIVITIES] here would be a nested duplicate that the exit would
+// rewrite as if it were forged.
 func buildKnowledgeClusterPrompt(cl knowledgeCluster) string {
 	return fmt.Sprintf(
 		"These %d knowledge items all share the tags %v. "+
 			"Merge into 1 consolidated knowledge entry capturing the key takeaway. "+
-			"Output a JSON array with exactly 1 object: {\"title\": ..., \"content\": ..., \"tags\": [...]}.\n\n"+
-			"[BEGIN ACTIVITIES]\n%s[END ACTIVITIES]",
+			"Output a JSON array with exactly 1 object: {\"title\": ..., \"content\": ..., \"tags\": [...]}.\n\n%s",
 		len(cl.items), cl.sharedTags,
 		buildKnowledgeSummary(cl.items),
 	)
