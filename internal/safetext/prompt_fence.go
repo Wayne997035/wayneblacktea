@@ -49,7 +49,7 @@ func init() {
 	}
 }
 
-// invisible lists characters that render as nothing (or as blank space), so
+// [F1214-01] invisible lists characters that render as nothing (or as blank space), so
 // they can sit between the letters of a marker, or in the gap after BEGIN /
 // END, without changing what a model reads: format characters (\p{Cf}: zero
 // width space and joiners, word joiner, BOM), non-spacing marks (\p{Mn}:
