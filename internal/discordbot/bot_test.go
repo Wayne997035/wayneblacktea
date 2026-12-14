@@ -25,10 +25,8 @@ func redactBCaptureSlog(t *testing.T) *bytes.Buffer {
 	return buf
 }
 
-// [F1214-03] An unparseable URL with a single quote before its token: the
-// reply shown to the Discord user carries no part of the query.
-// [F1214-08] Kept above the next test's doc comment so each comment
-// describes its own function.
+// TestRunAnalyze_FetchErrorReplyHasNoQuery pins [F1214-03]: when the URL does
+// not parse, the reply shown to the Discord user carries no part of its query.
 func TestRunAnalyze_FetchErrorReplyHasNoQuery(t *testing.T) {
 	got := newTestBot("").runAnalyze("http://[::1/a'&token=SECRET")
 	if !strings.HasPrefix(got, "Fetch failed:") {
