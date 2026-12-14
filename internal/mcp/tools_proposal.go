@@ -1162,7 +1162,9 @@ func (s *Server) materializeKnowledgeIface(ctx context.Context, prop *db.Pending
 		Source:  prop.ProposedBy.String,
 	})
 	if err != nil {
-		return nil, storeErrorText("creating knowledge item", err)
+		// [F1213-68] same helper as add_knowledge: a duplicate names the
+		// owner's existing item instead of "failed (ref ...)".
+		return nil, knowledgeStoreErrorText("creating knowledge item", err)
 	}
 	return item, ""
 }

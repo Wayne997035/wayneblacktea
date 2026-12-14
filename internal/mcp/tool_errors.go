@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
@@ -91,6 +92,33 @@ import (
 // the leak it fixed.
 func storeErrorResult(op string, err error) *mcp.CallToolResult {
 	return mcp.NewToolResultError(storeErrorText(op, err))
+}
+
+// knowledgeStoreErrorResult is storeErrorResult for the knowledge AddItem call
+// site. [F1213-68] It is a separate wrapper (declared here, in the gate's
+// sanctioned exit set) so the call site never has to put an error-shaped
+// identifier inside its own NewToolResultError argument list.
+func knowledgeStoreErrorResult(op string, err error) *mcp.CallToolResult {
+	return mcp.NewToolResultError(knowledgeStoreErrorText(op, err))
+}
+
+// knowledgeStoreErrorText is storeErrorText for a knowledge AddItem failure.
+// [F1213-68] A duplicate bookmark is not a server fault: the owner is told
+// which of their own items already holds the content, the same text the HTTP
+// handler returns. Anything else takes storeErrorText's generic path.
+//
+// The log gets err (ErrDuplicate.Error(): title_len and the match percentage),
+// never UserMessage() and never the title. The title in the reply is stored
+// user data (an external page <title> or a pasted post), so it goes through
+// clipSafe: bounded length, forged boundary markers replaced.
+func knowledgeStoreErrorText(op string, err error) string {
+	var dup knowledge.ErrDuplicate
+	if !errors.As(err, &dup) {
+		return storeErrorText(op, err)
+	}
+	logToolErrorRef(op, newErrorRef(), err)
+	dup.ExistingTitle = clipSafe(dup.ExistingTitle, knowledgeTitleMaxRunes)
+	return op + ": " + dup.UserMessage()
 }
 
 // tagNoiseDetailMaxRunes bounds the caller-facing length of the ErrTagNoise
