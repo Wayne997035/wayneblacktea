@@ -312,6 +312,11 @@ func condensedAtomParams(wsID *uuid.UUID, c *ai.ConsolidatedAtom) atom.AddAtomPa
 // buildConsolidationPrompt renders cluster atoms into a prompt for the Haiku
 // consolidation call. Content, keywords, and tags are credential-scrubbed before
 // sending.
+//
+// [F1213-73] No ATOMS fence of its own: Atomizer.Consolidate owns the one fence
+// and neutralises forged ATOMS markers in everything built here (content,
+// keywords, tags, keyword). A second fence inside would be rewritten by that
+// neutralisation as if it were forged.
 func buildConsolidationPrompt(cl atomCluster) string {
 	summary := ""
 	for _, a := range cl.atoms {
@@ -329,8 +334,7 @@ func buildConsolidationPrompt(cl atomCluster) string {
 	}
 	return fmt.Sprintf(
 		"These %d memory atoms all relate to the keyword '%s'. "+
-			"Merge into one concise summary atom.\n\n"+
-			"[BEGIN ATOMS]\n%s[END ATOMS]",
+			"Merge into one concise summary atom.\n\n%s",
 		// [F1213-46] the cluster keyword comes from stored atoms and may carry a
 		// credential; mask it like the content, keywords and tags above. The
 		// clustering key itself (cl.keyword, used for Search) stays raw.

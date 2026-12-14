@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -111,6 +112,11 @@ func NewAtomizer() *Atomizer {
 // Returns nil AtomizeResult with nil error when the model returns an empty response.
 // Input text is capped at maxAtomizeInputChars to limit token usage.
 func (a *Atomizer) Atomize(ctx context.Context, text string) (*AtomizeResult, error) {
+	// [F1213-72] Neutralise forged TEXT markers BEFORE the cap below:
+	// neutralising lengthens the text ("[END TEXT]" 10 -> 20 runes), so doing it
+	// after the cut would break the hard cap. Credentials are already redacted
+	// by the only caller (mcp/tools_atom.go).
+	text = safetext.NeutralizePromptFence(text, safetext.FenceText)
 	// Cap input to avoid excessive token use.
 	runes := []rune(text)
 	if len(runes) > maxAtomizeInputChars {
@@ -191,6 +197,11 @@ type ConsolidatedAtom struct {
 // Uses a distinct system prompt from Atomize to guarantee single-atom output.
 // Input text is capped at maxAtomizeInputChars to limit token usage.
 func (a *Atomizer) Consolidate(ctx context.Context, text string) (*ConsolidatedAtom, error) {
+	// [F1213-73] This function owns the ATOMS fence: neutralise forged ATOMS
+	// markers in everything the caller built (atom content, keywords, tags,
+	// keyword), BEFORE the cap below (neutralising lengthens the text).
+	// Credentials are already redacted by scheduler.buildConsolidationPrompt.
+	text = safetext.NeutralizePromptFence(text, safetext.FenceAtoms)
 	runes := []rune(text)
 	if len(runes) > maxAtomizeInputChars {
 		runes = runes[:maxAtomizeInputChars]

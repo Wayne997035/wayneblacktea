@@ -8,6 +8,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -295,7 +296,8 @@ func (s *Summarizer) SummarizeSession(ctx context.Context, transcript []Message)
 // [BEGIN TRANSCRIPT]…[END TRANSCRIPT] boundary markers so that any injection
 // payload embedded inside a transcript turn cannot escape into the
 // surrounding prompt context. The system prompt is the authority; this user
-// message is data only.
+// message is data only. Per line the order is redact → neutralise → length
+// check [F1213-71].
 func buildPromptText(transcript []Message) string {
 	var total int
 	var lines []byte
@@ -304,7 +306,14 @@ func buildPromptText(transcript []Message) string {
 		// the cap measures the text actually sent (redaction can lengthen it).
 		// The role is covered too: doctor reads it from stdin unvalidated.
 		// Summarize and SummarizeSession both come through here.
-		line := RedactCredentials(m.Role+": "+m.Content) + "\n"
+		//
+		// [F1213-71] Order per line: redact, neutralise forged TRANSCRIPT
+		// markers (role and content alike), then the length check below, so the
+		// cap measures the text actually sent (neutralising lengthens
+		// "[END TRANSCRIPT]" by 4 bytes). Only the TRANSCRIPT family is touched:
+		// AutoHandoff's per-message UNTRUSTED fence is a legitimate nested fence.
+		line := safetext.NeutralizePromptFence(
+			RedactCredentials(m.Role+": "+m.Content), safetext.FenceTranscript) + "\n"
 		if total+len(line) > maxTranscriptLen {
 			break
 		}
