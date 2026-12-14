@@ -89,8 +89,9 @@ func runKnowledgeConsolidation(deps knowledgeConsolidationDeps) {
 
 		proposals, perr := deps.reflector.Propose(ctx, prompt)
 		if perr != nil {
+			// [F1213-66] shared tags are stored user text: log the count only.
 			slog.Warn("knowledge consolidation: AI proposal failed",
-				"tags", cl.sharedTags, "cluster_size", len(cl.items), "err", perr)
+				"shared_tag_count", len(cl.sharedTags), "cluster_size", len(cl.items), "err", perr)
 			continue
 		}
 
@@ -105,13 +106,14 @@ func runKnowledgeConsolidation(deps knowledgeConsolidationDeps) {
 		total += runProposalTail(
 			ctx, deps.proposal, nil, "knowledge-consolidation-cron", proposals, build,
 			func(kp ai.KnowledgeProposal, err error) {
+				// [F1213-66] count only, never the tag text.
 				slog.Warn("knowledge consolidation: marshaling payload failed",
-					"tags", cl.sharedTags, "err", err)
+					"shared_tag_count", len(cl.sharedTags), "err", err)
 			},
 			func(kp ai.KnowledgeProposal, err error) {
 				// [F1213-05] kp.Title is model output: log its byte length, never the text.
 				slog.Warn("knowledge consolidation: creating pending proposal failed",
-					"tags", cl.sharedTags, "title_len", len(kp.Title), "err", err)
+					"shared_tag_count", len(cl.sharedTags), "title_len", len(kp.Title), "err", err)
 			},
 		)
 	}

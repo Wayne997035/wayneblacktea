@@ -238,11 +238,18 @@ func TestRunKnowledgeConsolidation_ProposalStoreError(t *testing.T) {
 	if !containsStr(out, "knowledge consolidation: creating pending proposal failed") {
 		t.Errorf("warn output missing expected message, got: %s", out)
 	}
-	if !containsStr(out, "tags=") {
-		t.Errorf("warn output missing tags field, got: %s", out)
+	// [F1213-66] shared tags are user text: the log carries their count, never
+	// the values. "go" is too short to assert absence on (it matches other
+	// words); the tag text is guarded by the secret-tag-xyz tests in
+	// knowledge_consolidation_log_test.go.
+	if containsStr(out, "tags=") {
+		t.Errorf("warn output must not carry a tags field, got: %s", out)
 	}
-	if !containsStr(out, "go") || !containsStr(out, "testing") {
-		t.Errorf("warn output missing shared tag values, got: %s", out)
+	if !containsStr(out, "shared_tag_count=2") {
+		t.Errorf("warn output missing shared_tag_count=2, got: %s", out)
+	}
+	if containsStr(out, "testing") {
+		t.Errorf("warn output must not carry shared tag values, got: %s", out)
 	}
 	// [F1213-05] the model-given title is never logged under any key, only its
 	// byte length.
