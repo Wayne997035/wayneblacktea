@@ -283,8 +283,9 @@ func prepareAutoHandoffTranscript(transcript []ai.Message) error {
 		// marker ("[END UNTRUSTED" + token becomes "[END UNTRUSTED[REDACTED:...]",
 		// and "[" is a word boundary), so the text that is neutralised must
 		// already be the text that is sent. buildPromptText redacts again
-		// downstream; that second pass cannot complete a marker either
-		// (TestRedactThenNeutralizeLeavesNoFence checks it).
+		// downstream; [F1214-07] redact.ForLLM returns a fixed point, so that
+		// second pass changes nothing (TestForLLM_Idempotent), and
+		// TestRedactThenNeutralizeLeavesNoFence checks no marker survives it.
 		msg.Content = fmt.Sprintf(untrustedTranscriptBeginFmt, i+1) +
 			safetext.NeutralizePromptFence(redact.ForLLM(msg.Content), safetext.FenceUntrusted) +
 			untrustedTranscriptEnd

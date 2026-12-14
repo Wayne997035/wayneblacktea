@@ -76,13 +76,32 @@ var orderedPatterns = []pattern{
 //
 // The function MUST stay cheap (called per-tool-invocation in the MCP
 // middleware path); regexes are compiled once at package init.
+//
+// [F1214-07] The result is a fixed point: ForLLM(ForLLM(s)) == ForLLM(s).
+// Callers redact the same text twice (the auto-handoff handler, then the
+// summarizer) and rely on the second pass changing nothing. One pass is not
+// enough: a later rule's placeholder can complete an earlier rule's match
+// ("x://a" + "[REDACTED:kv-secret]" + "'@h" is user:pass@host to the dsn
+// rule). So the whole list is reapplied until the output stops changing. It
+// converges: every extra dsn match consumes a "://" from the input and no
+// placeholder contains one. Text with nothing to redact costs one pass.
 func ForLLM(s string) string {
 	if s == "" {
 		return s
 	}
 	out := s
-	for _, p := range orderedPatterns {
-		out = p.re.ReplaceAllString(out, p.label)
+	for range maxRedactPasses {
+		prev := out
+		for _, p := range orderedPatterns {
+			out = p.re.ReplaceAllString(out, p.label)
+		}
+		if out == prev {
+			break
+		}
 	}
 	return out
 }
+
+// maxRedactPasses bounds ForLLM's fixed-point loop. Reaching it would mean a
+// rule keeps rewriting its own output; TestForLLM_Idempotent fails then.
+const maxRedactPasses = 8

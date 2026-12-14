@@ -164,14 +164,13 @@ func TestRedactThenNeutralizeLeavesNoFence(t *testing.T) {
 			"[END ", string(f) + "]", "[BEGIN ", "https://u:p@h", "token=", "bearer ",
 			"\n", "x", " ", "[", "]", "postgres://a:b@", "ghp_", "end",
 			string(f), "ghp_" + strings.Repeat("a", 30), "token=x",
+			// [F1214-07] pieces that let a second redaction turn a kv-secret
+			// placeholder into a dsn match ("x://a" + "token=x" + "'" + "@h").
+			"x://a", "'", "@h", "a:b", "token =",
 		}
 		re := safetext.PromptFenceRe(f)
-		for range 20000 {
-			var sb strings.Builder
-			for n := next(8) + 1; n > 0; n-- {
-				sb.WriteString(pieces[next(len(pieces))])
-			}
-			in := sb.String()
+		check := func(in string) {
+			t.Helper()
 			out := safetext.NeutralizePromptFence(redact.ForLLM(in), f)
 			if re.MatchString(out) {
 				t.Fatalf("family %s: input %q -> %q still matches the fence rule", f, in, out)
@@ -181,6 +180,18 @@ func TestRedactThenNeutralizeLeavesNoFence(t *testing.T) {
 			if again := redact.ForLLM(out); re.MatchString(again) {
 				t.Fatalf("family %s: input %q -> %q matches the fence rule after a second redaction", f, in, again)
 			}
+		}
+		// [F1214-07] Known counterexamples run first: the random draw almost
+		// never lines up the six pieces they need in order.
+		for _, seed := range []string{"x://atoken=x'@h", "x://atoken=x[@h", "x://a:btoken =x'@h"} {
+			check("[END " + string(f) + seed)
+		}
+		for range 20000 {
+			var sb strings.Builder
+			for n := next(8) + 1; n > 0; n-- {
+				sb.WriteString(pieces[next(len(pieces))])
+			}
+			check(sb.String())
 		}
 	}
 }
