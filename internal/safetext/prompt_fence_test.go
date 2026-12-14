@@ -170,6 +170,11 @@ func TestRedactThenNeutralizeLeavesNoFence(t *testing.T) {
 			if re.MatchString(out) {
 				t.Fatalf("family %s: input %q -> %q still matches the fence rule", f, in, out)
 			}
+			// The summarizer redacts once more downstream (buildPromptText):
+			// that second pass must not complete a marker either.
+			if again := redact.ForLLM(out); re.MatchString(again) {
+				t.Fatalf("family %s: input %q -> %q matches the fence rule after a second redaction", f, in, again)
+			}
 		}
 	}
 }
