@@ -609,6 +609,7 @@ func TestNormalizeURLInput(t *testing.T) {
 		{"\ufe0fhttps://x", "https://x"},
 		{"\u034fhttps://x", "https://x"},
 		{"\u2800https://x", "https://x"},
+		{"\x00https://x", "https://x"},
 		{"<\u115fhttps://x>", "https://x"},
 		{"<Https://x/a?b>", "https://x/a?b"},
 		{"https://x", "https://x"},
