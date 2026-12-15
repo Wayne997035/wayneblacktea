@@ -143,10 +143,11 @@ var reservedAuditActions = map[string]bool{
 //     their base letter and folds compatibility variants (fullwidth ASCII,
 //     etc.) onto their canonical form.
 //  3. A whitelist keeps only runes classified Letter/Number/Punct/Symbol,
-//     then additionally drops Other_Default_Ignorable_Code_Point runes and
-//     U+2800 (braille blank, which renders invisible but isn't flagged
-//     Cf/Mn/ODI) — this is a whitelist of visible-character categories, not
-//     an enumerated denylist, because every prior version of this function
+//     then additionally drops Other_Default_Ignorable_Code_Point runes,
+//     U+2800 (braille blank) and U+1D159 (musical null notehead)
+//     [F1215-07], which render invisible but aren't flagged Cf/Mn/ODI —
+//     this is a whitelist of visible-character categories, not an
+//     enumerated denylist, because every prior version of this function
 //     was bypassed by a category the denylist hadn't enumerated yet.
 //  4. The result is folded to lowercase.
 func canonicalAuditAction(action string) string {
@@ -172,12 +173,13 @@ func canonFromDecomposed(s string) string {
 
 // droppedByCanon reports whether canonicalAuditAction's step 3 discards r:
 // anything outside Letter/Number/Punct/Symbol, plus
-// Other_Default_Ignorable_Code_Point runes and U+2800 [F1125-03].
+// Other_Default_Ignorable_Code_Point runes, U+2800 [F1125-03] and U+1D159
+// [F1215-07].
 func droppedByCanon(r rune) bool {
 	if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsPunct(r) && !unicode.IsSymbol(r) {
 		return true
 	}
-	return unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r == 0x2800
+	return unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r == 0x2800 || r == 0x1D159
 }
 
 // spacingCompatToPlaceholder returns action after NFKD with every rune that
@@ -365,7 +367,7 @@ func containsBidiControl(s string) bool {
 // for m) are not folded; homoglyphs outside Latin/Cyrillic/Greek/Common (e.g.
 // some Armenian letters) are not caught; and glyphs that render blank
 // without carrying Other_Default_Ignorable_Code_Point are not caught beyond
-// the U+2800 exclusion in droppedByCanon; spacing combining marks (Mc) are
+// U+2800 and U+1D159 in droppedByCanon; spacing combining marks (Mc) are
 // dropped like other marks, so one that draws a visible glyph on its own is
 // not caught unless a visible Mn/Me directly follows it after NFKD (canonical
 // reordering moves a following mark of lower nonzero combining class in

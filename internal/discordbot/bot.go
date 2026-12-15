@@ -447,14 +447,16 @@ func normalizeURLInput(s string) string {
 
 // trimIgnorable drops leading and trailing characters that do not show:
 // space, control and format characters (Cc, Cf), other default-ignorable code
-// points, variation selectors and the blank braille pattern U+2800.
-// [F1215-03] [F1215-05] Text copied from a page can carry them; TrimSpace
-// leaves them, and a URL behind one takes the text path, which echoes the
-// whole input, token included. Combining marks (Mn) are left alone: a URL can
-// end in a decomposed accented letter, and dropping the mark changes the URL.
+// points, variation selectors, the blank braille pattern U+2800 and the
+// musical null notehead U+1D159.
+// [F1215-03] [F1215-05] [F1215-06] Text copied from a page can carry them;
+// TrimSpace leaves them, and a URL behind one takes the text path, which
+// echoes the whole input, token included. Combining marks (Mn) are left
+// alone: a URL can end in a decomposed accented letter, and dropping the mark
+// changes the URL.
 func trimIgnorable(s string) string {
 	return strings.TrimFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || r == 0x2800 ||
+		return unicode.IsSpace(r) || r == 0x2800 || r == 0x1D159 ||
 			unicode.In(r, unicode.Cc, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 	})
 }
