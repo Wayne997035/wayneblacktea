@@ -536,6 +536,7 @@ func TestRunSaveAnyway_URLTitleHasNoSecrets(t *testing.T) {
 		{"https://u:p@example.com/a/data&api_key=SECRET", "https://u:p@example.com/a/data&api_key=SECRET"},
 		{"Https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"},
 		{"\u200bhttps://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"}, // [F1215-03]
+		{"\u3164https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"}, // [F1215-05]
 	}
 	for _, tc := range cases {
 		t.Run(tc.in, func(t *testing.T) {
@@ -562,9 +563,36 @@ func TestRunSaveAnyway_URLTitleHasNoSecrets(t *testing.T) {
 	}
 }
 
-// TestNormalizeURLInput pins [F1214-11] and [F1215-03]: only surrounding
-// space and invisible format characters (U+200B, U+FEFF, U+2060), Discord's
-// angle brackets around an http(s) URL and the scheme's letter case change.
+// TestRunSaveAnyway_TextKeepsTypedCharacters pins [F1215-04]: text that is
+// not a URL is saved as typed, less surrounding space; format characters
+// that carry meaning (a flag's tag characters, a right-to-left mark) stay.
+func TestRunSaveAnyway_TextKeepsTypedCharacters(t *testing.T) {
+	for _, in := range []string{
+		"hi \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F",
+		"שלום\u200f",
+	} {
+		t.Run(in, func(t *testing.T) {
+			var sent map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				w.WriteHeader(http.StatusCreated)
+			}))
+			defer srv.Close()
+
+			newTestBot(srv.URL).runSaveAnyway("  " + in + "  ")
+			if sent["content"] != in {
+				t.Errorf("saved content = %q, want %q", sent["content"], in)
+			}
+		})
+	}
+}
+
+// TestNormalizeURLInput pins [F1214-11], [F1215-03], [F1215-04] and
+// [F1215-05]: a URL behind surrounding space or characters that do not show
+// (format characters, other default-ignorables, variation selectors, U+2800)
+// loses them, Discord's angle brackets and its scheme's letter case;
+// any other text loses only surrounding space, so a flag's tag characters
+// or a right-to-left mark stay as typed.
 func TestNormalizeURLInput(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"Https://x", "https://x"},
@@ -573,7 +601,15 @@ func TestNormalizeURLInput(t *testing.T) {
 		{"\u200bhttps://x", "https://x"},
 		{"\ufeffHttps://x/a?b\u2060", "https://x/a?b"},
 		{"<\u200bhttps://x>", "https://x"},
-		{"\u200b看這個 https://x", "看這個 https://x"},
+		{"\u200b看這個 https://x", "\u200b看這個 https://x"},
+		{"hi \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", "hi \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"},
+		{" שלום\u200f ", "שלום\u200f"},
+		{"\u0600123", "\u0600123"},
+		{"\u3164https://x", "https://x"},
+		{"\ufe0fhttps://x", "https://x"},
+		{"\u034fhttps://x", "https://x"},
+		{"\u2800https://x", "https://x"},
+		{"<\u115fhttps://x>", "https://x"},
 		{"<Https://x/a?b>", "https://x/a?b"},
 		{"https://x", "https://x"},
 		{"ftp://x", "ftp://x"},
