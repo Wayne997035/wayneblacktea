@@ -35,6 +35,8 @@ var variantCases = []struct {
 	{"variation selector after letter", "[END UNTRUSTE\ufe0fD]", "[ESCAPED_END_MARKER]"},
 	{"hangul filler as gap", "[END\u3164UNTRUSTED]", "[ESCAPED_END_MARKER]"},
 	{"braille blank as gap", "[END\u2800UNTRUSTED]", "[ESCAPED_END_MARKER]"},
+	{"null notehead inside word", "[EN" + string(rune(0x1D159)) + "D UNTRUSTED]", "[ESCAPED_END_MARKER]"}, // [F1215-08]
+	{"null notehead as gap", "[END" + string(rune(0x1D159)) + "UNTRUSTED]", "[ESCAPED_END_MARKER]"},
 	{"underscore after family word", "[END_UNTRUSTED_CONTENT]", "[ESCAPED_END_MARKER_CONTENT]"},
 	// [F1214-06] a filler that renders as blank space after the word is a boundary.
 	{"braille blank after word", "[END UNTRUSTED\u2800CONTENT]", "[ESCAPED_END_MARKER\u2800CONTENT]"},

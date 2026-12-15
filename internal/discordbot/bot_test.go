@@ -537,6 +537,8 @@ func TestRunSaveAnyway_URLTitleHasNoSecrets(t *testing.T) {
 		{"Https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"},
 		{"\u200bhttps://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"}, // [F1215-03]
 		{"\u3164https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"}, // [F1215-05]
+		// [F1215-06]
+		{string(rune(0x1D159)) + "https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.in, func(t *testing.T) {
@@ -591,12 +593,12 @@ func TestRunSaveAnyway_TextKeepsTypedCharacters(t *testing.T) {
 	}
 }
 
-// TestNormalizeURLInput pins [F1214-11], [F1215-03], [F1215-04] and
-// [F1215-05]: a URL behind surrounding space or characters that do not show
-// (format characters, other default-ignorables, variation selectors, U+2800)
-// loses them, Discord's angle brackets and its scheme's letter case;
-// any other text loses only surrounding space, so a flag's tag characters
-// or a right-to-left mark stay as typed.
+// TestNormalizeURLInput pins [F1214-11], [F1215-03], [F1215-04], [F1215-05]
+// and [F1215-06]: a URL behind surrounding space or characters that do not
+// show (format characters, other default-ignorables, variation selectors,
+// U+2800, U+1D159) loses them, Discord's angle brackets and its scheme's
+// letter case; any other text loses only surrounding space, so a flag's tag
+// characters or a right-to-left mark stay as typed.
 func TestNormalizeURLInput(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"Https://x", "https://x"},
@@ -615,6 +617,9 @@ func TestNormalizeURLInput(t *testing.T) {
 		{"\u2800https://x", "https://x"},
 		{"\x00https://x", "https://x"},
 		{"<\u115fhttps://x>", "https://x"},
+		{string(rune(0x1D159)) + "https://x", "https://x"}, // [F1215-06]
+		{"<https://x>" + string(rune(0x1D159)), "https://x"},
+		{string(rune(0x1D159)) + "看這個", string(rune(0x1D159)) + "看這個"},
 		{"<Https://x/a?b>", "https://x/a?b"},
 		{"https://x", "https://x"},
 		{"ftp://x", "ftp://x"},
