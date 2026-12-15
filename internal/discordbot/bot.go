@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -427,14 +428,24 @@ func hostOf(raw string) string {
 // matters beyond the check: saveKnowledge and the knowledge API accept only
 // "http://" and "https://". Anything else is returned trimmed.
 func normalizeURLInput(s string) string {
-	s = strings.TrimSpace(s)
+	s = trimInvisible(s)
 	if len(s) >= 2 && s[0] == '<' && s[len(s)-1] == '>' {
-		if inner, ok := lowerHTTPScheme(s[1 : len(s)-1]); ok {
+		if inner, ok := lowerHTTPScheme(trimInvisible(s[1 : len(s)-1])); ok {
 			return inner
 		}
 	}
 	out, _ := lowerHTTPScheme(s)
 	return out
+}
+
+// trimInvisible drops leading and trailing space and invisible format
+// characters (Unicode Cf: U+200B, U+FEFF, U+2060 …). [F1215-03] Text copied
+// from a page can carry them; TrimSpace leaves them, and a URL behind one takes
+// the text path, which echoes the whole input, token included.
+func trimInvisible(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+	})
 }
 
 // lowerHTTPScheme returns s with a leading "http://" or "https://", in any
