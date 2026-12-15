@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -420,21 +421,44 @@ func hostOf(raw string) string {
 	return h
 }
 
-// normalizeURLInput trims s and, when what is left is an http(s) URL, drops
-// Discord's preview-suppressing angle brackets and lower-cases the scheme.
-// [F1214-11] "Https://…" and "<https://…>" are URLs; without this they take
-// the text path, whose title is the input itself, query included. Lower-case
-// matters beyond the check: saveKnowledge and the knowledge API accept only
-// "http://" and "https://". Anything else is returned trimmed.
+// normalizeURLInput trims surrounding space from s and, when s is an http(s)
+// URL, also drops Discord's preview-suppressing angle brackets and
+// lower-cases the scheme. [F1214-11] "Https://…" and "<https://…>" are URLs;
+// without this they take the text path, whose title is the input itself,
+// query included. Lower-case matters beyond the check: saveKnowledge and the
+// knowledge API accept only "http://" and "https://".
+// [F1215-04] Characters that do not show are dropped only to decide whether s
+// is a URL; any other text is returned as typed, less surrounding space,
+// because some of them carry meaning (a flag's tag characters, a
+// right-to-left mark, U+0600).
 func normalizeURLInput(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) >= 2 && s[0] == '<' && s[len(s)-1] == '>' {
-		if inner, ok := lowerHTTPScheme(s[1 : len(s)-1]); ok {
+	t := trimIgnorable(s)
+	if len(t) >= 2 && t[0] == '<' && t[len(t)-1] == '>' {
+		if inner, ok := lowerHTTPScheme(trimIgnorable(t[1 : len(t)-1])); ok {
 			return inner
 		}
 	}
-	out, _ := lowerHTTPScheme(s)
-	return out
+	if out, ok := lowerHTTPScheme(t); ok {
+		return out
+	}
+	return s
+}
+
+// trimIgnorable drops leading and trailing characters that do not show:
+// space, control and format characters (Cc, Cf), other default-ignorable code
+// points, variation selectors, the blank braille pattern U+2800 and the
+// musical null notehead U+1D159.
+// [F1215-03] [F1215-05] [F1215-06] Text copied from a page can carry them;
+// TrimSpace leaves them, and a URL behind one takes the text path, which
+// echoes the whole input, token included. Combining marks (Mn) are left
+// alone: a URL can end in a decomposed accented letter, and dropping the mark
+// changes the URL.
+func trimIgnorable(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || r == 0x2800 || r == 0x1D159 ||
+			unicode.In(r, unicode.Cc, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+	})
 }
 
 // lowerHTTPScheme returns s with a leading "http://" or "https://", in any

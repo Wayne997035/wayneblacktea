@@ -267,15 +267,17 @@ func TestPageText_NoTitleUsesURLWithoutSecrets(t *testing.T) {
 	}
 }
 
-// TestDisplayURL pins [F1214-11]: scheme and host (port kept), at most 80
-// bytes; "<url>" for input that does not parse or has an implausible host.
+// TestDisplayURL pins [F1214-11]: scheme and host (port kept), cut to 80
+// bytes plus an ellipsis; "<url>" for input that does not parse or has an
+// implausible host. [F1215-01] The long-host want is spelled out (the first
+// 80 bytes are "https://" and 72 a's) rather than computed with truncate.
 func TestDisplayURL(t *testing.T) {
 	long := "https://" + strings.Repeat("a", 200) + ".example"
 	cases := []struct{ name, in, want string }{
 		{"userinfo, path, query and fragment dropped", "https://u:p@example.com:8443/a?token=SECRET#f", "https://example.com:8443"},
 		{"query in the path after a missing ?", "https://api.example.com/v1/data&api_key=SECRET", "https://api.example.com"},
 		{"internationalised host kept as typed", "https://例え.jp/x", "https://例え.jp"},
-		{"long host cut like truncate", long + "/x", truncate(long, 80)},
+		{"long host cut to 80 bytes plus an ellipsis", long + "/x", "https://" + strings.Repeat("a", 72) + "…"},
 		{"does not parse", "http://[::1/a", "<url>"},
 		{"implausible host", "https://example.com&token=SECRET", "<url>"},
 	}

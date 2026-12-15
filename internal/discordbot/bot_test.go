@@ -30,20 +30,28 @@ func redactBCaptureSlog(t *testing.T) *bytes.Buffer {
 // whatever field url.Parse puts a query in (the "?" missing, it lands in the
 // host or an IPv6 zone), the reply shown to the Discord user carries no part
 // of it. None of these inputs reaches DNS.
+//
+// [F1215-02] Each reply is the fixed text for its refusal, so neither refusal
+// can lean on the later error scrubbing: the first and fourth inputs do not
+// parse (url.Parse rejects them); the rest parse but have a host no host
+// can have.
 func TestRunAnalyze_FetchErrorReplyHasNoQuery(t *testing.T) {
-	for _, in := range []string{
-		"http://[::1/a'&token=SECRET",
-		"https://api.example.com&api_key=SECRET",
-		"https://user:pw@example.com&token=SECRET",
-		"https://[fe80::1&token=SECRET]",
-		"https://[fe80::1%25en0&token=SECRET]/x",
-		"https://h<SECRET>.example",
-		"Https://api.example.com&api_key=SECRET",
-	} {
-		t.Run(in, func(t *testing.T) {
-			got := newTestBot("").runAnalyze(in)
-			if !strings.HasPrefix(got, "Fetch failed:") {
-				t.Fatalf("want a fetch failure reply, got: %q", got)
+	unparsable := "Fetch failed: " + errUnparsableURL.Error()
+	implausible := "Fetch failed: " + errImplausibleHost.Error()
+	cases := []struct{ in, want string }{
+		{"http://[::1/a'&token=SECRET", unparsable},
+		{"https://api.example.com&api_key=SECRET", implausible},
+		{"https://user:pw@example.com&token=SECRET", implausible},
+		{"https://[fe80::1&token=SECRET]", unparsable},
+		{"https://[fe80::1%25en0&token=SECRET]/x", implausible},
+		{"https://h<SECRET>.example", implausible},
+		{"Https://api.example.com&api_key=SECRET", implausible},
+	}
+	for _, tc := range cases {
+		t.Run(tc.in, func(t *testing.T) {
+			got := newTestBot("").runAnalyze(tc.in)
+			if got != tc.want {
+				t.Errorf("reply = %q, want %q", got, tc.want)
 			}
 			for _, leak := range []string{"token=", "api_key", "SECRET", "'&"} {
 				if strings.Contains(got, leak) {
@@ -61,6 +69,7 @@ func TestRunAnalyze_URLInputIsNormalisedBeforeFetch(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"  Https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"},
 		{"<https://example.com/a?b=c>", "https://example.com/a?b=c"},
+		{"\ufeffhttps://example.com/a?b=c", "https://example.com/a?b=c"}, // [F1215-03]
 	}
 	for _, tc := range cases {
 		t.Run(tc.in, func(t *testing.T) {
@@ -526,6 +535,10 @@ func TestRunSaveAnyway_URLTitleHasNoSecrets(t *testing.T) {
 	cases := []struct{ in, saved string }{
 		{"https://u:p@example.com/a/data&api_key=SECRET", "https://u:p@example.com/a/data&api_key=SECRET"},
 		{"Https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"},
+		{"\u200bhttps://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"}, // [F1215-03]
+		{"\u3164https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"}, // [F1215-05]
+		// [F1215-06]
+		{string(rune(0x1D159)) + "https://u:p@example.com/a?token=SECRET", "https://u:p@example.com/a?token=SECRET"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.in, func(t *testing.T) {
@@ -552,13 +565,61 @@ func TestRunSaveAnyway_URLTitleHasNoSecrets(t *testing.T) {
 	}
 }
 
-// TestNormalizeURLInput pins [F1214-11]: only surrounding space, Discord's
-// angle brackets around an http(s) URL and the scheme's letter case change.
+// englandFlag is the England flag emoji: U+1F3F4 and six tag characters,
+// which are format characters (Cf).
+const englandFlag = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+
+// TestRunSaveAnyway_TextKeepsTypedCharacters pins [F1215-04]: text that is
+// not a URL is saved as typed, less surrounding space; format characters
+// that carry meaning (a flag's tag characters, a right-to-left mark) stay.
+func TestRunSaveAnyway_TextKeepsTypedCharacters(t *testing.T) {
+	for _, in := range []string{
+		"hi " + englandFlag,
+		"שלום\u200f",
+	} {
+		t.Run(in, func(t *testing.T) {
+			var sent map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				w.WriteHeader(http.StatusCreated)
+			}))
+			defer srv.Close()
+
+			newTestBot(srv.URL).runSaveAnyway("  " + in + "  ")
+			if sent["content"] != in {
+				t.Errorf("saved content = %q, want %q", sent["content"], in)
+			}
+		})
+	}
+}
+
+// TestNormalizeURLInput pins [F1214-11], [F1215-03], [F1215-04], [F1215-05]
+// and [F1215-06]: a URL behind surrounding space or characters that do not
+// show (format characters, other default-ignorables, variation selectors,
+// U+2800, U+1D159) loses them, Discord's angle brackets and its scheme's
+// letter case; any other text loses only surrounding space, so a flag's tag
+// characters or a right-to-left mark stay as typed.
 func TestNormalizeURLInput(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"Https://x", "https://x"},
 		{"HTTP://x/A?B", "http://x/A?B"},
 		{"  https://x  ", "https://x"},
+		{"\u200bhttps://x", "https://x"},
+		{"\ufeffHttps://x/a?b\u2060", "https://x/a?b"},
+		{"<\u200bhttps://x>", "https://x"},
+		{"\u200b看這個 https://x", "\u200b看這個 https://x"},
+		{"hi " + englandFlag, "hi " + englandFlag},
+		{" שלום\u200f ", "שלום\u200f"},
+		{"\u0600123", "\u0600123"},
+		{"\u3164https://x", "https://x"},
+		{"\ufe0fhttps://x", "https://x"},
+		{"\u034fhttps://x", "https://x"},
+		{"\u2800https://x", "https://x"},
+		{"\x00https://x", "https://x"},
+		{"<\u115fhttps://x>", "https://x"},
+		{string(rune(0x1D159)) + "https://x", "https://x"}, // [F1215-06]
+		{"<https://x>" + string(rune(0x1D159)), "https://x"},
+		{string(rune(0x1D159)) + "看這個", string(rune(0x1D159)) + "看這個"},
 		{"<Https://x/a?b>", "https://x/a?b"},
 		{"https://x", "https://x"},
 		{"ftp://x", "ftp://x"},

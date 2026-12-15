@@ -7,7 +7,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 )
 
-// TestIsReservedAuditAction_Variants is F191-14's unit-level proof: 40
+// TestIsReservedAuditAction_Variants is F191-14's unit-level proof: 41
 // disguised spellings of the three reserved audit action names must still
 // be rejected, and 14 strings that merely resemble a reserved name must not
 // be. Pure unit test, no DB — gtd.IsReservedAuditAction takes no store
@@ -41,7 +41,7 @@ func TestIsReservedAuditAction_Variants(t *testing.T) {
 		// invisible characters, one position each — the whitelist in
 		// canonicalAuditAction drops anything that isn't
 		// Letter/Number/Punct/Symbol outright (covers most of these), plus
-		// an explicit Other_Default_Ignorable_Code_Point + U+2800 exclusion
+		// an explicit Other_Default_Ignorable_Code_Point + U+2800 + U+1D159 exclusion
 		// for the handful that are Letter/Symbol category but still render
 		// invisibly.
 		{"U+200B suffix (zero width space)", projectDeleted + string(rune(0x200B))},
@@ -53,6 +53,7 @@ func TestIsReservedAuditAction_Variants(t *testing.T) {
 		{"U+1160 prefix (Hangul jungseong filler, Lo + ODI)", string(rune(0x1160)) + projectDeleted},
 		{"U+FFA0 middle (halfwidth Hangul filler, Lo + ODI)", "project_" + string(rune(0xFFA0)) + "deleted"},
 		{"U+2800 suffix (braille blank, explicit exclusion — not Cf/Mn/ODI)", projectDeleted + string(rune(0x2800))},
+		{"U+1D159 suffix (musical symbol null notehead, explicit exclusion like U+2800) [F1215-07]", projectDeleted + string(rune(0x1D159))},
 		{"U+00AD middle (soft hyphen)", "project_" + string(rune(0xAD)) + "deleted"},
 		{"U+FE0F suffix (variation selector-16)", projectDeleted + string(rune(0xFE0F))},
 		{"U+200A suffix (hair space)", projectDeleted + string(rune(0x200A))},
@@ -109,8 +110,8 @@ func TestIsReservedAuditAction_Variants(t *testing.T) {
 		{"Chinese sentence containing the literal reserved name as a substring", "修正 project_deleted 稽核"},
 	}
 
-	if len(trueCases) != 40 {
-		t.Fatalf("trueCases has %d entries, want 40 (see SEC-PR191-R2-01 acceptance)", len(trueCases))
+	if len(trueCases) != 41 {
+		t.Fatalf("trueCases has %d entries, want 41 (SEC-PR191-R2-01 acceptance plus [F1215-07])", len(trueCases))
 	}
 	if len(falseCases) != 14 {
 		t.Fatalf("falseCases has %d entries, want 14 (see SEC-PR191-R2-01 acceptance)", len(falseCases))

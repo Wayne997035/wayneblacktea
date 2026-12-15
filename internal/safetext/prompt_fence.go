@@ -53,10 +53,11 @@ func init() {
 // marker, or in the gap after BEGIN / END, without changing which letters a
 // model reads: format characters (\p{Cf}: zero width space and joiners, word
 // joiner, BOM), non-spacing marks that attach to the previous letter (\p{Mn}:
-// combining grapheme joiner, variation selectors, accents) and the Hangul /
+// combining grapheme joiner, variation selectors, accents), the Hangul /
 // Braille fillers U+115F, U+1160, U+3164, U+FFA0 and U+2800, which render as
-// blank space.
-const invisible = `\p{Cf}\p{Mn}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}`
+// blank space, and the musical null notehead U+1D159, which draws nothing
+// [F1215-08].
+const invisible = `\p{Cf}\p{Mn}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}\x{1D159}`
 
 // fenceWord renders a word so every letter matches ASCII upper / lower case
 // and the full-width forms, with invisible characters allowed between letters.
@@ -89,8 +90,8 @@ func fenceWord(w string) string {
 // [F1214-06] Only zero-width characters (Cf, Mn) are skipped before the
 // boundary; the fillers render as blank space, so they are the boundary
 // ("[END UNTRUSTED" + U+2800 + "CONTENT]" reads as the analyzer's real end
-// marker). U+2800 is So and already falls in the negated class; the other
-// four are letters (Lo) and are listed.
+// marker). U+2800 and U+1D159 are So and already fall in the negated class;
+// the other four are letters (Lo) and are listed.
 // It is spelled out (not \b) because RE2's \b is ASCII-only and would fail
 // after a full-width final letter; the boundary character is consumed by the
 // match but never replaced.
