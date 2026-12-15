@@ -9,7 +9,10 @@
 // regex is better than nothing — coverage > precision.
 package redact
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // pattern bundles a compiled regex with the placeholder used for matches.
 type pattern struct {
@@ -76,13 +79,33 @@ var orderedPatterns = []pattern{
 //
 // The function MUST stay cheap (called per-tool-invocation in the MCP
 // middleware path); regexes are compiled once at package init.
+//
+// [F1214-07] The result is a fixed point: ForLLM(ForLLM(s)) == ForLLM(s).
+// Callers redact the same text twice (the auto-handoff handler, then the
+// summarizer) and rely on the second pass changing nothing. One pass is not
+// enough: a later rule's placeholder can complete an earlier rule's match
+// ("x://a" + "[REDACTED:kv-secret]" + "'@h" is user:pass@host to the dsn
+// rule). So the whole list is reapplied until the output stops changing.
+// Only the dsn rule can match text that an earlier pass produced (no other
+// rule's trigger word is followed by "=", ":" or a space inside a
+// placeholder), and each dsn match consumes a "://" that no placeholder puts
+// back. So after the first pass, every pass that still changes the text
+// removes at least one "://": strings.Count(s, "://") + 2 passes always reach
+// the fixed point. Text with nothing to redact costs one pass; text with
+// something to redact costs at least two (the last one confirms no change).
 func ForLLM(s string) string {
 	if s == "" {
 		return s
 	}
 	out := s
-	for _, p := range orderedPatterns {
-		out = p.re.ReplaceAllString(out, p.label)
+	for range strings.Count(s, "://") + 2 {
+		prev := out
+		for _, p := range orderedPatterns {
+			out = p.re.ReplaceAllString(out, p.label)
+		}
+		if out == prev {
+			break
+		}
 	}
 	return out
 }

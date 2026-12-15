@@ -161,6 +161,41 @@ func TestScrubURLErr_Table(t *testing.T) {
 			in:   `parse "http://[::1/?token=SECRET": missing ']' in host`,
 			want: `parse "<url>": missing ']' in host`,
 		},
+		// [F1214-03] url.Error and url.Parse quote the URL with %q: a single
+		// quote, an escaped double quote or a space inside it must not stop
+		// the scrub halfway (texts below are real url.Parse / url.Error output).
+		{
+			name: "quoted url with a single quote",
+			in:   `parse "http://[::1/a'&token=SECRET": missing ']' in host`,
+			want: `parse "<url>": missing ']' in host`,
+		},
+		{
+			name: "quoted url with an escaped double quote",
+			in:   `parse "http://[::1/a\"b?token=SECRET": missing ']' in host`,
+			want: `parse "<url>": missing ']' in host`,
+		},
+		{
+			name: "quoted url with a space, and a quoted space after it",
+			in:   `parse "http://h ex/a?token=SECRET": invalid character " " in host name`,
+			want: `parse "<url>": invalid character " " in host name`,
+		},
+		{
+			name: "url.Error with all three in a parseable url keeps the host",
+			in:   `Get "http://h.example/a'b\"c d?token=SECRET": dial tcp: i/o timeout`,
+			want: `Get "h.example": dial tcp: i/o timeout`,
+		},
+		// [F1214-10] A missing "?" puts the query in the port position, and
+		// url.Parse quotes it separately (real url.Parse output below).
+		{
+			name: "token parsed as a port",
+			in:   `parse "https://example.com:8443&token=SECRET": invalid port ":8443&token=SECRET" after host`,
+			want: `parse "<url>": invalid port "<port>" after host`,
+		},
+		{
+			name: "token parsed as a port, with an escaped quote",
+			in:   `parse "https://example.com:84\"x&token=SECRET": invalid port ":84\"x&token=SECRET" after host`,
+			want: `parse "<url>": invalid port "<port>" after host`,
+		},
 		{
 			name: "error without a url is returned unchanged",
 			in:   "dial tcp 8.8.8.8:80: i/o timeout",
@@ -189,4 +224,66 @@ func TestScrubURLErr_Table(t *testing.T) {
 			t.Errorf("scrubURLErr(nil) = %v, want nil", got)
 		}
 	})
+}
+
+// TestPlausibleHost pins [F1214-11]: a host passes only when every rune can be
+// part of a host name (letters, digits, combining marks, '.', '-', '_'), or it
+// is an IP literal with such a zone; a query folded into it fails.
+func TestPlausibleHost(t *testing.T) {
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{"example.com", true},
+		{"my_host.example", true},
+		{"例え.jp", true},
+		{"उदाहरण.भारत", true},
+		{"example.com.", true},
+		{"fe80::1%eth0", true},
+		{"", true},
+		{"example.com&token=SECRET", false},
+		{"fe80::1%en0&token=SECRET", false},
+		{"h<S>.example", false},
+		{"a b", false},
+		{"a/b", false},
+	}
+	for _, tc := range cases {
+		if got := plausibleHost(tc.host); got != tc.want {
+			t.Errorf("plausibleHost(%q) = %v, want %v", tc.host, got, tc.want)
+		}
+	}
+}
+
+// TestPageText_NoTitleUsesURLWithoutSecrets pins [F1214-11]: a page with no
+// <title> gets scheme and host as its title, never the URL's userinfo, path
+// or query; a page with a <title> keeps it.
+func TestPageText_NoTitleUsesURLWithoutSecrets(t *testing.T) {
+	const raw = "https://u:p@example.com:8443/a/b?token=SECRET#frag" //nolint:gosec // G101: test fixture
+	if title, _ := pageText("<html><body><p>enough text</p></body></html>", raw); title != "https://example.com:8443" {
+		t.Errorf("no-<title> page: title = %q, want %q", title, "https://example.com:8443")
+	}
+	if title, _ := pageText("<html><head><title>Real title</title></head><body>x</body></html>", raw); title != "Real title" {
+		t.Errorf("page with <title>: title = %q, want %q", title, "Real title")
+	}
+}
+
+// TestDisplayURL pins [F1214-11]: scheme and host (port kept), at most 80
+// bytes; "<url>" for input that does not parse or has an implausible host.
+func TestDisplayURL(t *testing.T) {
+	long := "https://" + strings.Repeat("a", 200) + ".example"
+	cases := []struct{ name, in, want string }{
+		{"userinfo, path, query and fragment dropped", "https://u:p@example.com:8443/a?token=SECRET#f", "https://example.com:8443"},
+		{"query in the path after a missing ?", "https://api.example.com/v1/data&api_key=SECRET", "https://api.example.com"},
+		{"internationalised host kept as typed", "https://例え.jp/x", "https://例え.jp"},
+		{"long host cut like truncate", long + "/x", truncate(long, 80)},
+		{"does not parse", "http://[::1/a", "<url>"},
+		{"implausible host", "https://example.com&token=SECRET", "<url>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := displayURL(tc.in); got != tc.want {
+				t.Errorf("displayURL(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
 }

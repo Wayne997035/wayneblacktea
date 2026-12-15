@@ -260,10 +260,11 @@ func untrusted(s string) string {
 }
 
 // escapeUntrusted neutralises an embedded BEGIN / END UNTRUSTED marker in
-// user-authored content (any case, spacing, separator, full-width or
-// zero-width variant) so a crafted decision title (etc.) cannot close the
+// user-authored content so a crafted decision title (etc.) cannot close the
 // boundary block early and inject instructions into the trusted prompt
-// context. [F1213-63] Delegates to the shared helper; no private copy.
+// context. [F1213-63] Delegates to the shared helper; no private copy. The
+// variants it recognises, and the ones it does not, are listed on
+// safetext.promptFencePattern.
 func escapeUntrusted(s string) string {
 	return safetext.NeutralizePromptFence(s, safetext.FenceUntrusted)
 }

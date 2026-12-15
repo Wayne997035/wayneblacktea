@@ -49,14 +49,22 @@ func init() {
 	}
 }
 
+// [F1214-01] invisible lists characters that can sit between the letters of a
+// marker, or in the gap after BEGIN / END, without changing which letters a
+// model reads: format characters (\p{Cf}: zero width space and joiners, word
+// joiner, BOM), non-spacing marks that attach to the previous letter (\p{Mn}:
+// combining grapheme joiner, variation selectors, accents) and the Hangul /
+// Braille fillers U+115F, U+1160, U+3164, U+FFA0 and U+2800, which render as
+// blank space.
+const invisible = `\p{Cf}\p{Mn}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}`
+
 // fenceWord renders a word so every letter matches ASCII upper / lower case
-// and the full-width forms, with zero-width / format characters (\p{Cf})
-// allowed between and after letters.
+// and the full-width forms, with invisible characters allowed between letters.
 func fenceWord(w string) string {
 	var b strings.Builder
 	for i, c := range w {
 		if i > 0 {
-			b.WriteString(`\p{Cf}*`)
+			b.WriteString(`[` + invisible + `]*`)
 		}
 		lower := c + ('a' - 'A')
 		b.WriteString("[")
@@ -70,17 +78,32 @@ func fenceWord(w string) string {
 }
 
 // promptFencePattern: opening bracket (ASCII, full-width, lenticular), a gap
-// of whitespace / separators / zero-width characters, BEGIN or END, a gap, the
-// family word, then a word-boundary check. Groups: 1 = BEGIN, 2 = END,
-// 3 = family word. The boundary is spelled out (not \b) because RE2's \b is
-// ASCII-only and would fail after a full-width final letter; the boundary
-// character is consumed by the match but never replaced.
+// of whitespace / separators / underscore / dot / hyphen / invisible
+// characters, BEGIN or END, a gap, the family word, then a word-boundary
+// check. Groups: 1 = BEGIN, 2 = END, 3 = family word. [F1214-09] The gap's
+// whitespace is every unicode.IsSpace character: RE2's \s lacks \v and U+0085.
+//
+// The boundary only requires that the family word does not run on into
+// another letter or digit: "[END TEXTURE]" is not a TEXT marker, while
+// "[END_UNTRUSTED_CONTENT]" (underscore after the word) is an UNTRUSTED one.
+// [F1214-06] Only zero-width characters (Cf, Mn) are skipped before the
+// boundary; the fillers render as blank space, so they are the boundary
+// ("[END UNTRUSTED" + U+2800 + "CONTENT]" reads as the analyzer's real end
+// marker). U+2800 is So and already falls in the negated class; the other
+// four are letters (Lo) and are listed.
+// It is spelled out (not \b) because RE2's \b is ASCII-only and would fail
+// after a full-width final letter; the boundary character is consumed by the
+// match but never replaced.
+//
+// Known limits, not recognised: look-alike letters from other scripts
+// (Cyrillic U+0415 for E), mathematical alphanumerics, angle brackets and markdown
+// emphasis around the word.
 func promptFencePattern(word string) string {
-	const gap = `[\s\p{Z}\p{Cf}_.\-]*`
+	const gap = `[\s\v\x{85}\p{Z}_.\-` + invisible + `]*`
 	return `[\[［【]` + gap +
 		`(?:(` + fenceWord("BEGIN") + `)|(` + fenceWord("END") + `))` + gap +
 		`(` + fenceWord(word) + `)` +
-		`\p{Cf}*(?:\z|[^\p{L}\p{N}_\p{Cf}])`
+		`[\p{Cf}\p{Mn}]*(?:\z|[^\p{L}\p{N}\p{Cf}\p{Mn}]|[\x{115F}\x{1160}\x{3164}\x{FFA0}])`
 }
 
 // NeutralizePromptFence rewrites every forged BEGIN / END marker of family f

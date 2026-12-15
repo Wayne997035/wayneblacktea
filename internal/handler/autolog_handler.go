@@ -278,10 +278,17 @@ func prepareAutoHandoffTranscript(transcript []ai.Message) error {
 		}
 		// [F1213-65] The size check above looks at the raw content; neutralising
 		// forged UNTRUSTED markers comes after it and before the real fence is
-		// added. Neutralise-then-redact is safe: redaction (downstream, in
-		// buildPromptText) never creates a fence literal (TestForLLMNeverCreatesPromptFence).
+		// added.
+		// [F1214-02] Redact first, then neutralise: redaction can complete a
+		// marker ("[END UNTRUSTED" + token becomes "[END UNTRUSTED[REDACTED:...]",
+		// and "[" is a word boundary), so the text that is neutralised must
+		// already be the text that is sent. buildPromptText redacts again
+		// downstream; [F1214-07] redact.ForLLM returns a fixed point, so that
+		// second pass changes nothing (TestForLLM_Idempotent), and
+		// TestRedactThenNeutralizeLeavesNoFence checks no marker survives it.
 		msg.Content = fmt.Sprintf(untrustedTranscriptBeginFmt, i+1) +
-			safetext.NeutralizePromptFence(msg.Content, safetext.FenceUntrusted) + untrustedTranscriptEnd
+			safetext.NeutralizePromptFence(redact.ForLLM(msg.Content), safetext.FenceUntrusted) +
+			untrustedTranscriptEnd
 	}
 	return nil
 }
