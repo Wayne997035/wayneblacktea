@@ -103,8 +103,9 @@ func plausibleHost(h string) bool {
 	return hostChars(h)
 }
 
-// displayURL is raw reduced to scheme and host (port kept), at most 80 bytes,
-// or "<url>" when it does not parse or its host is not plausible. Userinfo,
+// displayURL is raw reduced to scheme and host (port kept), cut to 80 bytes
+// plus an ellipsis like the bot's other titles [F1215-01], or "<url>" when it
+// does not parse or its host is not plausible. Userinfo,
 // path, query and fragment all go: with the "?" missing the query can sit in
 // the path, and some URLs carry their token in the path. u.Host is used
 // rather than url.URL.String, which would percent-escape an
