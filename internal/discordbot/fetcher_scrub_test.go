@@ -258,7 +258,7 @@ func TestPlausibleHost(t *testing.T) {
 // <title> gets scheme and host as its title, never the URL's userinfo, path
 // or query; a page with a <title> keeps it.
 func TestPageText_NoTitleUsesURLWithoutSecrets(t *testing.T) {
-	const raw = "https://u:p@example.com:8443/a/b?token=SECRET#frag"
+	const raw = "https://u:p@example.com:8443/a/b?token=SECRET#frag" //nolint:gosec // G101: test fixture
 	if title, _ := pageText("<html><body><p>enough text</p></body></html>", raw); title != "https://example.com:8443" {
 		t.Errorf("no-<title> page: title = %q, want %q", title, "https://example.com:8443")
 	}
