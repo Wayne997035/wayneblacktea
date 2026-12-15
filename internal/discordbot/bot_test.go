@@ -563,12 +563,16 @@ func TestRunSaveAnyway_URLTitleHasNoSecrets(t *testing.T) {
 	}
 }
 
+// englandFlag is the England flag emoji: U+1F3F4 and six tag characters,
+// which are format characters (Cf).
+const englandFlag = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+
 // TestRunSaveAnyway_TextKeepsTypedCharacters pins [F1215-04]: text that is
 // not a URL is saved as typed, less surrounding space; format characters
 // that carry meaning (a flag's tag characters, a right-to-left mark) stay.
 func TestRunSaveAnyway_TextKeepsTypedCharacters(t *testing.T) {
 	for _, in := range []string{
-		"hi \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F",
+		"hi " + englandFlag,
 		"שלום\u200f",
 	} {
 		t.Run(in, func(t *testing.T) {
@@ -602,7 +606,7 @@ func TestNormalizeURLInput(t *testing.T) {
 		{"\ufeffHttps://x/a?b\u2060", "https://x/a?b"},
 		{"<\u200bhttps://x>", "https://x"},
 		{"\u200b看這個 https://x", "\u200b看這個 https://x"},
-		{"hi \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", "hi \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"},
+		{"hi " + englandFlag, "hi " + englandFlag},
 		{" שלום\u200f ", "שלום\u200f"},
 		{"\u0600123", "\u0600123"},
 		{"\u3164https://x", "https://x"},
