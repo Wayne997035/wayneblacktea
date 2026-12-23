@@ -203,7 +203,7 @@ func TestBaseline_Accept_SQLite_ConceptDecision(t *testing.T) {
 	const decisionPayload = `{"title":"Baseline decision","decision":"do it","rationale":"because",` +
 		`"session_id":"orig","trigger_tool":"t"}`
 
-	t.Run("concept created keys are id,title", func(t *testing.T) {
+	t.Run("concept created is the full object", func(t *testing.T) {
 		t.Parallel()
 		s, fix := newTestWorkSessionServerWithDB(t)
 		id := baselineSeed(t, s, proposal.TypeConcept, `{"title":"Baseline concept","content":"body"}`)
@@ -336,16 +336,14 @@ var baselineTaskKeys = []string{
 	"status", "title", "updated_at", "vision_item_id", "workspace_id",
 }
 
-// [F1208-113] SQLite knowledge accept. Fan-out row count is the A1 golden
-// (S2d updates it). The URL-duplicate negative is NOT pinned: the accept
-// payload (proposal.KnowledgePayload) has no URL field and the knowledge write
-// happens after commit where a failure is only slog.Warn'd
-// (tools_proposal.go:810-821), so SQLite cannot be made to fail AddItem. That
-// row is zero-coverage by design (A1/A7 golden, S2d updates).
+// [F1208-113] SQLite knowledge accept. A1 (decision 0804fcd2): one proposal is
+// one row, headings in the content create no child nodes. The URL-duplicate
+// negative is NOT pinned here: the accept payload (proposal.KnowledgePayload)
+// has no URL field, so SQLite cannot be made to hit a real duplicate.
 func TestBaseline_Accept_SQLite_Knowledge(t *testing.T) {
 	t.Parallel()
 
-	t.Run("two headings fan out into children", func(t *testing.T) {
+	t.Run("two headings still yield one row", func(t *testing.T) {
 		t.Parallel()
 		s, fix := newTestWorkSessionServerWithDB(t)
 		id := baselineSeed(t, s, proposal.TypeKnowledge,
@@ -355,9 +353,9 @@ func TestBaseline_Accept_SQLite_Knowledge(t *testing.T) {
 		if got := baselineStatus(t, s, id); got != baselineStatusAccept {
 			t.Errorf("status = %q, want accepted", got)
 		}
-		// A1 golden, S2d updates: 1 root + one child per heading section.
-		if n := baselineCount(t, fix, "knowledge_items"); n != baselineFanOutRows { // M3 target
-			t.Errorf("knowledge_items rows = %d, want %d", n, baselineFanOutRows)
+		// A1: no child per heading section.
+		if n := baselineCount(t, fix, "knowledge_items"); n != 1 { // M3 target
+			t.Errorf("knowledge_items rows = %d, want 1", n)
 		}
 	})
 
@@ -376,15 +374,12 @@ func TestBaseline_Accept_SQLite_Knowledge(t *testing.T) {
 	})
 }
 
-// baselineKnowledgeKeys / baselineFanOutRows are observed at 39d4d13.
+// baselineKnowledgeKeys are observed at 39d4d13.
 var baselineKnowledgeKeys = []string{
 	"archived_at", "base_lambda", "content", "created_at", "decision_id", "embedding", "heading_level",
 	"heading_path", "id", "importance", "last_recalled_at", "learning_value", "parent_id", "project_id",
 	"recall_count", "source", "tags", "task_id", "title", "type", "updated_at", "url", "workspace_id",
 }
-
-// baselineFanOutRows = 1 root + 2 heading sections (observed: 3).
-const baselineFanOutRows = 3
 
 // [F1208-114] SQLite playbook accept. The playbook store writes through the
 // pool's only connection while the accept tx holds it, so the observed result

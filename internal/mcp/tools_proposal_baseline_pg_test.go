@@ -19,8 +19,9 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-// newBaselinePgServer wires the stores acceptProposalPg touches, all scoped to
+// newBaselinePgServer wires the stores a Postgres accept touches, all scoped to
 // one fresh workspace so concurrent tests on the shared pool cannot collide.
+// As in New(), knowledge and pgKnowledge are the same store.
 func newBaselinePgServer(t *testing.T) (*Server, uuid.UUID) {
 	t.Helper()
 	if testing.Short() {
@@ -29,17 +30,19 @@ func newBaselinePgServer(t *testing.T) (*Server, uuid.UUID) {
 	wsID := uuid.New()
 	pgGTD := gtd.NewStore(mcpPlanTestPgPool, &wsID)
 	pgProposal := proposal.NewStore(mcpPlanTestPgPool, &wsID)
+	pgKnowledge := knowledge.NewStore(mcpPlanTestPgPool, nil, &wsID)
 	return &Server{
-		pool:       mcpPlanTestPgPool,
-		pgGTD:      pgGTD,
-		gtd:        pgGTD,
-		pgProposal: pgProposal,
-		proposal:   pgProposal,
-		pgLearning: learning.NewStore(mcpPlanTestPgPool, &wsID),
-		pgDecision: decision.NewStore(mcpPlanTestPgPool, &wsID),
-		knowledge:  knowledge.NewStore(mcpPlanTestPgPool, nil, &wsID),
-		playbook:   playbook.NewStore(mcpPlanTestPgPool, &wsID),
-		sessionID:  "baseline-pg-fallback-" + wsID.String(),
+		pool:        mcpPlanTestPgPool,
+		pgGTD:       pgGTD,
+		gtd:         pgGTD,
+		pgProposal:  pgProposal,
+		proposal:    pgProposal,
+		pgLearning:  learning.NewStore(mcpPlanTestPgPool, &wsID),
+		pgDecision:  decision.NewStore(mcpPlanTestPgPool, &wsID),
+		knowledge:   pgKnowledge,
+		pgKnowledge: pgKnowledge,
+		playbook:    playbook.NewStore(mcpPlanTestPgPool, &wsID),
+		sessionID:   "baseline-pg-fallback-" + wsID.String(),
 	}, wsID
 }
 

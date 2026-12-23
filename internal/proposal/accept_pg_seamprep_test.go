@@ -108,8 +108,8 @@ func TestAcceptAdapter_Decision_StampsActorSession_PG(t *testing.T) {
 // materialize failure points returns a *proposal.OpError with the right Op and
 // a text starting "<Op>: ". Failure is injected by rolling the tx back before
 // Materialize. The underlying pgx error is not asserted (not verified what pgx
-// returns for a finished tx). The knowledge PrepareOutOfBand wrap has no test
-// (needs an embedding client to fail); the Op grep count guards it instead.
+// returns for a finished tx). The knowledge PrepareOutOfBand wrap is tested by
+// internal/mcp's TestAcceptProposal_Seam_Knowledge_DuplicateNamesExisting_PG.
 func TestAcceptAdapter_OpError_PG(t *testing.T) {
 	pool := openBatchTestPgPool(t)
 	cases := []struct {
