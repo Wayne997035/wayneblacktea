@@ -208,8 +208,8 @@ func TestBaseline_Accept_SQLite_ConceptDecision(t *testing.T) {
 		s, fix := newTestWorkSessionServerWithDB(t)
 		id := baselineSeed(t, s, proposal.TypeConcept, `{"title":"Baseline concept","content":"body"}`)
 		r := baselineConfirm(context.Background(), t, s, id.String(), baselineActionAccept)
-		// A2 golden, S2b updates.
-		baselineWantKeys(t, "concept", baselineCreated(t, r), "id", "title")
+		// A2 (decision 2ea6f828): the full concept object, same keys as Postgres.
+		baselineWantKeys(t, "concept", baselineCreated(t, r), baselinePgConceptKeys...)
 		if got := baselineStatus(t, s, id); got != baselineStatusAccept {
 			t.Errorf("status = %q, want accepted", got)
 		}
@@ -224,8 +224,8 @@ func TestBaseline_Accept_SQLite_ConceptDecision(t *testing.T) {
 		ctx := s.MCPServer().WithContext(context.Background(), fakeClientSession{id: baselineSessionA})
 		id := baselineSeed(t, s, proposal.TypeDecision, decisionPayload)
 		r := baselineConfirm(ctx, t, s, id.String(), baselineActionAccept)
-		// A2 golden, S2b updates.
-		baselineWantKeys(t, "decision", baselineCreated(t, r), "id", "title")
+		// A2 (decision 2ea6f828): the full decision object, same keys as Postgres.
+		baselineWantKeys(t, "decision", baselineCreated(t, r), baselinePgDecisionKeys...)
 		var actor sql.NullString
 		if err := fix.QueryRowContext(context.Background(),
 			`SELECT actor_session_id FROM decisions WHERE title = ?`, "Baseline decision").Scan(&actor); err != nil {

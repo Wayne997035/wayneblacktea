@@ -651,9 +651,9 @@ func (s *Server) handleConfirmProposal(ctx context.Context, req mcp.CallToolRequ
 	}
 }
 
-// acceptProposal pre-reads the proposal, then dispatches by type: goal and
-// project go through proposal.AcceptOrchestration, the other types through the
-// per-backend paths below.
+// acceptProposal pre-reads the proposal, then dispatches by type: goal,
+// project, concept and decision go through proposal.AcceptOrchestration, the
+// other types through the per-backend paths below.
 func (s *Server) acceptProposal(ctx context.Context, id uuid.UUID) (*mcp.CallToolResult, error) {
 	// [F1223-24] The pre-read owns the "not found" / "already <status>" texts,
 	// so the same errors coming out of the seam can only mean a lost race.
@@ -669,10 +669,10 @@ func (s *Server) acceptProposal(ctx context.Context, id uuid.UUID) (*mcp.CallToo
 	}
 
 	switch proposal.Type(prop.Type) {
-	case proposal.TypeGoal, proposal.TypeProject: // [F1223-20] [F1223-21]
+	case proposal.TypeGoal, proposal.TypeProject, // [F1223-20] [F1223-21]
+		proposal.TypeConcept, proposal.TypeDecision: // [F1223-30] [F1223-31]
 		return s.acceptViaSeam(ctx, prop)
-	case proposal.TypeConcept, proposal.TypeDecision, proposal.TypeTask,
-		proposal.TypeKnowledge, proposal.TypePlaybook:
+	case proposal.TypeTask, proposal.TypeKnowledge, proposal.TypePlaybook:
 		// Not behind the seam yet: handled by the per-backend paths below.
 	}
 
@@ -735,9 +735,9 @@ func (s *Server) seamAdapter(id uuid.UUID, actorSessionID string) proposal.Accep
 	return nil
 }
 
-// seamPayloadGate decodes a goal / project payload ahead of the seam and
-// returns the tool error for an undecodable one, or nil when it is usable.
-// [F1223-25]
+// seamPayloadGate decodes the payload of a seam-routed type ahead of the seam
+// and returns the tool error for an undecodable one, or nil when it is usable.
+// [F1223-25] [F1223-34]
 func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 	var err error
 	switch proposal.Type(prop.Type) {
@@ -745,8 +745,11 @@ func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 		_, err = proposal.DecodeGoalParams(prop.Payload)
 	case proposal.TypeProject:
 		_, err = proposal.DecodeProjectParams(prop.Payload)
-	case proposal.TypeConcept, proposal.TypeDecision, proposal.TypeTask,
-		proposal.TypeKnowledge, proposal.TypePlaybook:
+	case proposal.TypeConcept:
+		_, err = proposal.DecodeConceptPayload(prop.Payload)
+	case proposal.TypeDecision:
+		_, err = proposal.DecodeDecisionParams(prop.Payload)
+	case proposal.TypeTask, proposal.TypeKnowledge, proposal.TypePlaybook:
 		// acceptProposal does not route these to the seam.
 	}
 	if err == nil {
@@ -782,7 +785,8 @@ func seamErrorResult(err error) *mcp.CallToolResult {
 	return storeErrorResult("accepting proposal", err)
 }
 
-// acceptedResult is the success response of a seam accept. [F1223-20] [F1223-21]
+// acceptedResult is the success response of a seam accept. [F1223-20]
+// [F1223-21] [F1223-30] [F1223-31]
 func acceptedResult(resolved *db.PendingProposal, created any) (*mcp.CallToolResult, error) {
 	return jsonText(confirmResult{Proposal: wrapUntrustedProposal(resolved), Created: neutralizeCreatedEntity(created)})
 }

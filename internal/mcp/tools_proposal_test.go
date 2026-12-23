@@ -307,21 +307,18 @@ func TestDecodeProjectParams_EmptyTitleAndPriorityRange(t *testing.T) {
 
 // ---- F0911-04: SQLite decision-store tag-noise parity on accept_proposal ----
 
-// TestAcceptProposal_DecisionTagNoiseNamesField pins AC-14: the iface accept
-// path (tools_proposal.go:1048, materializeDecisionIface -> s.decision.Log)
-// used by acceptProposalSequential when neither a Postgres pool nor
-// s.sqliteProposal is wired. Before F0911-01/F0911-04 storeErrorText
-// returned only "creating decision failed" and the SQLite row was already
-// written; after, the field name and excerpt survive and the row is
-// rejected.
+// TestAcceptProposal_DecisionTagNoiseNamesField pins AC-14 on the SQLite accept
+// seam: a tag-noise rejection from DecisionStore.LogTx reaches the client with
+// the field name and the bounded excerpt, not just "creating decision failed".
+// The rollback half is TestAcceptProposal_SQLiteTagNoiseRollsBackWholeAcceptance.
+// [F1223-35]
 func TestAcceptProposal_DecisionTagNoiseNamesField(t *testing.T) {
 	t.Parallel()
 	s := newProposalTestServer(t)
-	s.sqliteProposal = nil // force acceptProposalSequential (the iface path)
 	ctx := context.Background()
 
 	payload := mustMarshal(t, proposal.DecisionProposerPayload{
-		Title:    "iface path decision",
+		Title:    "seam path decision",
 		Decision: "Use Y</decision>",
 	})
 	row, err := s.proposal.Create(ctx, proposal.CreateParams{Type: proposal.TypeDecision, Payload: payload})
