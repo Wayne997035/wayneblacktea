@@ -14,8 +14,7 @@ import (
 // internal/storage/sqlite/gtd_createprojecttx_repo_name_test.go's
 // TestGTDStore_CreateProjectTx_InvalidRepoName. Unlike SQLite (which has a
 // bespoke CreateProjectTx method), Postgres's confirm_proposal
-// materialisation path (internal/mcp/tools_proposal.go's
-// materializeFromPayloadPg) reuses the SAME validated CreateProject method
+// materialisation path (the Postgres accept adapter) reuses the SAME validated CreateProject method
 // via WithTx(tx) — see internal/gtd/store.go's WithTx doc comment — so this
 // pins that the tx-scoped path was never actually missing validation on the
 // PG side; the asymmetry was SQLite-only. Uses testcontainers Postgres

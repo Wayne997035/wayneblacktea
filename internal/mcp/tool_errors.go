@@ -60,12 +60,10 @@ import (
 //     u13_stored_data_inventory_test.go counts that literal text across this
 //     package's non-test files, and prose must not move a gate's count.)
 //
-// The second gate exists because the first one was bypassed in production
-// code, not in theory: tools_proposal.go's materialise layer put the driver
-// error into a `string` named errMsg and returned it up two frames before
-// anyone called NewToolResultError, and `errMsg` does not match `\b\w*[eE]rr\b`
-// (the trailing "Msg" eats the word boundary). [F170-07] fixed those 27 sites;
-// [F170-08] makes the class un-reintroducible rather than fixed once.
+// The second gate exists because the first one cannot see indirection: a driver
+// error put into a `string` named errMsg and returned up the stack before
+// NewToolResultError is called does not match `\b\w*[eE]rr\b` (the trailing
+// "Msg" eats the word boundary). [F170-07] [F170-08]
 //
 // What is still NOT guaranteed: neither gate makes the two helpers the only
 // way through. Both are thin wrappers around mcp.NewToolResultError, and
@@ -149,16 +147,11 @@ const tagNoiseDetailMaxRunes = 500
 // the mcp.CallToolResult wrapper.
 //
 // [F170-07] It exists because not every failure path builds its response
-// where the error happens. tools_proposal.go's materialise layer returns
-// (any, string): the error is consumed inside materializeFromPayload{Pg,
-// Iface,SQLiteTx} and only a STRING survives up to acceptProposal*, which
-// then hands that string to mcp.NewToolResultError. A helper returning
-// *mcp.CallToolResult is unusable at those sites, so all 27 of them did the
-// obvious thing — fmt.Sprintf("creating goal: %v", err) — and put the pgx /
-// modernc-sqlite text (host, port, database name, the violated constraint's
-// name) back on the wire that storeErrorResult exists to keep it off.
-// Returning the text separately lets that indirection layer stay an
-// indirection layer instead of also being a hole.
+// where the error happens: a helper that hands its caller only a string cannot
+// return a *mcp.CallToolResult, and formatting err into that string would put
+// the pgx / modernc-sqlite text (host, port, database name, the violated
+// constraint's name) back on the wire that storeErrorResult exists to keep it
+// off.
 func storeErrorText(op string, err error) string {
 	// [F1126-07] One random ref per failure: it is logged in the same record
 	// as the full error and appended to the generic client text, so an

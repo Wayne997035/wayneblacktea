@@ -156,11 +156,7 @@ var storedDataReaders = []storedDataReader{
 	{file: "tools_proposal.go", tool: "propose_project", status: readerPass},
 	{file: "tools_proposal.go", tool: "list_pending_proposals", status: readerPass},
 	{file: "tools_proposal.go", tool: "confirm_proposal", status: readerPass},
-	{file: "tools_proposal.go", tool: "confirm_proposal", status: readerPass},
-	{file: "tools_proposal.go", tool: "confirm_proposal", status: readerPass},
-	{file: "tools_proposal.go", tool: "confirm_proposal", status: readerPass},
-	{file: "tools_proposal.go", tool: "confirm_proposal", status: readerPass},
-	{file: "tools_proposal.go", tool: "confirm_proposal", status: readerPass}, // acceptedResult (accept seam)
+	{file: "tools_proposal.go", tool: "confirm_proposal", status: readerPass}, // acceptedResult
 	// tools_reconcile.go — added this dispatch (F160-01/02 backfill). All 3
 	// jsonText( call sites (no_match short-circuit, confirmation_required
 	// preview, and applied/confirm) belong to the single reconcile_merged_prs
@@ -342,7 +338,10 @@ var storedDataSelfDefinitionExclusions = map[string]int{
 // +1: acceptedResult, the confirm_proposal success response of the accept seam
 // (tools_proposal.go). It returns the stored proposal and the created entity,
 // wrapped / neutralised like the other confirm_proposal rows.
-const wantStoredDataReaderTotal = 97
+//
+// -4 [F1223-63]: confirm_proposal answers from two sites only, the reject
+// response and acceptedResult.
+const wantStoredDataReaderTotal = 93
 
 // TestStoredDataReaderInventory_TotalMatchesDocumentedCount pins
 // storedDataReaders' length against the inventory doc. If someone edits the
@@ -444,7 +443,9 @@ func TestStoredDataReaderInventory_GrepCountMatchesCode(t *testing.T) {
 	// restored project's stored name, clipSafe'd.
 	// 115 -> 116: acceptedResult (the accept seam's confirm_proposal success
 	// response), accounted for as a storedDataReaders row.
-	const wantTotal = 116
+	// 116 -> 112 [F1223-63]: the four per-backend accept responses are gone;
+	// accepts answer through acceptedResult.
+	const wantTotal = 112
 	if total != wantTotal {
 		t.Errorf("jsonText(/marshalResource( call-site count in internal/mcp/*.go (excluding _test.go) "+
 			"= %d, want %d — storedDataReaders above needs updating to match the current code before "+

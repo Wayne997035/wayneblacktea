@@ -13,11 +13,9 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// GTD f457740e / [F0902-54]: decodeTaskProposalParams previously coerced an
-// invalid suggested_kind to "general" and silently discarded the "invalid"
-// signal — this file verifies a warning is now surfaced
-// (validator.ResolveTaskKind). The MCP accept path decodes through
-// proposal.DecodeTaskParams, which calls the same ResolveTaskKind.
+// GTD f457740e / [F0902-54]: an invalid suggested_kind is coerced to "general"
+// and MUST surface a warning (validator.ResolveTaskKind, called by
+// proposal.DecodeTaskParams on the accept path).
 // ---------------------------------------------------------------------------
 
 const invalidKindTestDescription = "Fix kind coercion at internal/handler/proposal_handler.go:240"
@@ -26,73 +24,6 @@ const invalidKindTestDescription = "Fix kind coercion at internal/handler/propos
 // invalid/empty suggested_kind to; named to avoid a goconst duplicate-string
 // finding across the tests below.
 const wantKindGeneral = "general"
-
-// TestDecodeTaskProposalParams_InvalidKind is a same-package unexported unit
-// test of the MCP package's own decoder, which the accept path no longer calls.
-func TestDecodeTaskProposalParams_InvalidKind(t *testing.T) {
-	t.Parallel()
-	t.Run("non-strict bogus kind → general + warning", func(t *testing.T) {
-		payload := mustMarshal(t, proposal.TaskPayload{
-			Title:         "Bogus kind task",
-			Description:   invalidKindTestDescription,
-			SuggestedKind: "bogus",
-			SourceTool:    "test",
-		})
-		params, warnings, errMsg := decodeTaskProposalParams(payload, false)
-		if errMsg != "" {
-			t.Fatalf("errMsg = %q, want empty (warn mode must not fail)", errMsg)
-		}
-		if params.Kind != wantKindGeneral {
-			t.Errorf("params.Kind = %q, want %q", params.Kind, wantKindGeneral)
-		}
-		if len(warnings) != 1 || !strings.Contains(warnings[0], "bogus") {
-			t.Errorf("warnings = %v, want exactly 1 warning mentioning %q", warnings, "bogus")
-		}
-	})
-
-	t.Run("empty kind → general, no warning", func(t *testing.T) {
-		payload := mustMarshal(t, proposal.TaskPayload{
-			Title:       "Empty kind task",
-			Description: invalidKindTestDescription,
-			SourceTool:  "test",
-		})
-		params, warnings, errMsg := decodeTaskProposalParams(payload, false)
-		if errMsg != "" {
-			t.Fatalf("errMsg = %q, want empty", errMsg)
-		}
-		if params.Kind != wantKindGeneral {
-			t.Errorf("params.Kind = %q, want %q", params.Kind, wantKindGeneral)
-		}
-		if len(warnings) != 0 {
-			t.Errorf("warnings = %v, want empty (empty kind stays silent)", warnings)
-		}
-	})
-
-	t.Run("strict bogus kind → errMsg contains bogus", func(t *testing.T) {
-		payload := mustMarshal(t, proposal.TaskPayload{
-			Title:         "Bogus kind task",
-			Description:   invalidKindTestDescription,
-			SuggestedKind: "bogus",
-			SourceTool:    "test",
-		})
-		params, warnings, errMsg := decodeTaskProposalParams(payload, true)
-		if errMsg == "" {
-			t.Fatal("errMsg = empty, want non-empty (strict mode must reject)")
-		}
-		if params != (gtd.CreateTaskParams{}) {
-			t.Errorf("params = %+v, want zero value on strict-mode rejection", params)
-		}
-		if !strings.Contains(errMsg, "vagueness check failed") {
-			t.Errorf("errMsg = %q, want it to contain %q", errMsg, "vagueness check failed")
-		}
-		if !strings.Contains(errMsg, "bogus") {
-			t.Errorf("errMsg = %q, want it to mention %q", errMsg, "bogus")
-		}
-		if len(warnings) != 1 || !strings.Contains(warnings[0], "bogus") {
-			t.Errorf("warnings = %v, want exactly 1 warning mentioning %q", warnings, "bogus")
-		}
-	})
-}
 
 // confirmProposalTaskCreated decodes confirm_proposal's response body for the
 // TypeTask warn-mode shape (confirmResult.Created = {"task":{...},"warnings":

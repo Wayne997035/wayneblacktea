@@ -25,9 +25,9 @@ func NewProposalStore(d *DB) *ProposalStore {
 
 var _ proposal.StoreIface = (*ProposalStore)(nil)
 
-// DB returns the underlying *DB so callers in the mcp package can begin a
-// cross-store transaction via DB().BeginTx without the ProposalStore needing
-// to hold references to sibling stores.
+// DB returns the underlying *DB so the accept adapter can begin a cross-store
+// transaction without the ProposalStore needing to hold references to sibling
+// stores.
 func (s *ProposalStore) DB() *DB { return s.db }
 
 const pendingProposalsSelectCols = `id, workspace_id, type, payload, status,

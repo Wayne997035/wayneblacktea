@@ -17,12 +17,12 @@ import (
 //
 // Why a second gate exists next to TestNoRawErrorReachesToolResult: that one
 // asks a purely textual question — "does an error-shaped identifier appear
-// INSIDE this NewToolResultError( call's argument list?" — and
-// tools_proposal.go answered "no" while shipping the pgx error verbatim. The
-// materialise layer returns (any, string); the error was consumed two frames
-// below the call and only a `string` named errMsg travelled up. `errMsg` does
-// not match `\b\w*[eE]rr\b` (the trailing "Msg" eats the closing word
-// boundary), so the gate saw `NewToolResultError(errMsg)` and passed it.
+// INSIDE this NewToolResultError( call's argument list?" — and a helper that
+// returns (any, string) answers "no" while shipping the pgx error verbatim:
+// the error is consumed below the call and only a `string` named errMsg
+// travels up. `errMsg` does not match `\b\w*[eE]rr\b` (the trailing "Msg"
+// eats the closing word boundary), so that gate passes
+// `NewToolResultError(errMsg)`.
 //
 // Two rejected alternatives, and why:
 //
@@ -142,7 +142,7 @@ type errProvenanceAnalyzer struct {
 	fset *token.FileSet
 	// funcs maps a declared function or method NAME to every declaration
 	// carrying it. Name-keyed on purpose: without type information there is no
-	// way to tell which receiver `s.materializeFromPayloadPg(...)` binds to, so
+	// way to tell which receiver `s.seamAdapter(...)` binds to, so
 	// same-named declarations are all traced and their verdicts combined —
 	// conservative in the fail-closed direction.
 	funcs map[string][]*ast.FuncDecl
@@ -1029,12 +1029,11 @@ func exprText(fset *token.FileSet, e ast.Expr) string {
 // TestSEC_U14BypassViaErrMsgIndirection is [F170-08]'s gate over the real
 // package.
 //
-// Revert any one of [F170-07]'s 27 tools_proposal.go sites back to
-// fmt.Sprintf("creating goal: %v", err) and this test goes red: errMsg at
-// acceptProposalPg traces into materializeFromPayloadPg's second result, into
-// that Sprintf, into `err`, and `err` was assigned from a call into another
-// package — an error by name. The pre-existing regex gate stays green through
-// exactly that mutation, which is why this test exists.
+// Put fmt.Sprintf("...: %v", err) into a string-returning helper such as
+// decodePlaybookPayload and this test goes red: the errMsg at its caller traces
+// into the helper's second result, into that Sprintf, into `err`, and `err` was
+// assigned from a call into another package — an error by name. The regex gate
+// stays green through exactly that mutation, which is why this test exists.
 func TestSEC_U14BypassViaErrMsgIndirection(t *testing.T) {
 	t.Parallel()
 	a := newErrProvenanceAnalyzer(t)

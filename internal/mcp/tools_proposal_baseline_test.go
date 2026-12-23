@@ -381,10 +381,9 @@ var baselineKnowledgeKeys = []string{
 	"recall_count", "source", "tags", "task_id", "title", "type", "updated_at", "url", "workspace_id",
 }
 
-// [F1208-114] SQLite playbook accept. The playbook store writes through the
-// pool's only connection while the accept tx holds it, so the observed result
-// is pinned below. The 5 s ctx timeout exists only so a deadlock cannot hang
-// the gate.
+// [F1208-114] SQLite playbook accept. A6 (decision 5a09020b): no accept tx is
+// open while the playbook is created, so it succeeds on the single connection.
+// The 5 s ctx timeout makes a deadlock fail instead of hanging the gate.
 func TestBaseline_Accept_SQLite_Playbook(t *testing.T) {
 	t.Parallel()
 	s, fix := newTestWorkSessionServerWithDB(t)
@@ -395,23 +394,16 @@ func TestBaseline_Accept_SQLite_Playbook(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	r := baselineConfirm(ctx, t, s, id.String(), baselineActionAccept)
-	elapsed := time.Since(start)
-
-	// Observed at 39d4d13: TIMEOUT. s.playbook.Create needs the pool's only
-	// connection, which the open accept tx holds, so it waits until ctx expires
-	// (A6 golden, S3 updates: after the migration this is expected to succeed).
-	if elapsed >= 30*time.Second {
-		t.Fatalf("playbook accept took %s, want < 30s", elapsed)
+	if elapsed := time.Since(start); elapsed >= 5*time.Second {
+		t.Fatalf("playbook accept took %s, want < 5s", elapsed)
 	}
-	re := regexp.MustCompile(`creating playbook failed \(ref [0-9a-f]{8}\)`)
-	if !r.IsError || !re.MatchString(resultText(r)) {
-		t.Errorf("result = error:%v %q, want tool error matching %s", r.IsError, resultText(r), re)
+	baselineWantKeys(t, "playbook", baselineCreated(t, r), baselinePgPlaybookKeys...)
+	if got := baselineStatus(t, s, id); got != baselineStatusAccept {
+		t.Errorf("status = %q, want accepted", got)
 	}
-	baselineWantPending(t, s, id)
-	if n := baselineCount(t, fix, "playbooks"); n != 0 {
-		t.Errorf("playbooks rows = %d, want 0", n)
+	if n := baselineCount(t, fix, "playbooks"); n != 1 {
+		t.Errorf("playbooks rows = %d, want 1", n)
 	}
-	t.Logf("playbook accept timed out as pinned after %s", elapsed)
 }
 
 // [F1208-116] Error texts of the accept path.

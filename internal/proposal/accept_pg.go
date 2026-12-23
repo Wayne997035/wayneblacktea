@@ -98,15 +98,11 @@ func (a *pgAcceptAdapter) BeginTx(ctx context.Context) error {
 	return nil
 }
 
-// Materialize ports the 5 already-tx-correct Postgres cases verbatim (same
-// decode + store calls, same error strings) from
-// internal/mcp/tools_proposal.go's materializeFromPayloadPg: TypeGoal,
-// TypeProject, TypeConcept, TypeDecision, TypeTask. TypeKnowledge is wired
-// via materializeKnowledge below [F184-01], consuming the
-// knowledge.PreparedItem PrepareOutOfBand computed before BeginTx.
-// TypePlaybook is not yet tx-wired on Postgres (see
-// playbook.Store.Create's non-tx Create in the mcp-package original) —
-// wiring it is a future A1-seam task's job, not this one's.
+// Materialize creates the entity for TypeGoal, TypeProject, TypeConcept,
+// TypeDecision and TypeTask inside the open tx. TypeKnowledge is wired via
+// materializeKnowledge below [F184-01], consuming the knowledge.PreparedItem
+// PrepareOutOfBand computed before BeginTx. TypePlaybook is not tx-wired:
+// playbook.Store.Create has no transactional form.
 func (a *pgAcceptAdapter) Materialize(ctx context.Context, prop *db.PendingProposal, prepared any) (any, error) {
 	switch Type(prop.Type) {
 	case TypeGoal:

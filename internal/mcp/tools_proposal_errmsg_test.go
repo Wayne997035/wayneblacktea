@@ -79,11 +79,9 @@ func assertNoDriverDetail(t *testing.T, where, text string) {
 // TestSEC_F170_07_AcceptProposalDoesNotLeakDBTopology is [F170-07]'s
 // acceptance criterion, end to end through the real accept path.
 //
-// Before this fix, materializeFromPayloadIface returned
-// fmt.Sprintf("creating goal: %v", err) and acceptProposalSequential handed
-// that string straight to mcp.NewToolResultError — so an authenticated MCP
-// caller could read the production database's host, port, name and the
-// violated constraint's name out of a failed accept_proposal (CWE-209).
+// A failed accept MUST NOT hand the driver text to the MCP caller: it names the
+// production database's host, port, name and the violated constraint
+// (CWE-209).
 //
 // The second half of the assertion matters as much as the first: redaction
 // that also blinded the operator would trade an information leak for an

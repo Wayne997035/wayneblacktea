@@ -10,7 +10,7 @@ package mcp
 //   - 68-a TestHandleAddKnowledge_DuplicateReturnsUserMessage
 //   - 68-b TestHandleAddKnowledge_DuplicateLogHasNoTitle
 //   - 68-c TestHandleAddKnowledge_DuplicateTitleIsClipSafe
-//   - 68-d TestMaterializeKnowledge_DuplicateReturnsUserMessage
+//   - 68-d TestAcceptProposal_Seam_Knowledge_DuplicateNamesExisting
 //
 // The two repo-wide guards (TestNoRawErrorReachesToolResult,
 // TestSEC_U14BypassViaErrMsgIndirection) must stay green with the new helpers;
@@ -18,7 +18,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,8 +25,6 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/jackc/pgx/v5/pgtype"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -159,56 +156,6 @@ func TestHandleAddKnowledge_DuplicateTitleIsClipSafe(t *testing.T) {
 				if strings.Contains(got, a) {
 					t.Errorf("response must not contain %q; got %q", a, got)
 				}
-			}
-		})
-	}
-}
-
-func TestMaterializeKnowledge_DuplicateReturnsUserMessage(t *testing.T) {
-	payload, err := json.Marshal(proposal.KnowledgePayload{Title: "t", Content: "c", Tags: []string{"a"}})
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
-	prop := &db.PendingProposal{Type: "knowledge", Payload: payload, ProposedBy: pgtype.Text{String: "agent", Valid: true}}
-
-	cases := []struct {
-		name       string
-		err        error
-		want       string
-		wantPrefix string
-		notContain string
-	}{
-		{
-			name: "duplicate returns the owner message",
-			err:  knowledge.ErrDuplicate{ExistingTitle: "My Notes", Similarity: 0.88},
-			want: `creating knowledge item: similar content already saved: "My Notes" (88% match)`,
-		},
-		{
-			name:       "ordinary error keeps the generic text",
-			err:        errors.New("boom"),
-			wantPrefix: "creating knowledge item failed (ref ",
-			notContain: "boom",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			buf := bufferLogger(t)
-			s := &Server{knowledge: dupErrKnowledgeStore{addErr: tc.err}}
-			item, msg := s.materializeKnowledgeIface(context.Background(), prop)
-			if item != nil {
-				t.Errorf("item = %v, want nil", item)
-			}
-			if tc.want != "" && msg != tc.want {
-				t.Errorf("msg = %q, want %q", msg, tc.want)
-			}
-			if tc.wantPrefix != "" && !strings.HasPrefix(msg, tc.wantPrefix) {
-				t.Errorf("msg = %q, want prefix %q", msg, tc.wantPrefix)
-			}
-			if tc.notContain != "" && strings.Contains(msg, tc.notContain) {
-				t.Errorf("msg %q must not contain %q", msg, tc.notContain)
-			}
-			if strings.Contains(buf.String(), "My Notes") {
-				t.Errorf("log must not carry the existing title: %s", buf.String())
 			}
 		})
 	}

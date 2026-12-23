@@ -280,9 +280,7 @@ func planResultText(
 }
 
 // materializePlan creates confirm_plan's phase tasks + decisions, dispatching
-// to a real-transaction path on whichever backend is wired (mirrors the
-// s.pool != nil / s.sqliteGTD != nil / else pattern in acceptProposal,
-// tools_proposal.go:337-345). Returns (created task titles, created task
+// to a real-transaction path on whichever backend is wired. Returns (created task titles, created task
 // UUIDs, logged decision titles, logged decision UUIDs, error) — [F0930-15]
 // added the decision UUID slice, parallel-indexed to the title slice the
 // same way the task UUID slice always has been.
@@ -308,7 +306,6 @@ func (s *Server) materializePlan(
 // materializePlanPg runs the phase-task-creation + decision-logging loops
 // inside a single pgx.Tx so a mid-loop failure rolls back everything written
 // so far in this call — the Postgres half of confirm_plan's atomicity claim.
-// Mirrors acceptProposalPg's tx shape (tools_proposal.go:350-382).
 func (s *Server) materializePlanPg(
 	ctx context.Context, phases []phaseInput, decisions []decisionInput, projectID *uuid.UUID, repoName string,
 ) ([]string, []uuid.UUID, []string, []uuid.UUID, error) {

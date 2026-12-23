@@ -274,6 +274,9 @@ func TestAcceptProposal_Seam_ErrorMapping(t *testing.T) {
 				t.Errorf("%s text = %q, want the failed operation", where, text)
 			}
 		}
+		if !strings.HasPrefix(single, "creating goal failed (ref ") {
+			t.Errorf("single text = %q, want the generic store-error form", single)
+		}
 		if !strings.Contains(buf.String(), "host=db-prod.internal.example") {
 			t.Errorf("server log did not retain the full error: %q", buf.String())
 		}

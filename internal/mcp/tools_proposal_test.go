@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -183,128 +182,6 @@ func TestHandleConfirmProposals_ExactlyMaxIDs_NoProposals(t *testing.T) {
 	}
 }
 
-// ---- decodeGoalParams / decodeProjectParams: empty-title + priority range ----
-//
-// [F981-05] mirrors internal/proposal/accept_decode_length_test.go's coverage
-// of the seam-side decoders — decodeGoalParams/decodeProjectParams (this
-// file) previously lacked the empty-title rejection both have, and
-// decodeProjectParams also lacked the priority 1-5 range check (LLM tool
-// input is hostile; these decoders run on a payload an agent controls via
-// propose_goal/propose_project).
-
-func TestDecodeGoalParams_EmptyTitle(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name       string
-		payload    map[string]any
-		wantErr    bool
-		wantSubstr string
-	}{
-		{
-			name:    "non-empty title → ok",
-			payload: map[string]any{"title": "Become CEO", "area": "career"},
-			wantErr: false,
-		},
-		{
-			name:       "empty title → rejected",
-			payload:    map[string]any{"title": "", "area": "career"},
-			wantErr:    true,
-			wantSubstr: "goal payload missing title",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			raw, err := json.Marshal(tc.payload)
-			if err != nil {
-				t.Fatalf("marshal fixture: %v", err)
-			}
-			_, errMsg := decodeGoalParams(raw)
-			if tc.wantErr {
-				if errMsg == "" {
-					t.Fatalf("decodeGoalParams: want error, got none")
-				}
-				if !strings.Contains(errMsg, tc.wantSubstr) {
-					t.Errorf("errMsg = %q, want substring %q", errMsg, tc.wantSubstr)
-				}
-				return
-			}
-			if errMsg != "" {
-				t.Fatalf("decodeGoalParams: unexpected error: %s", errMsg)
-			}
-		})
-	}
-}
-
-func TestDecodeProjectParams_EmptyTitleAndPriorityRange(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name       string
-		payload    map[string]any
-		wantErr    bool
-		wantSubstr string
-	}{
-		{
-			name:    "within limits → ok",
-			payload: map[string]any{"name": "proj", "title": "Project", "area": "projects"},
-			wantErr: false,
-		},
-		{
-			name:       "empty title → rejected",
-			payload:    map[string]any{"name": "proj", "title": ""},
-			wantErr:    true,
-			wantSubstr: "project payload missing title",
-		},
-		{
-			name:       "priority out of range (too high) → rejected",
-			payload:    map[string]any{"title": "ok", "priority": 6},
-			wantErr:    true,
-			wantSubstr: "project priority must be 1-5",
-		},
-		{
-			name:       "priority out of range (negative) → rejected",
-			payload:    map[string]any{"title": "ok", "priority": -1},
-			wantErr:    true,
-			wantSubstr: "project priority must be 1-5",
-		},
-		{
-			name:    "priority 1 → ok (boundary)",
-			payload: map[string]any{"title": "ok", "priority": 1},
-			wantErr: false,
-		},
-		{
-			name:    "priority 5 → ok (boundary)",
-			payload: map[string]any{"title": "ok", "priority": 5},
-			wantErr: false,
-		},
-		{
-			name:    "priority 0 (unset) → ok",
-			payload: map[string]any{"title": "ok"},
-			wantErr: false,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			raw, err := json.Marshal(tc.payload)
-			if err != nil {
-				t.Fatalf("marshal fixture: %v", err)
-			}
-			_, errMsg := decodeProjectParams(raw)
-			if tc.wantErr {
-				if errMsg == "" {
-					t.Fatalf("decodeProjectParams: want error, got none")
-				}
-				if !strings.Contains(errMsg, tc.wantSubstr) {
-					t.Errorf("errMsg = %q, want substring %q", errMsg, tc.wantSubstr)
-				}
-				return
-			}
-			if errMsg != "" {
-				t.Fatalf("decodeProjectParams: unexpected error: %s", errMsg)
-			}
-		})
-	}
-}
-
 // ---- F0911-04: SQLite decision-store tag-noise parity on accept_proposal ----
 
 // TestAcceptProposal_DecisionTagNoiseNamesField pins AC-14 on the SQLite accept
@@ -340,13 +217,9 @@ func TestAcceptProposal_DecisionTagNoiseNamesField(t *testing.T) {
 }
 
 // TestAcceptProposal_SQLiteTagNoiseRollsBackWholeAcceptance pins AC-15: the
-// SQLite tx accept path (tools_proposal.go:854 ->
-// storage/sqlite/accept_proposal.go:121, DecisionStore.LogTx) now validates
-// tag-noise like pgx, so a mid-tx failure rolls back the WHOLE acceptance —
-// the proposal stays pending and no decisions row is created — instead of
-// (before F0911-04) silently writing the noisy row and resolving the
-// proposal. On pgx this rollback behaviour already exists today
-// (proposal/accept_pg.go:175); this pins that SQLite now matches.
+// SQLite accept path (the accept seam -> DecisionStore.LogTx) validates
+// tag-noise like pgx, so a mid-tx failure rolls back the WHOLE acceptance:
+// the proposal stays pending and no decisions row is created.
 func TestAcceptProposal_SQLiteTagNoiseRollsBackWholeAcceptance(t *testing.T) {
 	t.Parallel()
 	s, sdb := newTestWorkSessionServerWithDB(t)

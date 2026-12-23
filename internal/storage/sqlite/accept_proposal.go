@@ -94,15 +94,12 @@ func (a *sqliteAcceptAdapter) BeginTx(ctx context.Context) error {
 	return nil
 }
 
-// Materialize ports the 4 already-tx-correct SQLite cases verbatim (same
-// decode + store calls) from internal/mcp/tools_proposal.go's
-// materializeFromPayloadSQLiteTx: TypeDecision, TypeGoal, TypeProject,
-// TypeConcept. TypeKnowledge is wired via materializeKnowledge below
-// [F184-02], consuming the knowledge.PreparedItem PrepareOutOfBand computed
-// before BeginTx. TypeTask is wired via materializeTask below, which copies
-// the PG adapter's return contract. TypePlaybook is not yet tx-wired on SQLite
-// (the mcp-package original defers it to a post-commit, non-atomic step) —
-// wiring it is a future A1-seam task's job, not this one's.
+// Materialize creates the entity for TypeDecision, TypeGoal, TypeProject and
+// TypeConcept inside the open tx. TypeKnowledge is wired via
+// materializeKnowledge below [F184-02], consuming the knowledge.PreparedItem
+// PrepareOutOfBand computed before BeginTx. TypeTask is wired via
+// materializeTask below, which copies the PG adapter's return contract.
+// TypePlaybook is not tx-wired: the playbook store has no transactional form.
 func (a *sqliteAcceptAdapter) Materialize(ctx context.Context, prop *db.PendingProposal, prepared any) (any, error) {
 	switch proposal.Type(prop.Type) {
 	case proposal.TypeDecision:

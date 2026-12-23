@@ -132,10 +132,8 @@ func TestHandleLogDecision_ActorSessionID_NoSessionFallsBackToProcessID(t *testi
 // enforced is syntactic ("this field is set inside this literal"), which is
 // exactly what a reviewer checks by eye.
 //
-// Genuinely empty literals (`decision.LogParams{}`) are exempt — they only
-// appear in tools_proposal.go's decodeDecisionParams as early-return zero
-// values on a validation failure path (guarded by a returned errMsg) and are
-// never persisted.
+// Genuinely empty literals (`decision.LogParams{}`) are exempt: a zero value
+// returned on a failure path is never persisted.
 func TestDecisionLogParamsLiteralsSetActorSessionID(t *testing.T) {
 	t.Parallel()
 	files := goSourceFilesInPackageDir(t)

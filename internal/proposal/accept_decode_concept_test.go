@@ -11,32 +11,31 @@ import (
 // TestDecodeConceptPayload pins DecodeConceptPayload directly (it used to run
 // only incidentally inside the two materializeConcept nil-guard tests, with
 // its outputs unasserted and no error-path coverage) and carries the recorded
-// comparison of the three concept decoders in this repo:
+// comparison of the two concept decoders in this repo:
 //
 //	Decoder 1: decodeConceptCandidatePayload in proposal_handler.go (the HTTP pre-tx gate; returns (struct, string))
-//	Decoder 2: DecodeConceptPayload in accept_decode.go (the seam's in-tx decode; returns (struct, error))
-//	Decoder 3: decodeConceptPayload in tools_proposal.go (the MCP path; returns (struct, string))
+//	Decoder 2: DecodeConceptPayload in accept_decode.go (the seam and MCP decode; returns (struct, error))
 //
-//	aspect                                   decoder 1                  decoder 2                       decoder 3
-//	struct fields                            title content tags         title content tags              title content tags
-//	                                         source_item_id/type        (the two source fields are      source_item_id/type
-//	                                         (strings)                  not decoded into the result)    (strings)
-//	title / content / tags caps              512 / 65536 / 50 (bytes, bytes, count) in all three
-//	per-tag cap, non-empty title             none, none in all three
-//	{}, null, empty tags                     ok, zero value in all three
-//	empty bytes, []                          error in all three
-//	source_item_id / source_item_type that   REJECT                     REJECT (aligned, see            REJECT
-//	is not a string (123, ["x"])                                        SharedCases)
-//	text: malformed JSON                   "concept proposal          "decoding concept payload: "    "decoding concept payload
-//	                                         payload is malformed"      + raw json error                failed" (storeErrorText)
-//	text: title cap                          "...exceeds 512            "...exceeds 512 bytes"          "...exceeds 512 bytes"
+//	aspect                                   decoder 1                  decoder 2
+//	struct fields                            title content tags         title content tags
+//	                                         source_item_id/type        (the two source fields are
+//	                                         (strings)                  not decoded into the result)
+//	title / content / tags caps              512 / 65536 / 50 (bytes, bytes, count) in both
+//	per-tag cap, non-empty title             none, none in both
+//	{}, null, empty tags                     ok, zero value in both
+//	empty bytes, []                          error in both
+//	source_item_id / source_item_type that   REJECT                     REJECT (aligned, see SharedCases)
+//	is not a string (123, ["x"])
+//	text: malformed JSON                     "concept proposal          "decoding concept payload: "
+//	                                         payload is malformed"      + raw json error
+//	text: title cap                          "...exceeds 512            "...exceeds 512 bytes"
 //	                                         characters" (counts bytes)
-//	text: content / tags cap                 "concept content exceeds 64 KB" / "too many tags (max 50)" in all three
+//	text: content / tags cap                 "concept content exceeds 64 KB" / "too many tags (max 50)" in both
 //
 // The texts differ on purpose and are not asserted across decoders; what is
-// pinned across all three is accept versus reject, by the shared case file.
+// pinned across both is accept versus reject, by the shared case file.
 func TestDecodeConceptPayload(t *testing.T) {
-	// [F205-08] direct tests for DecodeConceptPayload plus the three-decoder comparison record above.
+	// [F205-08] direct tests for DecodeConceptPayload plus the two-decoder comparison record above.
 	mk := func(v any) []byte {
 		t.Helper()
 		b, err := json.Marshal(v)
@@ -122,7 +121,7 @@ func TestDecodeConceptPayload(t *testing.T) {
 			want:    ConceptPayload{Title: "t", Content: "c", Tags: []string{"a"}},
 		},
 		{
-			name:    "a non-string source_item_id is rejected, like the handler and MCP decoders",
+			name:    "a non-string source_item_id is rejected, like the handler decoder",
 			payload: []byte(`{"title":"t","content":"c","source_item_id":123}`),
 			wantErr: "decoding concept payload",
 		},
@@ -160,9 +159,8 @@ func TestDecodeConceptPayload(t *testing.T) {
 
 // sharedConceptCase is one row of testdata/concept_payload_cases.json, the
 // single source of truth for which concept payloads must be accepted or
-// rejected. The same file is read by the handler's and the MCP path's concept
-// decoder tests, so the accept/reject surface of all three decoders cannot
-// drift apart unnoticed. Texts are deliberately not compared (they differ).
+// rejected. The same file is read by the handler's concept decoder test, so the
+// accept/reject surface of both decoders cannot drift apart unnoticed. Texts are deliberately not compared (they differ).
 type sharedConceptCase struct {
 	Name    string `json:"name"`
 	Payload string `json:"payload"`

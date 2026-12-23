@@ -44,9 +44,9 @@ import (
 //
 // PgxPool returns the live *pgxpool.Pool when the bundle is Postgres-backed,
 // or nil when the bundle is SQLite-backed. Callers that absolutely require a
-// pgx transaction (currently only the MCP proposal-acceptance flow) MUST
-// guard with `if pool := stores.PgxPool(); pool != nil { ... }` and provide a
-// non-tx fallback for the SQLite path.
+// pgx transaction (the proposal accept and plan materialisation flows) MUST
+// guard with `if pool := stores.PgxPool(); pool != nil { ... }` and provide the
+// SQLite equivalent.
 //
 // Concrete pg Store accessors (PgGTD / PgProposal / PgLearning / PgKnowledge
 // / PgPlaybook) return the concrete *Store on the Postgres bundle so that the
