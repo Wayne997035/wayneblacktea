@@ -14,6 +14,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -94,7 +95,8 @@ func storeErrorResult(op string, err error) *mcp.CallToolResult {
 
 // knowledgeStoreErrorResult is storeErrorResult for the knowledge AddItem call
 // site and for every proposal.OpError of the accept seam (seamErrorResult), of
-// any proposal type. [F1213-68] It is a separate wrapper (declared here, in the gate's
+// any proposal type, except a tag-noise rejection (tagNoiseErrorResult).
+// [F1213-68] It is a separate wrapper (declared here, in the gate's
 // sanctioned exit set) so the call site never has to put an error-shaped
 // identifier inside its own NewToolResultError argument list.
 func knowledgeStoreErrorResult(op string, err error) *mcp.CallToolResult {
@@ -122,7 +124,8 @@ func knowledgeStoreErrorText(op string, err error) string {
 }
 
 // tagNoiseDetailMaxRunes bounds the caller-facing length of the ErrTagNoise
-// chain text storeErrorText and withTagNoiseDetail return ([SEC175-01]).
+// chain text storeErrorText, withTagNoiseDetail and tagNoiseErrorResult return
+// ([SEC175-01]).
 // sanitize.ValidateNoTagNoise's excerpt is only margin-bounded —
 // excerptWindowRunes caps the runes on EACH SIDE of the matched fragment,
 // not the fragment itself — and paramTagRe's `\s+` quantifier has no upper
@@ -143,6 +146,7 @@ func knowledgeStoreErrorText(op string, err error) string {
 //
 // Caller-facing only, same as storeErrorResult's redaction above: err is
 // still unclipped when logToolError writes it to the server log.
+// tagNoiseErrorResult logs the clipped text. [F1223-82]
 const tagNoiseDetailMaxRunes = 500
 
 // storeErrorText is storeErrorResult's message half — the same policy, minus
@@ -358,4 +362,15 @@ func inputErrorText(field string, err error) string {
 // because it describes the caller's own value.
 func inputErrorResultf(err error, format string, args ...any) *mcp.CallToolResult {
 	return inputErrorResult(fmt.Sprintf(format, args...), err)
+}
+
+// tagNoiseErrorResult answers an accept rejected for tag noise and writes its
+// one log record. [F1223-82] err must be the store's own part of the chain
+// (proposal.OpError.Err) because its text is returned to the caller. It quotes
+// the caller's input without a length limit, so it is clipped for both the
+// reply and the log. [F1223-65]
+func tagNoiseErrorResult(proposalID uuid.UUID, op string, err error) *mcp.CallToolResult {
+	detail := clipRunes(err.Error(), tagNoiseDetailMaxRunes)
+	slog.Error("mcp tool operation failed", "op", op, "ref", newErrorRef(), "proposal_id", proposalID, "err", detail)
+	return mcp.NewToolResultError(detail)
 }

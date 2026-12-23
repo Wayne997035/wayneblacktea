@@ -252,11 +252,14 @@ func (s *Server) registerProposalTools(ms *server.MCPServer) {
 		mcp.WithNumber("offset", mcp.Description("Pagination offset (default 0)")),
 	), s.handleListPendingProposals)
 
+	// [F1223-83] The description follows handleConfirmProposal: every type but
+	// playbook goes through the accept seam's one transaction, and
+	// acceptPlaybookProposal writes twice.
 	ms.AddTool(mcp.NewTool(
 		"confirm_proposal",
 		mcp.WithDescription(
-			"Resolves a pending proposal. action='accept' materializes the entity (goal/project/concept) "+
-				"atomically; action='reject' marks the proposal rejected without materializing.",
+			"Resolves a pending proposal. action='accept' creates the entity in one transaction "+
+				"(playbook: two separate writes); action='reject' marks it rejected and creates nothing.",
 		),
 		mcp.WithString("proposal_id", mcp.Description("Proposal UUID"), mcp.Required()),
 		mcp.WithString("action", mcp.Description("'accept' or 'reject'"), mcp.Required()),
@@ -631,7 +634,7 @@ func (s *Server) acceptViaSeam(ctx context.Context, prop *db.PendingProposal) (*
 	// [F1223-22] Any failure in here rolls back the entity with the resolve.
 	resolved, created, err := proposal.AcceptOrchestration(ctx, prop.ID, adapter)
 	if err != nil {
-		return seamErrorResult(err), nil
+		return seamErrorResult(prop.ID, err), nil
 	}
 	return acceptedResult(resolved, created)
 }
@@ -711,17 +714,17 @@ func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 
 // seamErrorResult maps a proposal.AcceptOrchestration failure to client text.
 // The seam returns raw driver errors, so nothing here may echo err. [F1223-23]
-func seamErrorResult(err error) *mcp.CallToolResult {
+func seamErrorResult(proposalID uuid.UUID, err error) *mcp.CallToolResult {
 	if errors.Is(err, proposal.ErrNotFound) || errors.Is(err, proposal.ErrAlreadyResolved) {
 		return mcp.NewToolResultError("proposal already resolved by concurrent request")
 	}
 	var opErr *proposal.OpError
 	if errors.As(err, &opErr) {
 		if errors.Is(err, sanitize.ErrTagNoise) {
-			// [F1223-65] This text is returned as is, so only the store's own
-			// part of the chain may be handed on; the rest goes to the log.
-			slog.Warn("accepting proposal: payload rejected", "err", err)
-			err = opErr.Err
+			// [F1223-65] The text is returned to the caller, so only the
+			// store's own part of the chain may be handed on. [F1223-82] It
+			// is logged there, once.
+			return tagNoiseErrorResult(proposalID, opErr.Op, opErr.Err)
 		}
 		// [F1223-57] A duplicate knowledge item names the existing one; every
 		// other error takes storeErrorText's form.

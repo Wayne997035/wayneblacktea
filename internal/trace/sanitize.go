@@ -23,23 +23,25 @@ const unsafeText = "[REDACTED:unsafe-text]"
 // digestPattern is the only non-empty shape a stored digest may have.
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// Sanitize redacts the whole of s. [F1223-40] The order is fixed: bad UTF-8 and
-// NUL bytes are removed first (Postgres rejects both, and either one inside a
-// credential would hide it from the patterns), then credentials are redacted,
-// also when invisible characters hide them, then boundary markers are neutralised
-// because stored traces may be read back into a model context. It never clips:
-// clipping belongs after it.
+// Sanitize redacts the whole of s. [F1223-40] The order is fixed: bad UTF-8
+// becomes NUL, then credentials are redacted, also when invisible characters
+// (NUL among them) hide them, then the NUL bytes are removed (Postgres rejects
+// them), then boundary markers are neutralised because stored traces may be
+// read back into a model context. It never clips: clipping belongs after it.
+//
+// [F1223-86] NUL stays until the credentials are redacted: removing it first
+// would join what it separates, such as "bearer" and its token.
 func Sanitize(s string) string {
-	s = strings.ToValidUTF8(s, "")
-	s = strings.ReplaceAll(s, "\x00", "")
+	s = strings.ToValidUTF8(s, "\x00")
 	s = redactHidden(s)
+	s = strings.ReplaceAll(s, "\x00", "")
 	return safetext.NeutralizeBoundaryMarkers(s)
 }
 
 // redactHidden redacts s so that characters that do not show cannot hide a
-// credential. [F1223-72] The patterns see s as written and once more without
-// those characters. Text in which neither finds a credential is kept as it is,
-// so its digest is the one runtime_turns holds for the same output. [F1223-75]
+// credential. [F1223-72] The patterns see s as written and again without those
+// characters. Text in which they never find a credential is kept as it is, so
+// its digest is the one runtime_turns holds for the same output. [F1223-75]
 //
 // If s does hold such characters and a credential, no redacted version can be
 // trusted: one match can eat the start of the next credential and leave the
@@ -47,32 +49,48 @@ func Sanitize(s string) string {
 //
 // An invisible character right after "bearer" may stand for the space that the
 // bearer pattern needs, so it counts as a credential. [F1223-74]
+//
+// A space that is not ASCII counts as a space after "bearer" but as part of a
+// password in a URL, so the patterns see the text with it as " " and as
+// written. They also see s without only its NUL bytes, which is how it is
+// stored. No look covers another: where such a character is the whole host of a
+// URL, only a text that still holds it has the shape of a URL with a password.
+// [F1223-88]
+//
+// A boundary marker in the text without those characters replaces the whole
+// value too: one split by them cannot be neutralised in the text as written.
+// [F1223-85]
 func redactHidden(s string) string {
-	written := redact.ForLLM(s)
-	bare, afterBearer := stripInvisible(s)
+	bare, spaced, afterBearer := stripInvisible(s)
 	if bare == s {
-		return written
+		return redact.ForLLM(s)
 	}
-	if written == s && redact.ForLLM(bare) == bare && !afterBearer {
-		return s
+	if afterBearer || safetext.NeutralizeBoundaryMarkers(bare) != bare {
+		return unsafeText
 	}
-	return unsafeText
+	for _, v := range []string{s, bare, spaced, strings.ReplaceAll(s, "\x00", "")} {
+		if redact.ForLLM(v) != v {
+			return unsafeText
+		}
+	}
+	return s
 }
 
 // stripInvisible drops the characters that may not show and turns every
 // other non-ASCII or vertical space into " ". Tab, newline, form feed and
 // carriage return stay: with " " they are what the patterns' \s matches.
+// spaced is bare with those other spaces left as written.
 // afterBearer reports whether a dropped character directly followed the word
 // "bearer" (any case) in the result.
-func stripInvisible(s string) (bare string, afterBearer bool) {
+func stripInvisible(s string) (bare, spaced string, afterBearer bool) {
 	const bearer = "bearer"
-	out := make([]byte, 0, len(s))
+	out, kept := make([]byte, 0, len(s)), make([]byte, 0, len(s))
 	for _, r := range s {
 		switch {
 		case r == '\t', r == '\n', r == '\f', r == '\r':
-			out = utf8.AppendRune(out, r)
+			out, kept = utf8.AppendRune(out, r), utf8.AppendRune(kept, r)
 		case unicode.IsSpace(r), unicode.Is(unicode.Z, r):
-			out = append(out, ' ')
+			out, kept = append(out, ' '), utf8.AppendRune(kept, r)
 		case r == 0x2800, r == 0x1D159, // braille blank, musical null notehead
 			!unicode.IsGraphic(r), // control, format, private use, unassigned
 			unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
@@ -80,10 +98,10 @@ func stripInvisible(s string) (bare string, afterBearer bool) {
 				afterBearer = true
 			}
 		default:
-			out = utf8.AppendRune(out, r)
+			out, kept = utf8.AppendRune(out, r), utf8.AppendRune(kept, r)
 		}
 	}
-	return string(out), afterBearer
+	return string(out), string(kept), afterBearer
 }
 
 // DigestText is "" for "", otherwise "sha256:<hex>" of Sanitize(s), so the

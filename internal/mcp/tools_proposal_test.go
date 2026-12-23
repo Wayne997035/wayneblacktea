@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -346,5 +347,45 @@ func TestHandleListPendingProposals_OmittedPagingArgsStillSucceed(t *testing.T) 
 	}
 	if spy.listPendingPageCalls != 1 {
 		t.Errorf("ListPendingPage called %d times, want 1", spy.listPendingPageCalls)
+	}
+}
+
+// [F1223-82] A payload rejected for tag noise writes one log record, with a ref
+// and the proposal id, however long the rejected text is.
+//
+// Not parallel: bufferLogger swaps slog.Default().
+func TestConfirmProposal_TagNoiseLogsOneBoundedRecord(t *testing.T) {
+	s, _ := newTestWorkSessionServerWithDB(t)
+	row, err := s.proposal.Create(context.Background(), proposal.CreateParams{
+		Type: proposal.TypeDecision,
+		Payload: mustMarshal(t, proposal.DecisionProposerPayload{
+			Title:    "t",
+			Decision: "Use <parameter" + strings.Repeat(" ", 40000) + "name=x",
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := bufferLogger(t)
+	if r := callConfirmProposal(t, s, row.ID.String(), "accept"); !r.IsError {
+		t.Fatal("want an error")
+	}
+	var hits []string
+	for _, l := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(l, "<parameter") {
+			hits = append(hits, l)
+		}
+	}
+	if len(hits) != 1 {
+		t.Fatalf("%d records, want 1", len(hits))
+	}
+	if !regexp.MustCompile(`ref=[0-9a-f]{8}( |$)`).MatchString(hits[0]) {
+		t.Error("no ref")
+	}
+	if !strings.Contains(hits[0], "proposal_id="+row.ID.String()) {
+		t.Error("no proposal id")
+	}
+	if len(hits[0]) >= 2048 {
+		t.Errorf("record is %d bytes", len(hits[0]))
 	}
 }
