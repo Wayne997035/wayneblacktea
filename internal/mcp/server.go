@@ -49,9 +49,9 @@ import (
 // Domain stores are held as backend-agnostic StoreIface values so the same
 // Server runs against either Postgres or SQLite. The pgxpool.Pool plus the
 // concrete pg* fields are populated only on the Postgres bundle and used
-// exclusively by acceptProposal (the only flow that needs a pgx-typed
-// transaction across multiple stores). On SQLite they are nil and the flow
-// falls back to a sequential best-effort path.
+// by the flows that need a pgx-typed transaction across multiple stores
+// (accepting a proposal, materialising a plan). On SQLite they are nil and
+// those flows use the concrete sqlite* fields instead.
 type Server struct {
 	pool         *pgxpool.Pool
 	gtd          gtd.StoreIface
@@ -95,21 +95,30 @@ type Server struct {
 		wsID *uuid.UUID, parentTable string, parentID uuid.UUID, text string,
 	)
 
-	// pg* are concrete pg-backed Stores (or nil under SQLite) used by
-	// acceptProposal to call WithTx(tx). Add new tx-typed code paths
-	// reluctantly — see ServerStores doc comment for the migration plan.
+	// pg* are concrete pg-backed Stores (or nil under SQLite) used by the
+	// proposal accept paths to run inside one pgx.Tx. Add new tx-typed code
+	// paths reluctantly — see ServerStores doc comment for the migration plan.
 	pgGTD      *gtd.Store
 	pgProposal *proposal.Store
 	pgLearning *learning.Store
 	pgDecision *decision.Store
+	// [F1223-28] pgKnowledge / sqliteKnowledge are the concrete knowledge
+	// stores (the same instance as knowledge) the accept adapters need.
+	pgKnowledge *knowledge.Store
 
 	// sqlite* are concrete SQLite-backed Stores (or nil under Postgres) used
-	// by acceptProposalSQLite to run the materialise + resolve sequence inside
-	// a single *sql.Tx for atomicity.
-	sqliteGTD      *wbtsqlite.GTDStore
-	sqliteProposal *wbtsqlite.ProposalStore
-	sqliteLearning *wbtsqlite.LearningStore
-	sqliteDecision *wbtsqlite.DecisionStore
+	// by the proposal accept paths to run the materialise + resolve sequence
+	// inside a single *sql.Tx for atomicity.
+	sqliteGTD       *wbtsqlite.GTDStore
+	sqliteProposal  *wbtsqlite.ProposalStore
+	sqliteLearning  *wbtsqlite.LearningStore
+	sqliteDecision  *wbtsqlite.DecisionStore
+	sqliteKnowledge *wbtsqlite.KnowledgeStore
+
+	// newAcceptAdapter overrides how the accept seam's adapter is built. nil
+	// (production) builds it from the pg* / sqlite* fields; tests set it to
+	// wrap or replace the real adapter.
+	newAcceptAdapter func(id uuid.UUID, actorSessionID string) proposal.AcceptAdapter
 
 	notion     *notion.Client
 	watchdog   *watchdog.Watchdog
@@ -357,10 +366,12 @@ func New(stores storage.ServerStores) (*Server, error) {
 		pgProposal:           stores.PgProposal(),
 		pgLearning:           stores.PgLearning(),
 		pgDecision:           stores.PgDecision(),
+		pgKnowledge:          stores.PgKnowledge(), // [F1223-28]
 		sqliteGTD:            stores.SqliteGTD(),
 		sqliteProposal:       stores.SqliteProposal(),
 		sqliteLearning:       stores.SqliteLearning(),
 		sqliteDecision:       stores.SqliteDecision(),
+		sqliteKnowledge:      stores.SqliteKnowledge(), // [F1223-28]
 		notion:               notion.NewClient(),
 		watchdog:             watchdog.New(200),
 		discipline:           stores.Discipline(),

@@ -15,6 +15,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -650,7 +651,31 @@ func (s *Server) handleConfirmProposal(ctx context.Context, req mcp.CallToolRequ
 	}
 }
 
+// acceptProposal pre-reads the proposal, then dispatches by type: goal and
+// project go through proposal.AcceptOrchestration, the other types through the
+// per-backend paths below.
 func (s *Server) acceptProposal(ctx context.Context, id uuid.UUID) (*mcp.CallToolResult, error) {
+	// [F1223-24] The pre-read owns the "not found" / "already <status>" texts,
+	// so the same errors coming out of the seam can only mean a lost race.
+	prop, err := s.proposal.Get(ctx, id)
+	if errors.Is(err, proposal.ErrNotFound) {
+		return mcp.NewToolResultError("proposal not found"), nil
+	}
+	if err != nil {
+		return storeErrorResult("fetching proposal", err), nil
+	}
+	if prop.Status != string(proposal.StatusPending) {
+		return mcp.NewToolResultError(fmt.Sprintf("proposal already %s", prop.Status)), nil
+	}
+
+	switch proposal.Type(prop.Type) {
+	case proposal.TypeGoal, proposal.TypeProject: // [F1223-20] [F1223-21]
+		return s.acceptViaSeam(ctx, prop)
+	case proposal.TypeConcept, proposal.TypeDecision, proposal.TypeTask,
+		proposal.TypeKnowledge, proposal.TypePlaybook:
+		// Not behind the seam yet: handled by the per-backend paths below.
+	}
+
 	if s.pool != nil {
 		return s.acceptProposalPg(ctx, id)
 	}
@@ -658,6 +683,108 @@ func (s *Server) acceptProposal(ctx context.Context, id uuid.UUID) (*mcp.CallToo
 		return s.acceptProposalSQLite(ctx, id)
 	}
 	return s.acceptProposalSequential(ctx, id)
+}
+
+// acceptViaSeam runs one pending proposal through proposal.AcceptOrchestration,
+// which materialises the entity and resolves the proposal in one transaction.
+func (s *Server) acceptViaSeam(ctx context.Context, prop *db.PendingProposal) (*mcp.CallToolResult, error) {
+	// [F1223-25] A bad payload is rejected before any transaction opens.
+	if rejected := seamPayloadGate(prop); rejected != nil {
+		return rejected, nil
+	}
+	// [F1223-26] The audit session travels with the adapter.
+	adapter := s.seamAdapter(prop.ID, s.auditSessionID(ctx))
+	if adapter == nil { // [F1223-27]
+		return mcp.NewToolResultError("proposal accept requires a configured storage backend"), nil
+	}
+	// [F1223-22] Any failure in here rolls back the entity with the resolve.
+	resolved, created, err := proposal.AcceptOrchestration(ctx, prop.ID, adapter)
+	if err != nil {
+		return seamErrorResult(err), nil
+	}
+	return acceptedResult(resolved, created)
+}
+
+// seamAdapter builds the single-use accept adapter for one proposal from
+// whichever backend is wired, or returns nil when neither is.
+func (s *Server) seamAdapter(id uuid.UUID, actorSessionID string) proposal.AcceptAdapter {
+	if s.newAcceptAdapter != nil {
+		return s.newAcceptAdapter(id, actorSessionID)
+	}
+	if s.pool != nil {
+		return proposal.NewPgAcceptAdapter(id, proposal.PgAcceptDeps{
+			Pool:           s.pool,
+			Proposal:       s.pgProposal,
+			GTD:            s.pgGTD,
+			Learning:       s.pgLearning,
+			Decision:       s.pgDecision,
+			Knowledge:      s.pgKnowledge,
+			ActorSessionID: actorSessionID,
+		})
+	}
+	if s.sqliteProposal != nil {
+		return wbtsqlite.NewAcceptAdapter(id, wbtsqlite.AcceptDeps{
+			Proposal:       s.sqliteProposal,
+			GTD:            s.sqliteGTD,
+			Learning:       s.sqliteLearning,
+			Decision:       s.sqliteDecision,
+			Knowledge:      s.sqliteKnowledge,
+			ActorSessionID: actorSessionID,
+		})
+	}
+	return nil
+}
+
+// seamPayloadGate decodes a goal / project payload ahead of the seam and
+// returns the tool error for an undecodable one, or nil when it is usable.
+// [F1223-25]
+func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
+	var err error
+	switch proposal.Type(prop.Type) {
+	case proposal.TypeGoal:
+		_, err = proposal.DecodeGoalParams(prop.Payload)
+	case proposal.TypeProject:
+		_, err = proposal.DecodeProjectParams(prop.Payload)
+	case proposal.TypeConcept, proposal.TypeDecision, proposal.TypeTask,
+		proposal.TypeKnowledge, proposal.TypePlaybook:
+		// acceptProposal does not route these to the seam.
+	}
+	if err == nil {
+		return nil
+	}
+	var (
+		syntaxErr *json.SyntaxError
+		typeErr   *json.UnmarshalTypeError
+		timeErr   *time.ParseError
+	)
+	switch {
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+		return storeErrorResult("decoding "+prop.Type+" payload", err)
+	case errors.As(err, &timeErr):
+		return storeErrorResult("parsing due_date in payload", err)
+	default:
+		// The remaining failures are the decoder's own validation messages
+		// about the caller's values.
+		return inputErrorResult("", err)
+	}
+}
+
+// seamErrorResult maps a proposal.AcceptOrchestration failure to client text.
+// The seam returns raw driver errors, so nothing here may echo err. [F1223-23]
+func seamErrorResult(err error) *mcp.CallToolResult {
+	if errors.Is(err, proposal.ErrNotFound) || errors.Is(err, proposal.ErrAlreadyResolved) {
+		return mcp.NewToolResultError("proposal already resolved by concurrent request")
+	}
+	var opErr *proposal.OpError
+	if errors.As(err, &opErr) {
+		return storeErrorResult(opErr.Op, err)
+	}
+	return storeErrorResult("accepting proposal", err)
+}
+
+// acceptedResult is the success response of a seam accept. [F1223-20] [F1223-21]
+func acceptedResult(resolved *db.PendingProposal, created any) (*mcp.CallToolResult, error) {
+	return jsonText(confirmResult{Proposal: wrapUntrustedProposal(resolved), Created: neutralizeCreatedEntity(created)})
 }
 
 // acceptProposalPg runs the materialise + resolve sequence inside a single

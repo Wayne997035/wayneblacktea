@@ -22,17 +22,6 @@ const proposalDriverError = `ERROR: duplicate key value violates unique constrai
 	`"goals_workspace_id_title_key" (SQLSTATE 23505) ` +
 	`[host=db-prod.internal.example port=5432 database=wbt_prod user=wbt_app]`
 
-// failingGoalGTDStore fails CreateGoal with proposalDriverError and nothing
-// else — the materialise step of a TypeGoal proposal is the shortest real path
-// from "a store returned a driver error" to "what the MCP client is shown".
-type failingGoalGTDStore struct {
-	noopGTDStore
-}
-
-func (failingGoalGTDStore) CreateGoal(context.Context, gtd.CreateGoalParams) (*db.Goal, error) {
-	return nil, errors.New(proposalDriverError)
-}
-
 // pendingGoalProposalStore serves one pending TypeGoal proposal from Get so
 // acceptProposal reaches the materialiser instead of short-circuiting on
 // ErrNotFound. Everything else delegates to the package's existing no-op stub.
@@ -45,23 +34,26 @@ func (p pendingGoalProposalStore) Get(context.Context, uuid.UUID) (*db.PendingPr
 	return p.prop, nil
 }
 
-// newPendingGoalServer wires the SQLite-shaped Server (pool nil,
-// sqliteProposal nil) so acceptProposal dispatches to acceptProposalSequential
-// — the path that consumes materializeFromPayloadIface's (any, string) result
-// and is therefore the one carrying [F170-07]'s errMsg indirection.
+// newPendingGoalServer wires a backend-less Server whose accept adapter fails
+// Materialize the way the real adapters do: an OpError around the driver text.
+// That is the shortest path from "a store returned a driver error" to "what the
+// MCP client is shown" through the accept seam. [F1223-23]
 func newPendingGoalServer(t *testing.T) (*Server, uuid.UUID) {
 	t.Helper()
 	id := uuid.New()
+	prop := &db.PendingProposal{
+		ID:      id,
+		Type:    string(proposal.TypeGoal),
+		Status:  string(proposal.StatusPending),
+		Payload: []byte(`{"title":"ship the thing","area":"engineering"}`),
+	}
 	return &Server{
-		gtd: failingGoalGTDStore{},
-		proposal: pendingGoalProposalStore{
-			stubProposalStore: &stubProposalStore{},
-			prop: &db.PendingProposal{
-				ID:      id,
-				Type:    string(proposal.TypeGoal),
-				Status:  string(proposal.StatusPending),
-				Payload: []byte(`{"title":"ship the thing","area":"engineering"}`),
-			},
+		proposal: pendingGoalProposalStore{stubProposalStore: &stubProposalStore{}, prop: prop},
+		newAcceptAdapter: func(uuid.UUID, string) proposal.AcceptAdapter {
+			return &fakeAcceptAdapter{
+				prop:           prop,
+				materializeErr: &proposal.OpError{Op: "creating goal", Err: errors.New(proposalDriverError)},
+			}
 		},
 	}, id
 }
