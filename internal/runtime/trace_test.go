@@ -577,8 +577,9 @@ func explainSpanPrune(t *testing.T, query string) string {
 	return strings.Join(lines, "\n")
 }
 
-// [F1223-70] Both statements PruneOlderThan runs on trace_spans are served by
-// an index.
+// [F1223-70] Both statements PruneOlderThan runs on trace_spans can be served by
+// an index, which the single OR statement could not. With default costs the
+// planner may still scan a large table for the second one.
 func TestRuntimeStore_Postgres_SpanPruneUsesIndexes(t *testing.T) {
 	postgresPruneFixture(t)
 	// Positive control: the single OR statement these two replace does scan the

@@ -17,7 +17,7 @@ import (
 // one extra rune, the clip marker.
 const maxFieldRunes = 200
 
-// unsafeText replaces a whole value whose two redactions disagree.
+// unsafeText replaces a whole value that cannot be redacted reliably.
 const unsafeText = "[REDACTED:unsafe-text]"
 
 // digestPattern is the only non-empty shape a stored digest may have.
@@ -26,7 +26,7 @@ var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // Sanitize redacts the whole of s. [F1223-40] The order is fixed: bad UTF-8 and
 // NUL bytes are removed first (Postgres rejects both, and either one inside a
 // credential would hide it from the patterns), then credentials are redacted,
-// with and without invisible characters, then boundary markers are neutralised
+// also when invisible characters hide them, then boundary markers are neutralised
 // because stored traces may be read back into a model context. It never clips:
 // clipping belongs after it.
 func Sanitize(s string) string {
@@ -36,38 +36,30 @@ func Sanitize(s string) string {
 	return safetext.NeutralizeBoundaryMarkers(s)
 }
 
-// redactHidden redacts s so that invisible characters inside a credential do
-// not hide it. [F1223-72] The redaction of s as written is kept unless the
-// stripped text shows something more. The stripped result is used only when it
-// covers everything the first redaction did; when the two disagree neither is
-// safe and the whole value is replaced. A redacted result is never stripped
-// and redacted again: half a key would already be a placeholder and the rest of
-// it would be stored.
+// redactHidden redacts s so that characters that do not show cannot hide a
+// credential. [F1223-72] The patterns see s as written and once more without
+// those characters. Text in which neither finds a credential is kept as it is,
+// so its digest is the one runtime_turns holds for the same output. [F1223-75]
+//
+// If s does hold such characters and a credential, no redacted version can be
+// trusted: one match can eat the start of the next credential and leave the
+// rest of it, so the whole value is replaced. [F1223-76]
 //
 // An invisible character right after "bearer" may stand for the space that the
-// bearer pattern needs, so the whole value is replaced. [F1223-74] Putting a
-// space there instead would cut a key that happens to end in "bearer" and store
-// the rest of it.
+// bearer pattern needs, so it counts as a credential. [F1223-74]
 func redactHidden(s string) string {
 	written := redact.ForLLM(s)
 	bare, afterBearer := stripInvisible(s)
-	if afterBearer {
-		return unsafeText
-	}
 	if bare == s {
 		return written
 	}
-	stripped := redact.ForLLM(bare)
-	if written == s {
-		return stripped
-	}
-	if w, _ := stripInvisible(written); w == stripped {
-		return stripped
+	if written == s && redact.ForLLM(bare) == bare && !afterBearer {
+		return s
 	}
 	return unsafeText
 }
 
-// stripInvisible drops the characters that render as nothing and turns every
+// stripInvisible drops the characters that may not show and turns every
 // other non-ASCII or vertical space into " ". Tab, newline, form feed and
 // carriage return stay: with " " they are what the patterns' \s matches.
 // afterBearer reports whether a dropped character directly followed the word
@@ -82,8 +74,8 @@ func stripInvisible(s string) (bare string, afterBearer bool) {
 		case unicode.IsSpace(r), unicode.Is(unicode.Z, r):
 			out = append(out, ' ')
 		case r == 0x2800, r == 0x1D159, // braille blank, musical null notehead
-			unicode.In(r, unicode.Cf, unicode.Cc,
-				unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+			!unicode.IsGraphic(r), // control, format, private use, unassigned
+			unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 			if n := len(out) - len(bearer); n >= 0 && strings.EqualFold(string(out[n:]), bearer) {
 				afterBearer = true
 			}

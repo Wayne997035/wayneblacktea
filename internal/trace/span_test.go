@@ -20,6 +20,12 @@ import (
 // fakeKey is assembled at run time so no literal key sits in the source.
 func fakeKey() string { return "sk-" + strings.Repeat("a", 24) }
 
+// fakeURL is a fake connection string with password as its password.
+func fakeURL(password string) string { return "postgres://u:" + password + "@h" }
+
+// splitKey is a fake token holding part, with a zero width space in its prefix.
+func splitKey(part string) string { return "gh\u200bp_" + strings.Repeat("a", 36-len(part)) + part }
+
 func openSQLiteTraceStore(t *testing.T) *sqlite.TraceStore {
 	t.Helper()
 	d, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "trace.db"), "")
@@ -209,6 +215,11 @@ func TestTraceStore_HiddenSeparatorsDoNotHideKeys(t *testing.T) {
 		{"ideographic space", "Bearer\u3000" + secret},
 		{"vertical tab", "Bearer\v" + secret},
 		{"no-break space before equals", "password\u00a0= " + secret},
+		// [F1223-76] Two credentials joined by an invisible character: the first
+		// match also eats the start of the second one.
+		{"two split keys joined", splitKey("Zz9") + "\u200b" + splitKey(secret)},
+		{"two urls joined", fakeURL("Zz9") + "\u200b" + fakeURL(secret)},
+		{"noncharacter in the key", "ghp_" + strings.Repeat("a", 20) + "\ufdd0" + strings.Repeat("a", 10) + secret},
 	}
 	store := openSQLiteTraceStore(t)
 	for _, tc := range rows {
@@ -221,6 +232,27 @@ func TestTraceStore_HiddenSeparatorsDoNotHideKeys(t *testing.T) {
 				if strings.Contains(v, secret) || !strings.Contains(v, "[REDACTED:") {
 					t.Errorf("%s = %q, want the credential redacted", field, v)
 				}
+			}
+		})
+	}
+}
+
+// [F1223-75] Text without a credential is kept as it is, so its digest is the
+// one runtime_turns holds for the same output.
+func TestSanitize_KeepsTextWithoutCredentials(t *testing.T) {
+	for name, text := range map[string]string{
+		"ideographic space":  "\u4eca\u5929\u3000\u5929\u6c23\u5f88\u597d",
+		"no-break space":     "10\u00a0kg",
+		"joined emoji":       "\U0001F468\u200d\U0001F469\u200d\U0001F467 ok",
+		"variation selector": "\u2764\ufe0f",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := trace.Sanitize(text); got != text {
+				t.Errorf("Sanitize = %q, want %q", got, text)
+			}
+			sum := sha256.Sum256([]byte(text))
+			if got, want := trace.DigestText(text), "sha256:"+hex.EncodeToString(sum[:]); got != want {
+				t.Errorf("DigestText = %q, want %q", got, want)
 			}
 		})
 	}
