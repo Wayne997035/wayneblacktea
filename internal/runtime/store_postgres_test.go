@@ -45,7 +45,7 @@ func startRuntimePostgres() (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range []string{"000089_runtime_runs.up.sql", "000090_runtime_turns.up.sql"} {
+	for _, f := range []string{"000089_runtime_runs.up.sql", "000090_runtime_turns.up.sql", "000092_trace_spans.up.sql"} {
 		body, err := migrationfs.FS.ReadFile(f)
 		if err != nil {
 			return nil, err
@@ -143,7 +143,7 @@ func TestRuntimeStore_Postgres_PruneOlderThan_DeletesRunsAndTurns(t *testing.T) 
 	b := openRuntimePostgres(t)
 	// The pool is shared with the other Postgres tests; the prune cases
 	// assert absolute row counts, so start from empty tables.
-	if _, err := pgPool.Exec(context.Background(), `TRUNCATE runtime_runs, runtime_turns`); err != nil {
+	if _, err := pgPool.Exec(context.Background(), `TRUNCATE runtime_runs, runtime_turns, trace_spans`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	runPruneCases(t, b)
