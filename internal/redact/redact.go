@@ -29,7 +29,10 @@ const kvWords = `password|passwd|pwd|api[_-]?key|secret|token|` +
 
 const jwtLabel = "[REDACTED:jwt]"
 
-// longestTrigger is longer than any text that starts a match.
+// longestTrigger is longer than any field name, scheme or key prefix. A match
+// that starts inside a match longer than longestKey and ends after it starts
+// within the last longestTrigger bytes of that match: its opening word is there
+// and what follows the word (spaces, a quote, "=" or ":") is not part of it.
 const longestTrigger = 24
 
 // longestKey is longer than any match of a rule with a fixed length.
@@ -65,8 +68,9 @@ var rules = []rule{
 	{regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._\-]+`), "[REDACTED:bearer]", false},
 	// [F1223-84] URLs with embedded credentials, scheme://user:pass@host. The
 	// scheme is optional and in any case: a neighbouring secret may have run
-	// into it.
-	{regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+\-.]*)?://[^:\s/@]+:[^@\s]+@[^/\s]+`), "[REDACTED:dsn]", false},
+	// into it. [F1223-90] A row of "://" is one match: taken one at a time, each
+	// would need its own pass in ForLLM.
+	{regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+\-.]*)?(?:://)+[^:\s/@]+:[^@\s]+@[^/\s]+`), "[REDACTED:dsn]", false},
 	// Catch-all for "password=…", "api_key: …" and the like. [F1223-87] One
 	// quote, plain or escaped, may follow the field name and precede the value,
 	// which covers JSON. A value cannot start with "[", so a placeholder such
@@ -91,7 +95,7 @@ type span struct {
 // fixed-length key may start inside a false start of its own kind. A longer
 // match comes from a rule without a length limit, where an earlier start would
 // stop at the same end, so the search resumes longestTrigger bytes before the
-// end, which keeps the time linear. A JWT resumes after its first dot: the
+// end, which keeps the time linear. [F1223-89] A JWT resumes after its first dot: the
 // next token's header may lie whole inside this one's signature.
 func (r rule) find(s string) []span {
 	var out []span
@@ -166,7 +170,9 @@ func redactOnce(s string) string {
 // kv rules gain no match from a placeholder. Only the dsn rule can, and each
 // dsn match consumes a "://" that no placeholder puts back. So after the first
 // pass, every pass that still changes the text removes at least one "://":
-// strings.Count(s, "://") + 2 passes always reach the fixed point. Text with
+// strings.Count(s, "://") + 2 passes always reach the fixed point. That is only
+// the safety limit: the dsn rule takes a whole row of "://" at once, so the
+// number of passes does not grow with the text. [F1223-90] Text with
 // nothing to redact costs one pass; text with something to redact costs at
 // least two (the last one confirms no change).
 func ForLLM(s string) string {

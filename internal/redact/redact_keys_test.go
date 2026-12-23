@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
 )
@@ -100,6 +101,8 @@ func TestForLLM_SecretRightAfterAnotherSecret(t *testing.T) {
 	forms := []string{
 		"pass" + "word=" + secret,
 		"to" + "ken: " + secret,
+		"signing" + "_key: " + secret,
+		"private" + "_key : " + secret,
 		"Bea" + "rer " + secret,
 		"postgres" + "://u:" + secret + "@h/db",
 	}
@@ -108,6 +111,7 @@ func TestForLLM_SecretRightAfterAnotherSecret(t *testing.T) {
 		"bearer": "Bea" + "rer abc123",
 		"dsn":    "postgres" + "://u:aa@h1",
 		// Longer than any fixed-length key: the search resumes near the end.
+		"long kv":     "to" + "ken=" + strings.Repeat("Qz7", 30),
 		"long bearer": "Bea" + "rer " + strings.Repeat("Qz7", 25),
 		"long dsn":    "postgres" + "://u:aa@" + strings.Repeat("h1.", 25),
 	}
@@ -121,6 +125,20 @@ func TestForLLM_SecretRightAfterAnotherSecret(t *testing.T) {
 					t.Errorf("%s%s%s left %q", name, sep, f, got)
 				}
 			}
+		}
+	}
+}
+
+// [F1223-89] The time grows with the length, not with its square: a repeated
+// start of a match must not be searched again from every byte.
+func TestForLLM_LongRepeatedInputIsFast(t *testing.T) {
+	const size, limit = 64 << 10, 5 * time.Second
+	for _, unit := range []string{"s" + "k-", "M" + "T", "Bea" + "rer", "to" + "ken=", "xo" + "xb-", "ey" + "J", "a://b:"} {
+		in := strings.Repeat(unit, size/len(unit))
+		start := time.Now()
+		redact.ForLLM(in)
+		if d := time.Since(start); d > limit {
+			t.Errorf("%d bytes of %q took %s, limit %s", size, unit, d, limit)
 		}
 	}
 }

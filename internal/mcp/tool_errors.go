@@ -124,7 +124,8 @@ func knowledgeStoreErrorText(op string, err error) string {
 }
 
 // tagNoiseDetailMaxRunes bounds the caller-facing length of the ErrTagNoise
-// chain text storeErrorText and withTagNoiseDetail return ([SEC175-01]).
+// chain text storeErrorText, withTagNoiseDetail and tagNoiseErrorResult return
+// ([SEC175-01]).
 // sanitize.ValidateNoTagNoise's excerpt is only margin-bounded —
 // excerptWindowRunes caps the runes on EACH SIDE of the matched fragment,
 // not the fragment itself — and paramTagRe's `\s+` quantifier has no upper
@@ -145,6 +146,7 @@ func knowledgeStoreErrorText(op string, err error) string {
 //
 // Caller-facing only, same as storeErrorResult's redaction above: err is
 // still unclipped when logToolError writes it to the server log.
+// tagNoiseErrorResult logs the clipped text. [F1223-82]
 const tagNoiseDetailMaxRunes = 500
 
 // storeErrorText is storeErrorResult's message half — the same policy, minus
