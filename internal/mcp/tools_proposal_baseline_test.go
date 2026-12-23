@@ -277,7 +277,7 @@ func TestBaseline_Accept_SQLite_ConceptDecision(t *testing.T) {
 }
 
 // [F1208-112] SQLite task accept in warn and strict mode. The task row is
-// written after commit via materializeTaskIface (tools_proposal.go:1111).
+// written in the same tx that resolves the proposal (accept seam).
 // Not parallel: t.Setenv.
 func TestBaseline_Accept_SQLite_Task(t *testing.T) {
 	const bogusKind = `{"title":"Baseline task","source_tool":"t","suggested_kind":"bogus",` +
@@ -461,7 +461,7 @@ func TestBaseline_Accept_ErrorTexts(t *testing.T) {
 			if typ == proposal.TypeTask {
 				// The task row is dedup-checked by a SQLite JSON trigger at
 				// insert, so malformed JSON cannot be seeded; a wrongly typed
-				// field still fails json.Unmarshal in decodeTaskProposalParams.
+				// field still fails json.Unmarshal in proposal.DecodeTaskParams.
 				payload = `{"title":5}`
 			}
 			id := baselineSeed(t, s, typ, payload)

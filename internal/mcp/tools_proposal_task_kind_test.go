@@ -15,10 +15,9 @@ import (
 // ---------------------------------------------------------------------------
 // GTD f457740e / [F0902-54]: decodeTaskProposalParams previously coerced an
 // invalid suggested_kind to "general" and silently discarded the "invalid"
-// signal — this file verifies the shared helper now surfaces a warning
-// (validator.ResolveTaskKind) that all three MCP backends (materializeTaskPg,
-// materializeTaskIface, materializeTaskSQLite's pre-commit gate) inherit for
-// free since they all call this one function.
+// signal — this file verifies a warning is now surfaced
+// (validator.ResolveTaskKind). The MCP accept path decodes through
+// proposal.DecodeTaskParams, which calls the same ResolveTaskKind.
 // ---------------------------------------------------------------------------
 
 const invalidKindTestDescription = "Fix kind coercion at internal/handler/proposal_handler.go:240"
@@ -29,9 +28,7 @@ const invalidKindTestDescription = "Fix kind coercion at internal/handler/propos
 const wantKindGeneral = "general"
 
 // TestDecodeTaskProposalParams_InvalidKind is a same-package unexported unit
-// test — dispositive for all 3 MCP backends per spec f457740e's Current
-// behaviour §3, since materializeTaskPg / materializeTaskIface /
-// materializeTaskSQLite's pre-commit gate all call this one helper.
+// test of the MCP package's own decoder, which the accept path no longer calls.
 func TestDecodeTaskProposalParams_InvalidKind(t *testing.T) {
 	t.Parallel()
 	t.Run("non-strict bogus kind → general + warning", func(t *testing.T) {
@@ -145,9 +142,8 @@ func createTaskProposal(t *testing.T, s *Server, title, description, suggestedKi
 }
 
 // TestHandleConfirmProposal_TypeTask_InvalidKind_WarnMode covers the
-// SQLite-backed confirm_proposal path (acceptProposalSQLite ->
-// runSQLitePostCommitMaterialisers -> materializeTaskIface ->
-// decodeTaskProposalParams): a bogus suggested_kind in warn mode still
+// SQLite-backed confirm_proposal path (acceptViaSeam -> the SQLite accept
+// adapter): a bogus suggested_kind in warn mode still
 // succeeds, materialises the task with kind=general, and the response's
 // {"task":..., "warnings":[...]} shape (neutralizeCreatedEntity's existing
 // special case) now carries the kind message.
@@ -185,10 +181,8 @@ func TestHandleConfirmProposal_TypeTask_InvalidKind_WarnMode(t *testing.T) {
 }
 
 // TestHandleConfirmProposal_TypeTask_InvalidKind_StrictMode covers the same
-// SQLite path under strict mode: materializeTaskSQLite's pre-commit gate
-// (tools_proposal.go:820-824, NOT modified by this task) rejects inside the
-// open tx via decodeTaskProposalParams's strict branch, so the tx never
-// commits — the proposal stays pending and no task row is created.
+// SQLite path under strict mode: seamPayloadGate rejects before any tx opens,
+// so the proposal stays pending and no task row is created.
 func TestHandleConfirmProposal_TypeTask_InvalidKind_StrictMode(t *testing.T) {
 	// Not parallel: uses t.Setenv(WBT_STRICT_VAGUENESS), which panics in parallel tests.
 	t.Setenv("WBT_STRICT_VAGUENESS", "true")
@@ -216,15 +210,12 @@ func TestHandleConfirmProposal_TypeTask_InvalidKind_StrictMode(t *testing.T) {
 }
 
 // TestHandleConfirmProposal_TypeTask_InvalidKind_Pg_WarnMode covers the
-// Postgres accept path (acceptProposalPg -> materializeFromPayloadPg ->
-// materializeTaskPg -> decodeTaskProposalParams), the one accept path the
-// SQLite-backed newProposalTestServer cannot reach. Reuses mcpPlanTestPgPool
-// rather than starting a second Postgres container — same pattern as
+// Postgres accept path (acceptViaSeam -> the Postgres accept adapter), the one
+// accept path the SQLite-backed newProposalTestServer cannot reach. Reuses
+// mcpPlanTestPgPool rather than starting a second Postgres container — same
+// pattern as
 // TestHandleConfirmProposal_AcceptPg_NeutralizeForgedMarkerInPayloadAndCreatedGoal
-// (u13_phase_b_b2_test.go). decodeTaskProposalParams is a single
-// backend-agnostic helper (Current behaviour §3), so this is additional
-// belt-and-braces coverage beyond spec's "no PG-specific test needed"
-// disclaimer, closing the sprint dispatch's explicit PG-response ask.
+// (u13_phase_b_b2_test.go).
 func TestHandleConfirmProposal_TypeTask_InvalidKind_Pg_WarnMode(t *testing.T) {
 	// Not parallel: uses t.Setenv(WBT_STRICT_VAGUENESS), which panics in parallel tests.
 	if testing.Short() {
@@ -320,7 +311,7 @@ func TestHandleConfirmProposal_TypeTask_InvalidKind_WarnMode_SanitisesBoundaryMa
 
 // TestHandleConfirmProposal_TypeTask_InvalidKind_StrictMode_SanitisesBoundaryMarker
 // pins F173-08: the same marker-bearing suggested_kind, taken through the
-// strict channel's single construction point (tools_proposal.go:1324),
+// strict channel (seamPayloadGate, carrying validator.ResolveTaskKind's text),
 // must still reject the proposal (strict semantics unchanged) while the
 // rejection message is sanitised the same way as the warn channel above.
 // This replaces the pre-r2 draft's "StrictMode behaviour unchanged" framing,

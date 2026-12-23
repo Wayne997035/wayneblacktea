@@ -163,10 +163,9 @@ func TestNeutralizeJSONBlob_NonObjectAndMalformedShapes(t *testing.T) {
 }
 
 // TestNeutralizeCreatedEntity_AllKnownTypes proves confirm_proposal's
-// Created-field neutralisation (lines 381/413/467/469 — all four accept
-// paths call this same function) handles every concrete type
-// materializeFromPayload{Pg,Iface,SQLiteTx} can actually produce, not just
-// the ones exercised end-to-end by the handler-level tests below.
+// Created-field neutralisation (every accept path calls this same function)
+// handles every concrete type an accept can produce, not just the ones
+// exercised end-to-end by the handler-level tests below.
 func TestNeutralizeCreatedEntity_AllKnownTypes(t *testing.T) {
 	t.Parallel()
 	marker := storedContextMarkerEnd
@@ -421,10 +420,9 @@ func TestHandleConfirmProposal_Reject_NeutralizeForgedMarkerInPayload(t *testing
 }
 
 // TestHandleConfirmProposal_AcceptSQLite_NeutralizeForgedMarkerInPayloadAndCreatedTask
-// covers the SQLite-Tx accept path (lines 467/469): a real TypeTask proposal
-// materialised via acceptProposalSQLite -> runSQLitePostCommitMaterialisers
-// -> materializeTaskIface -> s.gtd.CreateTask, producing a genuine *db.Task
-// Created value (not a hand-built one, unlike the unit test above).
+// covers the SQLite accept path: a real TypeTask proposal materialised inside
+// the accept seam's tx, producing a genuine *db.Task Created value (not a
+// hand-built one, unlike the unit test above).
 func TestHandleConfirmProposal_AcceptSQLite_NeutralizeForgedMarkerInPayloadAndCreatedTask(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
@@ -459,9 +457,9 @@ func TestHandleConfirmProposal_AcceptSQLite_NeutralizeForgedMarkerInPayloadAndCr
 }
 
 // TestHandleConfirmProposal_AcceptPg_NeutralizeForgedMarkerInPayloadAndCreatedGoal
-// covers the Postgres accept path (line 381: acceptProposalPg ->
-// materializeFromPayloadPg -> pgGTD.WithTx(tx).CreateGoal), the one accept
-// path the SQLite-backed newTestWorkSessionServer cannot reach. Reuses
+// covers the Postgres accept path (acceptViaSeam -> the Postgres accept
+// adapter -> CreateGoal in its tx), the one accept path the SQLite-backed
+// newTestWorkSessionServer cannot reach. Reuses
 // mcpPlanTestPgPool (tools_plan_pg_test.go's TestMain) rather than starting
 // a second Postgres container — same pattern as
 // TestHandleListPendingProposals_Postgres_EmptyReturnsEmptyArrayNotNull

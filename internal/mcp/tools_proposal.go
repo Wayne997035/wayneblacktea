@@ -652,8 +652,8 @@ func (s *Server) handleConfirmProposal(ctx context.Context, req mcp.CallToolRequ
 }
 
 // acceptProposal pre-reads the proposal, then dispatches by type: goal,
-// project, concept and decision go through proposal.AcceptOrchestration, the
-// other types through the per-backend paths below.
+// project, concept, decision and task go through proposal.AcceptOrchestration,
+// the other types through the per-backend paths below.
 func (s *Server) acceptProposal(ctx context.Context, id uuid.UUID) (*mcp.CallToolResult, error) {
 	// [F1223-24] The pre-read owns the "not found" / "already <status>" texts,
 	// so the same errors coming out of the seam can only mean a lost race.
@@ -670,9 +670,10 @@ func (s *Server) acceptProposal(ctx context.Context, id uuid.UUID) (*mcp.CallToo
 
 	switch proposal.Type(prop.Type) {
 	case proposal.TypeGoal, proposal.TypeProject, // [F1223-20] [F1223-21]
-		proposal.TypeConcept, proposal.TypeDecision: // [F1223-30] [F1223-31]
+		proposal.TypeConcept, proposal.TypeDecision, // [F1223-30] [F1223-31]
+		proposal.TypeTask: // [F1223-50]
 		return s.acceptViaSeam(ctx, prop)
-	case proposal.TypeTask, proposal.TypeKnowledge, proposal.TypePlaybook:
+	case proposal.TypeKnowledge, proposal.TypePlaybook:
 		// Not behind the seam yet: handled by the per-backend paths below.
 	}
 
@@ -737,7 +738,7 @@ func (s *Server) seamAdapter(id uuid.UUID, actorSessionID string) proposal.Accep
 
 // seamPayloadGate decodes the payload of a seam-routed type ahead of the seam
 // and returns the tool error for an undecodable one, or nil when it is usable.
-// [F1223-25] [F1223-34]
+// [F1223-25] [F1223-34] [F1223-52]
 func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 	var err error
 	switch proposal.Type(prop.Type) {
@@ -749,7 +750,12 @@ func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 		_, err = proposal.DecodeConceptPayload(prop.Payload)
 	case proposal.TypeDecision:
 		_, err = proposal.DecodeDecisionParams(prop.Payload)
-	case proposal.TypeTask, proposal.TypeKnowledge, proposal.TypePlaybook:
+	case proposal.TypeTask:
+		// [F1223-52] Strict mode rejects a vague task here too. The caller's
+		// kind text in that message is already bounded and neutralised by
+		// validator.ResolveTaskKind.
+		_, _, err = proposal.DecodeTaskParams(prop.Payload, validator.StrictModeEnabled())
+	case proposal.TypeKnowledge, proposal.TypePlaybook:
 		// acceptProposal does not route these to the seam.
 	}
 	if err == nil {
@@ -786,7 +792,7 @@ func seamErrorResult(err error) *mcp.CallToolResult {
 }
 
 // acceptedResult is the success response of a seam accept. [F1223-20]
-// [F1223-21] [F1223-30] [F1223-31]
+// [F1223-21] [F1223-30] [F1223-31] [F1223-50]
 func acceptedResult(resolved *db.PendingProposal, created any) (*mcp.CallToolResult, error) {
 	return jsonText(confirmResult{Proposal: wrapUntrustedProposal(resolved), Created: neutralizeCreatedEntity(created)})
 }
