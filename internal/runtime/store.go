@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -40,8 +41,9 @@ type StoreIface interface {
 	PersistRun(ctx context.Context, r Run) error
 	// GetByID reads a run back. Turns is always nil; use ListTurnsByRun.
 	GetByID(ctx context.Context, id uuid.UUID) (*Run, error)
-	// PruneOlderThan deletes runs and turns whose own started_at is before
-	// cutoff and returns the total number of rows removed from both tables.
+	// PruneOlderThan deletes trace spans, then runs and turns whose own
+	// started_at is before cutoff, and returns the total number of rows removed
+	// from the three tables. A span also goes when its run does.
 	PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
 	// PersistTurn writes one turn; usageJSON is stored verbatim ("" -> "{}")
 	// after ValidateUsageJSON accepts it.
@@ -49,6 +51,9 @@ type StoreIface interface {
 	// ListTurnsByRun returns the run's turns ordered by Sequence, each with
 	// its usage JSON in NormalizeUsageJSON form.
 	ListTurnsByRun(ctx context.Context, runID uuid.UUID) ([]TurnRecord, error)
+	// InsertSpans writes the trace spans of a run, all or nothing; every
+	// implementation redacts them first (trace.Prepare). [F1223-44]
+	InsertSpans(ctx context.Context, spans []trace.Span) error
 }
 
 // TurnRecord is a persisted Turn plus its usage_json column. Turn itself has
@@ -62,14 +67,23 @@ type TurnRecord struct {
 
 // Store is the Postgres implementation of StoreIface (sqlc wrapper).
 type Store struct {
-	q *db.Queries
+	q     *db.Queries
+	spans *trace.Store
 }
 
 var _ StoreIface = (*Store)(nil)
 
 // NewStore returns a Store backed by the given DBTX.
 func NewStore(dbtx db.DBTX) *Store {
-	return &Store{q: db.New(dbtx)}
+	return &Store{q: db.New(dbtx), spans: trace.NewStore(dbtx)}
+}
+
+// InsertSpans implements StoreIface. [F1223-44]
+func (s *Store) InsertSpans(ctx context.Context, spans []trace.Span) error {
+	if err := s.spans.InsertSpans(ctx, spans); err != nil {
+		return fmt.Errorf("runtime store: %w", err)
+	}
+	return nil
 }
 
 // pgTime truncates to milliseconds in UTC so both backends hold the same
@@ -182,17 +196,29 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (*Run, error) {
 
 // PruneOlderThan implements StoreIface (and scheduler.PrunerStore). [F1127-35]
 // Each table is judged by its own started_at; a turn does not need its run.
+// [F1223-47] [F1223-70] Spans go first, in two statements: the expired ones,
+// then those of a run that is about to go. If either fails no run or turn is
+// deleted, so no run loses the row its spans are found by.
 func (s *Store) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	c := pgTime(cutoff)
+	spans, err := s.q.DeleteTraceSpansOlderThan(ctx, c)
+	if err != nil {
+		return 0, fmt.Errorf("runtime store: prune trace spans: %w", err)
+	}
+	orphaned, err := s.q.DeleteTraceSpansOfExpiredRuns(ctx, c)
+	if err != nil {
+		return spans, fmt.Errorf("runtime store: prune trace spans of expired runs: %w", err)
+	}
+	spans += orphaned
 	runs, err := s.q.DeleteRuntimeRunsOlderThan(ctx, c)
 	if err != nil {
-		return 0, fmt.Errorf("runtime store: prune runs: %w", err)
+		return spans, fmt.Errorf("runtime store: prune runs: %w", err)
 	}
 	turns, err := s.q.DeleteRuntimeTurnsOlderThan(ctx, c)
 	if err != nil {
-		return runs, fmt.Errorf("runtime store: prune turns: %w", err)
+		return spans + runs, fmt.Errorf("runtime store: prune turns: %w", err)
 	}
-	return runs + turns, nil
+	return spans + runs + turns, nil
 }
 
 // PersistTurn implements StoreIface. [F1127-31] usageJSON "" is stored as "{}".

@@ -425,6 +425,7 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 	start := time.Now()
 	// [F1127-52] runCtx, not origCtx: MaxDuration bounds the context compile.
 	pack, digest, cerr := compileContext(runCtx, opts.ContextAssembler, p)
+	compiledAt := time.Now() // [F1223-45] set on both paths below
 	if cerr != nil {
 		now := time.Now()
 		return Run{
@@ -437,6 +438,7 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 			Budget:            p.Budget,
 			FinishReason:      FinishReasonContextCompilerUnavailable,
 			StartedAt:         start,
+			ContextCompiledAt: compiledAt,
 			FinishedAt:        &now,
 		}, cerr
 	}
@@ -450,6 +452,7 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		Budget:            p.Budget,
 		ContextDigest:     digest,
 		StartedAt:         start,
+		ContextCompiledAt: compiledAt,
 	}
 
 	// [F1127-43] The single finalization point: every created-Run termination

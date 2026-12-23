@@ -10,22 +10,30 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
 	"github.com/google/uuid"
 )
 
 // RuntimeStore is the SQLite implementation of runtime.StoreIface for the
-// runtime_runs and runtime_turns tables. The Postgres twin is runtime.Store.
+// runtime_runs and runtime_turns tables (trace_spans through TraceStore). The
+// Postgres twin is runtime.Store.
 // (The scheduler.PrunerStore assertion lives in internal/runtime's tests:
 // internal/scheduler imports this package, so it cannot be imported here.)
 type RuntimeStore struct {
-	db *DB
+	db    *DB
+	spans *TraceStore
 }
 
 var _ runtime.StoreIface = (*RuntimeStore)(nil)
 
 // NewRuntimeStore returns a RuntimeStore backed by an open SQLite DB.
 func NewRuntimeStore(d *DB) *RuntimeStore {
-	return &RuntimeStore{db: d}
+	return &RuntimeStore{db: d, spans: NewTraceStore(d)}
+}
+
+// InsertSpans implements runtime.StoreIface. [F1223-44]
+func (s *RuntimeStore) InsertSpans(ctx context.Context, spans []trace.Span) error {
+	return s.spans.InsertSpans(ctx, spans)
 }
 
 // rtTime [F1127-34] truncates to milliseconds in UTC (Postgres twin: pgTime) and formats
@@ -165,27 +173,47 @@ FROM runtime_runs WHERE id = ?`
 // PruneOlderThan implements runtime.StoreIface (and scheduler.PrunerStore).
 // [F1127-35] Each table is judged by its own started_at; a turn does not need
 // its run to exist. cutoff is formatted with the same fixed-width layout as
-// the stored values.
+// the stored values. [F1223-47] [F1223-70] Spans go first, in two statements:
+// the expired ones, then those of a run that is about to go. If either fails no
+// run or turn is deleted.
 func (s *RuntimeStore) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	c := rtTime(cutoff)
 	conn := s.db.SqlConn()
+	spanRes, err := conn.ExecContext(ctx, `DELETE FROM trace_spans WHERE started_at < ?`, c)
+	if err != nil {
+		return 0, errWrap("RuntimeStore.PruneOlderThan trace spans", err)
+	}
+	spans, err := spanRes.RowsAffected()
+	if err != nil {
+		return 0, errWrap("RuntimeStore.PruneOlderThan trace spans", err)
+	}
+	orphanRes, err := conn.ExecContext(ctx, `DELETE FROM trace_spans
+WHERE run_id IN (SELECT id FROM runtime_runs WHERE started_at < ?)`, c)
+	if err != nil {
+		return spans, errWrap("RuntimeStore.PruneOlderThan trace spans of expired runs", err)
+	}
+	orphaned, err := orphanRes.RowsAffected()
+	if err != nil {
+		return spans, errWrap("RuntimeStore.PruneOlderThan trace spans of expired runs", err)
+	}
+	spans += orphaned
 	runRes, err := conn.ExecContext(ctx, `DELETE FROM runtime_runs WHERE started_at < ?`, c)
 	if err != nil {
-		return 0, errWrap("RuntimeStore.PruneOlderThan runs", err)
+		return spans, errWrap("RuntimeStore.PruneOlderThan runs", err)
 	}
 	runs, err := runRes.RowsAffected()
 	if err != nil {
-		return 0, errWrap("RuntimeStore.PruneOlderThan runs", err)
+		return spans, errWrap("RuntimeStore.PruneOlderThan runs", err)
 	}
 	turnRes, err := conn.ExecContext(ctx, `DELETE FROM runtime_turns WHERE started_at < ?`, c)
 	if err != nil {
-		return runs, errWrap("RuntimeStore.PruneOlderThan turns", err)
+		return spans + runs, errWrap("RuntimeStore.PruneOlderThan turns", err)
 	}
 	turns, err := turnRes.RowsAffected()
 	if err != nil {
-		return runs, errWrap("RuntimeStore.PruneOlderThan turns", err)
+		return spans + runs, errWrap("RuntimeStore.PruneOlderThan turns", err)
 	}
-	return runs + turns, nil
+	return spans + runs + turns, nil
 }
 
 // PersistTurn implements runtime.StoreIface. [F1127-31] usageJSON "" is stored

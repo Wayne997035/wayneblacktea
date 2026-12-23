@@ -516,6 +516,21 @@ type TaskArea struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+// WBT 3.0 Runtime execution trace, redacted before insert. Same 30-day TTL tier as runtime_runs.
+type TraceSpan struct {
+	ID           uuid.UUID          `json:"id"`
+	RunID        uuid.UUID          `json:"run_id"`
+	SpanType     string             `json:"span_type"`
+	Sequence     int32              `json:"sequence"`
+	StartedAt    pgtype.Timestamptz `json:"started_at"`
+	FinishedAt   pgtype.Timestamptz `json:"finished_at"`
+	InputDigest  string             `json:"input_digest"`
+	OutputDigest string             `json:"output_digest"`
+	Summary      string             `json:"summary"`
+	MetadataJson []byte             `json:"metadata_json"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
 type VisionItem struct {
 	ID               uuid.UUID          `json:"id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`

@@ -34,23 +34,24 @@ func NewRunner(caller ModelCaller, opts LoopOptions, store StoreIface) *Runner {
 
 // Run executes one run through RunLoop and then, when a store is set and the
 // run was actually created (run.ID != uuid.Nil; a start-up rejection returns
-// Run{}), writes the run and its turns. The write-back is best-effort and
-// synchronous: any error is logged and never changes the returned (Run,
-// error). [F1209-26]
+// Run{}), writes the run, its turns and its trace spans. The write-back is
+// best-effort and synchronous: any error is logged and never changes the
+// returned (Run, error). [F1209-26]
 func (r *Runner) Run(ctx context.Context, p RunParams) (Run, error) {
 	rec := &usageRecordingCaller{inner: r.caller}
 	run, err := RunLoop(ctx, rec, p, r.opts)
 	if r.store != nil && run.ID != uuid.Nil {
-		r.persist(ctx, run, rec.snapshot())
+		r.persist(ctx, p, run, rec)
 	}
 	return run, err
 }
 
-// persist writes the run, then each turn with its usage. PersistRun failing
-// does not stop the turns: there is no FK between the two tables, so each row
-// stands alone. Logs carry run_id and sequence only, never answer or history
-// text.
-func (r *Runner) persist(ctx context.Context, run Run, usages []turnUsage) {
+// persist writes the run, then each turn with its usage, then the trace spans.
+// A failed write does not stop the later ones: there is no FK between the
+// tables, so each row stands alone. All three share persistTimeout. Logs carry
+// run_id, sequence and span count only, never answer or history text.
+func (r *Runner) persist(ctx context.Context, p RunParams, run Run, rec *usageRecordingCaller) {
+	usages := rec.snapshot()
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 
@@ -66,6 +67,12 @@ func (r *Runner) persist(ctx context.Context, run Run, usages []turnUsage) {
 			slog.Warn("runtime: persist turn failed",
 				"run_id", run.ID, "sequence", t.Sequence, "error", err)
 		}
+	}
+	// [F1223-44] Last: the trace is the least important of the three writes.
+	spans := buildSpans(p, run, rec.callRecords())
+	if err := r.store.InsertSpans(pctx, spans); err != nil {
+		slog.Warn("runtime: persist spans failed",
+			"run_id", run.ID, "count", len(spans), "error", err)
 	}
 }
 
@@ -86,29 +93,61 @@ func (u turnUsage) json() string {
 	return string(b)
 }
 
+// callRecord is one model call as the trace sees it, failed calls included (a
+// failed call produces no Turn). output stays in memory: only its digest is
+// stored. [F1223-45]
+type callRecord struct {
+	started, finished time.Time
+	ok                bool
+	provider, model   string
+	finishReason      FinishReason
+	output            string
+	usage             turnUsage
+}
+
 // usageRecordingCaller wraps a ModelCaller and remembers the usage of each
 // successful call, in call order: the Nth success belongs to Turn.Sequence N,
-// because the loop appends exactly one Turn per successful Generate. Created
-// per Run; never shared. [F1209-26]
+// because the loop appends exactly one Turn per successful Generate. calls
+// additionally keeps every call, successful or not. Created per Run; never
+// shared. [F1209-26]
 type usageRecordingCaller struct {
 	inner ModelCaller
 	mu    sync.Mutex
 	usage []turnUsage
+	calls []callRecord
 }
 
 func (c *usageRecordingCaller) Generate(ctx context.Context, req GenerateRequest) (GenerateResponse, error) {
+	started := time.Now()
 	resp, err := c.inner.Generate(ctx, req)
+	call := callRecord{
+		started: started, finished: time.Now(), ok: err == nil,
+		provider: resp.Provider, model: resp.Model,
+	}
+	if err == nil {
+		call.finishReason, call.output = resp.FinishReason, resp.Output
+		call.usage = turnUsage{
+			InputTokens:  max(resp.InputTokens, 0),
+			OutputTokens: max(resp.OutputTokens, 0),
+			CostMicroUSD: max(resp.CostMicroUSD, 0),
+		}
+	}
+	c.mu.Lock()
+	c.calls = append(c.calls, call) // [F1223-45] failures too
+	if err == nil {
+		c.usage = append(c.usage, call.usage)
+	}
+	c.mu.Unlock()
 	if err != nil {
 		return resp, fmt.Errorf("runtime: model call: %w", err)
 	}
-	c.mu.Lock()
-	c.usage = append(c.usage, turnUsage{
-		InputTokens:  max(resp.InputTokens, 0),
-		OutputTokens: max(resp.OutputTokens, 0),
-		CostMicroUSD: max(resp.CostMicroUSD, 0),
-	})
-	c.mu.Unlock()
 	return resp, nil
+}
+
+func (c *usageRecordingCaller) callRecords() []callRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]callRecord(nil), c.calls...)
 }
 
 func (c *usageRecordingCaller) snapshot() []turnUsage {

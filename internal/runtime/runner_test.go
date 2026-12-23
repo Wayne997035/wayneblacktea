@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
 	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 )
 
@@ -73,6 +74,9 @@ func TestRuntimeContract_HistoryTypesAndConstants(t *testing.T) {
 	}
 }
 
+// eventsTwoTurns is the write order of a run with two turns: spans last.
+const eventsTwoTurns = "run,turn1,turn2,spans"
+
 // recStore is a StoreIface that records every write in order. Safe for
 // concurrent use.
 type recStore struct {
@@ -84,6 +88,7 @@ type recStore struct {
 	ctxErrs []error
 	runErr  error
 	turnErr error
+	spanErr error
 }
 
 func (s *recStore) PersistRun(ctx context.Context, r Run) error {
@@ -109,6 +114,14 @@ func (s *recStore) PersistTurn(ctx context.Context, t Turn, usageJSON string) er
 	}
 	s.usage[t.RunID][t.Sequence] = usageJSON
 	return s.turnErr
+}
+
+func (s *recStore) InsertSpans(ctx context.Context, _ []trace.Span) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, "spans")
+	s.ctxErrs = append(s.ctxErrs, ctx.Err())
+	return s.spanErr
 }
 
 func (s *recStore) GetByID(context.Context, uuid.UUID) (*Run, error) {
@@ -178,8 +191,8 @@ func persistTwoTurns(t *testing.T) {
 	if err != nil || run.Status != StatusCompleted || len(run.Turns) != 2 {
 		t.Fatalf("err=%v status=%q turns=%d", err, run.Status, len(run.Turns))
 	}
-	if got := st.eventLog(); got != "run,turn1,turn2" {
-		t.Fatalf("write order = %q, want run,turn1,turn2", got)
+	if got := st.eventLog(); got != eventsTwoTurns {
+		t.Fatalf("write order = %q, want %s", got, eventsTwoTurns)
 	}
 	if st.runs[0].ID != run.ID {
 		t.Errorf("persisted run id %s, want %s", st.runs[0].ID, run.ID)
@@ -203,8 +216,8 @@ func persistFirstCallFails(t *testing.T) {
 	if err == nil || run.Status != StatusFailed {
 		t.Fatalf("err=%v status=%q, want a failed run", err, run.Status)
 	}
-	if got := st.eventLog(); got != "run" {
-		t.Errorf("write order = %q, want just run", got)
+	if got := st.eventLog(); got != "run,spans" {
+		t.Errorf("write order = %q, want run,spans", got)
 	}
 }
 
@@ -233,7 +246,7 @@ func TestRunner_PersistFailure_StillReturnsResult(t *testing.T) {
 	if err != nil || run.Status != StatusCompleted || run.FinalOutput != "SECRET-OUT-2" {
 		t.Fatalf("err=%v status=%q out=%q, want completed with the model output", err, run.Status, run.FinalOutput)
 	}
-	if got := st.eventLog(); got != "run,turn1,turn2" {
+	if got := st.eventLog(); got != eventsTwoTurns {
 		t.Errorf("write order = %q, want PersistRun failure to still write both turns", got)
 	}
 	logs := buf.String()
@@ -245,7 +258,8 @@ func TestRunner_PersistFailure_StillReturnsResult(t *testing.T) {
 	}
 }
 
-// [F1209-26] nil store is fine; a start-up rejection (Run{}) is never written.
+// [F1209-26] nil store is fine; a start-up rejection (Run{}) is never written,
+// spans included [F1223-43].
 func TestRunner_NilStore_And_StartupRejection_NoPersist(t *testing.T) {
 	t.Run("nil store", func(t *testing.T) {
 		r := NewRunner(usageTwoTurnCaller("o"), LoopOptions{ContextAssembler: newFakeAssembler(t)}, nil)
@@ -275,7 +289,7 @@ func TestRunner_NilStore_And_StartupRejection_NoPersist(t *testing.T) {
 	t.Run("run that failed before any turn is still written", func(t *testing.T) {
 		st := &recStore{}
 		run, err := NewRunner(&countingCaller{t: t}, LoopOptions{}, st).Run(context.Background(), runnerParams())
-		if !errors.Is(err, ErrContextAssemblerRequired) || run.ID == uuid.Nil || st.eventLog() != "run" {
+		if !errors.Is(err, ErrContextAssemblerRequired) || run.ID == uuid.Nil || st.eventLog() != "run,spans" {
 			t.Fatalf("err=%v id=%s writes=%q, want a created failed run written once", err, run.ID, st.eventLog())
 		}
 	})
@@ -345,8 +359,8 @@ func TestRunner_PersistsAfterCallerCtxCancelled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || run.Status != StatusCancelled || len(run.Turns) != 1 {
 		t.Fatalf("err=%v status=%q turns=%d, want a cancelled run with 1 turn", err, run.Status, len(run.Turns))
 	}
-	if got := st.eventLog(); got != "run,turn1" {
-		t.Fatalf("write order = %q, want run,turn1 despite the dead caller ctx", got)
+	if got := st.eventLog(); got != "run,turn1,spans" {
+		t.Fatalf("write order = %q, want run,turn1,spans despite the dead caller ctx", got)
 	}
 	for i, ce := range st.ctxErrs {
 		if ce != nil {
@@ -380,7 +394,7 @@ func startRunnerPostgres() (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range []string{"000089_runtime_runs.up.sql", "000090_runtime_turns.up.sql"} {
+	for _, f := range []string{"000089_runtime_runs.up.sql", "000090_runtime_turns.up.sql", "000092_trace_spans.up.sql"} {
 		body, err := migrationfs.FS.ReadFile(f)
 		if err != nil {
 			return nil, err
@@ -421,6 +435,24 @@ func TestRunner_PersistsToPostgresStore(t *testing.T) {
 	}
 	for i, tr := range turns {
 		checkPersistedTurn(t, i, tr)
+	}
+	checkPersistedSpans(t, runnerPgPool, run.ID) // [F1223-48]
+}
+
+// checkPersistedSpans asserts the trace of a two-turn run read from Postgres.
+func checkPersistedSpans(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID) {
+	t.Helper()
+	spans, err := trace.NewStore(pool).ListByRunID(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("ListByRunID: %v", err)
+	}
+	var got []string
+	for _, s := range spans {
+		got = append(got, fmt.Sprintf("%d:%s", s.Sequence, s.Type))
+	}
+	want := "0:trigger,1:context_compile,2:model_call,3:model_call,4:result"
+	if strings.Join(got, ",") != want {
+		t.Errorf("spans = %q, want %q", strings.Join(got, ","), want)
 	}
 }
 

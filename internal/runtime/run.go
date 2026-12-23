@@ -46,17 +46,21 @@ type Turn struct {
 // only (not runtime_runs columns): FinalOutput is the last turn's answer text,
 // HadCapabilityWrite is the OR of every turn's flag (seam for slice 3f).
 type Run struct {
-	ID                 uuid.UUID
-	WorkspaceID        *uuid.UUID
-	Trigger            Trigger
-	Principal          Principal
-	PresenceSessionID  *uuid.UUID
-	WorkSessionID      *uuid.UUID
-	OperatorID         *uuid.UUID
-	Status             Status
-	Budget             Budget
-	ContextDigest      string // evidence of what the model saw; NEVER compare it across runs (digestItems, PR217 R1-M2)
-	StartedAt          time.Time
+	ID                uuid.UUID
+	WorkspaceID       *uuid.UUID
+	Trigger           Trigger
+	Principal         Principal
+	PresenceSessionID *uuid.UUID
+	WorkSessionID     *uuid.UUID
+	OperatorID        *uuid.UUID
+	Status            Status
+	Budget            Budget
+	ContextDigest     string // evidence of what the model saw; NEVER compare it across runs (digestItems, PR217 R1-M2)
+	StartedAt         time.Time
+	// ContextCompiledAt is when the context compile returned, successful or
+	// not; zero when no compile ran. In memory only, like FinalOutput: it
+	// times the context_compile trace span. [F1223-45]
+	ContextCompiledAt  time.Time
 	FinishedAt         *time.Time
 	FinishReason       FinishReason
 	ErrorCode          string

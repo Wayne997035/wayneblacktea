@@ -60,6 +60,12 @@ type Querier interface {
 	// work_session_tasks + work_sessions.current_task_id (the cascade behaviour
 	// previously enforced by FKs; see migration 000026 and gtd.Store.DeleteTask).
 	DeleteTask(ctx context.Context, arg DeleteTaskParams) error
+	// [F1223-47] [F1223-70] Every span of a run that is about to be pruned, so a
+	// run straddling the cutoff leaves no orphan span.
+	DeleteTraceSpansOfExpiredRuns(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
+	// [F1223-47] [F1223-70] Expired spans. A statement of its own so Postgres can
+	// use idx_trace_spans_started_at: an OR with the subquery below forces a scan.
+	DeleteTraceSpansOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	GetAllPendingTasks(ctx context.Context, workspaceID pgtype.UUID) ([]Task, error)
 	GetPendingProposal(ctx context.Context, arg GetPendingProposalParams) (PendingProposal, error)
 	GetProjectByID(ctx context.Context, arg GetProjectByIDParams) (Project, error)
@@ -126,6 +132,10 @@ type Querier interface {
 	// DESC so completed rows surface in roughly the order they were finished.
 	ListProjectTasksAllStatuses(ctx context.Context, arg ListProjectTasksAllStatusesParams) ([]Task, error)
 	ListRuntimeTurnsByRun(ctx context.Context, runID uuid.UUID) ([]RuntimeTurn, error)
+	// The multi-row INSERT is hand-written (internal/trace/store.go): one statement
+	// through db.DBTX.Exec, which sqlc cannot express without widening DBTX.
+	// [F1223-41]
+	ListTraceSpansByRun(ctx context.Context, runID uuid.UUID) ([]TraceSpan, error)
 	ResolveHandoff(ctx context.Context, arg ResolveHandoffParams) (int64, error)
 	ResolvePendingProposal(ctx context.Context, arg ResolvePendingProposalParams) (PendingProposal, error)
 	ReviewedSince(ctx context.Context, arg ReviewedSinceParams) ([]ReviewedSinceRow, error)
