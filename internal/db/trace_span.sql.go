@@ -12,16 +12,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteTraceSpansForPrune = `-- name: DeleteTraceSpansForPrune :execrows
+const deleteTraceSpansOfExpiredRuns = `-- name: DeleteTraceSpansOfExpiredRuns :execrows
 DELETE FROM trace_spans
-WHERE trace_spans.started_at < $1
-   OR trace_spans.run_id IN (SELECT r.id FROM runtime_runs r WHERE r.started_at < $1)
+WHERE run_id IN (SELECT r.id FROM runtime_runs r WHERE r.started_at < $1)
 `
 
-// [F1223-47] Expired spans, plus every span of a run that is about to be
-// pruned, so a run straddling the cutoff leaves no orphan span.
-func (q *Queries) DeleteTraceSpansForPrune(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteTraceSpansForPrune, cutoff)
+// [F1223-47] [F1223-70] Every span of a run that is about to be pruned, so a
+// run straddling the cutoff leaves no orphan span.
+func (q *Queries) DeleteTraceSpansOfExpiredRuns(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTraceSpansOfExpiredRuns, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteTraceSpansOlderThan = `-- name: DeleteTraceSpansOlderThan :execrows
+DELETE FROM trace_spans WHERE started_at < $1
+`
+
+// [F1223-47] [F1223-70] Expired spans. A statement of its own so Postgres can
+// use idx_trace_spans_started_at: an OR with the subquery below forces a scan.
+func (q *Queries) DeleteTraceSpansOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTraceSpansOlderThan, cutoff)
 	if err != nil {
 		return 0, err
 	}

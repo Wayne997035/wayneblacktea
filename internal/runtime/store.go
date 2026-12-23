@@ -196,15 +196,20 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (*Run, error) {
 
 // PruneOlderThan implements StoreIface (and scheduler.PrunerStore). [F1127-35]
 // Each table is judged by its own started_at; a turn does not need its run.
-// [F1223-47] Spans go first, including those of a run that is about to go; if
-// that fails nothing else is deleted, so no run loses the row its spans are
-// found by.
+// [F1223-47] [F1223-70] Spans go first, in two statements: the expired ones,
+// then those of a run that is about to go. If either fails no run or turn is
+// deleted, so no run loses the row its spans are found by.
 func (s *Store) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	c := pgTime(cutoff)
-	spans, err := s.q.DeleteTraceSpansForPrune(ctx, c)
+	spans, err := s.q.DeleteTraceSpansOlderThan(ctx, c)
 	if err != nil {
 		return 0, fmt.Errorf("runtime store: prune trace spans: %w", err)
 	}
+	orphaned, err := s.q.DeleteTraceSpansOfExpiredRuns(ctx, c)
+	if err != nil {
+		return spans, fmt.Errorf("runtime store: prune trace spans of expired runs: %w", err)
+	}
+	spans += orphaned
 	runs, err := s.q.DeleteRuntimeRunsOlderThan(ctx, c)
 	if err != nil {
 		return spans, fmt.Errorf("runtime store: prune runs: %w", err)

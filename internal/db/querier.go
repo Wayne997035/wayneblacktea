@@ -60,9 +60,12 @@ type Querier interface {
 	// work_session_tasks + work_sessions.current_task_id (the cascade behaviour
 	// previously enforced by FKs; see migration 000026 and gtd.Store.DeleteTask).
 	DeleteTask(ctx context.Context, arg DeleteTaskParams) error
-	// [F1223-47] Expired spans, plus every span of a run that is about to be
-	// pruned, so a run straddling the cutoff leaves no orphan span.
-	DeleteTraceSpansForPrune(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
+	// [F1223-47] [F1223-70] Every span of a run that is about to be pruned, so a
+	// run straddling the cutoff leaves no orphan span.
+	DeleteTraceSpansOfExpiredRuns(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
+	// [F1223-47] [F1223-70] Expired spans. A statement of its own so Postgres can
+	// use idx_trace_spans_started_at: an OR with the subquery below forces a scan.
+	DeleteTraceSpansOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	GetAllPendingTasks(ctx context.Context, workspaceID pgtype.UUID) ([]Task, error)
 	GetPendingProposal(ctx context.Context, arg GetPendingProposalParams) (PendingProposal, error)
 	GetProjectByID(ctx context.Context, arg GetProjectByIDParams) (Project, error)

@@ -173,13 +173,13 @@ FROM runtime_runs WHERE id = ?`
 // PruneOlderThan implements runtime.StoreIface (and scheduler.PrunerStore).
 // [F1127-35] Each table is judged by its own started_at; a turn does not need
 // its run to exist. cutoff is formatted with the same fixed-width layout as
-// the stored values. [F1223-47] Spans go first, including those of a run that
-// is about to go; if that fails nothing else is deleted.
+// the stored values. [F1223-47] [F1223-70] Spans go first, in two statements:
+// the expired ones, then those of a run that is about to go. If either fails no
+// run or turn is deleted.
 func (s *RuntimeStore) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	c := rtTime(cutoff)
 	conn := s.db.SqlConn()
-	spanRes, err := conn.ExecContext(ctx, `DELETE FROM trace_spans
-WHERE started_at < ? OR run_id IN (SELECT id FROM runtime_runs WHERE started_at < ?)`, c, c)
+	spanRes, err := conn.ExecContext(ctx, `DELETE FROM trace_spans WHERE started_at < ?`, c)
 	if err != nil {
 		return 0, errWrap("RuntimeStore.PruneOlderThan trace spans", err)
 	}
@@ -187,6 +187,16 @@ WHERE started_at < ? OR run_id IN (SELECT id FROM runtime_runs WHERE started_at 
 	if err != nil {
 		return 0, errWrap("RuntimeStore.PruneOlderThan trace spans", err)
 	}
+	orphanRes, err := conn.ExecContext(ctx, `DELETE FROM trace_spans
+WHERE run_id IN (SELECT id FROM runtime_runs WHERE started_at < ?)`, c)
+	if err != nil {
+		return spans, errWrap("RuntimeStore.PruneOlderThan trace spans of expired runs", err)
+	}
+	orphaned, err := orphanRes.RowsAffected()
+	if err != nil {
+		return spans, errWrap("RuntimeStore.PruneOlderThan trace spans of expired runs", err)
+	}
+	spans += orphaned
 	runRes, err := conn.ExecContext(ctx, `DELETE FROM runtime_runs WHERE started_at < ?`, c)
 	if err != nil {
 		return spans, errWrap("RuntimeStore.PruneOlderThan runs", err)

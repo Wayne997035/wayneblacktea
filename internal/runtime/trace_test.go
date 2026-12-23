@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type traceCaller func(ctx context.Context, call int) (runtime.GenerateResponse, error)
@@ -521,4 +523,116 @@ func TestRuntimeStore_Postgres_PruneSpanFailureKeepsRuns(t *testing.T) {
 		}
 	})
 	checkPruneKeepsRuns(t, f)
+}
+
+const (
+	oldSpanPruneSQL = `DELETE FROM trace_spans WHERE trace_spans.started_at < $1
+    OR trace_spans.run_id IN (SELECT r.id FROM runtime_runs r WHERE r.started_at < $1)`
+	spanSeqScan = "Seq Scan on trace_spans"
+)
+
+// namedQuery returns the statement sqlc generates from "-- name: <name>" in
+// sql/queries/trace_span.sql, with its cutoff argument as $1.
+func namedQuery(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../sql/queries/trace_span.sql")
+	if err != nil {
+		t.Fatalf("read queries: %v", err)
+	}
+	_, rest, found := strings.Cut(string(raw), "-- name: "+name+" ")
+	if !found {
+		t.Fatalf("query %s not found", name)
+	}
+	_, rest, _ = strings.Cut(rest, "\n")
+	body, _, _ := strings.Cut(rest, ";")
+	return strings.ReplaceAll(body, "sqlc.arg('cutoff')", "$1")
+}
+
+// explainSpanPrune returns the plan Postgres picks for query once seq scans are
+// only a last resort.
+func explainSpanPrune(t *testing.T, query string) string {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := pgPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatalf("disable seqscan: %v", err)
+	}
+	rows, err := tx.Query(ctx, "EXPLAIN "+query, pruneCutoff)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("explain rows: %v", err)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// [F1223-70] Both statements PruneOlderThan runs on trace_spans are served by
+// an index.
+func TestRuntimeStore_Postgres_SpanPruneUsesIndexes(t *testing.T) {
+	postgresPruneFixture(t)
+	// Positive control: the single OR statement these two replace does scan the
+	// table, so the check below can tell the two apart.
+	if plan := explainSpanPrune(t, oldSpanPruneSQL); !strings.Contains(plan, spanSeqScan) {
+		t.Fatalf("control: the OR statement should seq scan, plan:\n%s", plan)
+	}
+	for _, c := range []struct{ query, index string }{
+		{"DeleteTraceSpansOlderThan", "idx_trace_spans_started_at"},
+		{"DeleteTraceSpansOfExpiredRuns", "idx_trace_spans_run_sequence"},
+	} {
+		plan := explainSpanPrune(t, namedQuery(t, c.query))
+		t.Logf("%s:\n%s", c.query, plan)
+		if !strings.Contains(plan, c.index) || strings.Contains(plan, spanSeqScan) {
+			t.Errorf("%s: want %s and no %q, plan:\n%s", c.query, c.index, spanSeqScan, plan)
+		}
+	}
+}
+
+// checkPruneExpiredRunSpansFailure expects the second span delete to fail (the
+// caller hid runtime_runs): the first one's two rows are counted and nothing
+// else is deleted.
+func checkPruneExpiredRunSpansFailure(t *testing.T, f pruneFixture) {
+	t.Helper()
+	n, err := f.store.PruneOlderThan(context.Background(), pruneCutoff)
+	if err == nil || !strings.Contains(err.Error(), "trace spans of expired runs") {
+		t.Errorf("PruneOlderThan error = %v, want the expired-run span delete to fail", err)
+	}
+	// The expired run's old span and the orphan.
+	if n != 2 {
+		t.Errorf("PruneOlderThan returned %d, want 2", n)
+	}
+	if got := f.count(t, "runtime_turns"); got != 1 {
+		t.Errorf("runtime_turns left %d, want 1", got)
+	}
+}
+
+// [F1223-70]
+func TestRuntimeStore_SQLite_PruneExpiredRunSpansFailure(t *testing.T) {
+	f, d := sqlitePruneFixture(t)
+	seedPrune(t, f)
+	if err := d.ExecContext(context.Background(), `ALTER TABLE runtime_runs RENAME TO runtime_runs_hidden`); err != nil {
+		t.Fatalf("hide runtime_runs: %v", err)
+	}
+	checkPruneExpiredRunSpansFailure(t, f)
+}
+
+// [F1223-70] Renamed back for the other tests sharing this database.
+func TestRuntimeStore_Postgres_PruneExpiredRunSpansFailure(t *testing.T) {
+	f := postgresPruneFixture(t)
+	seedPrune(t, f)
+	ctx := context.Background()
+	if _, err := pgPool.Exec(ctx, `ALTER TABLE runtime_runs RENAME TO runtime_runs_hidden`); err != nil {
+		t.Fatalf("hide runtime_runs: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pgPool.Exec(ctx, `ALTER TABLE runtime_runs_hidden RENAME TO runtime_runs`); err != nil {
+			t.Errorf("restore runtime_runs: %v", err)
+		}
+	})
+	checkPruneExpiredRunSpansFailure(t, f)
 }
