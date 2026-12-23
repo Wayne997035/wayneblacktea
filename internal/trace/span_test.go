@@ -192,6 +192,37 @@ func TestTraceStore_RawDigestAndTypeNeverStored(t *testing.T) {
 	}
 }
 
+// [F1223-74] A credential is not hidden by what separates it from its keyword:
+// an invisible character or a non-ASCII space.
+func TestTraceStore_HiddenSeparatorsDoNotHideKeys(t *testing.T) {
+	const secret = "abcdefgh12345678"
+	rows := []struct{ name, in string }{
+		{"zero width space", "Bearer\u200b" + secret},
+		{"lower case keyword", "bearer\u2060" + secret},
+		{"keyword split too", "Be\u200barer\u200b" + secret},
+		{"beside a plain key", fakeKey() + " Bearer\u200b" + secret},
+		{"key that ends in the keyword", "sk-\u200b" + strings.Repeat("a", 24) + "bearer\u200b" + secret},
+		{"no-break space", "Bearer\u00a0" + secret},
+		{"ideographic space", "Bearer\u3000" + secret},
+		{"vertical tab", "Bearer\v" + secret},
+		{"no-break space before equals", "password\u00a0= " + secret},
+	}
+	store := openSQLiteTraceStore(t)
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			runID := uuid.New()
+			s := newSpan(runID, 0)
+			s.Summary, s.Metadata.Model = tc.in, tc.in
+			got := insertAndList(t, store, runID, []trace.Span{s})[0]
+			for field, v := range map[string]string{"summary": got.Summary, "model": got.Metadata.Model} {
+				if strings.Contains(v, secret) || !strings.Contains(v, "[REDACTED:") {
+					t.Errorf("%s = %q, want the credential redacted", field, v)
+				}
+			}
+		})
+	}
+}
+
 // [F1223-72] A character that renders as nothing does not hide a credential.
 func TestTraceStore_InvisibleRunesDoNotHideKeys(t *testing.T) {
 	// invisible is removed from the value read back before looking for gone;

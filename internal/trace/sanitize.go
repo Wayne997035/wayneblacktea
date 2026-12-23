@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
@@ -42,34 +43,54 @@ func Sanitize(s string) string {
 // safe and the whole value is replaced. A redacted result is never stripped
 // and redacted again: half a key would already be a placeholder and the rest of
 // it would be stored.
+//
+// An invisible character right after "bearer" may stand for the space that the
+// bearer pattern needs, so the whole value is replaced. [F1223-74] Putting a
+// space there instead would cut a key that happens to end in "bearer" and store
+// the rest of it.
 func redactHidden(s string) string {
 	written := redact.ForLLM(s)
-	bare := stripInvisible(s)
+	bare, afterBearer := stripInvisible(s)
+	if afterBearer {
+		return unsafeText
+	}
 	if bare == s {
 		return written
 	}
 	stripped := redact.ForLLM(bare)
-	if written == s || stripped == stripInvisible(written) {
+	if written == s {
+		return stripped
+	}
+	if w, _ := stripInvisible(written); w == stripped {
 		return stripped
 	}
 	return unsafeText
 }
 
-// stripInvisible drops the characters that render as nothing. Tab, newline,
-// form feed and carriage return stay: the patterns' \s treats them as
-// separators.
-func stripInvisible(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case '\t', '\n', '\f', '\r':
-			return r
+// stripInvisible drops the characters that render as nothing and turns every
+// other non-ASCII or vertical space into " ". Tab, newline, form feed and
+// carriage return stay: with " " they are what the patterns' \s matches.
+// afterBearer reports whether a dropped character directly followed the word
+// "bearer" (any case) in the result.
+func stripInvisible(s string) (bare string, afterBearer bool) {
+	const bearer = "bearer"
+	out := make([]byte, 0, len(s))
+	for _, r := range s {
+		switch {
+		case r == '\t', r == '\n', r == '\f', r == '\r':
+			out = utf8.AppendRune(out, r)
+		case unicode.IsSpace(r), unicode.Is(unicode.Z, r):
+			out = append(out, ' ')
+		case unicode.In(r, unicode.Cf, unicode.Cc,
+			unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+			if n := len(out) - len(bearer); n >= 0 && strings.EqualFold(string(out[n:]), bearer) {
+				afterBearer = true
+			}
+		default:
+			out = utf8.AppendRune(out, r)
 		}
-		if unicode.In(r, unicode.Cf, unicode.Cc,
-			unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
-			return -1
-		}
-		return r
-	}, s)
+	}
+	return string(out), afterBearer
 }
 
 // DigestText is "" for "", otherwise "sha256:<hex>" of Sanitize(s), so the
