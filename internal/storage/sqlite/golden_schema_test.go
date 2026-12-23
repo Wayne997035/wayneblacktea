@@ -452,6 +452,13 @@ var expectedNewEntries = map[string]bool{
 	"index|idx_runtime_turns_run_sequence": true,
 	// [F1203-01] started_at index serving the runtime_turns 30-day prune.
 	"index|idx_runtime_turns_started_at": true,
+
+	// migrations/sqlite/000092_trace_spans.up.sql [F1223-42]: the execution
+	// trace table and its two indexes. Net-new versus the frozen golden
+	// baseline.
+	"table|trace_spans":                  true,
+	"index|idx_trace_spans_run_sequence": true,
+	"index|idx_trace_spans_started_at":   true,
 }
 
 // migrations/sqlite/000082_index_parity.up.sql (F0925-15) realigns 3
