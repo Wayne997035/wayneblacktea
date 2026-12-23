@@ -380,7 +380,7 @@ Call when user says tomorrow / later. `intent` required. Optional `repo_name`, `
 
 ### `confirm_proposal`
 
-`proposal_id` (UUID) and `action` (`accept` / `reject`) required. **Significant.** `accept` materialises the entity atomically (Postgres: in a single transaction).
+`proposal_id` (UUID) and `action` (`accept` / `reject`) required. **Significant.** `accept` creates the entity and marks the proposal accepted in one transaction, on both backends. A playbook is the exception: it is created first and the proposal is marked after, so if marking fails the playbook already exists.
 
 > "Call `list_pending_proposals`, then `confirm_proposal` with action=accept."
 
@@ -547,7 +547,7 @@ Sets `next_actions[step].status = 'done'` for the given handoff. Only works on h
 
 ### `confirm_proposals`
 
-Batch accept or reject multiple pending proposals in a single call. Accepts 1–100 proposal UUIDs and a single action (`accept` or `reject`). On Postgres the batch is atomic — any single failure rolls back all. On SQLite each proposal is processed independently (best-effort).
+Batch accept or reject multiple pending proposals in a single call. Accepts 1–100 proposal UUIDs and a single action (`accept` or `reject`). Accepts are independent on both backends: each proposal has its own transaction, and one failure does not undo the others. A `reject` batch is all-or-nothing on Postgres; on SQLite each proposal is rejected on its own.
 
 `ids` (array of 1–100 proposal UUID strings) and `action` (`accept` or `reject`) required.
 

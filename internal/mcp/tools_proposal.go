@@ -11,6 +11,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
@@ -107,19 +108,15 @@ func wrapUntrustedProposals(props []db.PendingProposal) []db.PendingProposal {
 // confirmResult.Created — U13. created's concrete type varies by
 // proposal.Type AND by backend (the two accept adapters, plus
 // acceptPlaybookProposal), so this is a type switch over every shape they
-// produce, not a single wrapUntrusted* call. Reuses wrapUntrustedProject/wrapUntrustedTask/
-// wrapUntrustedDecision (tools_gtd.go / tools_decision.go) where a shared
-// helper already exists. [F1213-09] db.KnowledgeItem goes through
-// wrapUntrustedKnowledgeItem (tools_knowledge.go); db.Goal, db.Concept and
-// playbook.Playbook go through neutralizeProposalGoal / neutralizeProposalConcept
-// / neutralizeProposalPlaybook (below). This changes only the copy embedded in
-// confirm_proposal's response, not those tools' own jsonText call sites.
+// produce, not a single wrapUntrusted* call. [F1213-09] [F1223-66] Every
+// domain struct goes through the wrapUntrusted* its own tools use, so the list
+// of fields to neutralise exists once per type.
 func neutralizeCreatedEntity(created any) any {
 	switch v := created.(type) {
 	case nil:
 		return nil
 	case *db.Goal:
-		return neutralizeProposalGoal(v)
+		return wrapUntrustedGoal(v)
 	case *db.Project:
 		return wrapUntrustedProject(v)
 	case *db.Task:
@@ -127,13 +124,13 @@ func neutralizeCreatedEntity(created any) any {
 	case *db.Decision:
 		return wrapUntrustedDecision(v)
 	case *db.Concept:
-		return neutralizeProposalConcept(v)
+		return wrapUntrustedConcept(v)
 	case *db.KnowledgeItem:
 		// [PR230 525b65a6] the shared wrapper uses the same Title/Content caps
 		// and also covers Url/HeadingPath/Tags/Source.
 		return wrapUntrustedKnowledgeItem(v)
 	case *playbook.Playbook:
-		return neutralizeProposalPlaybook(v)
+		return wrapUntrustedPlaybook(v)
 	case map[string]string:
 		// The SQLite accept adapter returns {"id": ..., "title": ...} /
 		// {"id": ..., "name": ..., "title": ...} for goal/project instead of a
@@ -189,53 +186,14 @@ func neutralizeTaskWarningsField(v map[string]any) map[string]any {
 	return out
 }
 
-// neutralizeProposalGoal/neutralizeProposalConcept/neutralizeProposalPlaybook
-// are neutralizeCreatedEntity's per-type helpers for the domain structs that
-// don't yet have a shared wrapUntrusted* in this package (see
-// neutralizeCreatedEntity's doc comment). Suffixed "Proposal" to avoid
-// colliding with a future dedicated wrapUntrustedGoal/... in tools_gtd.go /
-// tools_playbook.go once Phase B reaches those files. Knowledge items use the
-// shared wrapUntrustedKnowledgeItem directly [PR230 525b65a6].
-func neutralizeProposalGoal(g *db.Goal) *db.Goal {
-	if g == nil {
-		return nil
-	}
-	out := *g
-	out.Title = clipSafe(g.Title, gtdTitleMaxRunes)
-	if g.Description.Valid {
-		out.Description.String = clipSafe(g.Description.String, gtdBodyMaxRunes)
-	}
-	return &out
-}
-
-func neutralizeProposalConcept(c *db.Concept) *db.Concept {
-	if c == nil {
-		return nil
-	}
-	out := *c
-	out.Title = clipSafe(c.Title, gtdTitleMaxRunes)
-	out.Content = clipSafe(c.Content, gtdBodyMaxRunes)
-	return &out
-}
-
-func neutralizeProposalPlaybook(p *playbook.Playbook) *playbook.Playbook {
-	if p == nil {
-		return nil
-	}
-	out := *p
-	out.TriggerPattern = clipSafe(p.TriggerPattern, gtdTitleMaxRunes)
-	out.ActionTemplate = clipSafe(p.ActionTemplate, gtdBodyMaxRunes)
-	return &out
-}
-
 func (s *Server) registerProposalTools(ms *server.MCPServer) {
 	ms.AddTool(mcp.NewTool(
 		"confirm_proposals",
 		mcp.WithDescription(
 			"Batch accept or reject multiple pending proposals in a single call. "+
 				"Accepts 1–100 proposal UUIDs and a single action ('accept' or 'reject'). "+
-				"On Postgres the batch is atomic — any single failure rolls back all. "+
-				"On SQLite each proposal is processed independently (best-effort).",
+				"Accepts are independent: one failure does not undo the others. "+
+				"A reject batch is all-or-nothing on Postgres, independent on SQLite.",
 		),
 		mcp.WithArray("ids", mcp.Description("Array of proposal UUID strings to resolve (1–100)"), mcp.Required()),
 		mcp.WithString("action", mcp.Description("'accept' or 'reject'"), mcp.Required()),
@@ -759,8 +717,14 @@ func seamErrorResult(err error) *mcp.CallToolResult {
 	}
 	var opErr *proposal.OpError
 	if errors.As(err, &opErr) {
+		if errors.Is(err, sanitize.ErrTagNoise) {
+			// [F1223-65] This text is returned as is, so only the store's own
+			// part of the chain may be handed on; the rest goes to the log.
+			slog.Warn("accepting proposal: payload rejected", "err", err)
+			err = opErr.Err
+		}
 		// [F1223-57] A duplicate knowledge item names the existing one; every
-		// other error takes storeErrorText's redacted form.
+		// other error takes storeErrorText's form.
 		return knowledgeStoreErrorResult(opErr.Op, err)
 	}
 	return storeErrorResult("accepting proposal", err)
@@ -776,7 +740,9 @@ func acceptedResult(resolved *db.PendingProposal, created any) (*mcp.CallToolRes
 // two separate writes: the playbook store has no transactional form, and SQLite
 // has a single connection, so creating inside an accept tx would deadlock. A
 // failed resolve therefore leaves the playbook created and the proposal
-// pending, and the error text says the entity already exists. [F1223-60]
+// pending, and the error text says the entity already exists. When another
+// request resolved the proposal in between, the caller is told only that; the
+// playbook created here stays. [F1223-60]
 func (s *Server) acceptPlaybookProposal(ctx context.Context, prop *db.PendingProposal) (*mcp.CallToolResult, error) {
 	cp, errMsg := decodePlaybookPayload(prop.Payload, proposalWorkspaceID(prop)) // [F1223-61]
 	if errMsg != "" {

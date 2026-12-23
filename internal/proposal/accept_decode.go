@@ -137,8 +137,8 @@ func DecodeProjectParams(payload []byte) (gtd.CreateProjectParams, error) {
 //
 // The payload is first decoded into a private struct that also declares
 // source_item_id and source_item_type, only so a non-string value for either
-// makes json.Unmarshal fail — which is how the HTTP handler's and the MCP
-// path's concept decoders already behave. ConceptPayload itself (and so both
+// makes json.Unmarshal fail — which is how the HTTP handler's own concept
+// decoder behaves. ConceptPayload itself (and so both
 // materializeConcept callers) is unchanged: title, content and tags are
 // copied out and the two source fields are dropped.
 func DecodeConceptPayload(payload []byte) (ConceptPayload, error) {
@@ -150,7 +150,7 @@ func DecodeConceptPayload(payload []byte) (ConceptPayload, error) {
 		SourceItemType string   `json:"source_item_type"`
 	}
 	err := json.Unmarshal(payload, &raw)
-	if err != nil { // [F205-09] a non-string source_item_* is rejected here, aligned with the handler and MCP decoders
+	if err != nil { // [F205-09] a non-string source_item_* is rejected here, aligned with the handler decoder
 		return ConceptPayload{}, fmt.Errorf("decoding concept payload: %w", err)
 	}
 	if len(raw.Title) > 512 {

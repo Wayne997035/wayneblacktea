@@ -93,14 +93,16 @@ func storeErrorResult(op string, err error) *mcp.CallToolResult {
 }
 
 // knowledgeStoreErrorResult is storeErrorResult for the knowledge AddItem call
-// site. [F1213-68] It is a separate wrapper (declared here, in the gate's
+// site and for every proposal.OpError of the accept seam (seamErrorResult), of
+// any proposal type. [F1213-68] It is a separate wrapper (declared here, in the gate's
 // sanctioned exit set) so the call site never has to put an error-shaped
 // identifier inside its own NewToolResultError argument list.
 func knowledgeStoreErrorResult(op string, err error) *mcp.CallToolResult {
 	return mcp.NewToolResultError(knowledgeStoreErrorText(op, err))
 }
 
-// knowledgeStoreErrorText is storeErrorText for a knowledge AddItem failure.
+// knowledgeStoreErrorText is storeErrorText for a failure that may be a
+// knowledge duplicate.
 // [F1213-68] A duplicate bookmark is not a server fault: the owner is told
 // which of their own items already holds the content, the same text the HTTP
 // handler returns. Anything else takes storeErrorText's generic path.

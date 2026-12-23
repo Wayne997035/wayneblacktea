@@ -8,8 +8,10 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 )
 
-// [F1223-64] These are the only tests of the proposal payload decoding rules;
-// every accept path decodes through them.
+// [F1223-64] The length and field rules of the Decode* functions are tested
+// here; both accept paths (HTTP and MCP) use those functions. Concept shapes
+// are in accept_decode_concept_test.go; playbooks have their own decoder in
+// internal/mcp.
 
 // TestDecodeGoalParams_LengthCaps guards against unbounded Title/Description
 // bytes reaching gtd.CreateGoalParams — LLM tool input is treated as

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -213,6 +214,18 @@ func TestAcceptProposal_DecisionTagNoiseNamesField(t *testing.T) {
 	}
 	if !strings.Contains(text, `near "`) {
 		t.Errorf("error should include the bounded excerpt, got: %s", text)
+	}
+	// [F1223-65] The store's own text only: the accept flow's step names and
+	// the proposal id stay in the server log.
+	batch := callConfirmProposals(t, s, map[string]any{"ids": []any{row.ID.String()}, "action": "accept"})
+	var got proposal.BatchConfirmResult
+	if err := json.Unmarshal([]byte(resultText(batch)), &got); err != nil || len(got.Results) != 1 {
+		t.Fatalf("batch result = %s (err %v), want one item", resultText(batch), err)
+	}
+	for name, msg := range map[string]string{"single": text, "batch": got.Results[0].ErrMsg} {
+		if !strings.HasPrefix(msg, "log_decision: decision ") || strings.Contains(msg, row.ID.String()) {
+			t.Errorf("%s error = %q, want only the store's text", name, msg)
+		}
 	}
 }
 

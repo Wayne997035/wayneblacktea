@@ -182,6 +182,9 @@ func TestNeutralizeCreatedEntity_AllKnownTypes(t *testing.T) {
 		{"task", &db.Task{Title: forged("task title")}, []string{"task title"}},
 		{"decision", &db.Decision{Title: forged("decision title")}, []string{"decision title"}},
 		{"concept", &db.Concept{Title: forged("concept title")}, []string{"concept title"}},
+		// [F1223-66] every caller-authored text field, not just Title/Content.
+		{"goal, area", &db.Goal{Title: "g", Area: pgtype.Text{String: forged("career"), Valid: true}}, []string{"career"}},
+		{"concept, tags", &db.Concept{Title: "c", Tags: []string{forged("concept-tag")}}, []string{"concept-tag"}},
 		{"knowledge item", &db.KnowledgeItem{Title: forged("knowledge title")}, []string{"knowledge title"}},
 		{
 			// [PR230 525b65a6] every caller-authored text field, not just Title/Content.
