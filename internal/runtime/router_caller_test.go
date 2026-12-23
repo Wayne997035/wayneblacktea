@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -514,6 +515,79 @@ func TestRenderUserPrompt_UnicodeLineBreaksStayOnOneLine(t *testing.T) {
 			}
 			if n != 1 {
 				t.Fatalf("%d lines start with \"Current message: \", want only the real one", n)
+			}
+		})
+	}
+}
+
+// [F1223-73] A failed call names the provider and model it went to, and
+// carries nothing else.
+func TestRouterModelCaller_FailureNamesProvider(t *testing.T) {
+	gen := func(name string, err error) *fakeGen { return &fakeGen{name: name, log: &callLog{}, err: err} }
+	named := func(f *fakeGen, model string) llm.GenerateClient {
+		f.model = model
+		return fakeGenModel{f}
+	}
+	badInput := errors.New("invalid_request: bad input")
+	cases := []struct {
+		name            string
+		cands           []llm.GenerateClient
+		cancelled       bool
+		costCap         int64
+		provider, model string
+	}{
+		{
+			name: "non-retryable error: the first provider",
+			cands: []llm.GenerateClient{
+				named(gen(provOpenRouter, badInput), "m-or"), named(gen(provGroq, nil), "m-groq"),
+			},
+			provider: provOpenRouter, model: "m-or",
+		},
+		{
+			name: "every provider fails retryably: the last one",
+			cands: []llm.GenerateClient{
+				named(gen(provClaude, retryable(provClaude, "timeout")), modelHaiku),
+				named(gen(provOpenRouter, retryable(provOpenRouter, "http_429")), "m-or"),
+				named(gen(provGroq, retryable(provGroq, "http_5xx")), "m-groq"),
+			},
+			provider: provClaude, model: modelHaiku,
+		},
+		{
+			name: "ctx already cancelled: the provider being called",
+			cands: []llm.GenerateClient{
+				named(gen(provOpenRouter, retryable(provOpenRouter, "timeout")), "m-or"),
+				named(gen(provGroq, nil), "m-groq"),
+			},
+			cancelled: true,
+			provider:  provOpenRouter, model: "m-or",
+		},
+		{
+			name:     "provider without Model()",
+			cands:    []llm.GenerateClient{gen(provGroq, badInput)},
+			provider: provGroq,
+		},
+		{
+			name:    "no candidate at all",
+			cands:   []llm.GenerateClient{gen(provGroq, nil)},
+			costCap: 5,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancelled {
+				cancel()
+			}
+			req := simpleReq("hi")
+			req.RemainingCostMicroUSD = tc.costCap
+			resp, err := newCallerOver(t, tc.cands...).Generate(ctx, req)
+			if err == nil {
+				t.Fatal("err = nil, want a failure")
+			}
+			want := GenerateResponse{Provider: tc.provider, Model: tc.model}
+			if !reflect.DeepEqual(resp, want) {
+				t.Errorf("resp = %+v, want %+v", resp, want)
 			}
 		})
 	}

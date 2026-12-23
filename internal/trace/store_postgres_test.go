@@ -96,11 +96,13 @@ func TestTraceStore_DualBackendParity(t *testing.T) {
 	dirty.Summary = "a\x00b\xffc"
 	dirty.Metadata.Model = "m\x00\xfe"
 
+	raw := rawSpan(runID, 3) // [F1223-71]
+
 	// Two writes on purpose: the key rows go first, so a store that skips
 	// Prepare is caught reading a key back, not only by Postgres refusing NUL.
 	read := map[string][]trace.Span{}
 	for name, s := range stores {
-		if err := s.InsertSpans(ctx, []trace.Span{keyed, plain}); err != nil {
+		if err := s.InsertSpans(ctx, []trace.Span{keyed, plain, raw}); err != nil {
 			t.Errorf("%s: insert key rows: %v", name, err)
 		}
 		if err := s.InsertSpans(ctx, []trace.Span{dirty}); err != nil {
@@ -112,15 +114,15 @@ func TestTraceStore_DualBackendParity(t *testing.T) {
 		}
 		read[name] = got
 		assertCleanText(t, name, got)
-		if len(got) != 3 {
-			t.Errorf("%s: read %d spans, want 3", name, len(got))
+		if len(got) != 4 {
+			t.Errorf("%s: read %d spans, want 4", name, len(got))
 		}
 	}
 
 	if !reflect.DeepEqual(read["sqlite"], read["postgres"]) {
 		t.Errorf("backends differ:\n sqlite   %+v\n postgres %+v", read["sqlite"], read["postgres"])
 	}
-	if len(read["postgres"]) == 3 {
+	if len(read["postgres"]) == 4 {
 		want := keyed.StartedAt.Truncate(time.Millisecond)
 		if got := read["postgres"][0]; !got.StartedAt.Equal(want) || got.ID != keyed.ID ||
 			got.Metadata.CostMicroUSD != 1<<40 || got.Type != trace.SpanTrigger {
@@ -134,7 +136,8 @@ func TestTraceStore_DualBackendParity(t *testing.T) {
 func assertCleanText(t *testing.T, backend string, spans []trace.Span) {
 	t.Helper()
 	for _, sp := range spans {
-		for _, v := range metaStrings(sp) {
+		// [F1223-71] the digests and the type are text columns too.
+		for _, v := range append(metaStrings(sp), sp.InputDigest, sp.OutputDigest, string(sp.Type)) {
 			if strings.Contains(v, fakeKey()) {
 				t.Errorf("%s: span %d read back the credential: %q", backend, sp.Sequence, v)
 			}

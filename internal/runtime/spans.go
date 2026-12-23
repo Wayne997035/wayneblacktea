@@ -19,8 +19,9 @@ const (
 //
 // Conversation text (objective, history, model output, reasoning, context
 // pack, error messages) never goes into Summary or Metadata; it appears only
-// as trace.DigestText. Nothing is redacted or clipped here: InsertSpans does
-// both. [F1223-43] [F1223-46]
+// as trace.DigestText. Nothing is redacted or clipped here: InsertSpans runs
+// trace.Prepare, which covers every string field of a span. [F1223-43]
+// [F1223-46] [F1223-71]
 func buildSpans(p RunParams, run Run, calls []callRecord) []trace.Span {
 	spans := make([]trace.Span, 0, len(calls)+3)
 	add := func(s trace.Span) {

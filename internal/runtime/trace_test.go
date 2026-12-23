@@ -227,19 +227,24 @@ func TestRunner_Spans_MaxDurationDuringCall(t *testing.T) {
 	}
 }
 
-// [F1223-45] The failed call has its own span, and the provider's error text
-// is stored nowhere.
+// [F1223-45] [F1223-73] The failed call has its own span naming the provider
+// and model it went to, and the provider's error text is stored nowhere.
 func TestRunner_Spans_ProviderError(t *testing.T) {
 	tr := runTraced(context.Background(), t, func(c context.Context, call int) (runtime.GenerateResponse, error) {
 		if call == 1 {
 			return stopAt(0)(c, call)
 		}
-		return runtime.GenerateResponse{}, errors.New("ERRTEXT-7d1 upstream 500")
+		failed := runtime.GenerateResponse{Provider: "groq", Model: "m-failed"}
+		return failed, errors.New("ERRTEXT-7d1 upstream 500")
 	}, traceParams(), fakeOpts(t))
 	checkTrace(t, tr, shapeHead+okCall+errCall+" result:failed//model_error")
 	failed := tr.spans[3]
 	if failed.Metadata.ErrorCode != "model_error" || failed.OutputDigest != "" {
 		t.Errorf("failed model_call = %+v", failed)
+	}
+	if failed.Metadata.Provider != "groq" || failed.Metadata.Model != "m-failed" {
+		t.Errorf("failed model_call provider/model = %q/%q, want groq/m-failed",
+			failed.Metadata.Provider, failed.Metadata.Model)
 	}
 	if dump := dumpSpans(t, tr.db); strings.Contains(dump, "ERRTEXT-7d1") {
 		t.Errorf("error message was stored: %s", dump)

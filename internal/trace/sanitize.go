@@ -3,8 +3,10 @@ package trace
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
@@ -14,16 +16,60 @@ import (
 // one extra rune, the clip marker.
 const maxFieldRunes = 200
 
+// unsafeText replaces a whole value whose two redactions disagree.
+const unsafeText = "[REDACTED:unsafe-text]"
+
+// digestPattern is the only non-empty shape a stored digest may have.
+var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 // Sanitize redacts the whole of s. [F1223-40] The order is fixed: bad UTF-8 and
 // NUL bytes are removed first (Postgres rejects both, and either one inside a
 // credential would hide it from the patterns), then credentials are redacted,
-// then boundary markers are neutralised because stored traces may be read back
-// into a model context. It never clips: clipping belongs after it.
+// with and without invisible characters, then boundary markers are neutralised
+// because stored traces may be read back into a model context. It never clips:
+// clipping belongs after it.
 func Sanitize(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	s = strings.ReplaceAll(s, "\x00", "")
-	s = redact.ForLLM(s)
+	s = redactHidden(s)
 	return safetext.NeutralizeBoundaryMarkers(s)
+}
+
+// redactHidden redacts s so that invisible characters inside a credential do
+// not hide it. [F1223-72] The redaction of s as written is kept unless the
+// stripped text shows something more. The stripped result is used only when it
+// covers everything the first redaction did; when the two disagree neither is
+// safe and the whole value is replaced. A redacted result is never stripped
+// and redacted again: half a key would already be a placeholder and the rest of
+// it would be stored.
+func redactHidden(s string) string {
+	written := redact.ForLLM(s)
+	bare := stripInvisible(s)
+	if bare == s {
+		return written
+	}
+	stripped := redact.ForLLM(bare)
+	if written == s || stripped == stripInvisible(written) {
+		return stripped
+	}
+	return unsafeText
+}
+
+// stripInvisible drops the characters that render as nothing. Tab, newline,
+// form feed and carriage return stay: the patterns' \s treats them as
+// separators.
+func stripInvisible(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\t', '\n', '\f', '\r':
+			return r
+		}
+		if unicode.In(r, unicode.Cf, unicode.Cc,
+			unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // DigestText is "" for "", otherwise "sha256:<hex>" of Sanitize(s), so the
@@ -37,16 +83,23 @@ func DigestText(s string) string {
 	return "sha256:" + hex.EncodeToString(h[:])
 }
 
-// Prepare returns a copy of spans that is safe to store: Summary and every
-// Metadata string are redacted and THEN clipped (clipping first can cut a
-// credential into a fragment the patterns no longer match). Both InsertSpans
-// implementations call it first, so a builder that forgets cannot leak.
-// [F1223-40]
+// Prepare returns a copy of spans that is safe to store, covering every string
+// field. Type, Summary and the Metadata strings are redacted and THEN clipped
+// (clipping first can cut a credential into a fragment the patterns no longer
+// match). A digest that is not "" or "sha256:<64 hex>" is taken for raw text
+// and replaced by its DigestText. Both InsertSpans implementations call it
+// first, so a builder that forgets cannot leak. [F1223-40] [F1223-71]
 func Prepare(spans []Span) []Span {
 	out := slices.Clone(spans)
 	for i := range out {
 		s := &out[i]
 		m := &s.Metadata
+		s.Type = SpanType(safetext.ClipSafe(Sanitize(string(s.Type)), maxFieldRunes))
+		for _, d := range []*string{&s.InputDigest, &s.OutputDigest} {
+			if *d != "" && !digestPattern.MatchString(*d) {
+				*d = DigestText(*d)
+			}
+		}
 		for _, f := range []*string{
 			&s.Summary, &m.Status, &m.TriggerType, &m.TriggerRef, &m.PrincipalKind,
 			&m.Provider, &m.Model, &m.FinishReason, &m.ErrorCode,

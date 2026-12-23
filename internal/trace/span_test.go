@@ -156,3 +156,89 @@ func TestDigestText(t *testing.T) {
 		})
 	}
 }
+
+// rawSpan is a span whose Type and digests were never prepared: raw text, a
+// value that only looks like a digest, and a credential as the type.
+func rawSpan(runID uuid.UUID, seq int) trace.Span {
+	s := newSpan(runID, seq)
+	s.Type = trace.SpanType(fakeKey())
+	s.InputDigest = "raw words " + fakeKey()
+	s.OutputDigest = "sha256:" + fakeKey()
+	return s
+}
+
+// [F1223-71] InsertSpans never stores text handed to it as a digest or a type.
+func TestTraceStore_RawDigestAndTypeNeverStored(t *testing.T) {
+	runID := uuid.New()
+	raw := rawSpan(runID, 0)
+	valid := newSpan(runID, 1)
+	valid.InputDigest = trace.DigestText("objective")
+
+	got := insertAndList(t, openSQLiteTraceStore(t), runID, []trace.Span{raw, valid})
+
+	if got[0].InputDigest != trace.DigestText(raw.InputDigest) {
+		t.Errorf("InputDigest = %q, want the digest of the given text", got[0].InputDigest)
+	}
+	if got[0].OutputDigest != trace.DigestText(raw.OutputDigest) {
+		t.Errorf("OutputDigest = %q, want the digest of the given text", got[0].OutputDigest)
+	}
+	for _, v := range []string{got[0].InputDigest, got[0].OutputDigest, string(got[0].Type)} {
+		if strings.Contains(v, "raw words") || strings.Contains(v, fakeKey()) {
+			t.Errorf("raw text was stored: %q", v)
+		}
+	}
+	if got[1].InputDigest != valid.InputDigest || got[1].OutputDigest != "" || got[1].Type != valid.Type {
+		t.Errorf("valid values changed: %+v", got[1])
+	}
+}
+
+// [F1223-72] A character that renders as nothing does not hide a credential.
+func TestTraceStore_InvisibleRunesDoNotHideKeys(t *testing.T) {
+	// invisible is removed from the value read back before looking for gone;
+	// has must be present; a non-empty same must be read back unchanged.
+	type row struct{ name, in, invisible, has, gone, same string }
+	const marker = "[REDACTED:"
+	key := fakeKey()
+	var rows []row
+	for name, r := range map[string]string{
+		"zero width space": "\u200b", "soft hyphen": "\u00ad", "byte order mark": "\ufeff",
+		"word joiner": "\u2060", "control": "\u0001", "variation selector": "\ufe0f",
+		"grapheme joiner": "\u034f",
+	} {
+		rows = append(rows, row{name: name, in: key[:10] + r + key[10:], invisible: r, has: marker, gone: key})
+	}
+	spaced := "a\tb\nc\fd\re"
+	rows = append(rows,
+		row{name: "whitespace is kept", in: spaced, same: spaced},
+		row{name: "CR separates", in: "Bearer\rabcdefgh12345678", has: "[REDACTED:bearer]"},
+		row{name: "FF separates", in: "Bearer\fabcdefgh12345678", has: "[REDACTED:bearer]"},
+		row{name: "invisible user name", in: "redis://" + "\u200b" + ":hunter2pw@cache.example", gone: "hunter2pw"},
+		row{name: "tail after openai key", in: "sk-" + strings.Repeat("a", 24) + "\u200b" + "TAILSECRET", gone: "TAILSECRET"},
+		row{name: "tail after stripe key", in: "sk_live_abc" + "\u200b" + "TAILSECRET", gone: "TAILSECRET"},
+		row{name: "tail after bearer", in: "Bearer abcd" + "\u200b" + "TAILSECRET", gone: "TAILSECRET"},
+	)
+
+	store := openSQLiteTraceStore(t)
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			runID := uuid.New()
+			s := newSpan(runID, 0)
+			s.Summary, s.Metadata.Model = tc.in, tc.in
+			got := insertAndList(t, store, runID, []trace.Span{s})[0]
+			for field, v := range map[string]string{"summary": got.Summary, "model": got.Metadata.Model} {
+				if tc.has != "" && !strings.Contains(v, tc.has) {
+					t.Errorf("%s = %q, want it to contain %q", field, v, tc.has)
+				}
+				if tc.invisible != "" {
+					v = strings.ReplaceAll(v, tc.invisible, "")
+				}
+				if tc.gone != "" && strings.Contains(v, tc.gone) {
+					t.Errorf("%s = %q still holds %q", field, v, tc.gone)
+				}
+				if tc.same != "" && v != tc.same {
+					t.Errorf("%s = %q, want %q", field, v, tc.same)
+				}
+			}
+		})
+	}
+}

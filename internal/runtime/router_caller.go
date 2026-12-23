@@ -56,6 +56,10 @@ func NewRouterModelCaller(router *llm.Router, opts RouterCallerOptions) *RouterM
 // provider (each provider is tried at most once); any other error, or a done
 // ctx, is returned at once. When every provider has failed the last provider
 // error is returned. Neither the prompt, the answer nor a key is logged.
+//
+// With an error, only Provider and Model of the response are usable: they name
+// the last provider tried (Model is "" if it does not report one), and both are
+// "" when none could be selected. [F1223-73]
 func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (GenerateResponse, error) {
 	gen := llm.GenerateRequest{
 		Task:      string(llm.TaskClassConversation),
@@ -71,11 +75,12 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 
 	exclude := map[string]struct{}{}
 	var lastErr error
+	var failed GenerateResponse // [F1223-73] names the provider behind lastErr
 	for {
 		client, err := c.router.SelectExcluding(route, exclude)
 		if err != nil {
 			if lastErr != nil { // candidates used up: report what actually failed
-				return GenerateResponse{}, lastErr
+				return failed, lastErr
 			}
 			return GenerateResponse{}, fmt.Errorf("runtime: select provider: %w", err)
 		}
@@ -84,12 +89,23 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 			return mapResult(res), nil
 		}
 		lastErr = fmt.Errorf("runtime: provider %s: %w", client.Name(), err)
+		failed = failedResponse(client)
 		var retry *llm.Retryable
 		if ctx.Err() != nil || !errors.As(err, &retry) {
-			return GenerateResponse{}, lastErr
+			return failed, lastErr
 		}
 		exclude[client.Name()] = struct{}{}
 	}
+}
+
+// failedResponse says which provider and model a failed call went to, and
+// nothing else: no error text. [F1223-73]
+func failedResponse(client llm.GenerateClient) GenerateResponse {
+	resp := GenerateResponse{Provider: client.Name()}
+	if m, ok := client.(interface{ Model() string }); ok {
+		resp.Model = m.Model()
+	}
+	return resp
 }
 
 // mapResult turns a provider result into a loop response and prices it.
