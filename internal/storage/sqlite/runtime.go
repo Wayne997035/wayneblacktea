@@ -15,7 +15,8 @@ import (
 )
 
 // RuntimeStore is the SQLite implementation of runtime.StoreIface for the
-// runtime_runs and runtime_turns tables (trace_spans through TraceStore). The Postgres twin is runtime.Store.
+// runtime_runs and runtime_turns tables (trace_spans through TraceStore). The
+// Postgres twin is runtime.Store.
 // (The scheduler.PrunerStore assertion lives in internal/runtime's tests:
 // internal/scheduler imports this package, so it cannot be imported here.)
 type RuntimeStore struct {

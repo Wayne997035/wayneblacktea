@@ -1410,10 +1410,9 @@ func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
 		},
 		// [F1127-36] runtime_runs + runtime_turns + trace_spans, PG-only, 30-day
 		// TTL (one row per run / model call / span: high-volume telemetry, §1.3).
-		// 04:55
-		// is the first free slot after the 04:50 job. The conversation Runner
-		// (wireRuntime) writes these tables on Postgres for every /presence
-		// message once a provider key is set.
+		// 04:55 is the first free slot after the 04:50 job. The conversation
+		// Runner (wireRuntime) writes these tables on Postgres for every
+		// /presence message once a provider key is set.
 		{
 			Name:      "runtime_run",
 			Store:     wbtruntime.NewStore(pool),

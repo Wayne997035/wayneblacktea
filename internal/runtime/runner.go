@@ -34,9 +34,9 @@ func NewRunner(caller ModelCaller, opts LoopOptions, store StoreIface) *Runner {
 
 // Run executes one run through RunLoop and then, when a store is set and the
 // run was actually created (run.ID != uuid.Nil; a start-up rejection returns
-// Run{}), writes the run, its turns and its trace spans. The write-back is best-effort and
-// synchronous: any error is logged and never changes the returned (Run,
-// error). [F1209-26]
+// Run{}), writes the run, its turns and its trace spans. The write-back is
+// best-effort and synchronous: any error is logged and never changes the
+// returned (Run, error). [F1209-26]
 func (r *Runner) Run(ctx context.Context, p RunParams) (Run, error) {
 	rec := &usageRecordingCaller{inner: r.caller}
 	run, err := RunLoop(ctx, rec, p, r.opts)
