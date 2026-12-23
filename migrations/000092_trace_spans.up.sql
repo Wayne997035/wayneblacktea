@@ -19,5 +19,5 @@ CREATE TABLE trace_spans (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_trace_spans_run_sequence ON trace_spans (run_id, sequence);
-CREATE INDEX idx_trace_spans_started_at ON trace_spans (started_at); -- TTL prune anchor
+CREATE INDEX idx_trace_spans_started_at ON trace_spans (started_at DESC); -- TTL prune anchor
 COMMENT ON TABLE trace_spans IS 'WBT 3.0 Runtime execution trace, redacted before insert. Same 30-day TTL tier as runtime_runs.';

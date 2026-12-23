@@ -21,4 +21,4 @@ CREATE TABLE IF NOT EXISTS trace_spans (
     created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_trace_spans_run_sequence ON trace_spans (run_id, sequence);
-CREATE INDEX IF NOT EXISTS idx_trace_spans_started_at ON trace_spans (started_at);
+CREATE INDEX IF NOT EXISTS idx_trace_spans_started_at ON trace_spans (started_at DESC);
