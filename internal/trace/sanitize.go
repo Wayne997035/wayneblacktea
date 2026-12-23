@@ -81,8 +81,9 @@ func stripInvisible(s string) (bare string, afterBearer bool) {
 			out = utf8.AppendRune(out, r)
 		case unicode.IsSpace(r), unicode.Is(unicode.Z, r):
 			out = append(out, ' ')
-		case unicode.In(r, unicode.Cf, unicode.Cc,
-			unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+		case r == 0x2800, r == 0x1D159, // braille blank, musical null notehead
+			unicode.In(r, unicode.Cf, unicode.Cc,
+				unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 			if n := len(out) - len(bearer); n >= 0 && strings.EqualFold(string(out[n:]), bearer) {
 				afterBearer = true
 			}
