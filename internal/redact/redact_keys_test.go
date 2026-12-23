@@ -107,6 +107,9 @@ func TestForLLM_SecretRightAfterAnotherSecret(t *testing.T) {
 		"kv":     "api" + "_key=abc123",
 		"bearer": "Bea" + "rer abc123",
 		"dsn":    "postgres" + "://u:aa@h1",
+		// Longer than any fixed-length key: the search resumes near the end.
+		"long bearer": "Bea" + "rer " + strings.Repeat("Qz7", 25),
+		"long dsn":    "postgres" + "://u:aa@" + strings.Repeat("h1.", 25),
 	}
 	for _, k := range fakeKeys() {
 		firsts[k.name] = k.text
