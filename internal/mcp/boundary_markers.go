@@ -216,7 +216,7 @@ func neutralizePtr(p *string) string {
 
 // jsonBlobMaxDepth bounds recursion in neutralizeJSONBlob/neutralizeAnyValue.
 // Every payload shape this server actually writes (goalPayload,
-// projectPayload, conceptPayload, TaskPayload, DecisionProposerPayload,
+// projectPayload, ConceptPayload, TaskPayload, DecisionProposerPayload,
 // KnowledgePayload, watchdog detail maps) is flat — an object of scalars/
 // []string one level deep — because this server always constructs the JSON
 // structure itself via typed Go structs before json.Marshal; only the

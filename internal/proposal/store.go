@@ -48,9 +48,7 @@ func (s *Store) WithTx(tx pgx.Tx) *Store {
 
 // MaxPayloadBytes bounds CreateParams.Payload — [F981-05], widened to 2 MiB
 // by [F983-01]. This is a fail-closed backstop, NOT a functional limit:
-// per-field caps in the mcp-side decoders (decodeGoalParams/
-// decodeProjectParams, internal/mcp/tools_proposal.go) and the seam-side
-// decoders (accept_decode.go) already keep a legitimate goal/project
+// per-field caps in the accept decoders (accept_decode.go) already keep a legitimate goal/project
 // payload well under this. The 128 KB value this replaced was tighter than
 // internal/handler/knowledge_handler.go's knowledgeMaxContentLen (1 MiB),
 // which bounds the article/til/zettelkasten content that flows into

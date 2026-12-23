@@ -163,10 +163,9 @@ func TestNeutralizeJSONBlob_NonObjectAndMalformedShapes(t *testing.T) {
 }
 
 // TestNeutralizeCreatedEntity_AllKnownTypes proves confirm_proposal's
-// Created-field neutralisation (lines 381/413/467/469 — all four accept
-// paths call this same function) handles every concrete type
-// materializeFromPayload{Pg,Iface,SQLiteTx} can actually produce, not just
-// the ones exercised end-to-end by the handler-level tests below.
+// Created-field neutralisation (every accept path calls this same function)
+// handles every concrete type an accept can produce, not just the ones
+// exercised end-to-end by the handler-level tests below.
 func TestNeutralizeCreatedEntity_AllKnownTypes(t *testing.T) {
 	t.Parallel()
 	marker := storedContextMarkerEnd
@@ -183,6 +182,9 @@ func TestNeutralizeCreatedEntity_AllKnownTypes(t *testing.T) {
 		{"task", &db.Task{Title: forged("task title")}, []string{"task title"}},
 		{"decision", &db.Decision{Title: forged("decision title")}, []string{"decision title"}},
 		{"concept", &db.Concept{Title: forged("concept title")}, []string{"concept title"}},
+		// [F1223-66] every caller-authored text field, not just Title/Content.
+		{"goal, area", &db.Goal{Title: "g", Area: pgtype.Text{String: forged("career"), Valid: true}}, []string{"career"}},
+		{"concept, tags", &db.Concept{Title: "c", Tags: []string{forged("concept-tag")}}, []string{"concept-tag"}},
 		{"knowledge item", &db.KnowledgeItem{Title: forged("knowledge title")}, []string{"knowledge title"}},
 		{
 			// [PR230 525b65a6] every caller-authored text field, not just Title/Content.
@@ -421,10 +423,9 @@ func TestHandleConfirmProposal_Reject_NeutralizeForgedMarkerInPayload(t *testing
 }
 
 // TestHandleConfirmProposal_AcceptSQLite_NeutralizeForgedMarkerInPayloadAndCreatedTask
-// covers the SQLite-Tx accept path (lines 467/469): a real TypeTask proposal
-// materialised via acceptProposalSQLite -> runSQLitePostCommitMaterialisers
-// -> materializeTaskIface -> s.gtd.CreateTask, producing a genuine *db.Task
-// Created value (not a hand-built one, unlike the unit test above).
+// covers the SQLite accept path: a real TypeTask proposal materialised inside
+// the accept seam's tx, producing a genuine *db.Task Created value (not a
+// hand-built one, unlike the unit test above).
 func TestHandleConfirmProposal_AcceptSQLite_NeutralizeForgedMarkerInPayloadAndCreatedTask(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
@@ -459,9 +460,9 @@ func TestHandleConfirmProposal_AcceptSQLite_NeutralizeForgedMarkerInPayloadAndCr
 }
 
 // TestHandleConfirmProposal_AcceptPg_NeutralizeForgedMarkerInPayloadAndCreatedGoal
-// covers the Postgres accept path (line 381: acceptProposalPg ->
-// materializeFromPayloadPg -> pgGTD.WithTx(tx).CreateGoal), the one accept
-// path the SQLite-backed newTestWorkSessionServer cannot reach. Reuses
+// covers the Postgres accept path (acceptViaSeam -> the Postgres accept
+// adapter -> CreateGoal in its tx), the one accept path the SQLite-backed
+// newTestWorkSessionServer cannot reach. Reuses
 // mcpPlanTestPgPool (tools_plan_pg_test.go's TestMain) rather than starting
 // a second Postgres container — same pattern as
 // TestHandleListPendingProposals_Postgres_EmptyReturnsEmptyArrayNotNull

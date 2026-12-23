@@ -11,7 +11,7 @@ import (
 // TestGTDStore_CreateProjectTx_InvalidRepoName is the SQLite half of sprint
 // 8-7 gap G: a gap audit found that
 // GTDStore.CreateProjectTx (the confirm_proposal materialisation path used by
-// internal/mcp/tools_proposal.go's materializeFromPayloadSQLiteTx) never
+// the SQLite accept adapter) never
 // validated repo_name, even though its sibling non-Tx CreateProject
 // (TestGTDStore_CreateProject_InvalidRepoName below) and the Postgres
 // equivalent (internal/gtd/store_postgres_createprojecttx_repo_name_test.go's

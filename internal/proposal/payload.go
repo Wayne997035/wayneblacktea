@@ -8,8 +8,8 @@ package proposal
 // table by calling decision.Store.Log with the matching fields.
 //
 // Lives in the proposal package (rather than internal/mcp) so both the
-// middleware (writer) and the materialiser in tools_proposal.go (reader) can
-// import the same shape without a circular dependency
+// middleware (writer) and DecodeDecisionParams (reader, accept_decode.go) use
+// the same shape without a circular dependency
 // (proposal MUST NOT import mcp, but mcp already imports proposal).
 type DecisionProposerPayload struct {
 	Title        string   `json:"title"`
@@ -55,8 +55,8 @@ type KnowledgePayload struct {
 // (optional) Description that the user may have edited during review.
 //
 // Lives in the proposal package so both producers (mcp / handler) and the
-// confirm materialiser (in tools_proposal.go + proposal_handler.go) share the
-// same wire format without a circular dep.
+// reader (DecodeTaskParams, accept_decode.go) share the same wire format
+// without a circular dep.
 type TaskPayload struct {
 	Title               string `json:"title"`
 	SourceTool          string `json:"source_tool"`

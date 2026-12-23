@@ -10,9 +10,8 @@ import (
 // ../proposal/testdata/concept_payload_cases.json, byte for byte, to the HTTP
 // handler's concept decoder (the pre-tx gate in front of the accept seam) and
 // asserts accept versus reject only. The proposal package's
-// DecodeConceptPayload and the MCP path's decodeConceptPayload read the same
-// file, so changing the accept surface of any one of the three turns that
-// decoder's test red. Error texts are not compared: they differ on purpose.
+// DecodeConceptPayload reads the same file, so changing the accept surface of
+// either one turns that decoder's test red. Error texts are not compared: they differ on purpose.
 func TestDecodeConceptCandidatePayload_SharedCases(t *testing.T) {
 	raw, err := os.ReadFile("../proposal/testdata/concept_payload_cases.json")
 	if err != nil {

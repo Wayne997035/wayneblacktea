@@ -4,7 +4,14 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 )
+
+// [F1223-64] The length and field rules of the Decode* functions are tested
+// here; both accept paths (HTTP and MCP) use those functions. Concept shapes
+// are in accept_decode_concept_test.go; playbooks have their own decoder in
+// internal/mcp.
 
 // TestDecodeGoalParams_LengthCaps guards against unbounded Title/Description
 // bytes reaching gtd.CreateGoalParams — LLM tool input is treated as
@@ -145,6 +152,18 @@ func TestDecodeProjectParams_LengthCaps(t *testing.T) {
 			// 23514 inside the accept transaction (500).
 			name:       "priority out of range → rejected",
 			payload:    map[string]any{"name": "ok", "title": "ok", "priority": 99},
+			wantErr:    true,
+			wantSubstr: "project priority must be 1-5",
+		},
+		{
+			name:       "priority just above the range → rejected",
+			payload:    map[string]any{"name": "ok", "title": "ok", "priority": 6},
+			wantErr:    true,
+			wantSubstr: "project priority must be 1-5",
+		},
+		{
+			name:       "negative priority → rejected",
+			payload:    map[string]any{"name": "ok", "title": "ok", "priority": -1},
 			wantErr:    true,
 			wantSubstr: "project priority must be 1-5",
 		},
@@ -421,6 +440,9 @@ func TestDecodeTaskParams_InvalidKind(t *testing.T) {
 			if len(tc.wantErrSubstrs) > 0 {
 				if decErr == nil {
 					t.Fatal("DecodeTaskParams: want error, got nil")
+				}
+				if params != (gtd.CreateTaskParams{}) {
+					t.Errorf("params = %+v, want zero value on rejection", params)
 				}
 				for _, substr := range tc.wantErrSubstrs {
 					if !strings.Contains(decErr.Error(), substr) {

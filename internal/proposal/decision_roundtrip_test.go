@@ -64,7 +64,7 @@ func TestProposal_Accept_TypeDecision_Roundtrip_SQLite(t *testing.T) {
 	}
 
 	// 2. Begin tx, insert decision, resolve proposal, commit — mirrors
-	//    Server.acceptProposalSQLite + materializeFromPayloadSQLiteTx.
+	//    the SQLite accept adapter.
 	tx, err := sdb.BeginTx(ctx)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
@@ -162,7 +162,7 @@ func TestProposal_Accept_TypeDecision_Roundtrip_PG(t *testing.T) {
 	}
 
 	// 3. Run the full pg-tx materialise: BEGIN → INSERT decisions → UPDATE
-	//    pending_proposals → COMMIT. This mirrors Server.acceptProposalPg.
+	//    pending_proposals → COMMIT. This mirrors the Postgres accept adapter.
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)

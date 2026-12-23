@@ -31,6 +31,8 @@ func p230bDockerfileLines(content string) (lastFrom, argLine, apkLine int) {
 // reach the runtime stage. Without a runtime-stage ARG the commit SHA never
 // changes the cache key of the `apk --no-cache upgrade` layer and a new commit
 // can reuse stale patches.
+// [F1211-24] It also fails when the runtime stage loses its
+// `apk --no-cache upgrade` line (apkLine == 0).
 func TestDockerfile_RuntimeStageDeclaresRailwaySHAArg(t *testing.T) {
 	lastFrom, argLine, apkLine := p230bDockerfileLines(readRepoFile(t, "build/Dockerfile"))
 	if lastFrom == 0 || apkLine == 0 {
