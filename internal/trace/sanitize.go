@@ -53,7 +53,9 @@ func Sanitize(s string) string {
 // A space that is not ASCII counts as a space after "bearer" but as part of a
 // password in a URL, so the patterns see the text with it as " " and as
 // written. They also see s without only its NUL bytes, which is how it is
-// stored. [F1223-88]
+// stored. No look covers another: where such a character is the whole host of a
+// URL, only a text that still holds it has the shape of a URL with a password.
+// [F1223-88]
 //
 // A boundary marker in the text without those characters replaces the whole
 // value too: one split by them cannot be neutralised in the text as written.
@@ -66,7 +68,7 @@ func redactHidden(s string) string {
 	if afterBearer || safetext.NeutralizeBoundaryMarkers(bare) != bare {
 		return unsafeText
 	}
-	for _, v := range []string{bare, spaced, strings.ReplaceAll(s, "\x00", "")} {
+	for _, v := range []string{s, bare, spaced, strings.ReplaceAll(s, "\x00", "")} {
 		if redact.ForLLM(v) != v {
 			return unsafeText
 		}

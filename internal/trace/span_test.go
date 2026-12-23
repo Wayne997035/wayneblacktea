@@ -228,7 +228,10 @@ func TestTraceStore_HiddenSeparatorsDoNotHideKeys(t *testing.T) {
 		{"NUL inside a url", ":/\x00/u:" + secret + "\u00a0x@h"},
 		{"bad UTF-8 inside a url", ":\xff//u:" + secret + "\u3000x@h"},
 		{"zero width space inside a url", ":\u200b//u:" + secret + "\u00a0x@h"},
+		{"NUL as the user of a url", "redis://\x00:" + secret + "@h"},
+		{"bad UTF-8 as the host of a url", "redis://u:" + secret + "@\xff/db"},
 		{"NUL inside a url, invisible user", ":\x00//\u200b:" + secret + "@h"},
+		{"NUL inside a url, invisible host", ":\x00//u:" + secret + "@\u200b/db"},
 		{"noncharacter in the key", "ghp_" + strings.Repeat("a", 20) + "\ufdd0" + strings.Repeat("a", 10) + secret},
 	}
 	store := openSQLiteTraceStore(t)

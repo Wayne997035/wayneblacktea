@@ -29,7 +29,7 @@ const kvWords = `password|passwd|pwd|api[_-]?key|secret|token|` +
 
 const jwtLabel = "[REDACTED:jwt]"
 
-// longestTrigger is longer than any field name, scheme or key prefix. A match
+// longestTrigger is longer than any field name or key prefix. A match
 // that starts inside a match longer than longestKey and ends after it starts
 // within the last longestTrigger bytes of that match: its opening word is there
 // and what follows the word (spaces, a quote, "=" or ":") is not part of it.
@@ -70,7 +70,8 @@ var rules = []rule{
 	// scheme is optional and in any case: a neighbouring secret may have run
 	// into it. [F1223-90] A row of "://" is one match: taken one at a time, each
 	// would need its own pass in ForLLM.
-	{regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+\-.]*)?(?:://)+[^:\s/@]+:[^@\s]+@[^/\s]+`), "[REDACTED:dsn]", false},
+	// [F1223-91] The user may be empty: redis://:pass@host is a common form.
+	{regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+\-.]*)?(?:://)+[^:\s/@]*:[^@\s]+@[^/\s]+`), "[REDACTED:dsn]", false},
 	// Catch-all for "password=…", "api_key: …" and the like. [F1223-87] One
 	// quote, plain or escaped, may follow the field name and precede the value,
 	// which covers JSON. A value cannot start with "[", so a placeholder such

@@ -154,6 +154,7 @@ func TestForLLM_DSNLeavesNoNeighbourPassword(t *testing.T) {
 		`["redis` + "://u:aa@h1:6379\",\"redis" + "://u:" + v + `@h2:6379"]`,
 		"REDIS" + "://u:" + v + "@h",
 		":" + "//u:" + v + "@h",
+		"redis" + "://:" + v + "@h:6379/0", // [F1223-91]
 		"pass" + "word=\\" + v,
 	}
 	for _, sep := range []string{"", ",", ".", "_", "-"} {
