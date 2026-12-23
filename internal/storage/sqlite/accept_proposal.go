@@ -22,6 +22,10 @@ type AcceptDeps struct {
 	Learning  *LearningStore
 	Decision  *DecisionStore
 	Knowledge *KnowledgeStore
+	// ActorSessionID, when non-empty, is stamped on decisions accepted through
+	// this adapter (decisions.actor_session_id audit attribution). Empty (the
+	// HTTP factory's value) keeps the column NULL. [F1208-122]
+	ActorSessionID string
 }
 
 // sqliteAcceptAdapter is the SQLite-backed proposal.AcceptAdapter used by
@@ -74,7 +78,9 @@ func (a *sqliteAcceptAdapter) PrepareOutOfBand(ctx context.Context, prop *db.Pen
 		Source:  prop.ProposedBy.String,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w", err) // context added one level up by AcceptOrchestration; ErrDuplicate stays errors.Is-detectable
+		// [F1208-124] context is added one level up by AcceptOrchestration;
+		// ErrDuplicate stays errors.As-detectable through OpError.Unwrap.
+		return nil, &proposal.OpError{Op: "creating knowledge item", Err: err}
 	}
 	return prep, nil
 }
@@ -133,9 +139,10 @@ func (a *sqliteAcceptAdapter) materializeDecision(ctx context.Context, prop *db.
 	if a.deps.Decision == nil {
 		return nil, fmt.Errorf("decision proposal materialisation requires SQLite decision store")
 	}
+	dp.ActorSessionID = a.deps.ActorSessionID // [F1208-122] empty string maps to NULL via nullStringIfEmpty
 	decisionID, err := a.deps.Decision.LogTx(ctx, a.tx, dp)
 	if err != nil {
-		return nil, fmt.Errorf("creating decision: %w", err)
+		return nil, &proposal.OpError{Op: "creating decision", Err: err} // [F1208-124]
 	}
 	dec, err := a.deps.Decision.decisionByIDTx(ctx, a.tx, decisionID)
 	if err != nil { // [F205-02] the tx read-back that makes SQLite return *db.Decision like PG
@@ -154,7 +161,7 @@ func (a *sqliteAcceptAdapter) materializeGoal(ctx context.Context, prop *db.Pend
 	}
 	goalID, err := a.deps.GTD.CreateGoalTx(ctx, a.tx, gp)
 	if err != nil {
-		return nil, fmt.Errorf("creating goal: %w", err)
+		return nil, &proposal.OpError{Op: "creating goal", Err: err} // [F1208-124]
 	}
 	return map[string]string{"id": goalID.String(), "title": gp.Title}, nil
 }
@@ -169,7 +176,7 @@ func (a *sqliteAcceptAdapter) materializeProject(ctx context.Context, prop *db.P
 	}
 	projectID, err := a.deps.GTD.CreateProjectTx(ctx, a.tx, pp)
 	if err != nil {
-		return nil, fmt.Errorf("creating project: %w", err)
+		return nil, &proposal.OpError{Op: "creating project", Err: err} // [F1208-124]
 	}
 	return map[string]string{"id": projectID.String(), "name": pp.Name, "title": pp.Title}, nil
 }
@@ -190,7 +197,7 @@ func (a *sqliteAcceptAdapter) materializeConcept(ctx context.Context, prop *db.P
 	}
 	conceptID, err := a.deps.Learning.CreateConceptTx(ctx, a.tx, cp.Title, cp.Content, cp.Tags)
 	if err != nil {
-		return nil, fmt.Errorf("creating concept: %w", err)
+		return nil, &proposal.OpError{Op: "creating concept", Err: err} // [F1208-124]
 	}
 	concept, err := a.deps.Learning.conceptByIDTx(ctx, a.tx, conceptID)
 	if err != nil { // [F205-06] the tx read-back that makes SQLite return *db.Concept like PG
@@ -218,7 +225,7 @@ func (a *sqliteAcceptAdapter) materializeTask(ctx context.Context, prop *db.Pend
 	}
 	taskID, err := a.deps.GTD.CreateTaskTx(ctx, a.tx, params)
 	if err != nil {
-		return nil, fmt.Errorf("creating task: %w", err)
+		return nil, &proposal.OpError{Op: "creating task", Err: err} // [F1208-124]
 	}
 	task, err := a.deps.GTD.taskByIDTx(ctx, a.tx, taskID)
 	if err != nil {
@@ -247,7 +254,7 @@ func (a *sqliteAcceptAdapter) materializeKnowledge(ctx context.Context, prepared
 	}
 	item, err := a.deps.Knowledge.WriteItemTx(ctx, a.tx, prep)
 	if err != nil {
-		return nil, fmt.Errorf("creating knowledge item: %w", err)
+		return nil, &proposal.OpError{Op: "creating knowledge item", Err: err} // [F1208-124]
 	}
 	return item, nil
 }
