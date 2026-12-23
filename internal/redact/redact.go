@@ -68,10 +68,11 @@ var rules = []rule{
 	{regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._\-]+`), "[REDACTED:bearer]", false},
 	// [F1223-84] URLs with embedded credentials, scheme://user:pass@host. The
 	// scheme is optional and in any case: a neighbouring secret may have run
-	// into it. [F1223-90] A row of "://" is one match: taken one at a time, each
-	// would need its own pass in ForLLM.
-	// [F1223-91] The user may be empty: redis://:pass@host is a common form.
-	{regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+\-.]*)?(?:://)+[^:\s/@]*:[^@\s]+@[^/\s]+`), "[REDACTED:dsn]", false},
+	// into it. [F1223-91] The user may be empty: redis://:pass@host is a common
+	// form. [F1223-90] That also makes a row of "://" one match, the rest of the
+	// row being part of the password: taken one at a time, each "://" would need
+	// its own pass in ForLLM.
+	{regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+\-.]*)?://[^:\s/@]*:[^@\s]+@[^/\s]+`), "[REDACTED:dsn]", false},
 	// Catch-all for "password=…", "api_key: …" and the like. [F1223-87] One
 	// quote, plain or escaped, may follow the field name and precede the value,
 	// which covers JSON. A value cannot start with "[", so a placeholder such
