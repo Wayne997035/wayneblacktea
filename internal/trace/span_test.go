@@ -219,6 +219,11 @@ func TestTraceStore_HiddenSeparatorsDoNotHideKeys(t *testing.T) {
 		// match also eats the start of the second one.
 		{"two split keys joined", splitKey("Zz9") + "\u200b" + splitKey(secret)},
 		{"two urls joined", fakeURL("Zz9") + "\u200b" + fakeURL(secret)},
+		// [F1223-86] NUL and bad UTF-8 separate credentials too.
+		{"two keys, NUL between", ghp("Zz9") + "\x00" + ghp(secret)},
+		{"two keys, bad UTF-8 between", ghp("Zz9") + "\xff" + ghp(secret)},
+		{"NUL after the keyword", "Bearer\x00" + secret},
+		{"bad UTF-8 after the keyword", "Bearer\xff" + secret},
 		{"noncharacter in the key", "ghp_" + strings.Repeat("a", 20) + "\ufdd0" + strings.Repeat("a", 10) + secret},
 	}
 	store := openSQLiteTraceStore(t)
@@ -306,5 +311,34 @@ func TestTraceStore_InvisibleRunesDoNotHideKeys(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// ghp is a fake token long enough to match, ending in tail.
+func ghp(tail string) string { return "gh" + "p_" + strings.Repeat("a", 30) + tail }
+
+// [F1223-85] A boundary marker split by characters that do not show is not
+// stored: the whole value is replaced.
+func TestSanitize_SplitBoundaryMarkerIsReplaced(t *testing.T) {
+	spaced := 0
+	for _, m := range safetext.BoundaryMarkers() {
+		r := []rune(m)
+		half := len(r) / 2
+		inputs := []string{
+			string(r[:half]) + "\u200b" + string(r[half:]),
+			string(r[:half]) + "\ufe0f" + string(r[half:]),
+		}
+		if strings.Contains(m, " ") {
+			spaced++
+			inputs = append(inputs, strings.Replace(m, " ", "\u00a0", 1))
+		}
+		for _, in := range inputs {
+			if got := trace.Sanitize("ref=" + in); got != "[REDACTED:unsafe-text]" {
+				t.Errorf("Sanitize(%q) = %q", in, got)
+			}
+		}
+	}
+	if spaced == 0 {
+		t.Fatal("no marker with a space")
 	}
 }

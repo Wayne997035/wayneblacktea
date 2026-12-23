@@ -23,16 +23,18 @@ const unsafeText = "[REDACTED:unsafe-text]"
 // digestPattern is the only non-empty shape a stored digest may have.
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// Sanitize redacts the whole of s. [F1223-40] The order is fixed: bad UTF-8 and
-// NUL bytes are removed first (Postgres rejects both, and either one inside a
-// credential would hide it from the patterns), then credentials are redacted,
-// also when invisible characters hide them, then boundary markers are neutralised
-// because stored traces may be read back into a model context. It never clips:
-// clipping belongs after it.
+// Sanitize redacts the whole of s. [F1223-40] The order is fixed: bad UTF-8
+// becomes NUL, then credentials are redacted, also when invisible characters
+// (NUL among them) hide them, then the NUL bytes are removed (Postgres rejects
+// them), then boundary markers are neutralised because stored traces may be
+// read back into a model context. It never clips: clipping belongs after it.
+//
+// [F1223-86] NUL stays until the credentials are redacted: removing it first
+// would join what it separates, such as "bearer" and its token.
 func Sanitize(s string) string {
-	s = strings.ToValidUTF8(s, "")
-	s = strings.ReplaceAll(s, "\x00", "")
+	s = strings.ToValidUTF8(s, "\x00")
 	s = redactHidden(s)
+	s = strings.ReplaceAll(s, "\x00", "")
 	return safetext.NeutralizeBoundaryMarkers(s)
 }
 
@@ -47,13 +49,18 @@ func Sanitize(s string) string {
 //
 // An invisible character right after "bearer" may stand for the space that the
 // bearer pattern needs, so it counts as a credential. [F1223-74]
+//
+// A boundary marker that shows only once those characters are gone cannot be
+// neutralised in the text as written, so it replaces the whole value too.
+// [F1223-85]
 func redactHidden(s string) string {
 	written := redact.ForLLM(s)
 	bare, afterBearer := stripInvisible(s)
 	if bare == s {
 		return written
 	}
-	if written == s && redact.ForLLM(bare) == bare && !afterBearer {
+	if written == s && redact.ForLLM(bare) == bare && !afterBearer &&
+		safetext.NeutralizeBoundaryMarkers(bare) == bare {
 		return s
 	}
 	return unsafeText

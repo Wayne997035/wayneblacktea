@@ -547,7 +547,7 @@ Sets `next_actions[step].status = 'done'` for the given handoff. Only works on h
 
 ### `confirm_proposals`
 
-Batch accept or reject multiple pending proposals in a single call. Accepts 1–100 proposal UUIDs and a single action (`accept` or `reject`). Accepts are independent on both backends: each proposal has its own transaction, and one failure does not undo the others. A `reject` batch is all-or-nothing on Postgres; on SQLite each proposal is rejected on its own.
+Batch accept or reject multiple pending proposals in a single call. Accepts 1–100 proposal UUIDs and a single action (`accept` or `reject`). Accepts are independent on both backends: each proposal has its own transaction, and one failure does not undo the others. A playbook is the exception: it is created first and its proposal is marked in a second write, so a failure between the two leaves the playbook created and the proposal pending. A `reject` batch is all-or-nothing on Postgres; on SQLite each proposal is rejected on its own.
 
 `ids` (array of 1–100 proposal UUID strings) and `action` (`accept` or `reject`) required.
 
