@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { useMuteActions } from '../hooks/useAttention'
 import { useToday } from '../hooks/useToday'
 import type { TodayNotice } from '../types/api'
 
@@ -28,10 +29,21 @@ function useSentence(notice: TodayNotice): string {
   return t(kind === 'tasks_stale' ? 'notice.tasksStale' : 'notice.proposalsWaiting', { count })
 }
 
+const buttonClass = 'rounded-md px-3 min-h-11 text-body-sm disabled:opacity-50'
+const buttonStyle = { border: '1px solid var(--color-border)' }
+
+// [F1224-486] No confirmation (the workspace page can turn things back on) and
+// no optimistic update: the line changes when the data read again says so.
 function Line({ notice }: { notice: TodayNotice }) {
   const { t } = useTranslation()
   const sentence = useSentence(notice)
   const to = LINKS[notice.kind]
+  const { busy, failed, put } = useMuteActions()
+  const actions = [
+    { label: 'notice.ack', onClick: () => put(notice.key, 'ack') },
+    { label: 'notice.later', onClick: () => put(notice.key, 'tomorrow') },
+    { label: 'notice.muteKind', onClick: () => put(`kind:${notice.kind}`, 'forever') },
+  ]
 
   return (
     <section
@@ -48,6 +60,23 @@ function Line({ notice }: { notice: TodayNotice }) {
           sentence
         )}
       </p>
+      {actions.map((action) => (
+        <button
+          key={action.label}
+          type="button"
+          className={buttonClass}
+          style={buttonStyle}
+          disabled={busy}
+          onClick={action.onClick}
+        >
+          {t(action.label)}
+        </button>
+      ))}
+      {failed && (
+        <p role="alert" className="basis-full" style={{ color: 'var(--color-error)' }}>
+          {t('notice.failed')}
+        </p>
+      )}
     </section>
   )
 }

@@ -30,11 +30,14 @@ export function useRefetchTodayOnFocus() {
 
 // [F1224-287] A run may have changed the data, so a request already on its way
 // is too old: cancel it before asking again.
+// [F1224-486] The promise settles once the new data has been read.
 export function useRefreshToday() {
   const queryClient = useQueryClient()
-  return useCallback(() => {
-    void queryClient
-      .cancelQueries({ queryKey: TODAY_KEY })
-      .then(() => queryClient.invalidateQueries({ queryKey: TODAY_KEY }))
-  }, [queryClient])
+  return useCallback(
+    () =>
+      queryClient
+        .cancelQueries({ queryKey: TODAY_KEY })
+        .then(() => queryClient.invalidateQueries({ queryKey: TODAY_KEY })),
+    [queryClient],
+  )
 }

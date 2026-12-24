@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import i18next from 'i18next'
@@ -9,6 +9,10 @@ import type { TodayNotice } from '../types/api'
 let todayReads: { status: number; notice?: unknown }[] = []
 let todayCount = 0
 let client: QueryClient
+let posts: string[] = []
+let postStatus = 204
+/** When set, reads of today after the first wait for it. */
+let holdReread: Promise<void> | null = null
 
 /** Answers reads of today in order; the last answer repeats. */
 function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -18,7 +22,13 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
     const read = todayReads[Math.min(todayCount, todayReads.length - 1)]
     todayCount++
     const body = read.status === 200 ? JSON.stringify({ notice: read.notice }) : 'boom'
-    return Promise.resolve(new Response(body, { status: read.status }))
+    const response = new Response(body, { status: read.status })
+    if (holdReread && todayCount > 1) return holdReread.then(() => response)
+    return Promise.resolve(response)
+  }
+  if (method === 'POST' && path === '/api/attention/mutes') {
+    posts.push(String(init?.body))
+    return Promise.resolve(new Response(postStatus === 204 ? null : 'boom', { status: postStatus }))
   }
   return Promise.reject(new Error(`unexpected ${method} ${path}`))
 }
@@ -42,6 +52,9 @@ const region = () => screen.findByRole('region', { name: i18next.t('notice.regio
 beforeEach(() => {
   todayReads = []
   todayCount = 0
+  posts = []
+  postStatus = 204
+  holdReread = null
   vi.stubGlobal('fetch', vi.fn(fakeFetch))
 })
 
@@ -182,5 +195,92 @@ describe('NoticeLine wording', () => {
     const line = await region()
     expect(line.querySelector('p')?.textContent).toBe(`“${title}” is due today`)
     expect(document.querySelector('img')).toBeNull()
+  })
+})
+
+const FIRST = due('today', 0)
+const NEXT: TodayNotice = { key: 'proposals_waiting:2026-52', kind: 'proposals_waiting', count: 6 }
+const FIRST_TEXT = '“Renew domain” is due today'
+const NEXT_TEXT = '6 proposals have been waiting for you for more than 3 days'
+const button = (name: string) => screen.getByRole('button', { name })
+
+describe('NoticeLine buttons', () => {
+  // [F1224-486]
+  it.each([
+    ['Got it', `{"key":"${FIRST.key}","mode":"ack"}`],
+    ['Remind me tomorrow', `{"key":"${FIRST.key}","mode":"tomorrow"}`],
+    ['Stop showing this kind', '{"key":"kind:due","mode":"forever"}'],
+  ])('sends the right mute and moves on: %s', async (name, body) => {
+    todayReads = [
+      { status: 200, notice: FIRST },
+      { status: 200, notice: NEXT },
+    ]
+    renderLine()
+    await region()
+    fireEvent.click(button(name))
+    expect(await screen.findByText(NEXT_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(FIRST_TEXT)).toBeNull()
+    expect(posts).toEqual([body])
+    expect(todayCount).toBe(2)
+  })
+
+  // [F1224-486]
+  it('one click, one request', async () => {
+    serve(FIRST)
+    renderLine()
+    await region()
+    const ack = button('Got it')
+    // one act: no redraw between the clicks, so a disabled button cannot help
+    act(() => {
+      ack.click()
+      ack.click()
+    })
+    await waitFor(() => expect(todayCount).toBe(2))
+    expect(posts).toHaveLength(1)
+  })
+
+  // [F1224-486]
+  it('stays disabled until today has been read again', async () => {
+    let release = () => {}
+    holdReread = new Promise((resolve) => {
+      release = resolve
+    })
+    todayReads = [
+      { status: 200, notice: FIRST },
+      { status: 200, notice: NEXT },
+    ]
+    renderLine()
+    await region()
+    fireEvent.click(button('Got it'))
+    await waitFor(() => expect(todayCount).toBe(2))
+    await act(() => new Promise((r) => setTimeout(r, 30)))
+    for (const name of ['Got it', 'Remind me tomorrow', 'Stop showing this kind']) {
+      expect(button(name)).toBeDisabled()
+    }
+    fireEvent.click(button('Stop showing this kind'))
+    expect(posts).toHaveLength(1)
+    release()
+    expect(await screen.findByText(NEXT_TEXT)).toBeInTheDocument()
+    expect(button('Got it')).toBeEnabled()
+  })
+
+  // [F1224-486]
+  it('keeps line on failure', async () => {
+    postStatus = 500
+    serve(FIRST)
+    renderLine()
+    await region()
+    fireEvent.click(button('Got it'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('That was not saved. Please try again.')
+    expect(screen.getByText(FIRST_TEXT)).toBeInTheDocument()
+    await waitFor(() => expect(button('Got it')).toBeEnabled())
+    fireEvent.click(button('Got it'))
+    await waitFor(() => expect(posts).toHaveLength(2))
+
+    // the next item starts without the failure line
+    serve(NEXT)
+    await act(() => client.invalidateQueries({ queryKey: ['presence', 'today'] }))
+    expect(await screen.findByText(NEXT_TEXT)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
