@@ -1029,8 +1029,8 @@ func exprText(fset *token.FileSet, e ast.Expr) string {
 // TestSEC_U14BypassViaErrMsgIndirection is [F170-08]'s gate over the real
 // package.
 //
-// Put fmt.Sprintf("...: %v", err) into a string-returning helper such as
-// decodePlaybookPayload and this test goes red: the errMsg at its caller traces
+// Put fmt.Sprintf("...: %v", err) into a string-returning helper that yields a
+// client message and this test goes red: the errMsg at its caller traces
 // into the helper's second result, into that Sprintf, into `err`, and `err` was
 // assigned from a call into another package — an error by name. The regex gate
 // stays green through exactly that mutation, which is why this test exists.
