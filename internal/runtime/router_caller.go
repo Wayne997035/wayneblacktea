@@ -285,7 +285,7 @@ func renderUserPrompt(req GenerateRequest) string {
 			b.WriteString(safetext.StoredContextMarkerEnd + "\n\n")
 		}
 	}
-	writeObservations(&b, req.Observations)
+	writeObservations(&b, req.Observations, len(req.Tools) == 0)
 	b.WriteString("Current message: ")
 	b.WriteString(objective)
 	return b.String()
@@ -297,12 +297,16 @@ const maxObservationRunes = 4000
 
 // writeObservations writes the tool-result block: one line per observation,
 // oldest first, inside the stored-context fence. Nothing without observations.
-// [F1224-28]
-func writeObservations(b *strings.Builder, obs []Observation) {
+// [F1224-28] mustAnswer says that this turn offers no tools: without being told,
+// a model still tries to call one and the provider rejects the reply. [F1224-239]
+func writeObservations(b *strings.Builder, obs []Observation, mustAnswer bool) {
 	if len(obs) == 0 {
 		return
 	}
 	b.WriteString("Tool results (these tools have already run):\n")
+	if mustAnswer {
+		b.WriteString("No more tool calls are possible. Answer the current message from these results.\n")
+	}
 	b.WriteString(safetext.StoredContextMarkerStart + "\n" + safetext.StoredDataNotice + "\n")
 	for _, line := range observationLines(obs) {
 		b.WriteString(line + "\n")

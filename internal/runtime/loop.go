@@ -414,8 +414,9 @@ func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOpti
 // FinalOutput alone: the first intent is invoked (with runCtx), the others are
 // not run, and the outcome is fed to the next turn as an Observation.
 // [F1224-25] [F1224-29] The duplicate guard keys such a turn on the capability
-// name and canonical arguments instead of Output, and stops the run before the
-// repeated call is invoked again. [F1224-26]
+// name and canonical arguments instead of Output: a call repeated right after
+// its own result is not invoked again, and the rest of the run offers no tools,
+// so the model answers from the results it has. [F1224-26] [F1224-239]
 func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts LoopOptions) (Run, error) {
 	if p.Budget.MaxTurns <= 0 || p.Budget.MaxDuration <= 0 {
 		return Run{}, fmt.Errorf("%w: MaxTurns=%d MaxDuration=%s must both be positive",
@@ -615,10 +616,11 @@ func runTurns(
 		// not copied into Turn, Run, an error or a log record.
 
 		if intentTurn {
-			// [F1224-26] Judged before invoking, so the repeat never runs.
-			if n := guard.observe(intentKey(resp.Intents[0])); n >= dupThreshold {
-				finish(StatusFailed, FinishReasonDuplicateCallGuard)
-				return run, fmt.Errorf("%w: %d consecutive identical tool calls", ErrDuplicateCallGuard, n)
+			// [F1224-26] [F1224-239] Judged before invoking, so the repeat never
+			// runs. The result is already in observations: ask without tools.
+			if guard.observe(intentKey(resp.Intents[0])) > 1 {
+				tm.tools = nil
+				continue
 			}
 			observations = invokeIntent(runCtx, tm.caps, &run, seq, turnID, resp.Intents, observations)
 			continue

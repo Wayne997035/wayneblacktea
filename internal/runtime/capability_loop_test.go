@@ -218,46 +218,53 @@ func TestRouterModelCaller_ToolResultFedBackAsText(t *testing.T) {
 	}
 }
 
-// [F1224-26] The same call with reordered keys stops before the third execution.
-func TestRuntimeLoop_DuplicateCapabilityCallGuard_BreaksPingPong(t *testing.T) {
+// [F1224-26] [F1224-239] A model that asks for the call it just got the result
+// of (reordered keys included) does not run it again: it is asked once more
+// without tools, and the run ends with its answer.
+func TestRuntimeLoop_RepeatedCapabilityCall_AnswersWithoutTools(t *testing.T) {
 	variants := []string{
 		`{"a":"ARG-SENTINEL","b":2}`, `{"b":2,"a":"ARG-SENTINEL"}`, `{ "a" : "ARG-SENTINEL", "b" : 2 }`,
 	}
 	caps, n := probeGateway(t)
-	caller := &stepCaller{fn: func(turn int, _ GenerateRequest) (GenerateResponse, error) {
+	caller := &stepCaller{fn: func(turn int, req GenerateRequest) (GenerateResponse, error) {
+		if len(req.Tools) == 0 {
+			return says("answer from the result"), nil
+		}
 		return wants(strings.Repeat("x", turn), variants[turn%3]), nil
 	}}
 	run, err := runWith(t, caller, caps, 8, 3)
-	if !errors.Is(err, ErrDuplicateCallGuard) || run.FinishReason != FinishReasonDuplicateCallGuard {
-		t.Fatalf("finish=%q err=%v, want the duplicate guard", run.FinishReason, err)
+	if err != nil || run.Status != StatusCompleted || run.FinalOutput != "answer from the result" {
+		t.Fatalf("status=%q output=%q err=%v, want a completed answer", run.Status, run.FinalOutput, err)
 	}
-	if *n != 2 {
-		t.Errorf("executed %d times, want 2", *n)
+	if *n != 1 {
+		t.Errorf("executed %d times, want 1", *n)
 	}
-	if msg := err.Error(); strings.Contains(msg, "probe") || strings.Contains(msg, "ARG-SENTINEL") {
-		t.Errorf("error quotes the call: %q", msg)
+	if len(caller.reqs) != 3 {
+		t.Fatalf("model called %d times, want 3", len(caller.reqs))
+	}
+	last := caller.reqs[2]
+	if len(last.Tools) != 0 || len(last.Observations) != 1 || last.Observations[0].Text != evidenceSentinel {
+		t.Errorf("last request tools=%d observations=%+v, want no tools and the one result", len(last.Tools), last.Observations)
 	}
 }
 
 // [F1224-26] Different calls are never mistaken for repeats.
 func TestRuntimeLoop_DistinctCapabilityCalls_NotDuplicate(t *testing.T) {
 	cases := []struct {
-		name      string
-		turns     []GenerateResponse
-		threshold int
-		execs     int
-		tripped   bool
+		name  string
+		turns []GenerateResponse
+		execs int
 	}{
 		{"empty output, different args", []GenerateResponse{
 			wants("", `{"a":1}`), wants("", `{"a":2}`), wants("", `{"a":3}`),
-		}, 3, 3, false},
+		}, 3},
 		{"large integers", []GenerateResponse{
 			wants("one", `{"limit":9007199254740993}`), wants("two", `{"limit":9007199254740992}`),
-		}, 2, 2, false},
-		{"same broken json", []GenerateResponse{wants("one", `{"limit":`), wants("two", `{"limit":`)}, 2, 1, true},
+		}, 2},
+		{"same broken json", []GenerateResponse{wants("one", `{"limit":`), wants("two", `{"limit":`)}, 1},
 		{"text equal to an intent key", []GenerateResponse{
 			wants("", `{}`), {Output: "intent\x00probe\x00{}"},
-		}, 2, 1, false},
+		}, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -268,9 +275,9 @@ func TestRuntimeLoop_DistinctCapabilityCalls_NotDuplicate(t *testing.T) {
 				}
 				return c.turns[turn-1], nil
 			}}
-			run, err := runWith(t, caller, caps, 8, c.threshold)
-			if tripped := errors.Is(err, ErrDuplicateCallGuard); tripped != c.tripped {
-				t.Fatalf("tripped=%v finish=%q err=%v, want %v", tripped, run.FinishReason, err, c.tripped)
+			run, err := runWith(t, caller, caps, 8, 2)
+			if err != nil || run.FinalOutput != "done" {
+				t.Fatalf("finish=%q output=%q err=%v, want done", run.FinishReason, run.FinalOutput, err)
 			}
 			if *n != c.execs {
 				t.Errorf("executed %d times, want %d", *n, c.execs)
@@ -430,5 +437,24 @@ func TestRuntimeLoop_InvocationCarriesIdentity(t *testing.T) {
 	}
 	if !inv.hasDeadline {
 		t.Error("Invoke ctx has no deadline, want the run's")
+	}
+}
+
+// [F1224-239] Only a turn without tools tells the model to answer now, outside
+// the fence that marks the results as data.
+func TestRenderUserPrompt_NoToolsLeft_AsksForAnswer(t *testing.T) {
+	const hint = "No more tool calls are possible."
+	req := GenerateRequest{Observations: []Observation{{Capability: "probe", Status: "executed", Text: "r"}}}
+	last := renderUserPrompt(req)
+	i, fence := strings.Index(last, hint), strings.Index(last, safetext.StoredContextMarkerStart+"\n"+safetext.StoredDataNotice+"\n- [probe")
+	if i < 0 || fence < 0 || i > fence {
+		t.Errorf("hint at %d, results at %d, want the hint before the results:\n%s", i, fence, last)
+	}
+	req.Tools = []llm.ToolDef{{Name: "probe"}}
+	if strings.Contains(renderUserPrompt(req), hint) {
+		t.Error("a turn that still offers tools must not carry the hint")
+	}
+	if strings.Contains(renderUserPrompt(GenerateRequest{}), hint) {
+		t.Error("a prompt without results must not carry the hint")
 	}
 }
