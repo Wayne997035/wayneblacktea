@@ -28,6 +28,8 @@ interface Answer {
   /** [F1224-323] A run that ended in a proposal: our own sentence, never the server's. */
   proposal: boolean
   model: string
+  /** [F1224-491] a tool of this run timed out */
+  toolTimedOut: boolean
 }
 
 // [F1224-362] One reply bubble per turn; asking again adds a version to it.
@@ -56,9 +58,9 @@ type ResultPayload = Partial<Record<keyof RuntimeResultPayload, unknown>>
 
 const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
 
-function toAnswer(payload: ResultPayload): Answer {
+function toAnswer(payload: ResultPayload, toolTimedOut: boolean): Answer {
   const proposal = payload.finish_reason === 'approval_required'
-  return { text: proposal ? '' : asString(payload.text), proposal, model: asString(payload.model) }
+  return { text: proposal ? '' : asString(payload.text), proposal, model: asString(payload.model), toolTimedOut }
 }
 
 // [F1224-363]
@@ -95,6 +97,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   /** Entry id of the question still waiting for its answer. */
   const pendingRef = useRef<number | null>(null)
   const hasContentRef = useRef(false)
+  /** [F1224-491] of the run now reporting its steps; step 1 starts it over */
+  const toolTimedOutRef = useRef(false)
   const runningRef = useRef(false)
   const refreshToday = useRefreshToday()
   const refreshApprovals = useRefreshApprovals()
@@ -153,6 +157,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       return
     }
     if (frame.type === 'runtime.step') {
+      if (frame.payload.turn === 1) toolTimedOutRef.current = false
+      if (frame.payload.alert === true) toolTimedOutRef.current = true
       setStep(typeof frame.payload.turn === 'number' ? frame.payload.turn : 0)
       return
     }
@@ -184,7 +190,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // [F1224-362] [F1224-363] a re-answer changes its own bubble and never adds one
     if (retried) {
       if (status === 'completed') {
-        patchTurn(turnId, (turn) => ({ versions: [turn.versions[0], toAnswer(payload)], selected: 2 }))
+        const again = toAnswer(payload, toolTimedOutRef.current) // read now, not when React applies the patch
+        patchTurn(turnId, (turn) => ({ versions: [turn.versions[0], again], selected: 2 }))
         return
       }
       patchTurn(turnId, () => ({ notice: noticeFor(code) }))
@@ -198,7 +205,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         role: 'assistant',
         turnId,
         canReanswer: payload.can_reanswer === true,
-        versions: [toAnswer(payload)],
+        versions: [toAnswer(payload, toolTimedOutRef.current)],
         selected: 1,
         notice: null,
       }
@@ -346,6 +353,12 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           const answer = entry.role === 'assistant' ? entry.versions[entry.selected - 1] : null
           return (
             <Fragment key={entry.id}>
+              {/* [F1224-491] */}
+              {answer?.toolTimedOut && (
+                <p className="self-start text-sm" style={{ color: 'var(--color-warning)' }}>
+                  {t('presence.toolTimeout')}
+                </p>
+              )}
               <div
                 data-role={entry.role}
                 className={`max-w-[80%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap break-words ${entry.role === 'user' ? 'self-end' : 'self-start'}`}

@@ -753,6 +753,7 @@
     "resumeFailed": "無法接回之前的對話(可能已超過 30 天,或已在別處清除),已開始新的對話。",
     "connecting": "連線中…",
     "stepLine": "處理中… 第 {{turn}} 步",
+    "toolTimeout": "有一個工具逾時,回覆可能不完整。",
     "transcript": "對話內容",
     "you": "你",
     "assistant": "助理",
