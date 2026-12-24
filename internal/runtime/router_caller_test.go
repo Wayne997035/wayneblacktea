@@ -108,7 +108,38 @@ func newCallerOver(t *testing.T, cands ...llm.GenerateClient) *RouterModelCaller
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
 	}
-	return NewRouterModelCaller(r, RouterCallerOptions{})
+	return NewRouterModelCaller(r, RouterCallerOptions{Now: func() time.Time { return routerTestNow }})
+}
+
+// routerTestNow is 2026-12-25 00:30 in Taipei, still 12-24 in UTC.
+var routerTestNow = time.Date(2026, 12, 24, 16, 30, 0, 0, time.UTC)
+
+// The model is told the Taipei date and weekday, the next 14 days, and never to
+// claim a change it did not make, with and without tools. [F1224-301]
+func TestRouterModelCaller_SystemPrompt_TaipeiDate(t *testing.T) {
+	const wantDates = " Without a tool call you cannot change the user's data; never claim that you did." +
+		" Today is Friday 2026-12-25 (Asia/Taipei). Upcoming dates: Sat 2026-12-26, Sun 2026-12-27," +
+		" Mon 2026-12-28, Tue 2026-12-29, Wed 2026-12-30, Thu 2026-12-31, Fri 2027-01-01, Sat 2027-01-02," +
+		" Sun 2027-01-03, Mon 2027-01-04, Tue 2027-01-05, Wed 2027-01-06, Thu 2027-01-07, Fri 2027-01-08."
+	withTools := simpleReq("x")
+	withTools.Tools = []llm.ToolDef{{Name: "probe"}}
+	for name, tc := range map[string]struct {
+		req  GenerateRequest
+		want string
+	}{
+		"without_tools": {simpleReq("x"), chatSystemPromptV1 + wantDates},
+		"with_tools":    {withTools, chatSystemPromptV1 + chatSystemToolSentence + wantDates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := &toolGen{name: provGroq, tools: true, log: &callLog{}, fn: answers("ok")}
+			if _, err := newCallerOver(t, g).Generate(context.Background(), tc.req); err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if got := g.requests()[0].System; got != tc.want {
+				t.Errorf("System = %q\nwant %q", got, tc.want)
+			}
+		})
+	}
 }
 
 func simpleReq(objective string) GenerateRequest {
@@ -342,7 +373,7 @@ func promptObjectiveAndItems(t *testing.T) {
 	if strings.Contains(got.User, "Conversation so far:") {
 		t.Errorf("empty history must omit the Conversation block: %q", got.User)
 	}
-	if got.Task != "conversation" || got.System == "" || got.System != chatSystemPromptV1 || got.MaxTokens != 1024 {
+	if got.Task != "conversation" || got.System != chatSystemPrompt(nil, routerTestNow) || got.MaxTokens != 1024 {
 		t.Errorf("Task=%q System=%q MaxTokens=%d", got.Task, got.System, got.MaxTokens)
 	}
 }
@@ -847,12 +878,13 @@ func TestRouterModelCaller_ToolFallback_RebuildsSystemPrompt(t *testing.T) {
 	}
 	for _, g := range []*toolGen{gq, cl} {
 		sys := g.requests()[0].System
-		if !strings.HasPrefix(sys, chatSystemPromptV1) || len(sys) <= len(chatSystemPromptV1) {
+		if !strings.HasPrefix(sys, chatSystemPromptV1+chatSystemToolSentence) {
 			t.Errorf("%s system = %q, want V1 plus the tool sentence", g.name, sys)
 		}
 	}
-	if got := or.requests()[0].System; got != chatSystemPromptV1 {
-		t.Errorf("no-tool system = %q, want V1", got)
+	if got := or.requests()[0].System; got != chatSystemPrompt(nil, routerTestNow) ||
+		strings.Contains(got, chatSystemToolSentence) {
+		t.Errorf("no-tool system = %q, want no tool sentence", got)
 	}
 }
 
