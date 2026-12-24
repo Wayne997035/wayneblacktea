@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch } from '../lib/api'
+import type { AnswerVersion, ClientFrame } from '../types/presence'
 
 // [F1209-33] Control-channel client for /presence: creates a session over HTTP,
 // then opens the same-origin WebSocket. No auto-reconnect (that is slice 8c).
@@ -26,6 +27,10 @@ interface ControlChannel {
   status: ChannelStatus
   /** Returns false (and sends nothing) when the channel is not open. */
   send: (text: string) => boolean
+  /** [F1224-361] Asks the stronger model to answer a turn again. Same return as send. */
+  retry: (turnId: string) => boolean
+  /** [F1224-362] Tells the server which version of a turn is on screen. Same return as send. */
+  select: (turnId: string, version: AnswerVersion) => boolean
 }
 
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? ''
@@ -112,12 +117,23 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
     }
   }, [])
 
-  const send = useCallback((text: string): boolean => {
+  const post = useCallback((frame: ClientFrame): boolean => {
     const ws = socketRef.current
     if (ws === null || ws.readyState !== 1) return false
-    ws.send(JSON.stringify({ type: 'user.text', payload: { text } }))
+    ws.send(JSON.stringify(frame))
     return true
   }, [])
 
-  return { status, send }
+  const send = useCallback((text: string) => post({ type: 'user.text', payload: { text } }), [post])
+  const retry = useCallback(
+    (turnId: string) => post({ type: 'answer.retry', payload: { turn_id: turnId } }),
+    [post],
+  )
+  const select = useCallback(
+    (turnId: string, version: AnswerVersion) =>
+      post({ type: 'answer.select', payload: { turn_id: turnId, version } }),
+    [post],
+  )
+
+  return { status, send, retry, select }
 }
