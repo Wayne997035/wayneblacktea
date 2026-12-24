@@ -135,6 +135,7 @@ func Prepare(spans []Span) []Span {
 		for _, f := range []*string{
 			&s.Summary, &m.Status, &m.TriggerType, &m.TriggerRef, &m.PrincipalKind,
 			&m.Provider, &m.Model, &m.FinishReason, &m.ErrorCode,
+			&m.Capability, // [F1224-231]
 		} {
 			*f = safetext.ClipSafe(Sanitize(*f), maxFieldRunes)
 		}

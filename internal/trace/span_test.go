@@ -50,7 +50,7 @@ func metaStrings(s trace.Span) []string {
 	m := s.Metadata
 	return []string{
 		s.Summary, m.Status, m.TriggerType, m.TriggerRef, m.PrincipalKind,
-		m.Provider, m.Model, m.FinishReason, m.ErrorCode,
+		m.Provider, m.Model, m.FinishReason, m.ErrorCode, m.Capability,
 	}
 }
 
@@ -119,6 +119,7 @@ func TestTraceStore_NeutralizesEveryMarker(t *testing.T) {
 		s.Metadata = trace.Metadata{
 			Status: marker, TriggerType: marker, TriggerRef: marker, PrincipalKind: marker,
 			Provider: marker, Model: marker, FinishReason: marker, ErrorCode: marker,
+			Capability: marker, // [F1224-231]
 		}
 		got := insertAndList(t, store, runID, []trace.Span{s})
 		for f, v := range metaStrings(got[0]) {

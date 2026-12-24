@@ -90,6 +90,7 @@ func TestTraceStore_DualBackendParity(t *testing.T) {
 		Status: fakeKey(), TriggerType: fakeKey(), TriggerRef: fakeKey(), PrincipalKind: fakeKey(),
 		Provider: fakeKey(), Model: fakeKey(), FinishReason: fakeKey(), ErrorCode: fakeKey(),
 		Turn: 1, InputTokens: 2, OutputTokens: 3, CostMicroUSD: 1 << 40,
+		Capability: fakeKey(), // [F1224-231]
 	}
 	plain := newSpan(runID, 1) // empty metadata and digests
 	dirty := newSpan(runID, 2)

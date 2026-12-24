@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 )
 
 // fakeRuntimeCand is a llm.GenerateClient that answers every call.
@@ -92,5 +97,98 @@ func TestDescribeRuntimeCandidates(t *testing.T) {
 	})
 	if want := "openrouter(a|b),groq(g1)"; strings.Join(got, ",") != want {
 		t.Errorf("got %v, want %s", got, want)
+	}
+}
+
+// toolCand is a tool capable candidate: it asks for list_recent_decisions on
+// its first call and answers in text afterwards.
+type toolCand struct{ prompts []string }
+
+func (c *toolCand) Name() string  { return "groq" }
+func (c *toolCand) Model() string { return "claude-haiku-4-5" }
+func (c *toolCand) Capabilities() llm.Capabilities {
+	return llm.Capabilities{Text: true, ToolCalling: true}
+}
+
+func (c *toolCand) Generate(_ context.Context, req llm.GenerateRequest) (llm.GenerateResult, error) {
+	c.prompts = append(c.prompts, req.User)
+	res := llm.GenerateResult{Provider: c.Name(), Model: c.Model(), StopReason: "stop", Text: "answered"}
+	if len(c.prompts) == 1 {
+		res.Text, res.ToolCalls = "", []llm.ToolCallResult{
+			{ID: "t1", Name: "list_recent_decisions", Input: json.RawMessage(`{}`)},
+		}
+	}
+	return res, nil
+}
+
+func wiringRunParams() wbtruntime.RunParams {
+	return wbtruntime.RunParams{
+		Trigger:   wbtruntime.Trigger{Type: "user_intent", Ref: "wiring-test"},
+		Principal: wbtruntime.Principal{Kind: "user", ID: "u"},
+		Budget:    wbtruntime.NewInteractiveBudget(),
+		Objective: "list decisions",
+	}
+}
+
+// [F1224-232] The production assembly really reaches the gateway.
+func TestWireRuntime_CapabilityGatewayWired(t *testing.T) {
+	stores := newRuntimeWiringStores(t)
+	const sentinel = "SENTINEL-DECISION-TITLE-77d"
+	if _, err := stores.Decision().Log(context.Background(), decision.LogParams{
+		Title: sentinel, Context: "c", Decision: "d", Rationale: "r",
+		Source: decision.SourceManual,
+	}); err != nil {
+		t.Fatalf("Log: %v", err)
+	}
+	cand := &toolCand{}
+	run, err := wireRuntime(stores, []llm.GenerateClient{cand}).Run(context.Background(), wiringRunParams())
+	if err != nil || run.FinalOutput != "answered" {
+		t.Fatalf("output=%q err=%v", run.FinalOutput, err)
+	}
+	rows, err := wbtsqlite.NewRuntimeActionStore(stores.SqliteDB()).ListByRun(context.Background(), run.ID)
+	if err != nil {
+		t.Fatalf("ListByRun: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Status != capability.StatusExecuted {
+		t.Fatalf("rows = %+v, want one executed", rows)
+	}
+	if len(cand.prompts) != 2 || !strings.Contains(cand.prompts[1], "- [list_recent_decisions executed] ") ||
+		!strings.Contains(cand.prompts[1], sentinel) {
+		t.Errorf("prompts = %q, want the decision in the tool result", cand.prompts)
+	}
+}
+
+// backendStores answers only the three accessors wireCapabilities reads.
+type backendStores struct {
+	storage.ServerStores
+	pool *pgxpool.Pool
+}
+
+func (s backendStores) PgxPool() *pgxpool.Pool        { return s.pool }
+func (s backendStores) SqliteDB() *wbtsqlite.DB       { return nil }
+func (s backendStores) Decision() decision.StoreIface { return nil }
+
+// [F1224-232] No database: a true nil interface, not a nil pointer inside one.
+func TestWireCapabilities_NoStore_TrueNil(t *testing.T) {
+	if got := wireCapabilities(backendStores{}); got != nil {
+		t.Errorf("wireCapabilities = %#v, want nil", got)
+	}
+}
+
+// [F1224-232] The Postgres branch, which production takes. No query
+// is sent: the address has no server.
+func TestWireRuntime_PoolBranch_Wired(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/x?sslmode=disable")
+	if err != nil {
+		t.Fatalf("pgxpool.New: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	stores := backendStores{pool: pool}
+	caps := wireCapabilities(stores)
+	if caps == nil {
+		t.Fatal("wireCapabilities = nil with a pool")
+	}
+	if decls := caps.Declarations(); len(decls) != 1 || decls[0].Name != "list_recent_decisions" {
+		t.Errorf("declarations = %+v", decls)
 	}
 }

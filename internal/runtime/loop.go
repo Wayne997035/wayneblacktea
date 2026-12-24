@@ -14,7 +14,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 )
@@ -52,6 +54,9 @@ const (
 	// FinishReasonContextCompilerUnavailable means the run could not compile
 	// its context pack (no assembler given), so no model call was made.
 	FinishReasonContextCompilerUnavailable FinishReason = "context_compiler_unavailable"
+	// FinishReasonToolUse marks a turn that asked for a tool call. It never ends
+	// a run. [F1224-25]
+	FinishReasonToolUse FinishReason = "tool_use"
 )
 
 const (
@@ -80,6 +85,16 @@ type LoopOptions struct {
 	// fails the run with ErrContextAssemblerRequired before any Generate call.
 	// [F1127-53]
 	ContextAssembler *contextpack.Assembler
+	// Capabilities, when set, offers its capabilities to the model as tools and
+	// runs the calls it asks for. nil offers no tools. [F1224-25]
+	Capabilities CapabilityInvoker
+}
+
+// CapabilityInvoker is the Capability Gateway as the loop sees it;
+// *capability.Gateway satisfies it. [F1224-25]
+type CapabilityInvoker interface {
+	Declarations() []capability.Declaration
+	Invoke(ctx context.Context, inv capability.Invocation) capability.Outcome
 }
 
 // resolve returns the effective per-call deadline and duplicate threshold,
@@ -112,6 +127,10 @@ type GenerateRequest struct {
 	// because 0 means "no cost limit" to the router. 0 when the run has no cost
 	// cap. [F1209-16] [F1209-24]
 	RemainingCostMicroUSD int64
+	// Tools are the tools the model may call on this turn. [F1224-25]
+	Tools []llm.ToolDef
+	// Observations are the results of earlier tool calls, oldest first.
+	Observations []Observation
 }
 
 // ChatMessage is one prior conversation message. [F1209-16]
@@ -156,6 +175,8 @@ type GenerateResponse struct {
 	Model        string
 	InputTokens  int
 	OutputTokens int
+	// Intents are the tool calls the model asked for. [F1224-25]
+	Intents []Intent
 }
 
 // ModelCaller produces one model turn.
@@ -386,6 +407,15 @@ func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOpti
 // ErrContextAssemblerRequired, with no Generate call. The context pack is
 // compiled with runCtx, so MaxDuration bounds it, and goes into every turn's
 // GenerateRequest. [F1127-52]
+//
+// With opts.Capabilities set, every turn but the last one MaxTurns allows
+// offers the declared tools, so the model always gets a turn to answer in text.
+// A response with Intents on such a turn does not end the run and leaves
+// FinalOutput alone: the first intent is invoked (with runCtx), the others are
+// not run, and the outcome is fed to the next turn as an Observation.
+// [F1224-25] [F1224-29] The duplicate guard keys such a turn on the capability
+// name and canonical arguments instead of Output, and stops the run before the
+// repeated call is invoked again. [F1224-26]
 func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts LoopOptions) (Run, error) {
 	if p.Budget.MaxTurns <= 0 || p.Budget.MaxDuration <= 0 {
 		return Run{}, fmt.Errorf("%w: MaxTurns=%d MaxDuration=%s must both be positive",
@@ -461,6 +491,7 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 	// above return before this point on purpose and never look up a session.
 	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{
 		start: start, callDeadline: callDeadline, dupThreshold: dupThreshold, pack: pack, history: history,
+		caps: opts.Capabilities, tools: toolDefs(opts.Capabilities), // [F1224-25] read once per run
 	})
 	attachWorkSession(origCtx, &run, p, opts)
 	return run, err
@@ -483,6 +514,17 @@ type loopTiming struct {
 	dupThreshold int
 	pack         *contextpack.Pack
 	history      []ChatMessage // normalised by normalizeHistory [F1209-23]
+	caps         CapabilityInvoker
+	tools        []llm.ToolDef
+}
+
+// toolsFor returns the tools offered on turn seq: none on the last turn
+// maxTurns allows. [F1224-29]
+func (tm loopTiming) toolsFor(seq, maxTurns int) []llm.ToolDef {
+	if seq >= maxTurns {
+		return nil
+	}
+	return tm.tools
 }
 
 // runTurns is the turn loop of RunLoop: it runs turns until the model signals
@@ -502,9 +544,9 @@ func runTurns(
 	}
 
 	var (
-		lastOutput string
-		dupRun     int
-		spent      int64 // [F1209-24] micro-USD spent by the turns so far
+		guard        dupGuard
+		observations []Observation
+		spent        int64 // [F1209-24] micro-USD spent by the turns so far
 	)
 
 	for seq := 1; ; seq++ {
@@ -523,6 +565,7 @@ func runTurns(
 		}
 
 		turnStart := time.Now()
+		tools := tm.toolsFor(seq, run.Budget.MaxTurns)
 		callCtx, ccancel := context.WithTimeout(runCtx, callDeadline)
 		resp, err := caller.Generate(callCtx, GenerateRequest{
 			ContextDigest: run.ContextDigest,
@@ -531,6 +574,8 @@ func runTurns(
 			History:       tm.history,
 			// [F1209-24]
 			RemainingCostMicroUSD: remainingCost(run.Budget.MaxCostMicroUSD, spent),
+			Tools:                 tools,
+			Observations:          observations,
 		})
 		callErr := callCtx.Err() // read before ccancel, which sets Canceled
 		ccancel()
@@ -545,8 +590,15 @@ func runTurns(
 
 		turnEnd := time.Now()
 		spent += max(resp.CostMicroUSD, 0) // [F1209-24] a negative cost never lowers the total
+		// [F1224-25] Intents count only on a turn that offered tools.
+		intentTurn := len(tools) > 0 && len(resp.Intents) > 0
+		turnReason := resp.FinishReason
+		if intentTurn {
+			turnReason = FinishReasonToolUse
+		}
+		turnID := uuid.New()
 		run.Turns = append(run.Turns, Turn{
-			ID:            uuid.New(),
+			ID:            turnID,
 			RunID:         run.ID,
 			Sequence:      seq,
 			ModelProvider: resp.Provider, // [F1209-24]
@@ -555,14 +607,25 @@ func runTurns(
 			OutputDigest:  sha256Digest(resp.Output),
 			StartedAt:     turnStart,
 			FinishedAt:    &turnEnd,
-			FinishReason:  resp.FinishReason,
+			FinishReason:  turnReason,
 		})
-		// [F1124-30] Carry the model output forward as the user-visible answer.
-		run.FinalOutput = resp.Output
 		run.HadCapabilityWrite = run.HadCapabilityWrite || resp.HadCapabilityWrite
 
 		// [F1127-13] resp.RawReasoning is deliberately never read here: it is
 		// not copied into Turn, Run, an error or a log record.
+
+		if intentTurn {
+			// [F1224-26] Judged before invoking, so the repeat never runs.
+			if n := guard.observe(intentKey(resp.Intents[0])); n >= dupThreshold {
+				finish(StatusFailed, FinishReasonDuplicateCallGuard)
+				return run, fmt.Errorf("%w: %d consecutive identical tool calls", ErrDuplicateCallGuard, n)
+			}
+			observations = invokeIntent(runCtx, tm.caps, &run, seq, turnID, resp.Intents, observations)
+			continue
+		}
+
+		// [F1124-30] Carry the model output forward as the user-visible answer.
+		run.FinalOutput = resp.Output
 
 		if resp.FinishReason != "" {
 			finish(StatusCompleted, resp.FinishReason)
@@ -571,13 +634,7 @@ func runTurns(
 
 		// [F1127-11] Duplicate-call guard: dupThreshold consecutive identical
 		// outputs mean a stuck loop; stop before MaxTurns would.
-		if seq > 1 && resp.Output == lastOutput {
-			dupRun++
-		} else {
-			dupRun = 1
-		}
-		lastOutput = resp.Output
-		if dupRun >= dupThreshold {
+		if dupRun := guard.observe(outputKeyPrefix + resp.Output); dupRun >= dupThreshold {
 			finish(StatusFailed, FinishReasonDuplicateCallGuard)
 			return run, fmt.Errorf("%w: %d consecutive identical outputs", ErrDuplicateCallGuard, dupRun)
 		}

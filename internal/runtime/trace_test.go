@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/risk"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
@@ -110,7 +112,7 @@ func shape(spans []trace.Span) string {
 	for _, s := range spans {
 		part := string(s.Type)
 		switch s.Type {
-		case trace.SpanContextCompile, trace.SpanModelCall:
+		case trace.SpanContextCompile, trace.SpanModelCall, trace.SpanCapability:
 			part += ":" + s.Metadata.Status
 		case trace.SpanTrigger: // nothing beyond its type
 		case trace.SpanResult:
@@ -724,4 +726,75 @@ func TestRuntimeStore_Postgres_PruneExpiredRunSpansFailure(t *testing.T) {
 		}
 	})
 	checkPruneExpiredRunSpansFailure(t, f)
+}
+
+// traceProbe is a read capability with fixed evidence.
+type traceProbe struct{}
+
+func (traceProbe) Spec() capability.Spec {
+	return capability.Spec{
+		Name: "probe", Version: "1", EffectClass: policy.EffectRead, RiskTier: risk.T0, Timeout: time.Second,
+	}
+}
+
+func (traceProbe) Execute(context.Context, capability.Request) (capability.Result, error) {
+	return capability.Result{Evidence: "EVIDENCE-SENTINEL-9b2"}, nil
+}
+
+// [F1224-231] A capability span follows the model call that asked for it and
+// keeps arguments and evidence as digests only.
+func TestRunner_Spans_Capability(t *testing.T) {
+	const args = `{"q":"ARG-SENTINEL-5e7"}`
+	cases := []struct {
+		name, call, status, code, normalized, evidence string
+	}{
+		{"executed", "probe", "executed", "", args, "EVIDENCE-SENTINEL-9b2"},
+		{"denied", "nope", "denied", "unknown_capability", "", "capability is not available"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			registry, err := capability.NewRegistry(capability.Registration{
+				Capability: traceProbe{},
+				Normalize:  func(raw json.RawMessage) (json.RawMessage, error) { return raw, nil },
+			})
+			if err != nil {
+				t.Fatalf("NewRegistry: %v", err)
+			}
+			gateway, err := capability.NewGateway(registry, wbtsqlite.NewRuntimeActionStore(openTraceSQLite(t)))
+			if err != nil {
+				t.Fatalf("NewGateway: %v", err)
+			}
+			opts := fakeOpts(t)
+			opts.Capabilities = gateway
+			tr := runTraced(context.Background(), t, func(_ context.Context, call int) (runtime.GenerateResponse, error) {
+				if call == 1 {
+					return runtime.GenerateResponse{
+						Intents: []runtime.Intent{{Name: c.call, Args: json.RawMessage(args)}},
+					}, nil
+				}
+				return runtime.GenerateResponse{Output: "done", FinishReason: "stop"}, nil
+			}, traceParams(), opts)
+			checkTrace(t, tr, shapeHead+okCall+" capability:"+c.status+okCall+" result:completed/stop/")
+			if got := tr.spans[2].Metadata.FinishReason; got != "tool_use" {
+				t.Errorf("first model_call finish_reason = %q, want tool_use", got)
+			}
+			span := tr.spans[3]
+			want := trace.Metadata{Capability: c.call, Status: c.status, ErrorCode: c.code, Turn: 1}
+			if span.Metadata != want {
+				t.Errorf("metadata = %+v, want %+v", span.Metadata, want)
+			}
+			if span.Summary != "capability "+c.call+" "+c.status {
+				t.Errorf("summary = %q", span.Summary)
+			}
+			if span.InputDigest != trace.DigestText(c.normalized) || span.OutputDigest != trace.DigestText(c.evidence) {
+				t.Errorf("digests = %q / %q", span.InputDigest, span.OutputDigest)
+			}
+			dump := dumpSpans(t, tr.db)
+			for _, banned := range []string{"ARG-SENTINEL-5e7", "EVIDENCE-SENTINEL-9b2"} {
+				if strings.Contains(dump, banned) {
+					t.Errorf("%q was stored:\n%s", banned, dump)
+				}
+			}
+		})
+	}
 }

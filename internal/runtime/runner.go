@@ -126,6 +126,9 @@ func (c *usageRecordingCaller) Generate(ctx context.Context, req GenerateRequest
 	}
 	if err == nil {
 		call.finishReason, call.output = resp.FinishReason, resp.Output
+		if len(resp.Intents) > 0 { // [F1224-231]
+			call.finishReason = FinishReasonToolUse
+		}
 		call.usage = turnUsage{
 			InputTokens:  max(resp.InputTokens, 0),
 			OutputTokens: max(resp.OutputTokens, 0),

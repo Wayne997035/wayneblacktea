@@ -42,8 +42,8 @@ type Turn struct {
 	FinishReason  FinishReason
 }
 
-// Run is one runtime run. FinalOutput and HadCapabilityWrite are in-memory
-// only (not runtime_runs columns): FinalOutput is the last turn's answer text,
+// Run is one runtime run. FinalOutput, HadCapabilityWrite and Capabilities are
+// in-memory only (not runtime_runs columns): FinalOutput is the last answer text,
 // HadCapabilityWrite is the OR of every turn's flag (seam for slice 3f).
 type Run struct {
 	ID                uuid.UUID
@@ -67,6 +67,9 @@ type Run struct {
 	Turns              []Turn
 	FinalOutput        string
 	HadCapabilityWrite bool
+	// Capabilities are the Gateway outcomes of the run, in call order; they
+	// become the capability trace spans. [F1224-231]
+	Capabilities []CapabilityRecord
 }
 
 // RunParams is the input to RunLoop. RepoName and WorkspaceID select the
