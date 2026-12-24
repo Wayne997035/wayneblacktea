@@ -11,8 +11,9 @@
 // time. This package's defaults are deliberately non-version-shaped
 // sentinels for exactly that reason — see the var block below.
 //
-// internal/mcp is the only importer of this package (server.go's serverInfo
-// and resources.go's wayneblacktea://system/build-info resource). Both the
+// internal/mcp (server.go's serverInfo and resources.go's
+// wayneblacktea://system/build-info resource) and internal/today (the version
+// GET /api/today and get_progress report) import this package. Both the
 // HTTP transport (cmd/server) and the stdio transport (internal/mcprunner,
 // invoked by `wbt mcp`) construct their MCP server through internal/mcp, so
 // neither needs to thread these values through separately — importing

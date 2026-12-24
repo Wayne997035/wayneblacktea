@@ -43,6 +43,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/timeline"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
@@ -159,13 +160,17 @@ func run() error {
 	// [F1209-27] Build the conversation Runner; nil when no provider key is
 	// set. [F1209-37] The presence routes below hand it to /presence.
 	runtimeCands := llm.BuildGenerateClientsFromEnv()
-	runner := wireRuntime(stores, runtimeCands)
+	// The one query behind GET /api/today and the get_progress capability.
+	progress := today.New(stores.GTD(), stores.Proposal())
+	runner := wireRuntime(stores, runtimeCands, progress)
 	slog.Info("runtime: conversation runner",
 		"ready", runner != nil, "candidates", describeRuntimeCandidates(runtimeCands))
 
 	// --- HTTP handlers ------------------------------------------------
 	handlers := wireHandlers(stores, aiw, apiKey, snapStore, candidateStore, mergedPRsStore, activityStore)
 	defer handlers.postToolUse.Stop()
+	// Set once, before e.Start: the Discord health handler exists only now.
+	progress.SetSetupSource(todaySetup(len(runtimeCands), aiw.chain.Health, handlers.discordHealth.Load))
 
 	e := echo.New()
 	e.HideBanner = true
@@ -232,6 +237,7 @@ func run() error {
 	mutationRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))
 
 	api.GET("/context/today", handlers.ctx.GetTodayContext)
+	registerTodayRoutes(e, api, handler.NewTodayHandler(progress))
 
 	api.GET("/goals", handlers.gtd.ListGoals)
 	api.POST("/goals", handlers.gtd.CreateGoal, mutationRL)

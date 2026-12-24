@@ -16,6 +16,7 @@ import (
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 )
 
 // fakeRuntimeCand is a llm.GenerateClient that answers every call.
@@ -54,7 +55,7 @@ func newRuntimeWiringStores(t *testing.T) storage.ServerStores {
 func TestWireRuntime_WithKey_ReturnsRunner(t *testing.T) {
 	stores := newRuntimeWiringStores(t)
 	cand := &fakeRuntimeCand{name: "openrouter", model: "claude-haiku-4-5"}
-	runner := wireRuntime(stores, []llm.GenerateClient{cand})
+	runner := wireRuntime(stores, []llm.GenerateClient{cand}, wiringProgress(stores))
 	if runner == nil {
 		t.Fatal("wireRuntime returned nil with one candidate")
 	}
@@ -77,13 +78,13 @@ func TestWireRuntime_NoKeys_ReturnsNil(t *testing.T) {
 	stores := newRuntimeWiringStores(t)
 	for name, cands := range map[string][]llm.GenerateClient{"nil": nil, "empty": {}} {
 		t.Run(name, func(t *testing.T) {
-			if got := wireRuntime(stores, cands); got != nil {
+			if got := wireRuntime(stores, cands, wiringProgress(stores)); got != nil {
 				t.Errorf("wireRuntime = %v, want nil", got)
 			}
 		})
 	}
 	t.Run("nil candidate entry is refused by the router, not a panic", func(t *testing.T) {
-		if got := wireRuntime(stores, []llm.GenerateClient{nil}); got != nil {
+		if got := wireRuntime(stores, []llm.GenerateClient{nil}, wiringProgress(stores)); got != nil {
 			t.Errorf("wireRuntime = %v, want nil", got)
 		}
 	})
@@ -98,6 +99,10 @@ func TestDescribeRuntimeCandidates(t *testing.T) {
 	if want := "openrouter(a|b),groq(g1)"; strings.Join(got, ",") != want {
 		t.Errorf("got %v, want %s", got, want)
 	}
+}
+
+func wiringProgress(stores storage.ServerStores) *today.Service {
+	return today.New(stores.GTD(), stores.Proposal())
 }
 
 // toolCand is a tool capable candidate: it asks for list_recent_decisions on
@@ -141,7 +146,8 @@ func TestWireRuntime_CapabilityGatewayWired(t *testing.T) {
 		t.Fatalf("Log: %v", err)
 	}
 	cand := &toolCand{}
-	run, err := wireRuntime(stores, []llm.GenerateClient{cand}).Run(context.Background(), wiringRunParams())
+	runner := wireRuntime(stores, []llm.GenerateClient{cand}, wiringProgress(stores))
+	run, err := runner.Run(context.Background(), wiringRunParams())
 	if err != nil || run.FinalOutput != "answered" {
 		t.Fatalf("output=%q err=%v", run.FinalOutput, err)
 	}
@@ -161,7 +167,7 @@ func TestWireRuntime_CapabilityGatewayWired(t *testing.T) {
 // [F1224-236] The production assembly records each provider call.
 func TestWireRuntime_CostLedgerWired(t *testing.T) {
 	stores := newRuntimeWiringStores(t)
-	runner, recorder := buildRuntime(stores, []llm.GenerateClient{&toolCand{}})
+	runner, recorder := buildRuntime(stores, []llm.GenerateClient{&toolCand{}}, wiringProgress(stores))
 	if runner == nil || recorder == nil {
 		t.Fatalf("runner=%v recorder=%v, want both", runner, recorder)
 	}
@@ -192,7 +198,7 @@ func (s backendStores) Decision() decision.StoreIface { return nil }
 
 // [F1224-232] No database: a true nil interface, not a nil pointer inside one.
 func TestWireCapabilities_NoStore_TrueNil(t *testing.T) {
-	if got := wireCapabilities(backendStores{}); got != nil {
+	if got := wireCapabilities(backendStores{}, nil); got != nil {
 		t.Errorf("wireCapabilities = %#v, want nil", got)
 	}
 	recorder, sqliteRecorder := wireCostRecorder(backendStores{})
@@ -210,11 +216,12 @@ func TestWireRuntime_PoolBranch_Wired(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	stores := backendStores{pool: pool}
-	caps := wireCapabilities(stores)
+	caps := wireCapabilities(stores, today.New(nil, nil))
 	if caps == nil {
 		t.Fatal("wireCapabilities = nil with a pool")
 	}
-	if decls := caps.Declarations(); len(decls) != 1 || decls[0].Name != "list_recent_decisions" {
+	decls := caps.Declarations()
+	if len(decls) != 2 || decls[0].Name != "get_progress" || decls[1].Name != "list_recent_decisions" {
 		t.Errorf("declarations = %+v", decls)
 	}
 	recorder, sqliteRecorder := wireCostRecorder(stores)
