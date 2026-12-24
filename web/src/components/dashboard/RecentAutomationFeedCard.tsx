@@ -90,7 +90,7 @@ export function RecentAutomationFeedCard() {
         }}
       >
         <div className="text-label mb-2" style={{ color: 'var(--color-text-muted)' }}>
-          MCP Automation Feed
+          {t('dashboard.automationFeed')}
         </div>
         <EmptyState messageKey="error.loadFailed" />
       </div>
@@ -110,7 +110,7 @@ export function RecentAutomationFeedCard() {
     >
       <div className="px-4 pt-4 pb-2 flex items-center justify-between">
         <span className="text-label" style={{ color: 'var(--color-text-muted)' }}>
-          MCP Automation Feed
+          {t('dashboard.automationFeed')}
         </span>
         {fetchedAt && (
           <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>

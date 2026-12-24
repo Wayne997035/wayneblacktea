@@ -148,7 +148,7 @@ export function GtdPage() {
         <div
           className="fixed bottom-24 right-6 z-50 flex flex-col gap-2"
           role="menu"
-          aria-label="Add options"
+          aria-label={t('gtd.addOptions')}
         >
           {(
             [
@@ -187,7 +187,7 @@ export function GtdPage() {
       <button
         type="button"
         onClick={() => setFabOpen((v) => !v)}
-        aria-label="Add"
+        aria-label={t('common.add')}
         aria-expanded={fabOpen}
         className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full flex items-center justify-center transition-all"
         style={{

@@ -107,7 +107,9 @@ export function NextTaskCard({ onNavigate }: NextTaskCardProps) {
     <article
       role="button"
       tabIndex={0}
-      aria-label={`Next task: ${task.title}${priorityLabel ? `, priority ${priorityLabel}` : ''}`}
+      aria-label={priorityLabel
+        ? t('dashboard.a11y.nextTaskWithPriority', { title: task.title, priority: priorityLabel })
+        : t('dashboard.a11y.nextTask', { title: task.title })}
       className="rounded-lg p-4"
       style={{
         background: 'var(--color-bg-card)',

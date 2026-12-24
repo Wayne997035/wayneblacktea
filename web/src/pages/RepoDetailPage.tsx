@@ -43,10 +43,10 @@ function fmtMonth(iso?: string): string {
  * Order is preserved from the input array (newest first), so the resulting
  * map iterates newest-month-first when iterated via Object.entries.
  */
-function groupByMonth(tasks: RepoOverviewCompletedTask[]): Map<string, RepoOverviewCompletedTask[]> {
+function groupByMonth(tasks: RepoOverviewCompletedTask[], earlier: string): Map<string, RepoOverviewCompletedTask[]> {
   const groups = new Map<string, RepoOverviewCompletedTask[]>()
   for (const task of tasks) {
-    const label = fmtMonth(task.completed_at) || 'Earlier'
+    const label = fmtMonth(task.completed_at) || earlier
     const existing = groups.get(label) ?? []
     existing.push(task)
     groups.set(label, existing)
@@ -82,7 +82,7 @@ function HeaderSection({ repo }: { repo: RepoOverviewSummary }) {
         <span
           className="w-2 h-2 rounded-full shrink-0"
           style={{ background: repo.status === 'active' ? 'var(--color-success)' : 'var(--color-text-muted)' }}
-          aria-label={`Status: ${repo.status}`}
+          aria-label={t('common.statusValue', { status: repo.status })}
         />
       </div>
       {repo.description && (
@@ -178,7 +178,7 @@ function PendingSection({ tasks }: { tasks: RepoOverviewPendingTask[] }) {
 
 function CompletedSection({ tasks }: { tasks: RepoOverviewCompletedTask[] }) {
   const { t } = useTranslation()
-  const groups = groupByMonth(tasks)
+  const groups = groupByMonth(tasks, t('workspace.repoDetail.earlier'))
   return (
     <section aria-labelledby="repo-detail-completed">
       <h2

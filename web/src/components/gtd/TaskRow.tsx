@@ -94,7 +94,7 @@ function RecentDecisions({ projectId, isExpanded }: RecentDecisionsProps) {
       )}
 
       {!isLoading && !isError && recent.length > 0 && (
-        <ul aria-label="Recent decisions in this project" className="space-y-1.5">
+        <ul aria-label={t('gtd.recentDecisionsLabel')} className="space-y-1.5">
           {recent.map((d) => (
             <li key={d.id} className="flex gap-2 items-baseline">
               <span
@@ -170,7 +170,7 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
             type="checkbox"
             checked={isCompleted}
             onChange={() => onComplete?.(task.id)}
-            aria-label={`Complete: ${task.title.slice(0, 200)}`}
+            aria-label={t('gtd.completeTask', { title: task.title.slice(0, 200) })}
             className="sr-only"
           />
           <span

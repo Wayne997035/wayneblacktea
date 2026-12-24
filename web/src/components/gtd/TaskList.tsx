@@ -20,6 +20,7 @@ function SingleProjectTasks({ projectId, projects }: SingleProjectTasksProps) {
   const { data: tasks = [], isLoading } = useTasksByProject(projectId)
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
   const completeTask = useCompleteTask(projectId)
+  const { t } = useTranslation()
 
   if (isLoading) {
     return (
@@ -34,7 +35,7 @@ function SingleProjectTasks({ projectId, projects }: SingleProjectTasksProps) {
     return <EmptyState messageKey="gtd.noTasks" />
   }
   return (
-    <ul aria-label="Task list" className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
+    <ul aria-label={t('gtd.taskList')} className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
       {tasks.map((task) => {
         const project = task.project_id ? projects.find((p) => p.id === task.project_id) : undefined
         return (
@@ -61,6 +62,7 @@ function AllProjectsTasks({ projects, linkedTaskId }: AllProjectsTasksProps) {
   const { data: tasks = [], isLoading } = useAllTasks()
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
   const completeTask = useCompleteTask()
+  const { t } = useTranslation()
   const didAutoExpand = useRef(false)
 
   useEffect(() => {
@@ -89,7 +91,7 @@ function AllProjectsTasks({ projects, linkedTaskId }: AllProjectsTasksProps) {
     return <EmptyState messageKey="gtd.noTasks" />
   }
   return (
-    <ul aria-label="Task list" className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
+    <ul aria-label={t('gtd.taskList')} className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
       {tasks.map((task) => {
         const project = task.project_id ? projects.find((p) => p.id === task.project_id) : undefined
         return (

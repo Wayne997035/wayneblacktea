@@ -26,7 +26,7 @@ export function HandoffCard({ handoff }: HandoffCardProps) {
 
   return (
     <article
-      aria-label="Session handoff note"
+      aria-label={t('dashboard.a11y.handoffNote')}
       className="rounded-lg p-4"
       style={{
         background: 'var(--color-bg-card)',
@@ -62,7 +62,7 @@ export function HandoffCard({ handoff }: HandoffCardProps) {
       )}
 
       {handoff.next_actions && handoff.next_actions.length > 0 && (
-        <ol className="mt-3 mb-3 space-y-2" aria-label="Next actions">
+        <ol className="mt-3 mb-3 space-y-2" aria-label={t('dashboard.a11y.nextActions')}>
           {handoff.next_actions.map((action) => (
             <li key={action.step} className="flex items-start gap-2">
               {/* Step number badge */}

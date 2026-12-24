@@ -79,11 +79,11 @@ const HEAT_COLORS: Record<0 | 1 | 2 | 3 | 4, string> = {
 
 // ----- Status badge -----
 
-const STATUS_STYLES: Record<ConceptLearningStatus, { bg: string; color: string; label: string }> = {
-  new:       { bg: 'var(--color-status-archived-bg)',   color: 'var(--color-status-archived-text)',  label: 'New' },
-  learning:  { bg: 'var(--color-status-completed-bg)',  color: 'var(--color-status-completed-text)', label: 'Learning' },
-  reviewing: { bg: 'var(--color-status-on-hold-bg)',    color: 'var(--color-status-on-hold-text)',   label: 'Reviewing' },
-  mastered:  { bg: 'var(--color-status-active-bg)',     color: 'var(--color-status-active-text)',    label: 'Mastered' },
+const STATUS_STYLES: Record<ConceptLearningStatus, { bg: string; color: string; labelKey: string }> = {
+  new:       { bg: 'var(--color-status-archived-bg)',   color: 'var(--color-status-archived-text)',  labelKey: 'learningHistory.filterNew' },
+  learning:  { bg: 'var(--color-status-completed-bg)',  color: 'var(--color-status-completed-text)', labelKey: 'learningHistory.filterLearning' },
+  reviewing: { bg: 'var(--color-status-on-hold-bg)',    color: 'var(--color-status-on-hold-text)',   labelKey: 'learningHistory.filterReviewing' },
+  mastered:  { bg: 'var(--color-status-active-bg)',     color: 'var(--color-status-active-text)',    labelKey: 'learningHistory.filterMastered' },
 }
 
 // ----- Sub-components -----
@@ -211,7 +211,7 @@ function Heatmap({ items }: HeatmapProps) {
           const count = countMap.get(dateStr) ?? 0
           const level = heatLevel(count)
           const label = count > 0
-            ? `${dateStr}: ${count} review${count > 1 ? 's' : ''}`
+            ? t('learningHistory.heatmapDay', { date: dateStr, count })
             : dateStr
           return (
             <div
@@ -232,7 +232,7 @@ function Heatmap({ items }: HeatmapProps) {
       </div>
       {/* Legend */}
       <div className="flex items-center gap-2 mt-3 justify-end">
-        <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>Less</span>
+        <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>{t('learningHistory.heatmapLess')}</span>
         {([0, 1, 2, 3, 4] as const).map((level) => (
           <div
             key={level}
@@ -244,7 +244,7 @@ function Heatmap({ items }: HeatmapProps) {
             }}
           />
         ))}
-        <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>More</span>
+        <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>{t('learningHistory.heatmapMore')}</span>
       </div>
     </div>
   )
@@ -283,7 +283,7 @@ function ConceptCard({ item }: ConceptCardProps) {
           className="text-label rounded-full px-2 py-0.5 shrink-0"
           style={{ background: style.bg, color: style.color }}
         >
-          {style.label}
+          {t(style.labelKey)}
         </span>
       </div>
 
@@ -373,7 +373,7 @@ export function LearningHistoryPage() {
       {/* Filter tabs */}
       <div
         role="tablist"
-        aria-label="Learning status filter"
+        aria-label={t('learningHistory.statusFilterLabel')}
         className="flex gap-1 mb-4 flex-wrap"
       >
         {FILTER_OPTIONS.map((opt) => {

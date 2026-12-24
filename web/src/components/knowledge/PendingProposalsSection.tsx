@@ -367,9 +367,9 @@ export function PendingProposalsSection() {
               className="text-caption"
               style={{ color: 'var(--color-text-muted)' }}
             >
-              {articleCount > 0 && `${articleCount} from articles`}
+              {articleCount > 0 && t('knowledge.proposals.fromArticles', { count: articleCount })}
               {articleCount > 0 && agentCount > 0 && ' / '}
-              {agentCount > 0 && `${agentCount} agent-proposed`}
+              {agentCount > 0 && t('knowledge.proposals.agentProposed', { count: agentCount })}
             </span>
           )}
         </div>
@@ -400,7 +400,7 @@ export function PendingProposalsSection() {
       {/* Status tabs */}
       <div
         role="tablist"
-        aria-label="Proposal status tabs"
+        aria-label={t('knowledge.proposals.statusTabs')}
         className="flex gap-1 mb-4 flex-wrap"
       >
         {tabs.map((tab) => {
@@ -494,7 +494,7 @@ export function PendingProposalsSection() {
                         if (el) el.indeterminate = someSelected
                       }}
                       onChange={toggleSelectAll}
-                      aria-label="Select all proposals"
+                      aria-label={t('knowledge.proposals.selectAllAria')}
                       style={{
                         width: '16px',
                         height: '16px',
@@ -502,7 +502,7 @@ export function PendingProposalsSection() {
                         accentColor: 'var(--color-accent-blue)',
                       }}
                     />
-                    Select all
+                    {t('knowledge.proposals.selectAll')}
                   </label>
 
                   {/* Quick filters */}
@@ -517,7 +517,7 @@ export function PendingProposalsSection() {
                       cursor: 'pointer',
                     }}
                   >
-                    All concepts
+                    {t('knowledge.proposals.allConcepts')}
                   </button>
                   <button
                     type="button"
@@ -530,7 +530,7 @@ export function PendingProposalsSection() {
                       cursor: 'pointer',
                     }}
                   >
-                    All agent-proposed
+                    {t('knowledge.proposals.allAgentProposed')}
                   </button>
                 </div>
               )}
@@ -615,7 +615,7 @@ export function PendingProposalsSection() {
           aria-atomic="true"
         >
           <span className="text-body-sm" style={{ color: 'var(--color-text-muted)' }}>
-            {selectedCount} selected
+            {t('knowledge.proposals.selectedCount', { count: selectedCount })}
           </span>
           <div className="flex gap-2">
             <button
@@ -631,7 +631,7 @@ export function PendingProposalsSection() {
                 opacity: batchMutation.isPending ? 0.6 : 1,
               }}
             >
-              Reject {selectedCount}
+              {t('knowledge.proposals.rejectCount', { count: selectedCount })}
             </button>
             <button
               type="button"
@@ -646,7 +646,7 @@ export function PendingProposalsSection() {
                 opacity: batchMutation.isPending ? 0.6 : 1,
               }}
             >
-              Accept {selectedCount}
+              {t('knowledge.proposals.acceptCount', { count: selectedCount })}
             </button>
           </div>
         </div>

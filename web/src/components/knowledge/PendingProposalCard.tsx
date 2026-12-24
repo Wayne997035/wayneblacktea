@@ -119,7 +119,7 @@ export function PendingProposalCard({
             type="checkbox"
             checked={selected}
             onChange={(e) => onSelectChange(proposal.id, e.target.checked)}
-            aria-label={`Select proposal: ${title}`}
+            aria-label={t('knowledge.proposals.selectOne', { title })}
             style={{
               width: '16px',
               height: '16px',

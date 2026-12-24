@@ -94,7 +94,7 @@ export function RecentKnowledgeCard({ onClick }: RecentKnowledgeCardProps) {
     <article
       role="button"
       tabIndex={0}
-      aria-label="Recent knowledge items"
+      aria-label={t('dashboard.a11y.recentKnowledge')}
       className="rounded-lg transition-colors"
       style={{
         background: 'var(--color-bg-card)',

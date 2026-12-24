@@ -61,12 +61,12 @@ export function CalendarControls({
             border: '1px solid var(--color-border)',
             color: 'var(--color-text-primary)',
           }}
-          aria-label="Jump to date"
+          aria-label={t('calendar.controls.jumpToDate')}
         />
       </label>
 
       {/* View toggle */}
-      <div role="group" aria-label="View toggle" className="flex rounded overflow-hidden">
+      <div role="group" aria-label={t('calendar.controls.viewToggle')} className="flex rounded overflow-hidden">
         {(['month', 'week', 'year'] as CalendarView[]).map((v, idx) => {
           const active = v === view
           const labelKey =
@@ -112,7 +112,7 @@ export function CalendarControls({
                 checked={checked}
                 onChange={() => onToggleKind(k)}
                 className="accent-current"
-                aria-label={`Toggle ${label}`}
+                aria-label={t('calendar.controls.toggleKind', { label })}
               />
               <span className={`inline-block w-2 h-2 rounded-full ${c.dot}`} aria-hidden="true" />
               <span style={{ color: checked ? 'var(--color-text-primary)' : 'var(--color-text-muted)' }}>

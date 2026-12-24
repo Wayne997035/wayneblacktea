@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 interface PriorityDotProps {
   level: 1 | 2 | 3 | 4 | 5;
   showLabel?: boolean;
@@ -12,8 +14,9 @@ const priorityColors: Record<1 | 2 | 3 | 4 | 5, string> = {
 }
 
 export function PriorityDot({ level, showLabel = false }: PriorityDotProps) {
+  const { t } = useTranslation()
   return (
-    <span aria-label={`Priority ${level}`} className="inline-flex items-center gap-1 shrink-0">
+    <span aria-label={t('common.priorityValue', { level })} className="inline-flex items-center gap-1 shrink-0">
       <span
         className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
         style={{ background: priorityColors[level] }}

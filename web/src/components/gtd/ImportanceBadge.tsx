@@ -1,9 +1,12 @@
+import { useTranslation } from 'react-i18next'
+
 interface ImportanceBadgeProps {
   importance: number | null | undefined
   dimmed?: boolean
 }
 
 export function ImportanceBadge({ importance, dimmed = false }: ImportanceBadgeProps) {
+  const { t } = useTranslation()
   if (importance == null) return null
 
   const level = Math.max(1, Math.min(3, Math.round(importance))) as 1 | 2 | 3
@@ -21,7 +24,7 @@ export function ImportanceBadge({ importance, dimmed = false }: ImportanceBadgeP
     <span
       className="inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-mono font-bold shrink-0"
       style={{ background: bg, color, opacity: dimmed ? 0.5 : 1 }}
-      aria-label={`Importance ${level} of 3`}
+      aria-label={t('gtd.importanceLabel', { level })}
     >
       <span aria-hidden="true">{level}</span>
     </span>

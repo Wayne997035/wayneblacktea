@@ -17,11 +17,11 @@ interface KnowledgeCardProps {
 // value is only in the title.
 const SOURCE_EXPAND_MIN_CHARS = 20
 
-const TYPE_LABELS: Record<KnowledgeItem['type'], string> = {
-  article: 'Article',
-  til: 'TIL',
-  bookmark: 'Bookmark',
-  zettelkasten: 'Note',
+const TYPE_KEYS: Record<KnowledgeItem['type'], string> = {
+  article: 'knowledge.types.article',
+  til: 'knowledge.types.til',
+  bookmark: 'knowledge.types.bookmark',
+  zettelkasten: 'knowledge.types.note',
 }
 
 function formatDate(dateStr: string): string {
@@ -70,7 +70,7 @@ function InteractiveStarRating({ value, itemId }: InteractiveStarRatingProps) {
           className="text-caption"
           style={{ color: 'var(--color-text-disabled)', cursor: 'pointer' }}
           onMouseEnter={() => setHovered(1)}
-          aria-label="Rate this item"
+          aria-label={t('knowledge.card.rateAria')}
         >
           {/* [F0925-24] */}
           {t('knowledge.card.rateLabel')}
@@ -83,7 +83,7 @@ function InteractiveStarRating({ value, itemId }: InteractiveStarRatingProps) {
   return (
     <>
       <span
-        aria-label={`Learning value: ${displayValue ?? 0} out of 5`}
+        aria-label={t('knowledge.card.learningValue', { value: displayValue ?? 0 })}
         className="text-caption inline-flex"
         style={{ cursor: 'pointer' }}
         onMouseLeave={() => setHovered(null)}
@@ -94,7 +94,7 @@ function InteractiveStarRating({ value, itemId }: InteractiveStarRatingProps) {
             <button
               key={i}
               type="button"
-              aria-label={`Rate ${starNum} out of 5`}
+              aria-label={t('knowledge.card.rateStar', { star: starNum })}
               onClick={() => handleClick(starNum)}
               onMouseEnter={() => setHovered(starNum)}
               className="transition-colors"
@@ -171,7 +171,7 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
               border: '1px solid var(--color-border)',
             }}
           >
-            {TYPE_LABELS[item.type]}
+            {t(TYPE_KEYS[item.type])}
           </span>
           <h3
             className="text-card-title truncate"
@@ -288,7 +288,7 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
           {item.url !== null && (
             href === '#' ? (
               <span
-                aria-label={`Open link for ${item.title}`}
+                aria-label={t('knowledge.card.openLink', { title: item.title })}
                 className="transition-colors"
                 style={{ color: 'var(--color-text-disabled)' }}
               >
@@ -299,7 +299,7 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`Open link for ${item.title}`}
+                aria-label={t('knowledge.card.openLink', { title: item.title })}
                 className="transition-colors"
                 style={{ color: 'var(--color-accent-blue)' }}
               >

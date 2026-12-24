@@ -97,7 +97,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
-            aria-label="Close"
+            aria-label={t('common.close')}
             className="flex items-center justify-center w-8 h-8 rounded-md transition-colors"
             style={{ color: 'var(--color-text-muted)' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}

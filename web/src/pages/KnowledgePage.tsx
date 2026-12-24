@@ -9,11 +9,11 @@ import { EmptyState } from '../components/ui/EmptyState'
 import type { KnowledgeType, CreateKnowledgeRequest } from '../types/api'
 
 const KNOWLEDGE_TYPES: KnowledgeType[] = ['article', 'til', 'bookmark', 'zettelkasten']
-const TYPE_LABELS: Record<KnowledgeType, string> = {
-  article: 'Article',
-  til: 'TIL',
-  bookmark: 'Bookmark',
-  zettelkasten: 'Note',
+const TYPE_KEYS: Record<KnowledgeType, string> = {
+  article: 'knowledge.types.article',
+  til: 'knowledge.types.til',
+  bookmark: 'knowledge.types.bookmark',
+  zettelkasten: 'knowledge.types.note',
 }
 
 function useDebounce<T>(value: T, delay: number): T {
@@ -175,8 +175,8 @@ export function KnowledgePage() {
                   className="rounded-md px-3 py-2 text-body h-9 w-full"
                   style={INPUT_STYLE}
                 >
-                  {KNOWLEDGE_TYPES.map((t) => (
-                    <option key={t} value={t}>{TYPE_LABELS[t]}</option>
+                  {KNOWLEDGE_TYPES.map((type) => (
+                    <option key={type} value={type}>{t(TYPE_KEYS[type])}</option>
                   ))}
                 </select>
               </div>

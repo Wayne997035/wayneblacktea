@@ -69,7 +69,7 @@ export function DueReviewsCard({ onClick }: DueReviewsCardProps) {
     <article
       role="button"
       tabIndex={0}
-      aria-label={`Due reviews: ${count} concepts due`}
+      aria-label={t('dashboard.a11y.dueReviews', { count })}
       className="rounded-lg p-4 transition-colors"
       style={{
         background: 'var(--color-bg-card)',

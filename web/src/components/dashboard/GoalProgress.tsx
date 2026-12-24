@@ -34,7 +34,7 @@ export function GoalProgress({ completed, total }: GoalProgressProps) {
     <div
       className="flex flex-col items-center gap-2"
       role="img"
-      aria-label={`Weekly progress: ${completed} of ${total} tasks completed`}
+      aria-label={t('dashboard.a11y.weeklyProgress', { completed, total })}
     >
       <svg width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
         {/* Track */}

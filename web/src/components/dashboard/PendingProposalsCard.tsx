@@ -67,7 +67,7 @@ export function PendingProposalsCard({ onClick }: PendingProposalsCardProps) {
     <article
       role="button"
       tabIndex={0}
-      aria-label={`Pending proposals: ${count} awaiting review`}
+      aria-label={t('dashboard.a11y.pendingProposals', { count })}
       className="rounded-lg p-4 transition-colors"
       style={{
         background: 'var(--color-bg-card)',
@@ -90,7 +90,7 @@ export function PendingProposalsCard({ onClick }: PendingProposalsCardProps) {
         </span>
         <span
           className="rounded-full font-mono text-caption px-2 py-0.5"
-          aria-label={`${count} pending proposals`}
+          aria-label={t('dashboard.a11y.pendingProposalsCount', { count })}
           style={{
             background: 'var(--color-status-on-hold-bg)', // [F0925-25]
             color: 'var(--color-warning)',

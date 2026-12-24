@@ -28,7 +28,7 @@ export function Header({ onMenuClick, sidebarOpen = false }: HeaderProps) {
         <button
           type="button"
           onClick={onMenuClick}
-          aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          aria-label={sidebarOpen ? t('nav.closeMenu') : t('nav.openMenu')}
           aria-expanded={sidebarOpen}
           className="lg:hidden flex items-center justify-center w-10 h-10 rounded-md transition-colors"
           style={{ background: 'transparent' }}
@@ -52,7 +52,7 @@ export function Header({ onMenuClick, sidebarOpen = false }: HeaderProps) {
         <a
           href="/"
           className="flex items-center gap-2 rounded outline-none focus-visible:ring-2 min-w-0"
-          aria-label="wayneblacktea — home"
+          aria-label={t('nav.home')}
           style={{ textDecoration: 'none' }}
         >
           <img
