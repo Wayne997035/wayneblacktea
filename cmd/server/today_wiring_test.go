@@ -91,7 +91,7 @@ func TestWireRuntime_GetProgressRegistered(t *testing.T) {
 	stores := newRuntimeWiringStores(t)
 	svc := today.New(stores.GTD(), stores.Proposal())
 	cand := &progressCand{}
-	runner := wireRuntime(stores, []llm.GenerateClient{cand}, svc)
+	runner := wireRuntime(stores, []llm.GenerateClient{cand}, wireCapabilities(stores, svc))
 	const title = "SENTINEL-SETUP-TITLE-41c"
 	svc.SetSetupSource(func(context.Context) []today.SetupItem {
 		return []today.SetupItem{{ID: "llm_down", Title: title}}

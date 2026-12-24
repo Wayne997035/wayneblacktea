@@ -46,6 +46,7 @@ func completedRun(out string, turns int) runtime.Run {
 type testEnv struct {
 	t   *testing.T
 	srv *httptest.Server
+	hub *Hub
 }
 
 // fakeCredential scripts Verify by call number (the handshake is call 1; a nil
@@ -113,10 +114,10 @@ func newEnv(t *testing.T, cfg Config) *testEnv {
 	e := echo.New()
 	e.Use(echomw.Recover())
 	api := e.Group("/api", apimw.APIKeyMiddleware(testAPIKey, cookieSessions{}, cfg.AllowedOrigins, nil))
-	RegisterRoutes(api, cfg)
+	hub := RegisterRoutes(api, cfg)
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, srv: srv}
+	return &testEnv{t: t, srv: srv, hub: hub}
 }
 
 // apiKeyHeader authenticates with X-API-Key; cookieHeader with the session cookie.

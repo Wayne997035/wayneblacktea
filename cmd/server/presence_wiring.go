@@ -67,16 +67,17 @@ type presenceTiming struct {
 
 // registerPresence mounts the presence routes on api, so the group's auth
 // middleware guards both the POST and the WebSocket handshake. main.go calls
-// it with newRunnerStarter(runner). [F1209-32] [F1224-266]
+// it with newRunnerStarter(runner). The returned Hub is what the approval routes
+// append result sentences through. [F1209-32] [F1224-266] [F1224-312]
 func registerPresence(
 	api *echo.Group, starter presence.RunStarter, allowedOrigins, apiKey string,
 	sessions websession.Store, timing presenceTiming,
-) {
+) *presence.Hub {
 	now := timing.now
 	if now == nil {
 		now = time.Now
 	}
-	presence.RegisterRoutes(api, presence.Config{
+	return presence.RegisterRoutes(api, presence.Config{
 		Starter:        starter,
 		AllowedOrigins: allowedOrigins,
 		PingInterval:   timing.pingInterval,

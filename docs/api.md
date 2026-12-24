@@ -51,6 +51,9 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/vision` | Yes | — | List vision items (`?status=`, `?initiative=`) |
 | POST | `/api/vision` | Yes | — | Add vision item |
 | PATCH | `/api/vision/:id` | Yes | — | Update vision item |
+| GET | `/api/runtime/actions` | Session cookie | — | Writes proposed in conversation, waiting for or decided by the user |
+| POST | `/api/runtime/actions/:id/approve` | Session cookie | 30/s | Approve one proposed write and run it |
+| POST | `/api/runtime/actions/:id/reject` | Session cookie | 30/s | Reject one proposed write |
 | GET/POST | `/mcp` | X-API-Key | — | HTTP MCP transport (streamable HTTP) |
 
 ---
@@ -187,6 +190,36 @@ Ratings: 1=Again 2=Hard 3=Good 4=Easy.
 ```
 
 All fields optional. Status values: `open` `discussing` `maturing` `promoted` `dismissed`. `last_discussed_at` in RFC3339.
+
+### Proposed writes: /api/runtime/actions
+
+All three endpoints need a browser login session. A request carrying only `X-API-Key` gets 403 `session_required`; the two `POST`s also need an `Origin` on the allow list (403 `bad_origin`). Each call is bounded to 5 seconds. No LLM provider key is needed.
+
+`GET /api/runtime/actions` returns `{"actions":[...]}`, at most 20: every unexpired `awaiting` one first, then those decided or expired in the last 24 hours, newest first. One entry:
+
+```json
+{"id": "UUID", "capability": "create_task", "capability_version": "1", "args": {"title": "File taxes", "due_date": "2026-12-25"}, "target_hash": "sha256:...", "state": "awaiting", "created_at": "RFC3339", "expires_at": "RFC3339", "decided_at": null, "task_id": null}
+```
+
+`state` is `awaiting`, `executed`, `rejected` or `expired`. A proposal can be approved for 24 hours.
+
+`POST /api/runtime/actions/:id/approve` takes the `target_hash` of the entry the user saw and returns the updated entry. Approving an executed one again returns the same result and creates nothing more.
+
+```json
+{"target_hash": "sha256:..."}
+```
+
+`POST /api/runtime/actions/:id/reject` takes `{}` and returns the updated entry; rejecting again is also 200.
+
+| Status | `error` | When |
+|--------|---------|------|
+| 400 | `invalid_request` | bad id, or approve without `target_hash` |
+| 403 | `session_required`, `bad_origin` | see above |
+| 404 | `not_found` | no such proposal |
+| 409 | `already_decided` | approving a rejected one, or rejecting an executed one |
+| 409 | `target_changed` | what would run is no longer what was shown; nothing ran |
+| 410 | `approval_expired` | older than 24 hours; nothing ran |
+| 503 | `approval_unavailable` | could not be processed; read the list again |
 
 ---
 

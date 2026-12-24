@@ -12,6 +12,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -51,12 +52,17 @@ func newRuntimeWiringStores(t *testing.T) storage.ServerStores {
 	return stores
 }
 
+// wiringGateway is the gateway run() would build over stores.
+func wiringGateway(stores storage.ServerStores) *capability.Gateway {
+	return wireCapabilities(stores, wiringProgress(stores))
+}
+
 // [F1209-27] One candidate is enough for a Runner, and that Runner really runs
 // a conversation through the candidate.
 func TestWireRuntime_WithKey_ReturnsRunner(t *testing.T) {
 	stores := newRuntimeWiringStores(t)
 	cand := &fakeRuntimeCand{name: "openrouter", model: "claude-haiku-4-5"}
-	runner := wireRuntime(stores, []llm.GenerateClient{cand}, wiringProgress(stores))
+	runner := wireRuntime(stores, []llm.GenerateClient{cand}, wiringGateway(stores))
 	if runner == nil {
 		t.Fatal("wireRuntime returned nil with one candidate")
 	}
@@ -79,13 +85,13 @@ func TestWireRuntime_NoKeys_ReturnsNil(t *testing.T) {
 	stores := newRuntimeWiringStores(t)
 	for name, cands := range map[string][]llm.GenerateClient{"nil": nil, "empty": {}} {
 		t.Run(name, func(t *testing.T) {
-			if got := wireRuntime(stores, cands, wiringProgress(stores)); got != nil {
+			if got := wireRuntime(stores, cands, wiringGateway(stores)); got != nil {
 				t.Errorf("wireRuntime = %v, want nil", got)
 			}
 		})
 	}
 	t.Run("nil candidate entry is refused by the router, not a panic", func(t *testing.T) {
-		if got := wireRuntime(stores, []llm.GenerateClient{nil}, wiringProgress(stores)); got != nil {
+		if got := wireRuntime(stores, []llm.GenerateClient{nil}, wiringGateway(stores)); got != nil {
 			t.Errorf("wireRuntime = %v, want nil", got)
 		}
 	})
@@ -147,7 +153,7 @@ func TestWireRuntime_CapabilityGatewayWired(t *testing.T) {
 		t.Fatalf("Log: %v", err)
 	}
 	cand := &toolCand{}
-	runner := wireRuntime(stores, []llm.GenerateClient{cand}, wiringProgress(stores))
+	runner := wireRuntime(stores, []llm.GenerateClient{cand}, wiringGateway(stores))
 	run, err := runner.Run(context.Background(), wiringRunParams())
 	if err != nil || run.FinalOutput != "answered" {
 		t.Fatalf("output=%q err=%v", run.FinalOutput, err)
@@ -168,7 +174,7 @@ func TestWireRuntime_CapabilityGatewayWired(t *testing.T) {
 // [F1224-236] The production assembly records each provider call.
 func TestWireRuntime_CostLedgerWired(t *testing.T) {
 	stores := newRuntimeWiringStores(t)
-	runner, recorder := buildRuntime(stores, []llm.GenerateClient{&toolCand{}}, wiringProgress(stores))
+	runner, recorder := buildRuntime(stores, []llm.GenerateClient{&toolCand{}}, wiringGateway(stores))
 	if runner == nil || recorder == nil {
 		t.Fatalf("runner=%v recorder=%v, want both", runner, recorder)
 	}
@@ -196,11 +202,20 @@ type backendStores struct {
 func (s backendStores) PgxPool() *pgxpool.Pool        { return s.pool }
 func (s backendStores) SqliteDB() *wbtsqlite.DB       { return nil }
 func (s backendStores) Decision() decision.StoreIface { return nil }
+func (s backendStores) PgGTD() *gtd.Store             { return nil }
+func (s backendStores) WorkspaceID() *uuid.UUID       { return nil }
 
 // [F1224-232] No database: a true nil interface, not a nil pointer inside one.
 func TestWireCapabilities_NoStore_TrueNil(t *testing.T) {
 	if got := wireCapabilities(backendStores{}, nil); got != nil {
 		t.Errorf("wireCapabilities = %#v, want nil", got)
+	}
+	// A nil *Gateway must reach the Runner as no capabilities at all, not as a
+	// non-nil interface that panics on first use. [F1224-313]
+	stores := newRuntimeWiringStores(t)
+	runner := wireRuntime(stores, []llm.GenerateClient{&toolCand{}}, nil)
+	if run, err := runner.Run(context.Background(), wiringRunParams()); err != nil {
+		t.Errorf("Run without a gateway = %q, %v", run.ErrorCode, err)
 	}
 	recorder, sqliteRecorder := wireCostRecorder(backendStores{})
 	if recorder != nil || sqliteRecorder != nil {
@@ -222,7 +237,8 @@ func TestWireRuntime_PoolBranch_Wired(t *testing.T) {
 		t.Fatal("wireCapabilities = nil with a pool")
 	}
 	decls := caps.Declarations()
-	if len(decls) != 2 || decls[0].Name != "get_progress" || decls[1].Name != "list_recent_decisions" {
+	if len(decls) != 3 || decls[0].Name != "create_task" || decls[1].Name != "get_progress" ||
+		decls[2].Name != "list_recent_decisions" {
 		t.Errorf("declarations = %+v", decls)
 	}
 	recorder, sqliteRecorder := wireCostRecorder(stores)

@@ -236,6 +236,15 @@ func boundedErr(err error) string {
 	return msg
 }
 
+// appendHistoryLocked appends msgs and keeps the newest
+// runtime.MaxHistoryMessages. Caller holds s.mu.
+func (s *Session) appendHistoryLocked(msgs ...runtime.ChatMessage) {
+	s.history = append(s.history, msgs...)
+	if n := len(s.history); n > runtime.MaxHistoryMessages {
+		s.history = append([]runtime.ChatMessage(nil), s.history[n-runtime.MaxHistoryMessages:]...)
+	}
+}
+
 // finishRun does, inside ONE critical section: append history (completed only)
 // -> runtime.step per turn -> runtime.result -> presence.state READY -> release
 // the in-flight guard. A user.text sent right after the result waits for this
@@ -254,13 +263,10 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 	defer s.mu.Unlock()
 
 	if status == string(runtime.StatusCompleted) {
-		s.history = append(s.history,
+		s.appendHistoryLocked(
 			runtime.ChatMessage{Role: "user", Content: text},
 			runtime.ChatMessage{Role: "assistant", Content: run.FinalOutput},
 		)
-		if n := len(s.history); n > runtime.MaxHistoryMessages {
-			s.history = append([]runtime.ChatMessage(nil), s.history[n-runtime.MaxHistoryMessages:]...)
-		}
 	}
 
 	for i, t := range run.Turns {
@@ -326,6 +332,28 @@ func sanitizeCode(c string) string {
 		}
 	}
 	return c
+}
+
+// Hub lets the server add to the conversation of a live session.
+type Hub struct{ reg *registry }
+
+// AppendHistory adds text as one assistant message to the history of the
+// session. It writes no frame. A session that is gone or closed, and a nil Hub,
+// are ignored. [F1224-312]
+func (h *Hub) AppendHistory(sessionID uuid.UUID, text string) {
+	if h == nil {
+		return
+	}
+	s, ok := h.reg.get(sessionID)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.appendHistoryLocked(runtime.ChatMessage{Role: "assistant", Content: text})
 }
 
 // registry holds the live sessions of one RegisterRoutes call.

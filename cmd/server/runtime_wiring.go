@@ -3,11 +3,14 @@ package main
 import (
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
@@ -20,19 +23,19 @@ import (
 // panic, when it cannot build one: no candidate means no key is configured,
 // and the server still starts. main.go hands the Runner to the /presence
 // routes (registerPresence). cands comes in as a parameter so tests can inject
-// fakes. progress is the Service GET /api/today reads, so chat and page agree.
-// [F1209-27]
+// fakes. gateway is the one wireCapabilities built, shared with the approval
+// routes; nil runs the conversation without capabilities. [F1209-27] [F1224-313]
 func wireRuntime(
-	stores storage.ServerStores, cands []llm.GenerateClient, progress *today.Service,
+	stores storage.ServerStores, cands []llm.GenerateClient, gateway *capability.Gateway,
 ) *wbtruntime.Runner {
-	runner, _ := buildRuntime(stores, cands, progress)
+	runner, _ := buildRuntime(stores, cands, gateway)
 	return runner
 }
 
 // buildRuntime is wireRuntime that also hands back the SQLite cost recorder
 // (nil unless one was wired), so a test can wait for its writes. [F1224-236]
 func buildRuntime(
-	stores storage.ServerStores, cands []llm.GenerateClient, progress *today.Service,
+	stores storage.ServerStores, cands []llm.GenerateClient, gateway *capability.Gateway,
 ) (*wbtruntime.Runner, *wbtsqlite.AICostRecorder) {
 	if len(cands) == 0 {
 		slog.Warn("runtime: no LLM provider key configured, conversation runtime disabled")
@@ -65,6 +68,12 @@ func buildRuntime(
 		slog.Warn("runtime: no Postgres pool, runs will not be persisted (SQLite mode)")
 	}
 
+	// A nil *Gateway inside the interface would not read as "no capabilities".
+	var invoker wbtruntime.CapabilityInvoker
+	if gateway != nil {
+		invoker = gateway
+	}
+
 	recorder, sqliteRecorder := wireCostRecorder(stores) // [F1224-236]
 	caller := wbtruntime.NewRouterModelCaller(router, wbtruntime.RouterCallerOptions{
 		CostRecorder: recorder,
@@ -73,15 +82,18 @@ func buildRuntime(
 	return wbtruntime.NewRunner(caller, wbtruntime.LoopOptions{
 		ContextAssembler: assembler,
 		WorkSessionStore: stores.WorkSession(),
-		Capabilities:     wireCapabilities(stores, progress), // [F1224-232]
+		Capabilities:     invoker, // [F1224-232]
 	}, store), sqliteRecorder
 }
 
-// wireCapabilities builds the Capability Gateway with list_recent_decisions and
-// get_progress, auditing into the backend in use. Without an audit store, or when the gateway
-// cannot be built, it returns a true nil interface and the conversation runs
-// without capabilities. [F1224-232]
-func wireCapabilities(stores storage.ServerStores, progress *today.Service) wbtruntime.CapabilityInvoker {
+// wireCapabilities builds the Capability Gateway with list_recent_decisions,
+// get_progress and create_task, auditing into the backend in use. It needs no
+// LLM key: the approval routes decide through it too. progress is the Service
+// GET /api/today reads, so chat and page agree. Without a database, or when the
+// gateway cannot be built, it returns nil: the conversation runs without
+// capabilities and the approval routes answer unavailable. [F1224-232]
+// [F1224-313]
+func wireCapabilities(stores storage.ServerStores, progress *today.Service) *capability.Gateway {
 	var actions capability.ActionStore
 	if pool := stores.PgxPool(); pool != nil {
 		actions = capability.NewPGActionStore(pool)
@@ -94,6 +106,7 @@ func wireCapabilities(stores storage.ServerStores, progress *today.Service) wbtr
 	registry, err := capability.NewRegistry(
 		capability.NewListRecentDecisions(stores.Decision()),
 		capability.NewGetProgress(progress), // [F1224-277]
+		capability.NewCreateTask(time.Now),  // [F1224-315]
 	)
 	if err != nil {
 		slog.Warn("runtime: capability registry not built, capabilities disabled", "error", err)
@@ -104,6 +117,11 @@ func wireCapabilities(stores storage.ServerStores, progress *today.Service) wbtr
 		slog.Warn("runtime: capability gateway not built, capabilities disabled", "error", err)
 		return nil
 	}
+	if ledger := newApprovalLedger(stores); ledger != nil {
+		gateway.WithApprovals(ledger, capability.ApprovalTTL, time.Now)
+	} else {
+		slog.Warn("runtime: no approval ledger, proposed writes are refused")
+	}
 	decls := gateway.Declarations()
 	names := make([]string, 0, len(decls))
 	for _, d := range decls {
@@ -111,6 +129,42 @@ func wireCapabilities(stores storage.ServerStores, progress *today.Service) wbtr
 	}
 	slog.Info("runtime: capabilities registered", "names", names)
 	return gateway
+}
+
+// wireConversation builds what run() shares between the chat and the approval
+// routes: the gateway first, once, with or without a provider key, then the
+// Runner over it (nil without a key). [F1224-313]
+func wireConversation(
+	stores storage.ServerStores, cands []llm.GenerateClient, progress *today.Service,
+) (*capability.Gateway, *wbtruntime.Runner) {
+	gateway := wireCapabilities(stores, progress)
+	return gateway, wireRuntime(stores, cands, gateway)
+}
+
+// newApprovalLedger returns the proposal ledger of the backend in use, or a true
+// nil interface without a database. [F1224-314]
+func newApprovalLedger(stores storage.ServerStores) capability.ApprovalLedger {
+	if pool := stores.PgxPool(); pool != nil {
+		return capability.NewPGApprovalLedger(pool, stores.PgGTD(), stores.WorkspaceID(), time.Now)
+	}
+	d := stores.SqliteDB()
+	if d == nil {
+		return nil
+	}
+	tasks, ok := stores.GTD().(*wbtsqlite.GTDStore)
+	if !ok {
+		return nil
+	}
+	return wbtsqlite.NewApprovalLedger(d, tasks, time.Now)
+}
+
+// newApprovalHandler serves the approval routes over gateway, adding result
+// sentences through hub. [F1224-312] [F1224-313]
+func newApprovalHandler(gateway *capability.Gateway, hub *presence.Hub) *handler.ApprovalHandler {
+	if gateway == nil {
+		return handler.NewApprovalHandler(nil, hub)
+	}
+	return handler.NewApprovalHandler(gateway, hub)
 }
 
 // wireCostRecorder picks the cost ledger writer of the backend in use. The

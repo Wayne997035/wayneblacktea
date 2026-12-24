@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -281,5 +282,58 @@ func TestFinishRun_ProviderErrorLogsNoBody(t *testing.T) {
 	}
 	if strings.Contains(out, "secret-fragment") {
 		t.Fatalf("failure log leaked the provider body: %q", out)
+	}
+}
+
+// [F1224-312] A sentence appended through the Hub reaches the next run of that
+// session as one assistant message, inside the same history cap; an unknown or
+// closed session and a nil Hub are ignored.
+func TestHub_AppendHistory(t *testing.T) {
+	rec := &recorder{fn: echoAnswers}
+	env := newEnv(t, Config{Starter: rec})
+	conn, id := env.mustConnect()
+	sid := uuid.MustParse(id)
+
+	sendText(t, conn, "t1")
+	readRun(t, conn)
+	env.hub.AppendHistory(sid, "done")
+	env.hub.AppendHistory(uuid.New(), "other session")
+	sendText(t, conn, "t2")
+	readRun(t, conn)
+
+	want := []runtime.ChatMessage{
+		{Role: "user", Content: "t1"}, {Role: "assistant", Content: "a1"}, {Role: "assistant", Content: "done"},
+	}
+	if got := rec.history(2); !slices.Equal(got, want) {
+		t.Fatalf("history = %+v, want %+v", got, want)
+	}
+
+	for i := 0; i < runtime.MaxHistoryMessages+3; i++ {
+		env.hub.AppendHistory(sid, fmt.Sprintf("s%d", i))
+	}
+	sendText(t, conn, "t3")
+	readRun(t, conn)
+	got := rec.history(3)
+	if len(got) != runtime.MaxHistoryMessages || got[len(got)-1].Content != fmt.Sprintf("s%d", runtime.MaxHistoryMessages+2) {
+		t.Fatalf("capped history len = %d, last = %+v", len(got), got[len(got)-1])
+	}
+}
+
+// [F1224-312] A closed session takes nothing more, and no Hub is not a panic.
+func TestHub_AppendHistory_GoneSession(t *testing.T) {
+	var nilHub *Hub
+	nilHub.AppendHistory(uuid.New(), "x")
+
+	reg := newRegistry(1, time.Minute)
+	s, err := reg.create()
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	s.markClosed()
+	(&Hub{reg: reg}).AppendHistory(s.id, "late")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.history) != 0 {
+		t.Fatalf("closed session history = %+v, want empty", s.history)
 	}
 }
