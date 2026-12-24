@@ -1,9 +1,13 @@
 package main
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/labstack/echo/v4"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 )
@@ -24,4 +28,20 @@ func wireNotices(svc *today.Service, stores storage.ServerStores) *today.Service
 	// Not stores.GTD(): its interface has no LatestActionAt.
 	noticed.SetNoticeSources(stores.AttentionMute(), buildActivityStore(stores))
 	return &noticed
+}
+
+// registerNoticeJobs records failed watched jobs in the activity log and deletes
+// mutes 30 days after they ended. [F1224-484]
+func registerNoticeJobs(sched *scheduler.Scheduler, stores storage.ServerStores) error {
+	sched.SetFailureRecorder(stores.GTD())
+	if err := sched.WithPruner(scheduler.PrunerSpec{
+		Name:      "attention_mute",
+		Store:     stores.AttentionMute(),
+		Retention: 30 * 24 * time.Hour,
+		Hour:      5,
+		Minute:    30,
+	}); err != nil {
+		return fmt.Errorf("wiring attention_mute pruner: %w", err)
+	}
+	return nil
 }

@@ -1170,6 +1170,9 @@ func wireScheduler(
 	if err := registerApprovalPruners(sched, stores); err != nil {
 		return nil, err
 	}
+	if err := registerNoticeJobs(sched, stores); err != nil {
+		return nil, err
+	}
 	if err := registerPresenceSessionPruner(sched, stores.PresenceSession()); err != nil {
 		return nil, err
 	}

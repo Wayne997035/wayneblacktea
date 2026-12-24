@@ -277,3 +277,88 @@ func TestAttentionWiring_RunMounts(t *testing.T) {
 		}
 	}
 }
+
+// [F1224-484] A watched job that fails under the real scheduler is still on the
+// page after a restart.
+func TestAttentionWiring_JobFailureReachesToday(t *testing.T) {
+	const job = "daily-pending-proposals-prune"
+	for name, open := range map[string]func(*testing.T) storage.ServerStores{
+		"sqlite": wiringStores, "postgres": postgresWiringStores,
+	} {
+		t.Run(name, func(t *testing.T) {
+			stores := open(t)
+			ctx := context.Background()
+			rename := func(from, to string) {
+				t.Helper()
+				query := "ALTER TABLE " + from + " RENAME TO " + to
+				var err error
+				if pool := stores.PgxPool(); pool != nil {
+					_, err = pool.Exec(ctx, query)
+				} else {
+					_, err = stores.SqliteDB().SqlConn().ExecContext(ctx, query)
+				}
+				if err != nil {
+					t.Fatalf("%s: %v", query, err)
+				}
+			}
+			rename("pending_proposals", "pending_proposals_gone")
+			// runPrunerJob waits for the condition; here it is the record.
+			runPrunerJob(t, stores, job, func() bool {
+				at, err := buildActivityStore(stores).LatestActionAt(ctx, today.JobFailedAction+job)
+				if err != nil {
+					t.Fatalf("LatestActionAt: %v", err)
+				}
+				return at != nil
+			})
+			rename("pending_proposals_gone", "pending_proposals")
+
+			// Built only now: the first page opened after a restart.
+			n := attentionNotice(t, attentionApp(t, stores, passThrough).e)
+			if n == nil || n.Kind != "job_failed" || n.Ref != job {
+				t.Errorf("notice = %+v, want job_failed of %s", n, job)
+			}
+		})
+	}
+}
+
+// [F1224-484] Mutes that ended 30 days ago are deleted; newer ones and the ones
+// without an end stay.
+func TestAttentionMutePruner_BothBackends(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) storage.ServerStores{
+		"sqlite": wiringStores, "postgres": postgresWiringStores,
+	} {
+		t.Run(name, func(t *testing.T) {
+			stores := open(t)
+			ctx, mutes, now := context.Background(), stores.AttentionMute(), time.Now().UTC()
+			daysAgo := func(days int) *time.Time {
+				at := now.AddDate(0, 0, -days)
+				return &at
+			}
+			for key, until := range map[string]*time.Time{
+				"kind:due": daysAgo(31), "kind:setup": daysAgo(29), "all": nil,
+			} {
+				if err := mutes.PutMute(ctx, key, until, now); err != nil {
+					t.Fatalf("PutMute %s: %v", key, err)
+				}
+			}
+			keys := func() []string {
+				rows, err := mutes.ListMutes(ctx)
+				if err != nil {
+					t.Fatalf("ListMutes: %v", err)
+				}
+				var out []string
+				for _, m := range rows {
+					out = append(out, m.Key)
+				}
+				slices.Sort(out)
+				return out
+			}
+			runPrunerJob(t, stores, "daily-attention_mute-prune", func() bool {
+				return !slices.Contains(keys(), "kind:due")
+			})
+			if got, want := keys(), []string{"all", "kind:setup"}; !slices.Equal(got, want) {
+				t.Errorf("keys left = %v, want %v", got, want)
+			}
+		})
+	}
+}
