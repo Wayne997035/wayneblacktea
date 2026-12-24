@@ -380,6 +380,14 @@ func newMCPRateLimiter() echo.MiddlewareFunc {
 	return echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(mcpRateLimit))
 }
 
+// registerApprovalRoutes adds the three endpoints of the proposed writes to the
+// authenticated group; the two decisions are rate-limited. [F1224-310]
+func registerApprovalRoutes(api *echo.Group, h *handler.ApprovalHandler, mutationRL echo.MiddlewareFunc) {
+	api.GET("/runtime/actions", h.List)
+	api.POST("/runtime/actions/:id/approve", h.Approve, mutationRL)
+	api.POST("/runtime/actions/:id/reject", h.Reject, mutationRL)
+}
+
 // registerGTDDeleteRoutes adds the hard-delete endpoints to the authenticated
 // group. [F1224-174]
 func registerGTDDeleteRoutes(api *echo.Group, h *handler.GTDHandler, mutationRL echo.MiddlewareFunc) {
