@@ -446,43 +446,59 @@ func TestWebSession_HTTPContract(t *testing.T) {
 			t.Fatalf("stored row = %s", row)
 		}
 
-		ts := strconv.FormatInt(now.Unix(), 10)
-		mac := hmac.New(sha256.New, []byte("key-a"))
-		_, _ = mac.Write([]byte(ts))
-		for name, cookie := range map[string]string{
-			"no cookie": "", "random": "nope", "legacy signed": ts + "." + hex.EncodeToString(mac.Sum(nil)),
-		} {
-			if rec := request(a, http.MethodGet, "/api/sessions", "", cookie); rec.Code != http.StatusUnauthorized {
-				t.Errorf("%s = %d, want 401", name, rec.Code)
-			}
-		}
-
-		// 59 minutes on: nothing written, the cookie carries what is left.
-		later := server(b.store, "key-a", now.Add(59*time.Minute))
-		before := b.dump(t)
-		rec = request(later, http.MethodGet, "/api/sessions", "", c.Value)
-		resent := rec.Result().Cookies()
-		wantAge := int((websession.TTL - 59*time.Minute) / time.Second)
-		if rec.Code != http.StatusOK || len(resent) != 1 || resent[0].MaxAge != wantAge {
-			t.Fatalf("request at 59m = %d, cookies %v, want Max-Age %d", rec.Code, resent, wantAge)
-		}
-		if b.dump(t) != before {
-			t.Fatal("the row was written within the hour")
-		}
-
-		// The key changes: the same cookie is refused, the list is empty, the
-		// old row stays.
-		other := server(b.store, "key-b", now)
-		if rec := request(other, http.MethodGet, "/api/sessions", "", c.Value); rec.Code != http.StatusUnauthorized {
-			t.Errorf("cookie under another key = %d, want 401", rec.Code)
-		}
-		if rec := request(other, http.MethodGet, "/api/sessions", "key-b", ""); strings.TrimSpace(rec.Body.String()) != "[]" {
-			t.Errorf("list under another key = %q", rec.Body.String())
-		}
-		if n := b.count(t); n != 1 {
-			t.Errorf("rows = %d, want the old key's row kept", n)
-		}
+		assertForgedCookiesRefused(t, a, now)
+		assertResentWithoutWrite(t, b, now, c.Value)
+		assertKeyChangeHidesSession(t, b, now, c.Value)
 	})
+}
+
+// assertForgedCookiesRefused covers row 3: none, random and a correctly signed
+// legacy cookie.
+func assertForgedCookiesRefused(t *testing.T, a *echo.Echo, now time.Time) {
+	t.Helper()
+	ts := strconv.FormatInt(now.Unix(), 10)
+	mac := hmac.New(sha256.New, []byte("key-a"))
+	_, _ = mac.Write([]byte(ts))
+	for name, cookie := range map[string]string{
+		"no cookie": "", "random": "nope", "legacy signed": ts + "." + hex.EncodeToString(mac.Sum(nil)),
+	} {
+		if rec := request(a, http.MethodGet, "/api/sessions", "", cookie); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s = %d, want 401", name, rec.Code)
+		}
+	}
+}
+
+// assertResentWithoutWrite covers row 4: 59 minutes on nothing is written and
+// the cookie carries what is left.
+func assertResentWithoutWrite(t *testing.T, b backend, now time.Time, cookie string) {
+	t.Helper()
+	later := server(b.store, "key-a", now.Add(59*time.Minute))
+	before := b.dump(t)
+	rec := request(later, http.MethodGet, "/api/sessions", "", cookie)
+	resent := rec.Result().Cookies()
+	wantAge := int((websession.TTL - 59*time.Minute) / time.Second)
+	if rec.Code != http.StatusOK || len(resent) != 1 || resent[0].MaxAge != wantAge {
+		t.Fatalf("request at 59m = %d, cookies %v, want Max-Age %d", rec.Code, resent, wantAge)
+	}
+	if b.dump(t) != before {
+		t.Fatal("the row was written within the hour")
+	}
+}
+
+// assertKeyChangeHidesSession covers row 9: the same cookie is refused, the
+// list is empty and the old row stays.
+func assertKeyChangeHidesSession(t *testing.T, b backend, now time.Time, cookie string) {
+	t.Helper()
+	other := server(b.store, "key-b", now)
+	if rec := request(other, http.MethodGet, "/api/sessions", "", cookie); rec.Code != http.StatusUnauthorized {
+		t.Errorf("cookie under another key = %d, want 401", rec.Code)
+	}
+	if rec := request(other, http.MethodGet, "/api/sessions", "key-b", ""); strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("list under another key = %q", rec.Body.String())
+	}
+	if n := b.count(t); n != 1 {
+		t.Errorf("rows = %d, want the old key's row kept", n)
+	}
 }
 
 // [F1224-260] Pruning deletes only what expired before the cutoff.

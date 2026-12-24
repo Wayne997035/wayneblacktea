@@ -230,6 +230,13 @@ func TestSessionHandlers_ListAndRevoke(t *testing.T) {
 	if rec := a.do(http.MethodDelete, "/api/sessions/"+laptopID, "", keyHeader); rec.Code != http.StatusNoContent {
 		t.Errorf("revoke by key = %d, want 204", rec.Code)
 	}
+	assertRevokeFailures(t, a, laptopID)
+}
+
+// assertRevokeFailures covers revoking without credentials and with a store
+// that fails.
+func assertRevokeFailures(t *testing.T, a *sessionApp, laptopID string) {
+	t.Helper()
 	for _, path := range []string{"/api/sessions", "/api/sessions/" + laptopID} {
 		if rec := a.do(http.MethodDelete, path, "", nil); rec.Code == http.StatusNoContent {
 			t.Errorf("DELETE %s without credentials = %d", path, rec.Code)
@@ -417,36 +424,41 @@ func TestAuthSessionHandler_IssueSession(t *testing.T) {
 				return
 			}
 
-			resp := rec.Result()
-			var found *http.Cookie
-			for _, c := range resp.Cookies() {
-				if c.Name == handler.WbtSessionCookie {
-					found = c
-					break
-				}
-			}
-			if found == nil {
-				t.Fatalf("expected cookie %q, got none", handler.WbtSessionCookie)
-			}
-			if !found.HttpOnly {
-				t.Error("cookie must be HttpOnly")
-			}
-			if found.SameSite != http.SameSiteStrictMode {
-				t.Errorf("expected SameSite=Strict, got %v", found.SameSite)
-			}
-			// [F1224-250] 30 days, 43 characters, one row found by its hash.
-			if found.MaxAge != 2592000 {
-				t.Errorf("MaxAge = %d, want 2592000", found.MaxAge)
-			}
-			if len(found.Value) != 43 {
-				t.Errorf("cookie length = %d, want 43", len(found.Value))
-			}
-			_, ok, err := a.store.Lookup(context.Background(),
-				websession.HashToken(found.Value), websession.Fingerprint(apiKey), a.now)
-			if err != nil || !ok || a.rows(t) != 1 {
-				t.Errorf("stored row: ok=%v err=%v rows=%d", ok, err, a.rows(t))
-			}
+			assertIssuedCookie(t, a, rec)
 		})
+	}
+}
+
+// assertIssuedCookie checks the cookie of a successful login and its row.
+// [F1224-250] 30 days, 43 characters, one row found by its hash.
+func assertIssuedCookie(t *testing.T, a *sessionApp, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	var found *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == handler.WbtSessionCookie {
+			found = c
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected cookie %q, got none", handler.WbtSessionCookie)
+	}
+	if !found.HttpOnly {
+		t.Error("cookie must be HttpOnly")
+	}
+	if found.SameSite != http.SameSiteStrictMode {
+		t.Errorf("expected SameSite=Strict, got %v", found.SameSite)
+	}
+	if found.MaxAge != 2592000 {
+		t.Errorf("MaxAge = %d, want 2592000", found.MaxAge)
+	}
+	if len(found.Value) != 43 {
+		t.Errorf("cookie length = %d, want 43", len(found.Value))
+	}
+	_, ok, err := a.store.Lookup(context.Background(),
+		websession.HashToken(found.Value), websession.Fingerprint(sessionTestKey), a.now)
+	if err != nil || !ok || a.rows(t) != 1 {
+		t.Errorf("stored row: ok=%v err=%v rows=%d", ok, err, a.rows(t))
 	}
 }
 

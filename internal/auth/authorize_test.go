@@ -56,14 +56,14 @@ func (f lookupFunc) Lookup(_ context.Context, hash, fingerprint string, _ time.T
 // its SHA-256 under the current key's fingerprint; a store failure is not the
 // same answer as "no such session".
 func TestAuthenticateSession(t *testing.T) {
-	const apiKey, token = "cookie-test-key", "opaque-token"
+	const key, presented = "cookie-test-key", "opaque-value"
 	live := websession.Session{ID: uuid.New()}
 	boom := errors.New("boom")
 	store := lookupFunc(func(hash, fp string) (websession.Session, bool, error) {
 		switch {
 		case hash == websession.HashToken("broken"):
 			return websession.Session{}, false, boom
-		case hash == websession.HashToken(token) && fp == websession.Fingerprint(apiKey):
+		case hash == websession.HashToken(presented) && fp == websession.Fingerprint(key):
 			return live, true, nil
 		}
 		return websession.Session{}, false, nil
@@ -72,12 +72,12 @@ func TestAuthenticateSession(t *testing.T) {
 		name, key, token string
 		want             error
 	}{
-		{"live session", apiKey, token, nil},
-		{"unknown token", apiKey, "other", auth.ErrUnauthorized},
-		{"empty token", apiKey, "", auth.ErrUnauthorized},
-		{"legacy signed token", apiKey, "1700000000.deadbeef", auth.ErrUnauthorized},
-		{"another API key", "rotated", token, auth.ErrUnauthorized},
-		{"store failure", apiKey, "broken", auth.ErrSessionStore},
+		{"live session", key, presented, nil},
+		{"unknown token", key, "other", auth.ErrUnauthorized},
+		{"empty token", key, "", auth.ErrUnauthorized},
+		{"legacy signed token", key, "1700000000.deadbeef", auth.ErrUnauthorized},
+		{"another API key", "rotated", presented, auth.ErrUnauthorized},
+		{"store failure", key, "broken", auth.ErrSessionStore},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

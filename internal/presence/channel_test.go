@@ -837,69 +837,73 @@ func TestControlChannel_StoreErrorsFailClosed(t *testing.T) {
 		}
 	})
 
-	t.Run("c: handshake answers 503 or 401", func(t *testing.T) {
-		for name, tc := range map[string]struct {
-			source func(*http.Request) (Credential, error)
-			want   int
-		}{
-			"source error": {func(*http.Request) (Credential, error) { return nil, down }, http.StatusServiceUnavailable},
-			"verify error": {
-				(&fakeCredential{verify: func(int) (bool, error) { return false, down }}).source,
-				http.StatusServiceUnavailable,
-			},
-			"no live row": {
-				(&fakeCredential{verify: func(int) (bool, error) { return false, nil }}).source,
-				http.StatusUnauthorized,
-			},
-		} {
-			env := newEnv(t, Config{Credential: tc.source})
-			h := apiKeyHeader()
-			h.Set("Origin", testOrigin)
-			id := env.mustCreate()
-			if conn, status := env.dial(id, h); conn != nil || status != tc.want {
-				t.Errorf("%s: conn=%v status=%d, want %d", name, conn != nil, status, tc.want)
-			}
-		}
-	})
+	t.Run("c: handshake answers 503 or 401", handshakeAnswersStoreErrors)
+	t.Run("d,e: only an admitted message counts as use", onlyAdmittedMessagesTouch)
+}
 
-	t.Run("d,e: only an admitted message counts as use", func(t *testing.T) {
-		release := make(chan struct{})
-		cred := &fakeCredential{}
-		env := newEnv(t, Config{
-			Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
-				<-release
-				return completedRun("x", 0), nil
-			}),
-			PingInterval: time.Hour,
-			Credential:   cred.source,
-		})
-		conn, _ := env.mustConnect()
-		refused := func(text, code string) {
-			t.Helper()
-			sendText(t, conn, text)
-			if f := readFrame(t, conn); f.Type != frameResult || f.str("error_code") != code {
-				t.Fatalf("frame = %s %v, want %s", f.Type, f.Payload, code)
-			}
+func handshakeAnswersStoreErrors(t *testing.T) {
+	down := errors.New("database down")
+	for name, tc := range map[string]struct {
+		source func(*http.Request) (Credential, error)
+		want   int
+	}{
+		"source error": {func(*http.Request) (Credential, error) { return nil, down }, http.StatusServiceUnavailable},
+		"verify error": {
+			(&fakeCredential{verify: func(int) (bool, error) { return false, down }}).source,
+			http.StatusServiceUnavailable,
+		},
+		"no live row": {
+			(&fakeCredential{verify: func(int) (bool, error) { return false, nil }}).source,
+			http.StatusUnauthorized,
+		},
+	} {
+		env := newEnv(t, Config{Credential: tc.source})
+		h := apiKeyHeader()
+		h.Set("Origin", testOrigin)
+		id := env.mustCreate()
+		if conn, status := env.dial(id, h); conn != nil || status != tc.want {
+			t.Errorf("%s: conn=%v status=%d, want %d", name, conn != nil, status, tc.want)
 		}
-		refused("   ", errCodeInvalidText)
-		refused(strings.Repeat("a", maxTextRunes+1), errCodeInvalidText)
-		if n := cred.touched(); n != 0 {
-			t.Fatalf("touches after refused messages = %d", n)
-		}
-		sendText(t, conn, "first")
-		if f := readFrame(t, conn); f.state() != StateReasoning {
-			t.Fatalf("frame = %s %v", f.Type, f.Payload)
-		}
-		refused("second", errCodeBusy)
-		// The read loop is sequential: the busy reply follows first's Touch.
-		if n := cred.touched(); n != 1 {
-			t.Fatalf("touches = %d, want 1", n)
-		}
-		close(release)
-		readRun(t, conn)
-		refused("", errCodeInvalidText)
-		if n := cred.touched(); n != 1 {
-			t.Fatalf("touches = %d, want 1", n)
-		}
+	}
+}
+
+func onlyAdmittedMessagesTouch(t *testing.T) {
+	release := make(chan struct{})
+	cred := &fakeCredential{}
+	env := newEnv(t, Config{
+		Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+			<-release
+			return completedRun("x", 0), nil
+		}),
+		PingInterval: time.Hour,
+		Credential:   cred.source,
 	})
+	conn, _ := env.mustConnect()
+	refused := func(text, code string) {
+		t.Helper()
+		sendText(t, conn, text)
+		if f := readFrame(t, conn); f.Type != frameResult || f.str("error_code") != code {
+			t.Fatalf("frame = %s %v, want %s", f.Type, f.Payload, code)
+		}
+	}
+	refused("   ", errCodeInvalidText)
+	refused(strings.Repeat("a", maxTextRunes+1), errCodeInvalidText)
+	if n := cred.touched(); n != 0 {
+		t.Fatalf("touches after refused messages = %d", n)
+	}
+	sendText(t, conn, "first")
+	if f := readFrame(t, conn); f.state() != StateReasoning {
+		t.Fatalf("frame = %s %v", f.Type, f.Payload)
+	}
+	refused("second", errCodeBusy)
+	// The read loop is sequential: the busy reply follows first's Touch.
+	if n := cred.touched(); n != 1 {
+		t.Fatalf("touches = %d, want 1", n)
+	}
+	close(release)
+	readRun(t, conn)
+	refused("", errCodeInvalidText)
+	if n := cred.touched(); n != 1 {
+		t.Fatalf("touches = %d, want 1", n)
+	}
 }

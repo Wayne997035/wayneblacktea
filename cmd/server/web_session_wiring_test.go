@@ -205,16 +205,7 @@ func TestWebSessionWiring_RevokeClosesSocket(t *testing.T) {
 			return !r.Current
 		})].ID
 
-		for _, req := range [][2]string{
-			{http.MethodPost, "/api/session"},
-			{http.MethodGet, "/api/sessions"},
-			{http.MethodDelete, "/api/sessions/" + otherID},
-			{http.MethodDelete, "/api/session"},
-		} {
-			if status, _, _ := a.do(t, req[0], req[1], "", ""); status != http.StatusUnauthorized {
-				t.Errorf("%s %s without credentials = %d, want 401", req[0], req[1], status)
-			}
-		}
+		assertNeedsCredentials(t, a, otherID)
 
 		if status, body, _ := a.do(t, http.MethodDelete, "/api/sessions/"+otherID, "", mine); status != http.StatusNoContent {
 			t.Fatalf("revoke = %d %s", status, body)
@@ -239,6 +230,21 @@ func TestWebSessionWiring_RevokeClosesSocket(t *testing.T) {
 	})
 
 	t.Run("run wires every user of the session store", checkWebSessionSourceWiring)
+}
+
+// assertNeedsCredentials sends each of the four endpoints with no credential.
+func assertNeedsCredentials(t *testing.T, a *wiringApp, otherID string) {
+	t.Helper()
+	for _, req := range [][2]string{
+		{http.MethodPost, "/api/session"},
+		{http.MethodGet, "/api/sessions"},
+		{http.MethodDelete, "/api/sessions/" + otherID},
+		{http.MethodDelete, "/api/session"},
+	} {
+		if status, _, _ := a.do(t, req[0], req[1], "", ""); status != http.StatusUnauthorized {
+			t.Errorf("%s %s without credentials = %d, want 401", req[0], req[1], status)
+		}
+	}
 }
 
 // checkWebSessionSourceWiring reads main.go: every place that needs the session

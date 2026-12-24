@@ -96,13 +96,13 @@ func sessionCredential(
 			return keyCredential{}, nil
 		}
 		id, ok := auth.SessionID(r.Context())
-		cookie, err := r.Cookie(apimw.WbtSessionCookie)
-		if !ok || err != nil {
+		cookies := r.CookiesNamed(apimw.WbtSessionCookie)
+		if !ok || len(cookies) == 0 {
 			return noCredential{}, nil
 		}
 		return cookieCredential{
 			sessions: sessions, now: now, id: id,
-			tokenHash: websession.HashToken(cookie.Value), fingerprint: fingerprint,
+			tokenHash: websession.HashToken(cookies[0].Value), fingerprint: fingerprint,
 		}, nil
 	}
 }

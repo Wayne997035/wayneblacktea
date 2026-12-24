@@ -216,26 +216,29 @@ func TestAPIKeyMiddleware_ResendsCookieEveryResponse(t *testing.T) {
 			t.Fatalf("MaxAge = %d, want about 30 days", c.MaxAge)
 		}
 	})
-	t.Run("used daily for 40 days, never sees the login page", func(t *testing.T) {
-		g := newGate(t, nil)
-		token := g.login(t, g.now)
-		// The browser drops the cookie once Max-Age has passed.
-		expires := g.now.Add(websession.TTL)
-		g.now = g.now.Add(-time.Hour)
-		for day := 1; day <= 40; day++ {
-			g.now = g.now.Add(24 * time.Hour)
-			if !g.now.Before(expires) {
-				t.Fatalf("day %d: the browser cookie expired", day)
-			}
-			rec := g.do(http.MethodGet, token, "")
-			if rec.Code != http.StatusOK {
-				t.Fatalf("day %d: status %d", day, rec.Code)
-			}
-			for _, c := range rec.Result().Cookies() {
-				expires = g.now.Add(time.Duration(c.MaxAge) * time.Second)
-			}
+	t.Run("used daily for 40 days, never sees the login page", useDailyForFortyDays)
+}
+
+// useDailyForFortyDays keeps the cookie the way a browser does: it is dropped
+// once the last Max-Age has passed.
+func useDailyForFortyDays(t *testing.T) {
+	g := newGate(t, nil)
+	token := g.login(t, g.now)
+	expires := g.now.Add(websession.TTL)
+	g.now = g.now.Add(-time.Hour)
+	for day := 1; day <= 40; day++ {
+		g.now = g.now.Add(24 * time.Hour)
+		if !g.now.Before(expires) {
+			t.Fatalf("day %d: the browser cookie expired", day)
 		}
-	})
+		rec := g.do(http.MethodGet, token, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("day %d: status %d", day, rec.Code)
+		}
+		for _, c := range rec.Result().Cookies() {
+			expires = g.now.Add(time.Duration(c.MaxAge) * time.Second)
+		}
+	}
 }
 
 // brokenStore fails every read and counts them.
