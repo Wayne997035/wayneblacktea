@@ -156,7 +156,7 @@ SQLite schema evolution runs through golang-migrate against the embedded `migrat
 
 ## Scheduler jobs
 
-33 named jobs registered via `gocron.WithName` in `internal/scheduler/` (23 in `scheduler.go` + the 3 single-purpose weekly/daily jobs in `behavior_governance.go` / `atom_bridge.go` / `atom_consolidation.go` + the 7-job loop in `cognitive_jobs.go`). All times are Asia/Taipei; prune jobs and AI-calling jobs use `gocron.WithSingletonMode(LimitModeReschedule)` so a slow run is dropped rather than piled up.
+The table lists every job registered via `gocron.WithName` in `internal/scheduler/` (`scheduler.go`, the single-purpose jobs in `behavior_governance.go` / `atom_bridge.go` / `atom_consolidation.go`, and the 5-job loop in `cognitive_jobs.go`). All times are Asia/Taipei; prune jobs and AI-calling jobs use `gocron.WithSingletonMode(LimitModeReschedule)` so a slow run is dropped rather than piled up.
 
 | Job (`gocron.WithName`) | Schedule | What it does |
 |-----|-----------|-------------|

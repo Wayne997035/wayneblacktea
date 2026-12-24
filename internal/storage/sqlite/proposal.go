@@ -324,11 +324,8 @@ func (s *ProposalStore) AutoProposeConceptFromKnowledge(
 //
 // F197-L1: rows proposed by 'scheduler:decision_outcome_review' are excluded
 // from the resolved-row delete arm below and retained permanently regardless
-// of resolution — the decision-outcome dedup query (cognitive_jobs.go) treats
-// "a proposal row for this decision has ever existed" as the signal that it
-// was already proposed, so deleting a resolved row here would let the SAME
-// decision get re-proposed once the mark-to-rejected window plus this
-// resolved retention have both elapsed.
+// of resolution. The scheduler job that produced them has been removed; the
+// existing rows are deliberately kept.
 func (s *ProposalStore) MarkAndDeleteStaleProposals(
 	ctx context.Context, taskRetention, decisionRetention, resolvedRetention time.Duration, markReason string,
 ) (markedRows, deletedRows int64, err error) {

@@ -176,11 +176,10 @@ func registerSchedulerJobs(sched *scheduler.Scheduler, stores storage.ServerStor
 			return fmt.Errorf("wiring atom bridge: %w", err)
 		}
 	}
-	// Wire Memory-7 cognitive jobs. All 6 jobs are nil-safe: if the stores are
+	// Wire Memory-7 cognitive jobs. All 5 jobs are nil-safe: if the stores are
 	// absent (missing CLAUDE_API_KEY, etc.) each job logs an info-level skip
-	// and returns without error. Jobs 2/3/4/5 (stuck_task_detection,
-	// decision_outcome_review, knowledge_to_skill_candidate,
-	// proposal_cleanup) have SQLite parity via a narrow adapter (GTD decision
+	// and returns without error. Jobs 2/4/5 (stuck_task_detection,
+	// knowledge_to_skill_candidate, proposal_cleanup) have SQLite parity via a narrow adapter (GTD decision
 	// G4, 6ea0b014) — cognitiveSQLite stays a true nil interface (not a
 	// typed-nil pointer boxed into a non-nil interface) when the backend is
 	// Postgres, so the jobs' `deps.sqlite != nil` checks behave correctly.
