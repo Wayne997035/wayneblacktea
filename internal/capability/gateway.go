@@ -41,6 +41,11 @@ const auditTimeout = 2 * time.Second
 type Gateway struct {
 	reg   *Registry
 	store ActionStore
+
+	// Set by WithApprovals. Without a ledger every write is refused.
+	ledger ApprovalLedger
+	ttl    time.Duration
+	now    func() time.Time
 }
 
 // NewGateway returns a Gateway over reg that audits into store.

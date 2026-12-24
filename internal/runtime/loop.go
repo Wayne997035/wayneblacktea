@@ -57,6 +57,9 @@ const (
 	// FinishReasonToolUse marks a turn that asked for a tool call. It never ends
 	// a run. [F1224-25]
 	FinishReasonToolUse FinishReason = "tool_use"
+	// FinishReasonApprovalRequired means a proposed write waits for the user,
+	// so the model was not asked again. [F1224-302]
+	FinishReasonApprovalRequired FinishReason = "approval_required"
 )
 
 const (
