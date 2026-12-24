@@ -790,6 +790,8 @@
     "title": "Presence",
     "placeholder": "Type a message",
     "send": "Send",
+    "stop": "Stop",
+    "stopped": "Stopped",
     "reloadHint": "Reloading restores a short summary of this conversation (kept 30 days)",
     "degraded": "Connection lost. Reload the page to reconnect.",
     "reconnecting": "Reconnecting…",

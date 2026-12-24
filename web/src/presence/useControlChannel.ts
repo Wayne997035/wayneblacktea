@@ -9,7 +9,12 @@ import { readSessionPointer, removeSessionPointerIf, writeSessionPointer } from 
 
 export type ChannelStatus = 'connecting' | 'reconnecting' | 'open' | 'degraded'
 
-export type ServerFrameType = 'presence.state' | 'runtime.step' | 'runtime.result' | 'context.updated'
+export type ServerFrameType =
+  | 'presence.state'
+  | 'runtime.step'
+  | 'runtime.result'
+  | 'context.updated'
+  | 'runtime.interrupted'
 
 export interface ServerFrame {
   type: ServerFrameType
@@ -40,6 +45,8 @@ interface ControlChannel {
   retry: (turnId: string) => boolean
   /** [F1224-362] Tells the server which version of a turn is on screen. Same return as send. */
   select: (turnId: string, version: AnswerVersion) => boolean
+  /** [F1224-504] Stops the run in flight. Same return as send. */
+  interrupt: () => boolean
   /** [F1224-417] Drops this conversation and opens a new one. Same return as send. */
   startNew: () => boolean
 }
@@ -51,6 +58,7 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set([
   'runtime.step',
   'runtime.result',
   'context.updated',
+  'runtime.interrupted',
 ])
 
 // [F1224-411] waits before reconnect attempts 1..5, and how long a line must
@@ -109,6 +117,8 @@ export function useControlChannel({
 }: UseControlChannelOptions): ControlChannel {
   const [status, setStatus] = useState<ChannelStatus>('connecting')
   const socketRef = useRef<WebSocket | null>(null)
+  /** [F1224-507] Interrupts sent on this socket that the server has not answered yet. */
+  const pendingAcksRef = useRef(0)
   const startNewRef = useRef<() => boolean>(() => false)
   const onFrameRef = useRef(onFrame)
   const onResetRef = useRef(onReset)
@@ -158,6 +168,8 @@ export function useControlChannel({
       const url = buildControlUrl(API_BASE, window.location.origin, window.location.protocol, id)
       ws = new Ctor(`${url}?client_id=${CLIENT_ID}`)
       socketRef.current = ws
+      // [F1224-507] an answer owed by the old socket never arrives
+      pendingAcksRef.current = 0
       ws.onopen = () => {
         if (disposed) return
         setStatus('open')
@@ -170,8 +182,19 @@ export function useControlChannel({
         const frame = parseFrame(ev.data)
         if (frame === null || frame.seq <= lastSeq) return
         lastSeq = frame.seq
+        // [F1224-507] Until the server has answered every interrupt, these still belong
+        // to a run that was stopped: received (lastSeq moved), never shown.
+        if (frame.type === 'runtime.interrupted') {
+          pendingAcksRef.current = Math.max(0, pendingAcksRef.current - 1)
+        } else if (pendingAcksRef.current > 0 && frame.type !== 'context.updated') {
+          return
+        }
         // [F1224-413] worth resuming only once a run has been accepted
-        if (frame.type === 'runtime.result' && frame.payload.status !== 'rejected' && storedId !== currentId) {
+        // [F1224-509] a run stopped after it proposed was accepted too, and sends no result
+        const accepted =
+          (frame.type === 'runtime.result' && frame.payload.status !== 'rejected') ||
+          (frame.type === 'runtime.interrupted' && frame.payload.proposal === true)
+        if (accepted && storedId !== currentId) {
           storedId = currentId
           resumeId = currentId
           if (currentId !== null) writeSessionPointer(currentId)
@@ -297,7 +320,15 @@ export function useControlChannel({
     [post],
   )
 
+  // [F1224-504]
+  const interrupt = useCallback(() => {
+    if (!post({ type: 'user.interrupt' })) return false
+    // [F1224-507] a count, not a flag: each one gets its own answer
+    pendingAcksRef.current += 1
+    return true
+  }, [post])
+
   const startNew = useCallback(() => startNewRef.current(), [])
 
-  return { status, send, retry, select, startNew }
+  return { status, send, retry, select, interrupt, startNew }
 }

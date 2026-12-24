@@ -786,6 +786,8 @@
     "title": "對話",
     "placeholder": "輸入訊息",
     "send": "送出",
+    "stop": "停止",
+    "stopped": "已停止",
     "reloadHint": "重新整理可接回最近的對話摘要(保留 30 天)",
     "degraded": "連線中斷。請重新整理頁面以重新連線。",
     "reconnecting": "重新連線中…",

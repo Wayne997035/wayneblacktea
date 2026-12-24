@@ -10,7 +10,7 @@ import { ReplyFooter } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
 import { PersonaPanel } from '../components/persona/PersonaPanel'
 import type { ReanswerNotice } from './ReplyFooter'
-import type { AnswerVersion, RuntimeResultPayload } from '../types/presence'
+import type { AnswerVersion, InterruptedPayload, RuntimeResultPayload } from '../types/presence'
 import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } from '../hooks/useApprovals'
 import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
@@ -42,6 +42,8 @@ interface Turn {
   versions: Answer[]
   selected: AnswerVersion
   notice: ReanswerNotice | null
+  /** [F1224-509] a stopped re-answer had already proposed a write */
+  proposed?: boolean
 }
 
 interface Question {
@@ -50,6 +52,10 @@ interface Question {
   text: string
   /** [F1224-416] the line dropped before an answer came */
   unfinished?: boolean
+  /** [F1224-505] stopped before an answer came; never together with unfinished */
+  stopped?: boolean
+  /** [F1224-509] the run had already proposed a write when it was stopped */
+  proposed?: boolean
 }
 
 type Entry = Question | { id: number; role: 'error'; code: string } | Turn
@@ -96,6 +102,11 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const nextId = useRef(1)
   /** Entry id of the question still waiting for its answer. */
   const pendingRef = useRef<number | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  /** [F1224-509] Turn id of the last re-answer asked for. */
+  const retriedRef = useRef('')
+  /** [F1224-509] What each unanswered stop hit, oldest first: a question's entry id or a turn id. */
+  const stoppedRef = useRef<(number | string)[]>([])
   const hasContentRef = useRef(false)
   const runningRef = useRef(false)
   const refreshToday = useRefreshToday()
@@ -119,6 +130,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     setAskingTurn(null)
     setFailed(false)
     pendingRef.current = null
+    stoppedRef.current = []
   }, [])
 
   useEffect(() => {
@@ -140,6 +152,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const onDisconnect = useCallback(() => {
     const pending = pendingRef.current
     pendingRef.current = null
+    stoppedRef.current = []
     runningRef.current = false
     setRunning(false)
     setStep(null)
@@ -164,6 +177,19 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       setSummary(frame.payload)
       refreshToday()
       void refreshApprovals()
+      return
+    }
+    // [F1224-507] The answer to a stop. By now another run may be going, so it
+    // never touches the lock, the step line or the state.
+    if (frame.type === 'runtime.interrupted') {
+      refreshToday()
+      void refreshApprovals()
+      // [F1224-509] the server answers in order: this one is for the oldest stop
+      const target = stoppedRef.current.shift()
+      const { proposal } = frame.payload as Partial<Record<keyof InterruptedPayload, unknown>>
+      if (target === undefined || proposal !== true) return
+      if (typeof target === 'string') patchTurn(target, () => ({ proposed: true }))
+      else setEntries((prev) => prev.map((e) => (e.id === target && e.role === 'user' ? { ...e, proposed: true } : e)))
       return
     }
     // runtime.result
@@ -212,7 +238,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     if (status === 'failed') setFailed(true)
   }, [refreshToday, refreshApprovals, patchTurn, clearTranscript])
 
-  const { status, send, retry, select, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
+  const { status, send, retry, select, interrupt, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
 
   // [F1224-361] the ref, not the redrawn button, is what stops a second click
   const askAgain = (turnId: string) => {
@@ -224,6 +250,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       setRunning(false)
       return
     }
+    retriedRef.current = turnId
     setAskingTurn(turnId)
     patchTurn(turnId, () => ({ notice: null }))
   }
@@ -234,9 +261,34 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     patchTurn(turnId, () => ({ selected: version }))
   }
 
+  // [F1224-504] the ref, not the redrawn button, says whether there is a run to stop
+  // [F1224-505] the screen is unlocked here, without waiting for the server
+  const stop = (byKeyboard: boolean) => {
+    // false: the line is already gone, and the disconnect handling takes it from here
+    if (!runningRef.current || !interrupt()) return
+    const pending = pendingRef.current
+    pendingRef.current = null
+    // [F1224-509] no question waiting means the run is a re-answer
+    stoppedRef.current.push(pending ?? retriedRef.current)
+    runningRef.current = false
+    setRunning(false)
+    setStep(null)
+    // [F1224-508] a stopped re-answer leaves its bubble exactly as before it was asked
+    setAskingTurn(null)
+    setFailed(false)
+    setServerState('READY')
+    // [F1224-506] with an empty draft the button turns disabled and would drop the focus.
+    // Not for pointers: focusing would pop up a phone's keyboard.
+    if (byKeyboard) inputRef.current?.focus()
+    if (pending === null) return
+    setEntries((prev) => prev.map((e) => (e.id === pending && e.role === 'user' ? { ...e, stopped: true } : e)))
+  }
+
   // [F1224-363] no re-answer at or before a turn that proposed a write
   const lastProposal = entries.reduce(
-    (last, e, i) => (e.role === 'assistant' && e.versions.some((v) => v.proposal) ? i : last),
+    (last, e, i) =>
+      // [F1224-509] a proposal that was stopped leaves no version, only the mark
+      e.role !== 'error' && (e.proposed || (e.role === 'assistant' && e.versions.some((v) => v.proposal))) ? i : last,
     -1,
   )
 
@@ -381,6 +433,12 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                   {t('presence.unfinished')}
                 </p>
               )}
+              {/* [F1224-505] */}
+              {entry.role === 'user' && entry.stopped && (
+                <p className="self-end -mt-2 text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                  {t('presence.stopped')}
+                </p>
+              )}
             </Fragment>
           )
         })}
@@ -396,6 +454,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
 
       <div className="flex gap-2 items-end">
         <textarea
+          ref={inputRef}
           aria-label={t('presence.placeholder')}
           placeholder={t('presence.placeholder')}
           value={draft}
@@ -408,6 +467,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         <ComposerAction
           canSend={canSend}
           onSend={submit}
+          canStop={running && status === 'open'}
+          onStop={stop}
         />
       </div>
       <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
