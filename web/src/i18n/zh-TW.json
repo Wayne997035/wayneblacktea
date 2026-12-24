@@ -850,5 +850,12 @@
     "saved": "已儲存",
     "saveFailed": "儲存失敗,你改的內容還在。",
     "loadFailed": "讀取風格設定失敗。"
+  },
+  "voice": {
+    "start": "開始語音對話",
+    "stop": "停止收音",
+    "listening": "麥克風收音中",
+    "permissionDenied": "無法使用麥克風。請在瀏覽器設定允許後再試一次。",
+    "failed": "這一句沒聽清楚,請再說一次。"
   }
 }

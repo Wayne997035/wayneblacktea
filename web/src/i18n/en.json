@@ -852,5 +852,12 @@
     "saved": "Saved",
     "saveFailed": "Could not save. Your changes are still here.",
     "loadFailed": "Could not load the style settings."
+  },
+  "voice": {
+    "start": "Start voice chat",
+    "stop": "Stop listening",
+    "listening": "Microphone is on",
+    "permissionDenied": "The microphone is blocked. Allow it in your browser settings and try again.",
+    "failed": "That did not come through. Please say it again."
   }
 }
