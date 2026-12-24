@@ -897,7 +897,11 @@ func (s *Server) handleListRecentWorkSessions(ctx context.Context, req mcp.CallT
 	args := req.GetArguments()
 
 	repoName := stringArg(args, "repo_name")
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 20
 	}

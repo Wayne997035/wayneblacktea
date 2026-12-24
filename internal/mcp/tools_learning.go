@@ -114,7 +114,11 @@ func (s *Server) handleSubmitReview(ctx context.Context, req mcp.CallToolRequest
 		return errResult, nil
 	}
 
-	ratingVal := int(numberArg(args, "rating"))
+	rawRating, errResult := optionalIntArg(args, "rating") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	ratingVal := int(rawRating)
 	if ratingVal < 1 || ratingVal > 4 {
 		return mcp.NewToolResultError("rating must be between 1 and 4"), nil
 	}

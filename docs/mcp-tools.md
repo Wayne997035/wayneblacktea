@@ -35,6 +35,12 @@ tools can be invoked by name at any time, expanded or not — pinned by
 
 ---
 
+## Integer arguments
+
+Integer arguments must be whole numbers within the 32-bit range. A fractional value is rejected with "<name> must be a whole number" and an out-of-range one with "<name> is out of range"; nothing is truncated or wrapped. A non-numeric value (for example the string "5") gets "<name> must be a number"; an omitted or null value uses the default.
+
+---
+
 ## Permissions matrix
 
 | Tool | Domain | R/W | Significant? | Confirm gate? |
@@ -223,7 +229,7 @@ Returns an **object**, not a bare array: `proposals`, `returned`, `limit`, `offs
 No args. Returns up to 50 due concepts with FSRS state fields.
 
 ### `system_health`
-Optional: `recent_calls` (default 20), `stuck_threshold_hours` (default 4). Returns counts, stuck tasks, forgotten signals.
+Optional: `recent_calls` (default 20), `stuck_threshold_hours` (default 4, values above 168 are treated as 168). Returns counts, stuck tasks, forgotten signals.
 
 Read-only: causes zero DB writes. In `discipline.DeliberatelyExcludedTools` — does not count toward `discipline.drift_count_24h`.
 
@@ -602,7 +608,7 @@ Persists an AI-generated reflection record. Does NOT call an LLM — the caller 
 
 Lists persisted reflection records, ordered by creation time descending.
 
-Optional `type` filter (same enum as `generate_reflection`). Optional `limit` (default 20).
+Optional `type` filter (same enum as `generate_reflection`). Optional `limit` (default 20, values above 100 are treated as 100).
 
 ### `get_latest_reflection`
 
@@ -614,7 +620,7 @@ Returns the most recently created reflection of a given type, or null when none 
 
 Returns recent reflection records that contain detected patterns. Useful for surfacing recurring themes across the last N days.
 
-Optional `days` (default 7).
+Optional `days` (default 7, values above 365 are treated as 365).
 
 ---
 

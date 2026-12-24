@@ -194,7 +194,11 @@ func (s *Server) handleListBehaviorRules(ctx context.Context, req mcp.CallToolRe
 		params.Status = &st
 	}
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 20
 	}

@@ -158,15 +158,37 @@ type reviewHealth struct {
 	Due int `json:"due"`
 }
 
-func (s *Server) handleSystemHealth(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args := req.GetArguments()
-	recentN := int(numberArg(args, "recent_calls"))
+// maxStuckThresholdHours matches analyze_agent_behavior's cap and keeps the
+// Duration built from it from overflowing.
+const maxStuckThresholdHours = 168
+
+// parseSystemHealthArgs reads system_health's two optional integers with
+// their defaults and cap. [F1224-134] [F1224-136]
+func parseSystemHealthArgs(args map[string]any) (recentN, stuckHours int, errResult *mcp.CallToolResult) {
+	rawRecent, errResult := optionalIntArg(args, "recent_calls")
+	if errResult != nil {
+		return 0, 0, errResult
+	}
+	rawStuck, errResult := optionalIntArg(args, "stuck_threshold_hours")
+	if errResult != nil {
+		return 0, 0, errResult
+	}
+	recentN = int(rawRecent)
 	if recentN <= 0 {
 		recentN = 20
 	}
-	stuckHours := int(numberArg(args, "stuck_threshold_hours"))
+	stuckHours = int(rawStuck)
 	if stuckHours <= 0 {
 		stuckHours = 4
+	}
+	return recentN, min(stuckHours, maxStuckThresholdHours), nil
+}
+
+func (s *Server) handleSystemHealth(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	args := req.GetArguments()
+	recentN, stuckHours, errResult := parseSystemHealthArgs(args)
+	if errResult != nil {
+		return errResult, nil
 	}
 
 	repoRoot, _ := findRepoRoot() // ignore error; drift check is advisory

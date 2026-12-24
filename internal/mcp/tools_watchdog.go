@@ -145,7 +145,11 @@ func (s *Server) handleAnalyzeAgentBehavior(ctx context.Context, req mcp.CallToo
 	}
 
 	args := req.GetArguments()
-	stuckHours := int(numberArg(args, "stuck_threshold_hours"))
+	rawStuckHours, errResult := optionalIntArg(args, "stuck_threshold_hours") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	stuckHours := int(rawStuckHours)
 	if stuckHours <= 0 {
 		stuckHours = 4
 	}

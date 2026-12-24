@@ -666,7 +666,11 @@ func (s *Server) handleListRecentOutcomes(ctx context.Context, req mcp.CallToolR
 		), nil
 	}
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 20
 	}
@@ -698,7 +702,11 @@ type failedOutcomeWithEvals struct {
 func (s *Server) handleFindFailedPatterns(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 10
 	}

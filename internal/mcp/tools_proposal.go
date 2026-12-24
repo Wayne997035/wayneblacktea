@@ -355,7 +355,10 @@ func (s *Server) handleProposeProject(ctx context.Context, req mcp.CallToolReque
 		return mcp.NewToolResultError("name, title and area are required"), nil
 	}
 
-	priority := numberArg(args, "priority")
+	priority, errResult := optionalIntArg(args, "priority") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
 	if priority != 0 && (priority < 1 || priority > 5) {
 		return mcp.NewToolResultError("priority must be between 1 and 5"), nil
 	}
@@ -411,9 +414,9 @@ func (s *Server) handleProposeProject(ctx context.Context, req mcp.CallToolReque
 // indistinguishable from a complete one.
 func (s *Server) handleListPendingProposals(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
-	// [F1003-02] optionalIntArg (tools_context.go), not numberArg: a fractional
-	// or non-numeric limit/offset is now REJECTED instead of silently
-	// truncated (F9/U12 bug class) — matches list_active_repos
+	// [F1003-02] optionalIntArg (tools_context.go): a fractional or non-numeric
+	// limit/offset is REJECTED instead of silently truncated (F9/U12 bug
+	// class) — matches list_active_repos
 	// (parseRepoPagingArgs), the one sibling that, like this tool, is not
 	// seam-migrated.
 	rawLimit, errResult := optionalIntArg(args, "limit")

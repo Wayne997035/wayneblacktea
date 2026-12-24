@@ -336,7 +336,11 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 		return mcp.NewToolResultError("query is required"), nil
 	}
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 10
 	}
@@ -393,7 +397,11 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 func (s *Server) handleListKnowledge(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 20
 	}
@@ -401,7 +409,11 @@ func (s *Server) handleListKnowledge(ctx context.Context, req mcp.CallToolReques
 		slog.Warn("list_knowledge limit clamped", "requested", limit, "max", maxKnowledgeListLimit)
 		limit = maxKnowledgeListLimit
 	}
-	offset := int(numberArg(args, "offset"))
+	rawOffset, errResult := optionalIntArg(args, "offset") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	offset := int(rawOffset)
 	if offset < 0 {
 		offset = 0
 	}
