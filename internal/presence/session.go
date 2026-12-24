@@ -1,6 +1,6 @@
 // Package presence implements the text slice of the WBT 3.0 Presence Session:
-// an in-memory Session, an authenticated same-origin WebSocket control channel
-// and the seam that hands a user message (plus the earlier turns of the same
+// an in-memory Session, an authenticated same-origin WebSocket control channel,
+// a stored summary it can be resumed from and the seam that hands a user message (plus the earlier turns of the same
 // conversation) to the runtime. [F1209-29]
 package presence
 
@@ -18,15 +18,17 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
-// Presence states of the text slice. Only these four are entered here.
+// Presence states of the text slice. Only these are entered here.
 const (
-	StatePreparing = "PREPARING"
-	StateReady     = "READY"
-	StateReasoning = "REASONING"
-	StateDegraded  = "DEGRADED"
+	StatePreparing    = "PREPARING"
+	StateReconnecting = "RECONNECTING"
+	StateReady        = "READY"
+	StateReasoning    = "REASONING"
+	StateDegraded     = "DEGRADED"
 )
 
 // Server frame types and result statuses of the wire protocol.
@@ -34,6 +36,8 @@ const (
 	frameState  = "presence.state"
 	frameStep   = "runtime.step"
 	frameResult = "runtime.result"
+	// frameContext carries the summary of a resumed conversation. [F1224-422]
+	frameContext = "context.updated"
 
 	statusRejected = "rejected"
 
@@ -83,6 +87,20 @@ type Session struct {
 	// canRetry says a stronger model is wired, so a finished answer can be
 	// offered for re-answering. [F1224-352]
 	canRetry bool
+
+	// store is where the summary of this conversation is written, nil when it
+	// is not. discarded says the user started over: nothing is written again.
+	store     store.Store
+	workspace *uuid.UUID
+	discarded bool
+	// runs are the newest run outcomes; lateNotes are sentences that arrived
+	// while the session was being torn down.
+	runs      []store.RecentRun
+	lateNotes []string
+	// holder is the page that opened the socket; resumed says the page gets
+	// the summary when it connects. [F1224-424] [F1224-422]
+	holder  uuid.UUID
+	resumed bool
 }
 
 func newSession() *Session {
@@ -117,11 +135,16 @@ func (s *Session) setRetryable(yes bool) {
 	s.mu.Unlock()
 }
 
-// attach binds the upgraded connection and moves PREPARING -> READY.
-func (s *Session) attach(conn *websocket.Conn) {
+// attach binds the upgraded connection and moves PREPARING -> READY. A resumed
+// session first says it is reconnecting and sends its summary. [F1224-422]
+func (s *Session) attach(conn *websocket.Conn, holder uuid.UUID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.conn = conn
+	s.conn, s.holder = conn, holder
+	if s.resumed {
+		s.setStateLocked(StateReconnecting)
+		s.sendLocked(frameContext, s.contextLocked())
+	}
 	s.setStateLocked(StateReady)
 }
 
@@ -264,7 +287,15 @@ func (s *Session) handleSelect(rawID string, version int) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	at := s.turnIndexLocked(id)
+	if at < 0 {
+		return
+	}
+	before := s.history[at].selected
 	s.selectVersionLocked(id, version)
+	if s.history[at].selected != before {
+		s.checkpointLocked() // [F1224-427]
+	}
 }
 
 // safeRun calls the starter and converts a nil starter or a panic into an
@@ -343,8 +374,8 @@ func proposed(run runtime.Run) bool {
 }
 
 // finishRun does, inside ONE critical section: append history (completed only)
-// -> runtime.step per turn -> runtime.result -> presence.state READY -> release
-// the in-flight guard. A user.text sent right after the result waits for this
+// -> store the summary -> runtime.step per turn -> runtime.result ->
+// presence.state READY -> release the in-flight guard. A user.text sent right after the result waits for this
 // lock, so it sees neither a false busy nor a missing history, and its
 // REASONING can never precede this run's READY. [F1209-29] [F1209-31]
 func (s *Session) finishRun(text string, run runtime.Run, err error) {
@@ -360,6 +391,8 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 		p[fieldTurnID], p[fieldVersion] = turnID.String(), 1
 		p[fieldCanReanswer] = s.canRetry && !proposed(run)
 	}
+	s.recordRunLocked(status, run)
+	s.checkpointLocked() // before the result, so what was seen can be resumed
 	s.publishLocked(run, p)
 }
 
@@ -379,6 +412,8 @@ func (s *Session) finishRetry(id uuid.UUID, rawID string, run runtime.Run, err e
 		s.addVersionLocked(id, answerVersion{text: run.FinalOutput, proposal: proposed(run)}) {
 		p[fieldVersion] = 2
 	}
+	s.recordRunLocked(status, run)
+	s.checkpointLocked()
 	s.publishLocked(run, p)
 }
 
@@ -454,26 +489,28 @@ func (h *Hub) SetRetryStarter(starter RunStarter) {
 }
 
 // AppendHistory adds text as one assistant message to the history of the
-// session. It writes no frame. A session that is gone or closed, and a nil Hub,
-// are ignored. [F1224-312]
+// session. It writes no frame. A session that is no longer in memory gets it in
+// its stored row; one with no row, a discarded one and a nil Hub are ignored.
+// [F1224-312] [F1224-425]
 func (h *Hub) AppendHistory(sessionID uuid.UUID, text string) {
 	if h == nil {
 		return
 	}
-	s, ok := h.reg.get(sessionID)
-	if !ok {
+	h.reg.recoveryMu.Lock()
+	defer h.reg.recoveryMu.Unlock()
+	if s, ok := h.reg.get(sessionID); ok {
+		s.addNote(text)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return
-	}
-	s.appendNoteLocked(text)
+	h.appendStored(sessionID, text)
 }
 
 // registry holds the live sessions of one RegisterRoutes call.
 type registry struct {
+	// recoveryMu makes "read the row and register the session" and "append a
+	// sentence" exclude each other. [F1224-425]
+	recoveryMu sync.Mutex
+
 	mu        sync.Mutex
 	sessions  map[uuid.UUID]*Session
 	max       int
@@ -484,15 +521,28 @@ func newRegistry(maxSessions int, reapAfter time.Duration) *registry {
 	return &registry{sessions: make(map[uuid.UUID]*Session), max: maxSessions, reapAfter: reapAfter}
 }
 
-// create adds a PREPARING session and schedules its reaper: a session nobody
-// connected to within reapAfter is removed.
+// create adds a new PREPARING session.
 func (r *registry) create() (*Session, error) {
+	s := newSession()
+	if err := r.add(s); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// add puts s in the registry unless its id is already there, and schedules its
+// reaper: a session nobody connected to within reapAfter is removed.
+// [F1224-424]
+func (r *registry) add(s *Session) error {
 	r.mu.Lock()
+	if _, ok := r.sessions[s.id]; ok {
+		r.mu.Unlock()
+		return errSessionBusy
+	}
 	if len(r.sessions) >= r.max {
 		r.mu.Unlock()
-		return nil, errTooManySessions
+		return errTooManySessions
 	}
-	s := newSession()
 	r.sessions[s.id] = s
 	r.mu.Unlock()
 
@@ -504,7 +554,7 @@ func (r *registry) create() (*Session, error) {
 			r.remove(s.id)
 		}
 	})
-	return s, nil
+	return nil
 }
 
 func (r *registry) get(id uuid.UUID) (*Session, bool) {

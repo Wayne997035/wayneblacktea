@@ -56,8 +56,8 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/runtime/actions` | Session cookie | — | Writes proposed in conversation, waiting for or decided by the user |
 | POST | `/api/runtime/actions/:id/approve` | Session cookie | 30/s | Approve one proposed write and run it |
 | POST | `/api/runtime/actions/:id/reject` | Session cookie | 30/s | Reject one proposed write |
-| POST | `/api/presence/sessions` | Session cookie or X-API-Key | — | Start a chat session |
-| GET | `/api/presence/sessions/:id/control` | Session cookie or X-API-Key | — | WebSocket of that session |
+| POST | `/api/presence/sessions` | Session cookie or X-API-Key | — | Start a chat session, or resume one |
+| GET | `/api/presence/sessions/:id/control` | Session cookie or X-API-Key | — | WebSocket of that session (`?client_id=` UUID of the page) |
 | GET/POST | `/mcp` | X-API-Key | — | HTTP MCP transport (streamable HTTP) |
 
 ---
@@ -227,13 +227,14 @@ All three endpoints need a browser login session. A request carrying only `X-API
 
 ### Chat: re-answering with the stronger model
 
-Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The conversation and its versions live in memory and end with the connection.
+Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The full conversation and its versions live in memory and end with the connection; a short redacted summary is stored and can be resumed (see below).
 
 | Client frame | Payload | Effect |
 |--------------|---------|--------|
 | `user.text` | `{"text": "..."}` | ask a question |
 | `answer.retry` | `{"turn_id": "..."}` | answer that turn again with Claude Sonnet 5.6, from the history before it |
 | `answer.select` | `{"turn_id": "...", "version": 1}` | the version (1 or 2) later turns read; no reply, unknown ids and versions are ignored |
+| `user.new_conversation` | none | deletes this session's stored summary and stops further writes; no reply, close the socket afterwards |
 
 `runtime.result` carries `status`, `text`, `finish_reason`, `error_code`, `run_id` and:
 
@@ -246,6 +247,31 @@ Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The conversati
 | `retry` | true when the result answers `answer.retry` |
 
 Re-answering needs `CLAUDE_API_KEY`; `LLM_FALLBACK_PROVIDERS` does not affect it, and each press is a paid request. A turn can be re-answered once, only among the newest 20, and not when it or a later turn proposed a write. A failed attempt keeps the first answer and can be repeated. `error_code` adds `reanswer_unavailable` (no stronger model, unknown or old turn, two versions already, or a proposal) and `model_refused`; `busy` applies while another answer is running.
+
+### Chat: resuming a conversation
+
+The server stores the last 3 exchanges of a session (redacted, then clipped), up to 4 server sentences on each, and the last 5 run outcomes, for 30 days.
+
+`POST /api/presence/sessions` takes an optional body of at most 1 KB; an empty one starts a new conversation:
+
+```json
+{"resume_id": "UUID", "last_seq": 42, "client_id": "UUID"}
+```
+
+It answers 201 `{"id": "UUID", "resumed": true|false}`. A session that does not exist, is older than 30 days or belongs to another workspace gives a new `id` and `resumed: false`. `client_id` is the one the page put on its WebSocket URL; when it matches the page that holds the session, the old socket is closed and a retry resumes.
+
+| Status | `error` | When |
+|--------|---------|------|
+| 400 | `invalid_request` | bad JSON, `resume_id` not a UUID, `last_seq` outside 0..2^53, more than 1 KB |
+| 409 | `session_already_connected` | the session is connected or being torn down |
+| 429 | `too_many_sessions` | session limit reached |
+| 503 | `recovery_unavailable` | the stored summary could not be read |
+
+A resumed session sends `presence.state` `RECONNECTING`, then `context.updated`, then `READY`:
+
+```json
+{"summary": [{"user": "...", "assistant": "...", "proposal": false}], "recent_runs": [{"run_id": "...", "status": "completed", "finished_at": "RFC3339"}]}
+```
 
 ### Persona: /api/control/persona
 

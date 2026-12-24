@@ -9,9 +9,10 @@ TTL-prune jobs tagged `PrunerSpec{...}` below run through one shared registry â€
 instead of one bespoke method per table; each row's retention/schedule values
 now live in that table's `PrunerSpec` literal under `cmd/server`: in
 `storePrunerSpecs` (`scheduler_jobs.go`), or in `wireScheduler`,
-`pgPrunerSpecs`, `registerWebSessionPruner` and `registerApprovalPruners` (all
-`main.go`) for `discipline_event_m8`, the Postgres-only jobs, `web_session` and
-the two approval tables. References below name the function rather than a line
+`pgPrunerSpecs`, `registerWebSessionPruner`, `registerPresenceSessionPruner`
+and `registerApprovalPruners` (all `main.go`) for `discipline_event_m8`, the
+Postgres-only jobs, `web_session`, `presence_session` and the two approval
+tables. References below name the function rather than a line
 number, because line numbers drift with every edit to those files.
 
 | Table | TTL | Enforcement |
@@ -39,7 +40,7 @@ number, because line numbers drift with every edit to those files.
 | `action_approvals`[^6] | 30 days by `expires_at`, both backends (`PrunerSpec{Name:"action_approval"}` in `pgPrunerSpecs`; `PrunerSpec{Name:"action_approval_sqlite"}` in `registerApprovalPruners`) | `scheduler.runPrune`, job `daily-action_approval-prune` at 05:05 (Postgres) or `daily-action_approval_sqlite-prune` at 05:20 (SQLite) Asia/Taipei |
 | `action_approval_requests` | 30 days by `created_at`, decided or not, both backends; the rows hold the text the user was shown (`PrunerSpec{Name:"action_approval_request"}` in `registerApprovalPruners`) | `scheduler.runPrune`, job `daily-action_approval_request-prune` at 05:15 Asia/Taipei |
 | `web_sessions` | rows expire 30 days after last use and are deleted 24 hours after expiry, both backends (`PrunerSpec{Name:"web_session"}` in `registerWebSessionPruner`) | `scheduler.runPrune`, job `daily-web_session-prune` at 05:10 Asia/Taipei |
-| `presence_sessions` | 30 days by `updated_at`, both backends; the rows hold a short redacted summary of the conversation. Rows are deleted; copies in backups last as long as the database keeps them | `store.Store.PruneOlderThan` (`internal/presence/store`); the daily job is not registered yet and comes with the reconnect change |
+| `presence_sessions` | 30 days by `updated_at`, both backends; the rows hold a short redacted summary of the conversation. Rows are deleted; copies in backups last as long as the database keeps them (`PrunerSpec{Name:"presence_session"}` in `registerPresenceSessionPruner`, `main.go`) | `scheduler.runPrune`, job `daily-presence_session-prune` at 05:25 Asia/Taipei |
 | `attention_mutes` | 30 days after `until`, both backends; a row without an end (dismissed forever) is kept | `today.MuteStore.PruneOlderThan` (`internal/today`); the daily job is not registered yet and comes with the next change |
 
 Decisions are intentionally excluded from decay pruning.

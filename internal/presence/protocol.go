@@ -11,6 +11,9 @@ const (
 	// frameAnswerSelect picks the version of a turn on screen: {turn_id,
 	// version}. It has no response frame. [F1224-350]
 	frameAnswerSelect = "answer.select"
+	// frameNewConversation discards the conversation and its stored summary; no
+	// payload, no response frame. [F1224-426]
+	frameNewConversation = "user.new_conversation"
 )
 
 // Fields runtime.result carries for re-answering.

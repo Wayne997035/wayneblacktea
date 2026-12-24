@@ -35,6 +35,7 @@ import (
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/notion"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
+	presencestore "github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
@@ -157,6 +158,8 @@ func run() error {
 	// [F1224-357] Re-answering with the stronger model; nil without
 	// CLAUDE_API_KEY. Handed over here, before e.Start, as it must be.
 	hub.SetRetryStarter(newReanswerStarter(stores, gateway))
+	// [F1224-428] Conversation summaries, so a reload or a restart resumes.
+	hub.SetRecovery(stores.PresenceSession(), stores.WorkspaceID())
 	// Unauthenticated, minimal LLM status for an external uptime monitor.
 	// MUST be registered on the root `e`, never on `api` (GTD decision 39604c84).
 	registerLLMStatusRoute(e, handlers.llmHealth)
@@ -1164,6 +1167,9 @@ func wireScheduler(
 	if err := registerApprovalPruners(sched, stores); err != nil {
 		return nil, err
 	}
+	if err := registerPresenceSessionPruner(sched, stores.PresenceSession()); err != nil {
+		return nil, err
+	}
 	if pool := stores.PgxPool(); pool != nil {
 		// [F1203-03] register every Postgres-only pruner from the list so the
 		// wiring is testable without a database.
@@ -1187,6 +1193,21 @@ func registerWebSessionPruner(sched *scheduler.Scheduler, sessions websession.St
 		Minute:    10,
 	}); err != nil {
 		return fmt.Errorf("wiring web_session pruner: %w", err)
+	}
+	return nil
+}
+
+// registerPresenceSessionPruner deletes conversation summaries 30 days after
+// their last write, on both backends. [F1224-428]
+func registerPresenceSessionPruner(sched *scheduler.Scheduler, sessions presencestore.Store) error {
+	if err := sched.WithPruner(scheduler.PrunerSpec{
+		Name:      "presence_session",
+		Store:     sessions,
+		Retention: 30 * 24 * time.Hour,
+		Hour:      5,
+		Minute:    25,
+	}); err != nil {
+		return fmt.Errorf("wiring presence_session pruner: %w", err)
 	}
 	return nil
 }

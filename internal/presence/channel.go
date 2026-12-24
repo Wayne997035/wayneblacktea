@@ -15,6 +15,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
 )
 
 // Limits of the control channel (spec sprint-talk-c "Limits"). [F1209-30]
@@ -70,6 +71,13 @@ type Config struct {
 	PingInterval time.Duration
 	ReadTimeout  time.Duration
 	MaxConnAge   time.Duration
+
+	// Store keeps the conversation summaries so a session can be resumed. nil
+	// means nothing is read or written. A server that already registered the
+	// routes hands it over with Hub.SetRecovery. [F1224-428]
+	Store store.Store
+	// WorkspaceID scopes every read and write of Store.
+	WorkspaceID *uuid.UUID
 
 	// Credential returns the credential of a handshake request. Required:
 	// RegisterRoutes panics on nil, there is no "unrestricted" default.
@@ -137,14 +145,6 @@ func originAllowed(r *http.Request, allowed []string) bool {
 	return apimw.OriginAllowed(origin, allowed)
 }
 
-func (h *handler) create(c echo.Context) error {
-	s, err := h.reg.create()
-	if err != nil {
-		return c.JSON(http.StatusTooManyRequests, map[string]string{"error": "too_many_sessions"})
-	}
-	return c.JSON(http.StatusCreated, map[string]string{"id": s.id.String()})
-}
-
 func (h *handler) control(c echo.Context) error {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -177,7 +177,7 @@ func (h *handler) control(c echo.Context) error {
 		slog.Warn("presence: upgrade refused", "session", s.id, "err", err)
 		return nil
 	}
-	h.serve(s, conn, cred)
+	h.serve(s, conn, cred, parseClientID(c.QueryParam("client_id")))
 	return nil
 }
 
@@ -219,19 +219,21 @@ type userTextPayload struct {
 }
 
 // serve owns one connection until it ends, then tears everything down: the
-// session is marked DEGRADED and removed, the run context is cancelled and the
-// keepalive and run goroutines are awaited. [F1209-29] [F1209-30]
-func (h *handler) serve(s *Session, conn *websocket.Conn, cred Credential) {
+// session is marked DEGRADED, the run context is cancelled, the keepalive and
+// run goroutines are awaited and only then is the session removed, so a resume
+// cannot read the row before the cancelled run is stored. [F1209-29]
+// [F1209-30] [F1224-424]
+func (h *handler) serve(s *Session, conn *websocket.Conn, cred Credential, holder uuid.UUID) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	defer func() {
 		s.markClosed()
-		h.reg.remove(s.id)
 		cancel()
 		if err := conn.Close(); err != nil {
 			slog.Debug("presence: close", "session", s.id, "err", err)
 		}
 		wg.Wait()
+		h.reg.remove(s.id)
 	}()
 
 	conn.SetReadLimit(maxFrameBytes)
@@ -244,7 +246,7 @@ func (h *handler) serve(s *Session, conn *websocket.Conn, cred Credential) {
 	})
 
 	s.setRetryable(h.cfg.Retry != nil)
-	s.attach(conn)
+	s.attach(conn, holder)
 
 	wg.Add(1)
 	go func() {
@@ -303,6 +305,12 @@ func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok b
 		}
 		return func(context.Context, *sync.WaitGroup) bool {
 			s.handleSelect(p.TurnID, p.Version)
+			return false
+		}, true
+	case frameNewConversation:
+		// The payload is not read: only the sender's own session is discarded.
+		return func(context.Context, *sync.WaitGroup) bool {
+			s.discard()
 			return false
 		}, true
 	default:
