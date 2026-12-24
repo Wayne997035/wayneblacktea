@@ -82,6 +82,7 @@ type Session struct {
 	history   []historyEntry // [F1224-350]
 	inFlight  bool
 	run       *runHandle // of the run in progress, nil otherwise
+	sent      *sentAnswer
 	connected bool
 	closed    bool
 	conn      *websocket.Conn
@@ -224,6 +225,9 @@ func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter Ru
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A new request, refused or not, ends what a stop could take back. While a
+	// run is in flight there is no mark, so a busy refusal changes nothing.
+	s.sent = nil
 	if trimmed == "" || utf8.RuneCountInString(text) > maxTextRunes {
 		s.rejectLocked(errCodeInvalidText)
 		return false
@@ -253,6 +257,7 @@ func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter Ru
 func (s *Session) handleRetry(ctx context.Context, wg *sync.WaitGroup, starter RunStarter, rawID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sent = nil // as in handleText
 	if s.inFlight {
 		s.rejectRetryLocked(rawID, errCodeBusy)
 		return false
@@ -397,6 +402,7 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 		turnID := s.appendTurnLocked(text, answerVersion{text: run.FinalOutput, proposal: proposed(run)})
 		p[fieldTurnID], p[fieldVersion] = turnID.String(), 1
 		p[fieldCanReanswer] = s.canRetry && !proposed(run)
+		s.sent = &sentAnswer{turnID: turnID, version: 1} // [F1224-499]
 	}
 	s.recordRunLocked(status, run)
 	s.checkpointLocked() // before the result, so what was seen can be resumed
@@ -422,6 +428,7 @@ func (s *Session) finishRetry(id uuid.UUID, rawID string, run runtime.Run, err e
 	if status == string(runtime.StatusCompleted) &&
 		s.addVersionLocked(id, answerVersion{text: run.FinalOutput, proposal: proposed(run)}) {
 		p[fieldVersion] = 2
+		s.sent = &sentAnswer{turnID: id, version: 2} // [F1224-499]
 	}
 	s.recordRunLocked(status, run)
 	s.checkpointLocked()

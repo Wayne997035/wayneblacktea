@@ -27,6 +27,8 @@ const frameInterrupted = "runtime.interrupted"
 const (
 	// outcomeCancelled stopped the run in progress.
 	outcomeCancelled = "cancelled"
+	// outcomeRetracted took an answer already sent out of the history.
+	outcomeRetracted = "retracted"
 	// outcomeNone took nothing away.
 	outcomeNone = "none"
 )

@@ -205,6 +205,19 @@ func TestPresenceInterrupt_Idempotent(t *testing.T) {
 		wantAck(t, conn, "none", false)
 		expectNoFrame(t, conn)
 	})
+	t.Run("twice after two answers", func(t *testing.T) {
+		rec := &recorder{fn: echoAnswers}
+		env := newEnv(t, Config{Starter: rec})
+		conn, _ := env.mustConnect()
+		ask(t, conn, "q1")
+		ask(t, conn, "q2")
+		sendInterrupt(t, conn)
+		sendInterrupt(t, conn)
+		wantAck(t, conn, "retracted", false)
+		wantAck(t, conn, "none", false)
+		ask(t, conn, "q3")
+		wantHistory(t, rec.history(3), userMsg("q1"), botMsg("a1"))
+	})
 }
 
 // [F1224-498] A message sent right behind the stop is admitted, runs alone and
@@ -302,4 +315,189 @@ func TestPresenceInterrupt_DoesNotTouch(t *testing.T) {
 	if n := cred.touched(); n != 0 {
 		t.Fatalf("touches = %d, want 0", n)
 	}
+}
+
+// [F1224-499] An answer already sent is taken out of the history when the user
+// stops before seeing it; the sentences after it stay.
+func TestPresenceInterrupt_RetractsSentResult(t *testing.T) {
+	t.Run("the turn", func(t *testing.T) {
+		rec := &recorder{fn: echoAnswers}
+		env := newEnv(t, Config{Starter: rec})
+		conn, _ := env.mustConnect()
+		ask(t, conn, "q1")
+		sendInterrupt(t, conn)
+		wantAck(t, conn, "retracted", false)
+		ask(t, conn, "q2")
+		wantHistory(t, rec.history(2))
+	})
+	t.Run("a sentence appended after it stays", func(t *testing.T) {
+		rec := &recorder{fn: echoAnswers}
+		env := newEnv(t, Config{Starter: rec})
+		conn, id := env.mustConnect()
+		ask(t, conn, "q1")
+		env.hub.AppendHistory(uuid.MustParse(id), "approved")
+		sendInterrupt(t, conn)
+		wantAck(t, conn, "retracted", false)
+		ask(t, conn, "q2")
+		wantHistory(t, rec.history(2), botMsg("approved"))
+	})
+}
+
+// [F1224-499] After a refused or unanswered request there is nothing to take
+// back: the turn before it stays.
+func TestPresenceInterrupt_RejectedDoesNotRetractPrevious(t *testing.T) {
+	cases := map[string]func(t *testing.T, conn *websocket.Conn){
+		"text too long": func(t *testing.T, conn *websocket.Conn) {
+			t.Helper()
+			sendText(t, conn, strings.Repeat("a", maxTextRunes+1))
+			wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeInvalidText})
+		},
+		"refused retry": func(t *testing.T, conn *websocket.Conn) {
+			t.Helper()
+			refused(t, conn, uuid.NewString(), errCodeReanswerUnavailable)
+		},
+		"failed run": func(t *testing.T, conn *websocket.Conn) {
+			t.Helper()
+			wantResult(t, ask(t, conn, "boom"), map[string]any{"status": "failed"})
+		},
+	}
+	for name, then := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{fn: func(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
+				if name == "failed run" && n == 2 {
+					return runtime.Run{Status: runtime.StatusFailed}, nil
+				}
+				return completedRun("a1", 1), nil
+			}}
+			env := newEnv(t, Config{Starter: rec})
+			conn, _ := env.mustConnect()
+			ask(t, conn, "q1")
+			then(t, conn)
+			sendInterrupt(t, conn)
+			wantAck(t, conn, "none", false)
+			ask(t, conn, "q2")
+			wantHistory(t, rec.history(rec.calls()), userMsg("q1"), botMsg("a1"))
+		})
+	}
+}
+
+// [F1224-499] Stopping a re-answer leaves the first answer selected and it can
+// be asked for again, whether or not the model heeded the stop.
+func TestPresenceInterrupt_RetryKeepsOriginal(t *testing.T) {
+	for _, deaf := range []bool{false, true} {
+		name := "the model stops"
+		if deaf {
+			name = "the model completes anyway"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newHeld()
+			normal := &recorder{fn: echoAnswers}
+			strong := &scripted{fn: func(ctx context.Context, n int) (runtime.Run, error) {
+				switch {
+				case n > 1:
+					return completedRun("s2", 1), nil
+				case deaf:
+					return h.deaf(ctx, completedRun("s1", 1))
+				default:
+					return h.stoppable(ctx)
+				}
+			}}
+			env := newEnv(t, Config{Starter: normal, Retry: strong})
+			conn, _ := env.mustConnect()
+			id := ask(t, conn, "q1").str("turn_id")
+
+			startRun(t, conn, h, func() { sendRetry(t, conn, id) })
+			if deaf {
+				stopDeaf(t, conn, h, false)
+			} else {
+				sendInterrupt(t, conn)
+				stopped(t, conn, false)
+			}
+			ask(t, conn, "q2")
+			wantHistory(t, normal.history(2), userMsg("q1"), botMsg("a1"))
+			wantResult(t, retryTurn(t, conn, id), map[string]any{"version": 2, "text": "s2"})
+		})
+	}
+}
+
+// [F1224-499] A re-answer already sent is removed: the first answer is selected
+// again and can be re-answered.
+func TestPresenceInterrupt_RetractsRetryVersion(t *testing.T) {
+	normal, _, conn := twoModels(t)
+	id := ask(t, conn, "q1").str("turn_id")
+	retryTurn(t, conn, id)
+	sendInterrupt(t, conn)
+	wantAck(t, conn, "retracted", false)
+	ask(t, conn, "q2")
+	wantHistory(t, normal.history(2), userMsg("q1"), botMsg("a1"))
+	wantResult(t, retryTurn(t, conn, id), map[string]any{"version": 2, "text": "s2"})
+}
+
+// [F1224-497] A stop and a completion in either order, and at once: one answer
+// each, and the turn is never remembered.
+func TestPresenceInterrupt_RaceWithFinish(t *testing.T) {
+	var current atomic.Pointer[held]
+	starter := &scripted{fn: func(ctx context.Context, _ int) (runtime.Run, error) {
+		h := current.Load()
+		if h == nil {
+			return completedRun("probe", 1), nil
+		}
+		return h.deaf(ctx, completedRun("A", 1))
+	}}
+	env := newEnv(t, Config{Starter: starter})
+	conn, _ := env.mustConnect()
+
+	const rounds = 50
+	for i := range rounds {
+		h := newHeld()
+		current.Store(h)
+		startRun(t, conn, h, func() { sendText(t, conn, "q") })
+		switch i % 3 {
+		case 0: // the stop first
+			stopDeaf(t, conn, h, false)
+		case 1: // the completion first
+			h.release <- struct{}{}
+			wantResult(t, resultOf(t, readRun(t, conn)), map[string]any{"text": "A"})
+			sendInterrupt(t, conn)
+			wantAck(t, conn, "retracted", false)
+		default:
+			raceStop(t, conn, h)
+		}
+		wantHistory(t, starter.history(i+1))
+	}
+	current.Store(nil)
+	ask(t, conn, "probe")
+	wantHistory(t, starter.history(rounds+1))
+}
+
+// raceStop releases the run and sends the stop at once, then reads up to the
+// answer: cancelled or retracted are both right.
+func raceStop(t *testing.T, conn *websocket.Conn, h *held) {
+	t.Helper()
+	var wg sync.WaitGroup
+	var werr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		h.release <- struct{}{}
+	}()
+	go func() {
+		defer wg.Done()
+		werr = conn.WriteMessage(websocket.TextMessage, []byte(wireInterrupt))
+	}()
+	wg.Wait()
+	if werr != nil {
+		t.Fatalf("write: %v", werr)
+	}
+	for range 5 {
+		f := readFrame(t, conn)
+		if f.Type != wireInterrupted {
+			continue
+		}
+		if o := f.str("outcome"); o != "cancelled" && o != "retracted" {
+			t.Fatalf("outcome = %s", f.raw)
+		}
+		return
+	}
+	t.Fatal("no answer to the stop")
 }
