@@ -838,4 +838,64 @@ describe('ChatView voice', () => {
     expect(sent()[sent().length - 1]).toEqual({ type: 'user.text', payload: { text: '還有明天的' } })
     expect(interrupts()).toHaveLength(1)
   })
+
+  // [F1224-522] a cough must not cancel an answer that was long in coming
+  it('noise keeps the run', async () => {
+    const cases: [string, () => Promise<void>][] = [
+      [
+        'a short sound',
+        async () => {
+          await sound(0.5, 200)
+          await sound(0, 1600)
+          expect(transcriptions()).toHaveLength(0)
+        },
+      ],
+      [
+        'no words heard',
+        async () => {
+          await say('')
+          expect(transcriptions()).toHaveLength(1)
+        },
+      ],
+      [
+        'transcription failed',
+        async () => {
+          transcription = () => Promise.reject(new Error('502'))
+          await utter()
+          expect(screen.getByRole('alert')).toHaveTextContent(en.voice.failed)
+        },
+      ],
+      [
+        'echo',
+        async () => {
+          await say('第一句。')
+          expect(transcriptions()).toHaveLength(1)
+        },
+      ],
+    ]
+    for (const [name, noise] of cases) {
+      FakeWebSocket.reset()
+      seq = 0
+      localStorage.clear()
+      vi.mocked(apiFetch).mockClear()
+      browser.uttered = []
+      const view = await setup()
+      await press()
+      // the echo needs an earlier answer that is still being read
+      if (name === 'echo') await exchange({ text: THREE })
+      enter('下一句')
+      const before = sent().length
+      await noise()
+
+      expect(interrupts(), name).toHaveLength(0)
+      expect(screen.getByRole('button', { name: en.presence.stop }), name).toBeInTheDocument()
+      expect(sent(), name).toHaveLength(before)
+      expect(textbox().value, name).toBe('')
+
+      await reply({ text: '等到了' })
+      expect(screen.getByText('等到了'), name).toBeInTheDocument()
+      expect(browser.spoken()[browser.spoken().length - 1], name).toBe('等到了')
+      view.unmount()
+    }
+  })
 })
