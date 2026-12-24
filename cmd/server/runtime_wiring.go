@@ -83,7 +83,7 @@ func buildRuntime(
 		ContextAssembler: assembler,
 		WorkSessionStore: stores.WorkSession(),
 		Capabilities:     invoker, // [F1224-232]
-	}, store), sqliteRecorder
+	}, store).WithPersonaStore(stores.Persona()), sqliteRecorder // [F1224-377]
 }
 
 // wireCapabilities builds the Capability Gateway with list_recent_decisions,

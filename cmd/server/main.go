@@ -160,6 +160,8 @@ func run() error {
 	mutationRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))
 	registerSessionRoutes(e, api, handlers.authSession, mutationRL)
 	registerApprovalRoutes(api, newApprovalHandler(gateway, hub), mutationRL)
+	// [F1224-377] No LLM key needed: the settings are stored either way.
+	registerPersonaRoutes(api, handler.NewPersonaHandler(stores.Persona()), mutationRL)
 
 	api.GET("/context/today", handlers.ctx.GetTodayContext)
 	registerTodayRoutes(e, api, handler.NewTodayHandler(progress))
@@ -387,6 +389,13 @@ func registerApprovalRoutes(api *echo.Group, h *handler.ApprovalHandler, mutatio
 	api.GET("/runtime/actions", h.List)
 	api.POST("/runtime/actions/:id/approve", h.Approve, mutationRL)
 	api.POST("/runtime/actions/:id/reject", h.Reject, mutationRL)
+}
+
+// registerPersonaRoutes adds the read and replace of the persona to the
+// authenticated group; the replace is rate-limited. [F1224-377]
+func registerPersonaRoutes(api *echo.Group, h *handler.PersonaHandler, mutationRL echo.MiddlewareFunc) {
+	api.GET("/control/persona", h.Get)
+	api.PUT("/control/persona", h.Put, mutationRL)
 }
 
 // registerGTDDeleteRoutes adds the hard-delete endpoints to the authenticated
