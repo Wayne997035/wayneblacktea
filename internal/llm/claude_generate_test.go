@@ -10,7 +10,11 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
 // genCapture records every request body a mock Anthropic server receives.
@@ -400,4 +404,74 @@ func TestClaudeProvider_Generate_EmptyMaxTokensWarnsOnce(t *testing.T) {
 			t.Errorf("WARN count = %d, want 0", n)
 		}
 	})
+}
+
+// A refusal is HTTP 200; its partial text and tool calls are dropped and its
+// usage is still reported. [F1224-355]
+func TestClaudeGenerate_Refusal(t *testing.T) {
+	cases := map[string][]map[string]any{
+		"with partial text and a tool call": {
+			{"type": "text", "text": "partial words"},
+			{"type": "tool_use", "id": "t1", "name": "create_task", "input": map[string]any{}},
+		},
+		"with no content": {},
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv, _ := newGenServer(t, http.StatusOK, genResponse(content, "refusal"))
+			c := newCappedClaudeClient(srv.URL)
+			res, err := c.Generate(context.Background(), GenerateRequest{User: "q"})
+			var retry *Retryable
+			if !errors.As(err, &retry) || retry.Reason != "refusal" || res.ErrorClass != "refusal" {
+				t.Fatalf("err = %v, class = %q, want refusal", err, res.ErrorClass)
+			}
+			if res.Text != "" || len(res.ToolCalls) != 0 {
+				t.Errorf("refused output leaked: text=%q tools=%v", res.Text, res.ToolCalls)
+			}
+			if res.StopReason != "refusal" || res.Usage != (Usage{InputTokens: 11, OutputTokens: 7}) {
+				t.Errorf("stop=%q usage=%+v", res.StopReason, res.Usage)
+			}
+		})
+	}
+}
+
+// The strong client sends one request however the server fails; the default
+// client resends, which shows the count can tell them apart. [F1224-354]
+func TestClaudeStrong_NoSDKRetry(t *testing.T) {
+	for name, tc := range map[string]struct {
+		disable bool
+		want    int32
+	}{
+		"retries disabled":        {true, 1},
+		"default client (control)": {false, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.Header().Set("Retry-After-Ms", "1")
+				w.WriteHeader(529)
+			}))
+			defer srv.Close()
+			c := newClaudeClientOpts(ClaudeConfig{APIKey: "test-key", DisableRetries: tc.disable},
+				StrongClaudeModel, option.WithBaseURL(srv.URL))
+			if _, err := c.Generate(context.Background(), GenerateRequest{User: "q"}); err == nil {
+				t.Fatal("Generate succeeded against a 529 server")
+			}
+			if got := hits.Load(); got != tc.want {
+				t.Errorf("server received %d requests, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// Timeout bounds one call; zero keeps the 30s default, also for a client built
+// around an SDK client. [F1224-354]
+func TestClaudeClient_CallTimeout(t *testing.T) {
+	short := newClaudeClientOpts(ClaudeConfig{APIKey: "k", Timeout: time.Minute}, StrongClaudeModel)
+	def := newClaudeClientOpts(ClaudeConfig{APIKey: "k"}, DefaultClaudeModel)
+	bare := NewClaudeClientWithSDK(nil, "")
+	if short.callTimeout() != time.Minute || def.callTimeout() != 30*time.Second || bare.callTimeout() != 30*time.Second {
+		t.Errorf("timeouts = %v %v %v", short.callTimeout(), def.callTimeout(), bare.callTimeout())
+	}
 }
