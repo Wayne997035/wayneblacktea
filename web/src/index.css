@@ -191,6 +191,7 @@ body {
 
 /* Dialog reset */
 dialog {
+  margin: auto; /* [F1224-160] preflight zeroes the margin that centres it */
   border: none;
   padding: 0;
   background: transparent;

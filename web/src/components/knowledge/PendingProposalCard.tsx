@@ -1,5 +1,7 @@
 import { useRef } from 'react'
+import i18n from 'i18next'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import type { PendingProposal, ProposalStatus } from '../../types/api'
 import { SourceBadge } from './SourceBadge'
 import type { SourceType } from './SourceBadge'
@@ -28,11 +30,13 @@ function toSourceType(raw: string | undefined): SourceType {
 function formatRelativeTime(dateStr: string): string {
   const diff = Date.now() - new Date(dateStr).getTime()
   const minutes = Math.floor(diff / 60_000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes} min ago`
+  // [F1224-163]
+  if (minutes < 1) return i18n.t('common.justNow')
+  const rtf = new Intl.RelativeTimeFormat(uiLocale(), { numeric: 'always', style: 'narrow' })
+  if (minutes < 60) return rtf.format(-minutes, 'minute')
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
+  if (hours < 24) return rtf.format(-hours, 'hour')
+  return rtf.format(-Math.floor(hours / 24), 'day')
 }
 
 export function PendingProposalCard({
@@ -181,7 +185,9 @@ export function PendingProposalCard({
             {proposal.payload.tags.map((tag) => (
               <span
                 key={tag}
-                className="text-label rounded-full px-2 py-0.5"
+                // [F1224-165] a long tag without spaces is clipped inside the card; hover shows it all
+                className="text-label rounded-full px-2 py-0.5 truncate max-w-full"
+                title={`#${tag}`}
                 style={{
                   background: 'var(--color-bg-hover)',
                   color: 'var(--color-text-muted)',
@@ -199,7 +205,7 @@ export function PendingProposalCard({
             className="text-caption mb-2"
             style={{ color: 'var(--color-text-muted)' }}
           >
-            {effectiveStatus === 'accepted' ? 'Accepted' : 'Rejected'} {formatRelativeTime(resolvedAt)}
+            {t(effectiveStatus === 'accepted' ? 'proposals.statusBadge.accepted' : 'proposals.statusBadge.rejected')} {formatRelativeTime(resolvedAt)}
           </p>
         )}
 

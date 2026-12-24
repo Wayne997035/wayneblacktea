@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../utils/locale'
 import { useLearningHistory } from '../hooks/useLearningHistory'
 import { useLearningStats } from '../hooks/useLearningStats'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
@@ -110,7 +111,7 @@ function StatsBar({ totalReviews, streakDays, mastered, totalConcepts, isLoading
 
   const stats = [
     { label: t('learningHistory.statsTotal'), value: totalReviews ?? '—' },
-    { label: t('learningHistory.statsStreak'), value: streakDays !== null ? `${streakDays}d` : '—' },
+    { label: t('learningHistory.statsStreak'), value: streakDays !== null ? t('learningHistory.streakDays', { days: streakDays }) : '—' }, // [F1224-163]
     {
       label: t('learningHistory.statsMastered'),
       value: mastered !== null && totalConcepts !== null ? `${mastered}/${totalConcepts}` : '—',
@@ -258,7 +259,7 @@ function ConceptCard({ item }: ConceptCardProps) {
   const style = STATUS_STYLES[item.status]
 
   const nextReviewStr = item.next_review_at
-    ? new Date(item.next_review_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    ? new Date(item.next_review_at).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
     : null
 
   const firstDate = item.first_reviewed_at ? new Date(item.first_reviewed_at) : null

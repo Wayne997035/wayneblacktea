@@ -1,5 +1,6 @@
 import { Zap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import { EmptyState } from '../ui/EmptyState'
 import type { SessionHandoff } from '../../types/api'
 
@@ -8,7 +9,7 @@ interface HandoffCardProps {
 }
 
 function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, {
+  return new Date(dateStr).toLocaleDateString(uiLocale(), {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',

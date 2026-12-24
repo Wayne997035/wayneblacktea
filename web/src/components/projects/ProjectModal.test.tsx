@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import i18next from 'i18next'
+import { apiFetch } from '../../lib/api'
 import { ProjectModal } from './ProjectModal'
 import { useToastStore } from '../../stores/toastStore'
 import type { Goal, Project } from '../../types/api'
@@ -11,7 +13,9 @@ const updateMutateAsync = vi.fn()
 const useCreateProjectMock = vi.fn()
 const useUpdateProjectMock = vi.fn()
 
-vi.mock('../../hooks/useProjects', () => ({
+// Delete goes through the real hook so the assertions land on fetch.
+vi.mock('../../hooks/useProjects', async (importOriginal) => ({
+  useDeleteProject: (await importOriginal<Record<string, unknown>>()).useDeleteProject,
   useCreateProject: () => useCreateProjectMock(),
   useUpdateProject: () => useUpdateProjectMock(),
 }))
@@ -276,5 +280,192 @@ describe('ProjectModal — Edit mode', () => {
     const select = screen.getByLabelText(/^Status/i, { selector: 'select' }) as HTMLSelectElement
     const options = Array.from(select.options).map((o) => o.value)
     expect(options).toEqual(['active', 'on_hold', 'completed', 'archived'])
+  })
+})
+
+// ---- delete ----
+
+interface FetchCall {
+  method: string
+  url: string
+}
+
+/** Stubs fetch and records calls; `onDelete` answers the DELETE request. */
+function stubFetch(onDelete: () => Promise<Response>): FetchCall[] {
+  const calls: FetchCall[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      calls.push({ method, url })
+      if (method === 'DELETE') return onDelete()
+      return Promise.resolve(new Response('[]', { status: 200 }))
+    }),
+  )
+  return calls
+}
+
+const deleted = () => Promise.resolve(new Response('{"deleted":true}', { status: 200 }))
+const rejected = (status: number, error: string) => () =>
+  Promise.resolve(new Response(JSON.stringify({ error }), { status }))
+const never = () => new Promise<Response>(() => {})
+
+/** Active list and detail queries, so refetches are visible as GETs. They are
+ *  separate components: the detail one must not re-render with the list, just
+ *  as the detail page is gone after onDeleted. */
+function ProjectListQuery() {
+  useQuery({ queryKey: ['projects'], queryFn: () => apiFetch('/api/projects') })
+  return null
+}
+
+function ProjectDetailQuery() {
+  useQuery({
+    queryKey: ['projects', sampleProject.id],
+    queryFn: () => apiFetch(`/api/projects/${sampleProject.id}`),
+  })
+  return null
+}
+
+function renderForDelete(onDeleted?: () => void) {
+  const onClose = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <ProjectListQuery />
+      <ProjectDetailQuery />
+      <ProjectModal entity={sampleProject} goals={sampleGoals} onClose={onClose} onDeleted={onDeleted} />
+    </QueryClientProvider>,
+  )
+  return { onClose }
+}
+
+const deletes = (calls: FetchCall[]) => calls.filter((c) => c.method === 'DELETE')
+const reads = (calls: FetchCall[], path: string) =>
+  calls.filter((c) => c.method === 'GET' && c.url.endsWith(path)).length
+const DETAIL = `/api/projects/${sampleProject.id}`
+
+describe('ProjectModal — delete', () => {
+  beforeEach(() => {
+    useToastStore.setState({ toasts: [] })
+  })
+
+  afterEach(async () => {
+    vi.unstubAllGlobals()
+    await i18next.changeLanguage('en')
+  })
+
+  // [F1224-167]
+  it('deletes project after confirm', async () => {
+    const calls = stubFetch(deleted)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    const { onClose } = renderForDelete()
+
+    await user.click(screen.getByRole('button', { name: 'Delete project' }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(sampleProject.title))
+    expect(deletes(calls)).toEqual([{ method: 'DELETE', url: DETAIL }])
+    await waitFor(() => expect(reads(calls, '/api/projects')).toBe(2))
+    expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['Project deleted'])
+    expect(updateMutateAsync).not.toHaveBeenCalled()
+    expect(createMutateAsync).not.toHaveBeenCalled()
+  })
+
+  // [F1224-167]
+  it('cancel keeps project', async () => {
+    const calls = stubFetch(deleted)
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    const { onClose } = renderForDelete()
+
+    await user.click(screen.getByRole('button', { name: 'Delete project' }))
+
+    expect(deletes(calls)).toEqual([])
+    expect(onClose).not.toHaveBeenCalled()
+    expect(updateMutateAsync).not.toHaveBeenCalled()
+    expect(createMutateAsync).not.toHaveBeenCalled()
+  })
+
+  // [F1224-167]
+  it('shows blocked message', async () => {
+    await i18next.changeLanguage('zh-TW')
+    stubFetch(rejected(409, 'project has tasks'))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    const { onClose } = renderForDelete()
+
+    await user.click(screen.getByRole('button', { name: '刪除專案' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '這個專案底下還有任務(含已完成),請先刪除任務;若只是結束專案,請把狀態改為封存。',
+    )
+    expect(screen.getByRole('dialog')).toHaveAttribute('open')
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  // [F1224-167]
+  it('hides delete in create mode', () => {
+    renderCreateModal()
+    expect(screen.queryByRole('button', { name: 'Delete project' })).toBeNull()
+  })
+
+  // [F1224-167]
+  it('calls onDeleted', async () => {
+    const calls = stubFetch(deleted)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onDeleted = vi.fn()
+    const user = userEvent.setup()
+    renderForDelete(onDeleted)
+    await waitFor(() => expect(reads(calls, DETAIL)).toBe(1))
+
+    await user.click(screen.getByRole('button', { name: 'Delete project' }))
+
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(reads(calls, '/api/projects')).toBe(2))
+    expect(reads(calls, DETAIL)).toBe(1)
+  })
+
+  // [F1224-167]
+  it('disables actions while deleting', async () => {
+    const calls = stubFetch(never)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    renderForDelete()
+    await user.type(screen.getByLabelText(/Title/i, { selector: 'input' }), '!')
+    const save = screen.getByRole('button', { name: 'Save changes' })
+    const remove = screen.getByRole('button', { name: 'Delete project' })
+    expect(save).toBeEnabled()
+
+    await user.click(remove)
+
+    await waitFor(() => expect(remove).toBeDisabled())
+    expect(save).toBeDisabled()
+    await user.click(remove)
+    expect(deletes(calls)).toHaveLength(1)
+    expect(updateMutateAsync).not.toHaveBeenCalled()
+  })
+
+  // [F1224-167]
+  it('disables delete while saving', () => {
+    useUpdateProjectMock.mockReturnValue({ mutateAsync: updateMutateAsync, isPending: true })
+    stubFetch(deleted)
+    renderForDelete()
+    expect(screen.getByRole('button', { name: 'Delete project' })).toBeDisabled()
+  })
+
+  // [F1224-167]
+  it('refetches after failed delete', async () => {
+    await i18next.changeLanguage('zh-TW')
+    const calls = stubFetch(rejected(404, 'project not found'))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    renderForDelete()
+    await waitFor(() => expect(reads(calls, '/api/projects')).toBe(1))
+
+    await user.click(screen.getByRole('button', { name: '刪除專案' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('刪除失敗,請重試。')
+    await waitFor(() => expect(reads(calls, '/api/projects')).toBe(2))
   })
 })

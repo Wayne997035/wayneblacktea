@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../lib/api'
-import type { Project, ProjectStatus } from '../types/api'
+import type { DeleteResponse, Project, ProjectStatus } from '../types/api'
+import { invalidateDecisionLists } from './useDecisions'
 
 /**
  * Status filter passed to GET /api/projects.
@@ -84,6 +85,26 @@ export function useUpdateProject() {
       void queryClient.invalidateQueries({ queryKey: ['projects'] })
       void queryClient.invalidateQueries({ queryKey: ['projects', id] })
       void queryClient.invalidateQueries({ queryKey: ['context', 'today'] })
+    },
+  })
+}
+
+// [F1224-167]
+export function useDeleteProject() {
+  const queryClient = useQueryClient()
+  return useMutation<DeleteResponse, Error, string>({
+    mutationFn: (id) => apiFetch<DeleteResponse>(`/api/projects/${id}`, { method: 'DELETE' }),
+    onSuccess: (_data, id) => {
+      // Drop the deleted project's own queries first, so the ['projects']
+      // invalidation below does not refetch them into a 404.
+      queryClient.removeQueries({ queryKey: ['projects', id] })
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+      void queryClient.invalidateQueries({ queryKey: ['context', 'today'] })
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      void queryClient.invalidateQueries({ queryKey: ['knowledge'] })
+      invalidateDecisionLists(queryClient)
     },
   })
 }

@@ -1,11 +1,14 @@
 import { useMemo } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import { PriorityDot } from '../ui/PriorityDot'
 import { StatusBadge } from '../ui/StatusBadge'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { ImportanceBadge } from './ImportanceBadge'
 import { useDecisions } from '../../hooks/useDecisions'
+import { useDeleteTask } from '../../hooks/useTasks'
+import { useToastStore } from '../../stores/toastStore'
 import { safeHref } from '../../lib/safeHref'
 import type { Task, Project, ProjectStatus } from '../../types/api'
 
@@ -25,18 +28,19 @@ interface TaskRowProps {
 }
 
 function formatDueDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(dateStr).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
 }
 
 function isPastDue(dateStr: string): boolean {
   return new Date(dateStr) < new Date()
 }
 
-function toDisplayStatus(status: string): ProjectStatus {
+// [F1224-161] A pending task has its own label; it is not "on hold".
+function toDisplayStatus(status: string): ProjectStatus | 'pending' {
   if (status === 'completed') return 'completed'
   if (status === 'cancelled') return 'archived'
   if (status === 'in_progress') return 'active'
-  return 'on_hold'
+  return 'pending'
 }
 
 function toImportance(priority: 1 | 2 | 3 | 4 | 5): 1 | 2 | 3 {
@@ -46,7 +50,7 @@ function toImportance(priority: 1 | 2 | 3 | 4 | 5): 1 | 2 | 3 {
 }
 
 function formatDecisionDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' })
+  return new Date(dateStr).toLocaleDateString(uiLocale(), { year: 'numeric', month: '2-digit', day: '2-digit' })
 }
 
 interface RecentDecisionsProps {
@@ -119,6 +123,23 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
   const isCompleted = task.status === 'completed'
   const panelId = `task-detail-${task.id}`
   const importance = task.importance ?? toImportance(task.priority)
+  const deleteTask = useDeleteTask()
+  const addToast = useToastStore((s) => s.addToast)
+
+  // [F1224-168] mutateAsync, not mutate callbacks: the row unmounts when the list refetches.
+  async function handleDelete() {
+    if (!window.confirm(t('gtd.deleteTaskConfirm', { title: task.title }))) return
+    try {
+      await deleteTask.mutateAsync(task.id)
+      addToast({ type: 'success', message: t('gtd.taskDeletedToast') })
+    } catch (err) {
+      const rateLimited = err instanceof Error && err.message.startsWith('429')
+      addToast({
+        type: 'error',
+        message: t(rateLimited ? 'common.errors.rateLimited' : 'common.errors.deleteFailed'),
+      })
+    }
+  }
 
   function handleRowKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -331,6 +352,26 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
           {task.project_id && (
             <RecentDecisions projectId={task.project_id} isExpanded={expanded} />
           )}
+
+          {/* [F1224-168] In the panel, outside the clickable row, so it cannot toggle it */}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => { void handleDelete() }}
+              disabled={deleteTask.isPending}
+              className="px-3 rounded-md text-body-sm"
+              style={{
+                minHeight: '44px',
+                color: 'var(--color-error)',
+                background: 'transparent',
+                border: 'none',
+                cursor: deleteTask.isPending ? 'not-allowed' : 'pointer',
+                opacity: deleteTask.isPending ? 0.6 : 1,
+              }}
+            >
+              {t('gtd.deleteTask')}
+            </button>
+          </div>
         </section>
       )}
 

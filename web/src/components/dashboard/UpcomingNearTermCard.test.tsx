@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import i18next from 'i18next'
 import { UpcomingNearTermCard } from './UpcomingNearTermCard'
 import { formatDueDate } from '../../utils/dateFormat'
 
@@ -56,6 +57,23 @@ describe('formatDueDate', () => {
     expect(result).not.toBe('Tomorrow')
     // A locale short date like "Jun 3" contains a space
     expect(result.length).toBeGreaterThan(3)
+  })
+})
+
+// [F1224-163]
+describe('formatDueDate in zh-TW', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en')
+  })
+
+  // [F1224-163]
+  it('localises today', async () => {
+    await i18next.changeLanguage('zh-TW')
+    const now = new Date()
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12)
+    expect(formatDueDate(today.toISOString())).toBe('今天')
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12)
+    expect(formatDueDate(tomorrow.toISOString())).toBe('明天')
   })
 })
 

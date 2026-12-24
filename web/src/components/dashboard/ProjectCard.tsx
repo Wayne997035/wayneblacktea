@@ -1,4 +1,6 @@
 import { GitBranch, Pencil } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import { PriorityDot } from '../ui/PriorityDot'
 import { StatusBadge } from '../ui/StatusBadge'
 import type { Project } from '../../types/api'
@@ -18,13 +20,15 @@ function formatRelativeDate(dateStr: string): string {
   const now = new Date()
   const diffMs = now.getTime() - date.getTime()
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24))
-  if (diffDays === 0) return 'today'
-  if (diffDays === 1) return 'yesterday'
-  if (diffDays < 30) return `${diffDays}d ago`
-  return date.toLocaleDateString()
+  // [F1224-163]
+  if (diffDays < 30) {
+    return new Intl.RelativeTimeFormat(uiLocale(), { numeric: 'auto' }).format(-diffDays, 'day')
+  }
+  return date.toLocaleDateString(uiLocale())
 }
 
 export function ProjectCard({ project, variant = 'compact', onClick, onEdit }: ProjectCardProps) {
+  const { t } = useTranslation()
   const isInteractive = Boolean(onClick)
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -140,7 +144,7 @@ export function ProjectCard({ project, variant = 'compact', onClick, onEdit }: P
               </span>
             )}
             <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>
-              Updated {formatRelativeDate(project.updated_at)}
+              {t('projects.card.updated', { time: formatRelativeDate(project.updated_at) })}
             </span>
           </div>
         </>

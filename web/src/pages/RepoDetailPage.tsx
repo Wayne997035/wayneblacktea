@@ -1,5 +1,6 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../utils/locale'
 import { ArrowLeft, GitBranch } from 'lucide-react'
 import { useRepoOverview } from '../hooks/useRepoOverview'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
@@ -25,14 +26,14 @@ function fmtDate(iso?: string): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(uiLocale(), { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
 function fmtMonth(iso?: string): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'long' })
+  return d.toLocaleDateString(uiLocale(), { year: 'numeric', month: 'long' })
 }
 
 /**

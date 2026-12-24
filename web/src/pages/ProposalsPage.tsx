@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../utils/locale'
 import { CheckCircle, XCircle } from 'lucide-react'
 import { useAllProposals } from '../hooks/usePendingProposals'
 import { useResolveProposal } from '../hooks/useResolveProposal'
@@ -102,7 +103,7 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
           )}
         </div>
         <span className="text-caption shrink-0" style={{ color: 'var(--color-text-muted)' }}>
-          {new Date(proposal.created_at).toLocaleDateString(undefined, {
+          {new Date(proposal.created_at).toLocaleDateString(uiLocale(), {
             month: 'short',
             day: 'numeric',
           })}
