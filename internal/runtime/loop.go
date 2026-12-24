@@ -641,6 +641,12 @@ func runTurns(
 				tm.tools = nil
 				continue
 			}
+			// [F1224-502] The caller may have stopped the run while the model was
+			// answering: nothing is called for it any more.
+			if cerr := origCtx.Err(); cerr != nil {
+				finish(StatusCancelled, FinishReasonCancelled)
+				return run, fmt.Errorf("runtime: run cancelled before the call of turn %d: %w", seq, cerr)
+			}
 			observations = invokeIntent(runCtx, tm.caps, &run, seq, turnID, resp.Intents, observations)
 			// [F1224-302] A proposal ends the run: the model gets no turn in
 			// which to claim the write happened or to propose more.

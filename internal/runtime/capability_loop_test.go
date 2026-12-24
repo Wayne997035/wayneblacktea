@@ -458,3 +458,33 @@ func TestRenderUserPrompt_NoToolsLeft_AsksForAnswer(t *testing.T) {
 		t.Error("a prompt without results must not carry the hint")
 	}
 }
+
+// A caller that stopped the run while the model was asking for a tool gets no
+// tool call. [F1224-502]
+func TestRunLoop_CancelBeforeInvoke(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	caller := &stepCaller{fn: func(int, GenerateRequest) (GenerateResponse, error) {
+		cancel()
+		return wants("", `{}`), nil
+	}}
+	gateway := &fixedInvoker{}
+	run, err := RunLoop(ctx, caller, RunParams{
+		Principal: Principal{Kind: policy.KindHuman, ID: "u1"},
+		Budget:    Budget{MaxTurns: 3, MaxDuration: 10 * time.Second},
+		Objective: "obj",
+	}, LoopOptions{ContextAssembler: newFakeAssembler(t), Capabilities: gateway})
+
+	if gateway.inv.Name != "" {
+		t.Errorf("capability %q invoked after the cancel", gateway.inv.Name)
+	}
+	if run.Status != StatusCancelled || run.FinishReason != FinishReasonCancelled {
+		t.Errorf("status=%s reason=%s, want cancelled", run.Status, run.FinishReason)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if len(run.Turns) != 1 {
+		t.Errorf("turns = %d, want the model turn kept", len(run.Turns))
+	}
+}

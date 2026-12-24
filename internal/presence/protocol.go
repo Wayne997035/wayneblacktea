@@ -14,6 +14,23 @@ const (
 	// frameNewConversation discards the conversation and its stored summary; no
 	// payload, no response frame. [F1224-426]
 	frameNewConversation = "user.new_conversation"
+	// frameUserInterrupt stops the reply; no payload. Each one is answered by
+	// one frameInterrupted. [F1224-497]
+	frameUserInterrupt = "user.interrupt"
+)
+
+// frameInterrupted answers a user.interrupt: {outcome, proposal}. proposal says
+// the run left a write waiting for the user's approval, which stays.
+const frameInterrupted = "runtime.interrupted"
+
+// The outcomes of a user.interrupt.
+const (
+	// outcomeCancelled stopped the run in progress.
+	outcomeCancelled = "cancelled"
+	// outcomeRetracted took an answer already sent out of the history.
+	outcomeRetracted = "retracted"
+	// outcomeNone took nothing away.
+	outcomeNone = "none"
 )
 
 // Fields runtime.result carries for re-answering.
