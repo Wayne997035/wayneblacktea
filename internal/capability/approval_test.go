@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1037,6 +1038,72 @@ func TestGateway_Approve_DueDateBecamePast(t *testing.T) {
 		}
 		if want := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC); !task.DueDate.Time.Equal(want) {
 			t.Errorf("due = %v, want %v", task.DueDate.Time, want)
+		}
+	})
+}
+
+// slowApply writes through the decision transaction like create_task and, while
+// stall is set, then hangs until its context ends. The short timeout applies
+// only while it stalls, so the retry is not racing the clock.
+type slowApply struct {
+	capability.Approvable
+	stall, wrote *atomic.Bool
+}
+
+func (s slowApply) Spec() capability.Spec {
+	spec := s.Approvable.Spec()
+	if s.stall.Load() {
+		spec.Timeout = 250 * time.Millisecond
+	}
+	return spec
+}
+
+func (s slowApply) Apply(ctx context.Context, w capability.TxWriter, req capability.Request) (uuid.UUID, error) {
+	id, err := s.Approvable.Apply(ctx, w, req)
+	if err != nil || !s.stall.Load() {
+		return id, err
+	}
+	s.wrote.Store(true)
+	<-ctx.Done()
+	return uuid.Nil, ctx.Err()
+}
+
+// A write that hangs is bounded, leaves nothing behind and can be approved
+// again. [F1224-455]
+func TestGateway_Approve_ApplyTimeout_LeavesAwaiting(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, newEnv func(*testing.T) approvalEnv) {
+		env := newEnv(t)
+		clock := &testClock{t: taipeiNoon}
+		stall, wrote := &atomic.Bool{}, &atomic.Bool{}
+		reg := capability.NewCreateTask(clock.now)
+		reg.Capability = slowApply{Approvable: reg.Capability.(capability.Approvable), stall: stall, wrote: wrote}
+		r := rigOn(t, env, env.ws, clock, env.actions, reg)
+		card := r.propose(t, `{"title":"A"}`)
+
+		stall.Store(true)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		start := time.Now()
+		_, changed, err := r.g.Approve(ctx, card.ID, webUser, card.TargetHash)
+		if took := time.Since(start); took >= time.Second {
+			t.Errorf("Approve took %v, want under 1s", took)
+		}
+		if !errors.Is(err, capability.ErrApprovalUnavailable) || changed {
+			t.Errorf("Approve = %v, %v, want ErrApprovalUnavailable", changed, err)
+		}
+		if !wrote.Load() {
+			t.Error("the task was never written, so the rollback is not proven")
+		}
+		if n, state := r.taskCount(t), r.state(t, card.ID); n != 0 || state != wantAwaiting || r.tokenUsed(t, card.ID) {
+			t.Fatalf("tasks = %d, state = %q, token used %v, want a full rollback", n, state, r.tokenUsed(t, card.ID))
+		}
+
+		stall.Store(false)
+		if _, changed, err := r.approve(card); err != nil || !changed {
+			t.Fatalf("second Approve = %v, %v", changed, err)
+		}
+		if n, state := r.taskCount(t), r.state(t, card.ID); n != 1 || state != wantExecuted {
+			t.Errorf("tasks = %d, state = %q, want 1 executed", n, state)
 		}
 	})
 }

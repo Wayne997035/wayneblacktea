@@ -310,7 +310,11 @@ func (g *Gateway) run(
 	}); err != nil {
 		return verdict{}, fmt.Errorf("consume: %w", err)
 	}
-	taskID, err := capa.Apply(ctx, tx, Request{Args: rec.ArgsJSON})
+	// The write is bounded like Execute; running out of time rolls the whole
+	// decision back, so the proposal can be approved again. [F1224-455]
+	applyCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
+	defer cancel()
+	taskID, err := capa.Apply(applyCtx, tx, Request{Args: rec.ArgsJSON})
 	if err != nil {
 		return verdict{}, fmt.Errorf("apply: %w", err)
 	}
