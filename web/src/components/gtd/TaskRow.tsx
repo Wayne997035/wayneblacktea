@@ -10,6 +10,8 @@ import { useDecisions } from '../../hooks/useDecisions'
 import { useDeleteTask } from '../../hooks/useTasks'
 import { useToastStore } from '../../stores/toastStore'
 import { safeHref } from '../../lib/safeHref'
+// [F1224-324] shared with the calendar
+import { isPastDue } from '../../utils/dueDate'
 import type { Task, Project, ProjectStatus } from '../../types/api'
 
 interface TaskRowProps {
@@ -29,10 +31,6 @@ interface TaskRowProps {
 
 function formatDueDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
-}
-
-function isPastDue(dateStr: string): boolean {
-  return new Date(dateStr) < new Date()
 }
 
 // [F1224-161] A pending task has its own label; it is not "on hold".

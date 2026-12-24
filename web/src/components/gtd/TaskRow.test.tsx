@@ -110,6 +110,40 @@ describe('TaskRow due date', () => {
   })
 })
 
+// [F1224-324] A task due today is not overdue until the day ends in Taipei,
+// whatever zone the browser is in.
+describe('TaskRow overdue colour', () => {
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    // Positive control: the zone switch really happened.
+    expect(new Date('2026-12-24T00:00:00Z').getDate()).toBe(23)
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
+
+  const colour = (due: string, now: string) => {
+    vi.setSystemTime(new Date(now))
+    const view = renderTask({ due_date: due })
+    const color = screen.getByText(/^Dec \d+$/).style.color
+    view.unmount()
+    return color
+  }
+
+  it.each([
+    ['2026-12-24T00:00:00Z', '2026-12-24T01:00:00Z', 'var(--color-text-muted)'],
+    ['2026-12-24T00:00:00Z', '2026-12-24T15:59:59Z', 'var(--color-text-muted)'],
+    ['2026-12-24T08:00:00+08:00', '2026-12-24T15:59:59Z', 'var(--color-text-muted)'],
+    ['2026-12-24T00:00:00Z', '2026-12-24T16:00:00Z', 'var(--color-error)'],
+    ['2026-12-24T03:00:00Z', '2026-12-24T03:00:01Z', 'var(--color-error)'],
+  ])('due %s at %s is %s', (due, now, expected) => {
+    expect(colour(due, now)).toBe(expected)
+  })
+})
+
 describe('TaskRow delete', () => {
   let calls: { method: string; url: string }[] = []
   let onDelete: () => Promise<Response>
