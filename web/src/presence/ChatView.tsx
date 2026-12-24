@@ -300,7 +300,14 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
             ? 'RECONNECTING'
             : awaitingApproval
             ? 'WAITING_APPROVAL'
-            : serverState
+            : // [F1224-518] only this last step knows about voice
+              running
+              ? serverState
+              : voice.speaking
+                ? 'SPEAKING'
+                : voice.track !== null && serverState === 'READY'
+                  ? 'LISTENING'
+                  : serverState
 
   return (
     // [F1224-511] room under the page, so the floating bar covers no button at the bottom

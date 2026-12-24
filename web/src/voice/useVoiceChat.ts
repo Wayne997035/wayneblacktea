@@ -90,6 +90,7 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
     track: capture.track,
     error: capture.error,
     notice,
+    speaking,
     toggle,
     read,
     hush: speaker.stop,

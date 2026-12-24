@@ -10,6 +10,7 @@ const expectedTable: Record<string, string> = {
   ACTING: 'ACTING',
   VERIFYING: 'VERIFYING',
   SPEAKING: 'SPEAKING',
+  LISTENING: 'LISTENING',
   WAITING_APPROVAL: 'WAITING_APPROVAL',
   RETRIEVING: 'RETRIEVING',
   DEGRADED: 'DEGRADED',
@@ -38,7 +39,7 @@ describe('CoreState', () => {
   })
 
   it('renders UNKNOWN for states outside the table, never READY', () => {
-    for (const state of ['LISTENING', 'OBSERVING', 'INTERRUPTED', '', 'banana']) {
+    for (const state of ['OBSERVING', 'INTERRUPTED', '', 'banana']) {
       const { unmount } = render(<CoreState state={state} />)
       const el = screen.getByRole('status')
       expect(el).toHaveAttribute('data-visual', 'UNKNOWN')

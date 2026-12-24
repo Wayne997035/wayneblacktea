@@ -542,4 +542,50 @@ describe('ChatView voice', () => {
     await utter(between)
     expect(transcriptions()).toHaveLength(1)
   })
+
+  // [F1224-518]
+  it('core state order', async () => {
+    const visual = () => screen.getByRole('status', { name: en.presence.core.label }).getAttribute('data-visual')
+    await setup()
+    frame('presence.state', { state: 'READY' })
+    expect(visual()).toBe('READY')
+    await press()
+    expect(visual()).toBe('LISTENING')
+
+    // during a run the server says where it is
+    enter('問題')
+    expect(visual()).toBe('READY')
+    frame('presence.state', { state: 'REASONING' })
+    expect(visual()).toBe('REASONING')
+
+    await reply({ text: THREE })
+    frame('presence.state', { state: 'READY' })
+    expect(visual()).toBe('SPEAKING')
+    readOut()
+    expect(visual()).toBe('LISTENING')
+
+    actions = [
+      {
+        id: 'a1',
+        capability: 'create_task',
+        args: { title: '買牛奶' },
+        target_hash: 'h',
+        state: 'awaiting',
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+      },
+    ]
+    await exchange({ finish_reason: 'approval_required', text: '' })
+    expect(browser.spoken().length).toBeGreaterThan(3)
+    expect(visual()).toBe('WAITING_APPROVAL')
+    readOut()
+    expect(visual()).toBe('WAITING_APPROVAL')
+
+    actions = []
+    await exchange({ status: 'failed', error_code: 'model_error' })
+    expect(visual()).toBe('ERROR')
+
+    act(() => lastSocket().serverClose())
+    frame('presence.state', { state: 'READY' })
+    expect(visual()).toBe('CONNECTING')
+  })
 })
