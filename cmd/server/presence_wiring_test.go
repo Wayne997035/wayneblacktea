@@ -96,7 +96,7 @@ func (fakeStarter) Run(context.Context, uuid.UUID, string, []wbtruntime.ChatMess
 func TestRegisterPresence_RoutesInheritGroupMiddleware(t *testing.T) { // [F1209-32]
 	const key = "wiring-key"
 	e := echo.New()
-	api := e.Group("/api", apimw.APIKeyMiddleware(key))
+	api := e.Group("/api", apimw.APIKeyMiddleware(key, nil, "", nil))
 	registerPresence(api, fakeStarter{}, "http://a")
 
 	do := func(method, path string, withKey bool) int {
@@ -168,7 +168,7 @@ func TestRegisterPresence_SocketClosesWithSessionCookie(t *testing.T) {
 	const key = "wiring-key"
 	const origin = "http://a"
 	e := echo.New()
-	api := e.Group("/api", apimw.APIKeyMiddleware(key))
+	api := e.Group("/api", apimw.APIKeyMiddleware(key, nil, "", nil))
 	registerPresence(api, fakeStarter{}, origin)
 	srv := httptest.NewServer(e)
 	defer srv.Close()

@@ -43,6 +43,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/timeline"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
@@ -212,16 +213,7 @@ func run() error {
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
 	})
-	// Browser login page POSTs the user-entered key once to receive the wbt_session cookie.
-	// Rate-limited to 10 req/min per IP to mitigate brute-force on the key.
-	sessionRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStoreWithConfig(echolog.RateLimiterMemoryStoreConfig{
-		Rate:      rate.Limit(10.0 / 60.0), // 10 req/min per IP
-		Burst:     3,
-		ExpiresIn: 5 * time.Minute,
-	}))
-	e.POST("/api/session", handlers.authSession.IssueSession, sessionRL)
-
-	api := e.Group("/api", apimw.APIKeyMiddleware(apiKey))
+	api := e.Group("/api", apimw.APIKeyMiddleware(apiKey, stores.WebSession(), allowedOrigins, nil))
 	// [F1209-37] Web text chat: POST /api/presence/sessions + the WebSocket
 	// control channel, behind the api group's auth. A nil runner makes each
 	// message answer runtime_unavailable instead of failing to start.
@@ -230,6 +222,7 @@ func run() error {
 	// MUST be registered on the root `e`, never on `api` (GTD decision 39604c84).
 	registerLLMStatusRoute(e, handlers.llmHealth)
 	mutationRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))
+	registerSessionRoutes(e, api, handlers.authSession, mutationRL)
 
 	api.GET("/context/today", handlers.ctx.GetTodayContext)
 
@@ -365,10 +358,11 @@ func run() error {
 	// an unauthenticated flood, so the rate limit must bound cost for
 	// wrong-key requests too, not only ones that already cleared auth. Every
 	// other rate limiter in this file sits after its group's auth middleware
-	// (api := e.Group("/api", apimw.APIKeyMiddleware(apiKey)) runs first,
+	// (api := e.Group("/api", apimw.APIKeyMiddleware(...)) runs first,
 	// mutationRL/etc. second) because none of their dispatch threat models
 	// call out an unauthenticated-flood scenario the way U19's does.
-	e.Any("/mcp", echo.WrapHandler(httpMCPHandler), newMCPRateLimiter(), apimw.APIKeyMiddleware(apiKey))
+	e.Any("/mcp", echo.WrapHandler(httpMCPHandler), newMCPRateLimiter(),
+		apimw.APIKeyMiddleware(apiKey, stores.WebSession(), allowedOrigins, nil))
 
 	distFS, err := fs.Sub(staticFiles, "web/dist")
 	if err != nil {
@@ -1081,7 +1075,7 @@ func wireHandlers(
 		dashH.SetAICostStore(aicost.NewPgStore(pool, stores.WorkspaceID()))
 	}
 	visionH := handler.NewVisionHandler(stores.Vision())
-	authSessH := handler.NewAuthSessionHandler(apiKey)
+	authSessH := handler.NewAuthSessionHandler(apiKey, stores.WebSession(), nil)
 	timelineAgg := &timeline.Aggregator{
 		Tasks:     stores.GTD(),
 		Projects:  stores.GTD(), // [F1203-64]
@@ -1383,6 +1377,9 @@ func wireScheduler(
 			return nil, fmt.Errorf("wiring discipline event m8 pruner: %w", err)
 		}
 	}
+	if err := registerWebSessionPruner(sched, stores.WebSession()); err != nil {
+		return nil, err
+	}
 	if pool := stores.PgxPool(); pool != nil {
 		// [F1203-03] register every Postgres-only pruner from the list so the
 		// wiring is testable without a database.
@@ -1393,6 +1390,37 @@ func wireScheduler(
 		}
 	}
 	return sched, nil
+}
+
+// registerWebSessionPruner deletes login sessions 24 hours after they expired,
+// on both backends. [F1224-260]
+func registerWebSessionPruner(sched *scheduler.Scheduler, sessions websession.Store) error {
+	if err := sched.WithPruner(scheduler.PrunerSpec{
+		Name:      "web_session",
+		Store:     sessions,
+		Retention: 24 * time.Hour,
+		Hour:      5,
+		Minute:    10,
+	}); err != nil {
+		return fmt.Errorf("wiring web_session pruner: %w", err)
+	}
+	return nil
+}
+
+// registerSessionRoutes mounts the four login-session endpoints. POST stays on
+// the root: the login page presents the key in a header and holds no session
+// yet. The other three sit behind the api group's auth. [F1224-257]
+func registerSessionRoutes(e *echo.Echo, api *echo.Group, h *handler.AuthSessionHandler, mutationRL echo.MiddlewareFunc) {
+	// Rate-limited to 10 req/min per IP to mitigate brute-force on the key.
+	loginRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStoreWithConfig(echolog.RateLimiterMemoryStoreConfig{
+		Rate:      rate.Limit(10.0 / 60.0),
+		Burst:     3,
+		ExpiresIn: 5 * time.Minute,
+	}))
+	e.POST("/api/session", h.IssueSession, loginRL)
+	api.DELETE("/session", h.Logout, mutationRL)
+	api.GET("/sessions", h.ListSessions)
+	api.DELETE("/sessions/:id", h.RevokeSession, mutationRL)
 }
 
 // pgPrunerSpecs lists the Postgres-only pruners wireScheduler registers, in

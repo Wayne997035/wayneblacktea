@@ -5,7 +5,13 @@ package websession_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -13,11 +19,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/labstack/echo/v4"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
@@ -376,6 +385,101 @@ func TestWebSession_CreateReplacesAtomically(t *testing.T) {
 		}
 		if _, ok := lookup(t, b.store, old, "fp", now); ok || b.count(t) != 2 {
 			t.Fatalf("replaced row still there: ok=%v rows=%d", ok, b.count(t))
+		}
+	})
+}
+
+// server is the login endpoint and the device list behind the real middleware,
+// configured with one API key.
+func server(s websession.Store, apiKey string, now time.Time) *echo.Echo {
+	e := echo.New()
+	clock := func() time.Time { return now }
+	h := handler.NewAuthSessionHandler(apiKey, s, clock)
+	e.POST("/api/session", h.IssueSession)
+	api := e.Group("/api", apimw.APIKeyMiddleware(apiKey, s, "https://app.example", clock))
+	api.GET("/sessions", h.ListSessions)
+	return e
+}
+
+func request(e *echo.Echo, method, path, key, cookie string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
+	if key != "" {
+		req.Header.Set("X-API-Key", key)
+	}
+	if cookie != "" {
+		req.AddCookie(&http.Cookie{Name: apimw.WbtSessionCookie, Value: cookie})
+	}
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	return rec
+}
+
+// Spec rows 1-4, 9 and 11 through HTTP. [F1224-250] [F1224-253] [F1224-254]
+// [F1224-257] [F1224-261]
+func TestWebSession_HTTPContract(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		now := testNow()
+		a := server(b.store, "key-a", now)
+		if rec := request(a, http.MethodGet, "/api/sessions", "key-a", ""); strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Fatalf("empty list = %d %q, want []", rec.Code, rec.Body.String())
+		}
+		for _, key := range []string{"", "wrong"} {
+			if rec := request(a, http.MethodPost, "/api/session", key, ""); rec.Code != http.StatusUnauthorized {
+				t.Fatalf("login with key %q = %d", key, rec.Code)
+			}
+		}
+		if n := b.count(t); n != 0 {
+			t.Fatalf("rows after refused logins = %d", n)
+		}
+
+		rec := request(a, http.MethodPost, "/api/session", "key-a", "")
+		cookies := rec.Result().Cookies()
+		if rec.Code != http.StatusOK || len(cookies) != 1 {
+			t.Fatalf("login = %d %s", rec.Code, rec.Body.String())
+		}
+		c := cookies[0]
+		if len(c.Value) != 43 || c.MaxAge != 2592000 || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+			t.Fatalf("cookie = %+v", c)
+		}
+		if row := b.dump(t); strings.Contains(row, c.Value) || !strings.Contains(row, websession.HashToken(c.Value)) || b.count(t) != 1 {
+			t.Fatalf("stored row = %s", row)
+		}
+
+		ts := strconv.FormatInt(now.Unix(), 10)
+		mac := hmac.New(sha256.New, []byte("key-a"))
+		_, _ = mac.Write([]byte(ts))
+		for name, cookie := range map[string]string{
+			"no cookie": "", "random": "nope", "legacy signed": ts + "." + hex.EncodeToString(mac.Sum(nil)),
+		} {
+			if rec := request(a, http.MethodGet, "/api/sessions", "", cookie); rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s = %d, want 401", name, rec.Code)
+			}
+		}
+
+		// 59 minutes on: nothing written, the cookie carries what is left.
+		later := server(b.store, "key-a", now.Add(59*time.Minute))
+		before := b.dump(t)
+		rec = request(later, http.MethodGet, "/api/sessions", "", c.Value)
+		resent := rec.Result().Cookies()
+		wantAge := int((websession.TTL - 59*time.Minute) / time.Second)
+		if rec.Code != http.StatusOK || len(resent) != 1 || resent[0].MaxAge != wantAge {
+			t.Fatalf("request at 59m = %d, cookies %v, want Max-Age %d", rec.Code, resent, wantAge)
+		}
+		if b.dump(t) != before {
+			t.Fatal("the row was written within the hour")
+		}
+
+		// The key changes: the same cookie is refused, the list is empty, the
+		// old row stays.
+		other := server(b.store, "key-b", now)
+		if rec := request(other, http.MethodGet, "/api/sessions", "", c.Value); rec.Code != http.StatusUnauthorized {
+			t.Errorf("cookie under another key = %d, want 401", rec.Code)
+		}
+		if rec := request(other, http.MethodGet, "/api/sessions", "key-b", ""); strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Errorf("list under another key = %q", rec.Body.String())
+		}
+		if n := b.count(t); n != 1 {
+			t.Errorf("rows = %d, want the old key's row kept", n)
 		}
 	})
 }

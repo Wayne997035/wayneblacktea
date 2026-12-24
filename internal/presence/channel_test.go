@@ -57,7 +57,7 @@ func newEnv(t *testing.T, cfg Config) *testEnv {
 	}
 	e := echo.New()
 	e.Use(echomw.Recover())
-	api := e.Group("/api", apimw.APIKeyMiddleware(testAPIKey))
+	api := e.Group("/api", apimw.APIKeyMiddleware(testAPIKey, nil, "", nil))
 	RegisterRoutes(api, cfg)
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
