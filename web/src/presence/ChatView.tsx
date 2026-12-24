@@ -8,6 +8,7 @@ import { NoticeLine } from './NoticeLine'
 import { ApprovalCards } from './ApprovalCards'
 import { ReplyFooter } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
+import { PersonaPanel } from '../components/persona/PersonaPanel'
 import type { ReanswerNotice } from './ReplyFooter'
 import type { AnswerVersion, RuntimeResultPayload } from '../types/presence'
 import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } from '../hooks/useApprovals'
@@ -412,6 +413,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
         {t('presence.reloadHint')}
       </p>
+      <PersonaPanel />
     </div>
   )
 }

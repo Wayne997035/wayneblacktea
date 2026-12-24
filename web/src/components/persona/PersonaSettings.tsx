@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { usePersona } from '../../hooks/usePersona'
 import { CONTEXT_MODES, VERBOSITY_LEVELS, type ContextMode, type Persona, type Verbosity } from '../../types/api'
@@ -14,7 +14,12 @@ const selectStyle = {
   border: '1px solid var(--color-border)',
 }
 
-export function PersonaSettings() {
+interface PersonaSettingsProps {
+  /** [F1224-495] Told whether a changed field differs from the value last read. */
+  onUnsavedChange?: (unsaved: boolean) => void
+}
+
+export function PersonaSettings({ onUnsavedChange }: PersonaSettingsProps) {
   const { t } = useTranslation()
   const id = useId()
   const { query, mutation, save } = usePersona()
@@ -24,8 +29,22 @@ export function PersonaSettings() {
 
   const edit = (change: Partial<Persona>) => {
     mutation.reset()
-    setEdits((current) => ({ ...current, ...change }))
+    setEdits((current) => {
+      const next = { ...current, ...change }
+      // [F1224-495] A field set back to the value last read is no longer a change.
+      for (const field of Object.keys(change) as (keyof Persona)[]) {
+        if (next[field] === query.data?.[field]) delete next[field]
+      }
+      return next
+    })
   }
+
+  const read = query.data
+  const unsaved =
+    read !== undefined && (Object.keys(edits) as (keyof Persona)[]).some((field) => edits[field] !== read[field])
+  useEffect(() => {
+    onUnsavedChange?.(unsaved)
+  }, [unsaved, onUnsavedChange])
 
   // [F1224-380] A failed read wins over cached values.
   const shown = query.isError || !query.data ? null : { ...query.data, ...edits }

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../lib/api'
 import { CONTEXT_MODES, VERBOSITY_LEVELS, type Persona } from '../types/api'
 
-const PERSONA_KEY = ['control', 'persona'] as const
+export const PERSONA_KEY = ['control', 'persona'] as const
 const PATH = '/api/control/persona'
 
 // [F1224-380] An answer that is not six usable fields is a failed read: the
