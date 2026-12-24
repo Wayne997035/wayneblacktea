@@ -27,8 +27,10 @@ type historyEntry struct {
 
 	note string
 
-	// restored marks a turn rebuilt from a stored summary; pinned is its
-	// proposal sentence. Such a turn cannot be re-answered. [F1224-427]
+	// restored marks a turn rebuilt from a stored summary. [F1224-427]
+	// pinned is a proposal sentence no version holds: that of a restored turn,
+	// or of a re-answer the user stopped. A turn with one cannot be
+	// re-answered. [F1224-500]
 	restored bool
 	pinned   string
 }
