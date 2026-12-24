@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
+import { ComposerAction } from './ComposerAction'
 import { TodayMeta, TodayPanel } from './TodayPanel'
 import { ApprovalCards } from './ApprovalCards'
 import { ReplyFooter } from './ReplyFooter'
@@ -240,21 +241,25 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const runeCount = Array.from(draft).length
   const canSend = status === 'open' && !running && draft.trim() !== '' && runeCount <= MAX_TEXT_RUNES
 
-  const submit = () => {
-    if (runningRef.current || !canSend) return
-    const text = draft
+  // The one way out for a message, wherever its text came from. False: nothing was sent.
+  const sendText = (text: string): boolean => {
+    if (runningRef.current || status !== 'open') return false
     runningRef.current = true
     setRunning(true)
     if (!send(text)) {
       runningRef.current = false
       setRunning(false)
-      return
+      return false
     }
     const id = nextId.current++
     pendingRef.current = id
     setEntries((prev) => [...prev, { id, role: 'user', text }])
     setRestoreFailed(false)
-    setDraft('')
+    return true
+  }
+
+  const submit = () => {
+    if (canSend && sendText(draft)) setDraft('')
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -397,15 +402,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           className="flex-1 rounded-md px-3 py-2 text-sm"
           style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
         />
-        <button
-          type="button"
-          onClick={submit}
-          disabled={!canSend}
-          className="rounded-md px-4 py-2 text-sm min-h-11 disabled:opacity-50"
-          style={{ background: 'var(--color-accent-blue)', color: 'var(--color-bg-base)' }}
-        >
-          {t('presence.send')}
-        </button>
+        <ComposerAction
+          canSend={canSend}
+          onSend={submit}
+        />
       </div>
       <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
         {t('presence.reloadHint')}
