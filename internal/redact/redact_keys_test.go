@@ -155,6 +155,7 @@ func TestForLLM_DSNLeavesNoNeighbourPassword(t *testing.T) {
 		"REDIS" + "://u:" + v + "@h",
 		":" + "//u:" + v + "@h",
 		"redis" + "://:" + v + "@h:6379/0", // [F1223-91]
+		"postgres" + "://u:" + v + "@/db",  // [F1224-01]
 		"pass" + "word=\\" + v,
 	}
 	for _, sep := range []string{"", ",", ".", "_", "-"} {
@@ -174,6 +175,8 @@ func TestForLLM_QuotedFieldNames(t *testing.T) {
 		check(t, `{"`+name+`":"`+v+`","n":1}`, `{"[REDACTED:kv-secret]","n":1}`)
 		check(t, `{"`+name+`": "`+v+`"}`, `{"[REDACTED:kv-secret]"}`)
 		check(t, `{\"`+name+`\":\"`+v+`\"}`, `{\"[REDACTED:kv-secret]"}`)
+		check(t, `{"`+name+`" : " `+v+`"}`, `{"[REDACTED:kv-secret]"}`) // [F1224-03]
 	}
 	check(t, `{"max_tokens":5,"title":"token budget"}`, `{"max_tokens":5,"title":"token budget"}`)
+	check(t, `{"token":"","n":1} {"token":" ","n":1}`, `{"token":"","n":1} {"token":" ","n":1}`)
 }

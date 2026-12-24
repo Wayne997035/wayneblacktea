@@ -69,16 +69,18 @@ var rules = []rule{
 	// [F1223-84] URLs with embedded credentials, scheme://user:pass@host. The
 	// scheme is optional and in any case: a neighbouring secret may have run
 	// into it. [F1223-91] The user may be empty: redis://:pass@host is a common
-	// form. [F1223-90] That also makes a row of "://" one match, the rest of the
-	// row being part of the password: taken one at a time, each "://" would need
-	// its own pass in ForLLM.
-	{regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+\-.]*)?://[^:\s/@]*:[^@\s]+@[^/\s]+`), "[REDACTED:dsn]", false},
+	// form. [F1224-01] So may the host: postgres://user:pass@/db connects over a
+	// local socket. [F1223-90] The empty user also makes a row of "://" one
+	// match, the rest of the row being part of the password: taken one at a
+	// time, each "://" would need its own pass in ForLLM.
+	{regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+\-.]*)?://[^:\s/@]*:[^@\s]+@[^/\s]*`), "[REDACTED:dsn]", false},
 	// Catch-all for "password=…", "api_key: …" and the like. [F1223-87] One
 	// quote, plain or escaped, may follow the field name and precede the value,
-	// which covers JSON. A value cannot start with "[", so a placeholder such
-	// as "token=[REDACTED:github-token]" is not matched again.
+	// which covers JSON; [F1224-03] spaces may follow either quote. A value
+	// cannot start with "[", so a placeholder such as
+	// "token=[REDACTED:github-token]" is not matched again.
 	{
-		regexp.MustCompile(`(?i)(?:` + kvWords + `)(?:\\?['"])?\s*[=:]\s*(?:\\?['"])?\\*[^\[\s'"\\][^\[\s'"]*`),
+		regexp.MustCompile(`(?i)(?:` + kvWords + `)(?:\\?['"])?\s*[=:]\s*(?:\\?['"])?\s*\\*[^\[\s'"\\][^\[\s'"]*`),
 		"[REDACTED:kv-secret]", false,
 	},
 }
