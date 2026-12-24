@@ -30,6 +30,9 @@ number, because line numbers drift with every edit to those files.
 | `ai_cost_ledger`[^2] | 30 days (`PrunerSpec{Name:"ai_cost_ledger"}` in `pgPrunerSpecs`) | `scheduler.runPrune`, job `daily-ai_cost_ledger-prune` at 04:15 Asia/Taipei |
 | `work_session_evidence` | 90 days (`PrunerSpec{Name:"work_session_evidence"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-work_session_evidence-prune` at 04:20 Asia/Taipei |
 | `activity_log` | 365 days (`PrunerSpec{Name:"activity_log"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-activity_log-prune` at 04:35 Asia/Taipei |
+| `completion_candidates` | 30 days, resolved rows only (`PrunerSpec{Name:"candidate"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-candidate-prune` at 23:00 Asia/Taipei |
+| `merged_prs_observed` | 30 days (`PrunerSpec{Name:"merged_prs_observed"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-merged_prs_observed-prune` at 03:00 Asia/Taipei |
+| `deletion_tombstones` | 30 days, the window in which `restore_project` can undo a delete (`PrunerSpec{Name:"deletion_tombstones"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-deletion_tombstones-prune` at 04:50 Asia/Taipei |
 | `project_status_snapshots`[^4] | 180 days (`PrunerSpec{Name:"project_status_snapshot"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-project_status_snapshot-prune` at 04:40 Asia/Taipei |
 | `runtime_runs` + `runtime_turns` + `trace_spans`[^5] | 30 days by `started_at` (`PrunerSpec{Name:"runtime_run"}` in `pgPrunerSpecs`) | `scheduler.runPrune`, job `daily-runtime_run-prune` at 04:55 Asia/Taipei |
 

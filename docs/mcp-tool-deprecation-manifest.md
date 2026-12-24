@@ -30,7 +30,10 @@ delete, deprecate, or change any tool.
      rows) both independently agree: **91 registered tools**, zero drift between static
      source, runtime registration, and existing docs.
    - **Updated for progressive disclosure:** the count is now **92** — `expand_tools`
-     (`internal/mcp/tools_expand.go`) was added. The inventory below carries a
+     (`internal/mcp/tools_expand.go`) was added. Five more tools came later
+     (`get_knowledge`, `update_goal`, `delete_goal`, `delete_project`,
+     `restore_project`), so the server registers **97**; those five are classified in
+     `docs/mcp-tool-retention-matrix.md`, not here. The inventory below carries a
      **Tool-list tier** column: `core` = advertised in `tools/list` unconditionally
      (`internal/mcp/toolgroups.go` `coreToolNames`), `expandable (<group>)` = revealed
      on demand by `expand_tools`. **Tier is a catalogue-visibility fact, NOT a usage
