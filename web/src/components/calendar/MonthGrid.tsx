@@ -23,7 +23,7 @@ interface MonthGridProps {
  * MonthGrid renders a 7×6 calendar with up to 3 event chips per cell
  * (Google Calendar style). Each chip shows a colour dot + truncated title;
  * any overflow becomes a "+N more" hint that opens DayDrawer for the full
- * list. Future planning chips (kind=task_due with occurred_at > now)
+ * list. Future planning chips (kind=task_due and not yet due, see isPlanned)
  * render with a dashed orange outline so they read as "scheduled, not yet
  * done".
  *
