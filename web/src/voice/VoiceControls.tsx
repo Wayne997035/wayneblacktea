@@ -35,7 +35,8 @@ export function VoiceButton({ voice, channelOpen }: VoiceButtonProps) {
 // [F1224-511] Fixed, not sticky: the whole document scrolls, so a sticky bar
 // would leave the screen. No left/right: it keeps the column's left edge.
 export function VoiceBar({ voice }: { voice: VoiceChat }) {
-  const { listening, track } = voice
+  const { t } = useTranslation()
+  const { listening, track, error } = voice
   if (!listening) return null
   return (
     <div
@@ -49,6 +50,11 @@ export function VoiceBar({ voice }: { voice: VoiceChat }) {
       }}
     >
       <MicIndicator track={track} />
+      {error !== null && (
+        <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>
+          {t(`voice.${error}`)}
+        </p>
+      )}
     </div>
   )
 }

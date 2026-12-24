@@ -24,6 +24,8 @@ const emptyBlock = { items: [], total: 0, truncated: false }
 let browser: FakeVoiceBrowser
 /** What GET /api/voice answers. */
 let voiceEnabled: () => Promise<unknown>
+/** What POST /api/voice/transcriptions answers. */
+let transcription: () => Promise<unknown>
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
 const lastSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
@@ -56,15 +58,70 @@ async function press(name?: string) {
   await tick()
 }
 
+/** The microphone hears a voice, or nothing, for a while. */
+async function sound(level: number, ms: number) {
+  browser.level = level
+  await tick(ms)
+}
+
+/** One spoken segment: a second of voice, then enough silence to end it. */
+async function utter(level = 0.5) {
+  await sound(level, 1000)
+  await sound(0, 1600)
+}
+
+async function say(text: string) {
+  transcription = () => Promise.resolve({ text })
+  await utter()
+}
+
+const transcriptions = () =>
+  vi.mocked(apiFetch).mock.calls.filter(([path]) => path.startsWith('/api/voice/transcriptions'))
+
+const sent = () => lastSocket().sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
+const bubbles = () =>
+  Array.from(document.querySelectorAll('[data-role="user"]'), (el) => el.textContent?.replace(`${en.presence.you}: `, ''))
+
+function type(text: string) {
+  fireEvent.change(textbox(), { target: { value: text } })
+}
+
+/** Sends the way the keyboard does: the send button may be something else during a run. */
+function enter(text: string) {
+  type(text)
+  fireEvent.keyDown(textbox(), { key: 'Enter' })
+}
+
+let seq = 0
+function frame(type: string, payload: Record<string, unknown>) {
+  act(() => lastSocket().emit({ type, seq: ++seq, payload }))
+}
+
+async function reply(over: Record<string, unknown> = {}) {
+  frame('runtime.result', {
+    status: 'completed',
+    finish_reason: 'stop',
+    text: 'A1',
+    turn_id: 't1',
+    model: 'claude-haiku-5-5',
+    can_reanswer: true,
+    ...over,
+  })
+  await tick()
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
   FakeWebSocket.reset()
   browser = installFakeVoiceBrowser()
   voiceEnabled = () => Promise.resolve({ enabled: true })
+  transcription = () => Promise.resolve({ text: '' })
+  seq = 0
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation((path: string) => {
     if (path === '/api/voice') return voiceEnabled()
+    if (path.startsWith('/api/voice/transcriptions')) return transcription()
     if (path === '/api/presence/sessions') return Promise.resolve({ id: 'sess-1' })
     if (path === '/api/runtime/actions') return Promise.resolve({ actions: [] })
     if (path === '/api/today')
@@ -175,5 +232,41 @@ describe('ChatView voice', () => {
     await press(en.voice.stop)
     expect(lamps()).toHaveLength(0)
     expect(root.style.paddingBottom).toBe('')
+  })
+
+  // [F1224-512]
+  it('same path as typing', async () => {
+    await setup()
+    enter('今天進度')
+    await reply()
+    await press()
+    type('打到一半')
+    await say('今天進度')
+
+    expect(sent()).toHaveLength(2)
+    expect(sent()[1]).toEqual(sent()[0])
+    expect(bubbles()).toEqual(['今天進度', '今天進度'])
+    expect(textbox().value).toBe('打到一半')
+  })
+
+  // [F1224-512]
+  it('nothing to send', async () => {
+    await setup()
+    await press()
+    await say('')
+    expect(transcriptions()).toHaveLength(1)
+    expect(sent()).toHaveLength(0)
+    expect(bubbles()).toEqual([])
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    transcription = () => Promise.reject(new Error('502'))
+    await utter()
+    expect(screen.getByRole('alert')).toHaveTextContent(en.voice.failed)
+    expect(lamps()).toHaveLength(1)
+    expect(sent()).toHaveLength(0)
+
+    await say('再一次')
+    expect(sent()).toHaveLength(1)
+    expect(screen.queryByText(en.voice.failed)).toBeNull()
   })
 })

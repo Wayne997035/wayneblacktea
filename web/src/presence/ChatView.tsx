@@ -265,7 +265,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   }
 
   // [F1224-510]
-  const voice = useVoiceChat({ channelOpen: status === 'open' })
+  const voice = useVoiceChat({ channelOpen: status === 'open', sendText })
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
