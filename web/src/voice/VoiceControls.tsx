@@ -1,5 +1,6 @@
 import { Mic } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { MicIndicator } from './MicIndicator'
 import type { VoiceChat } from './useVoiceChat'
 
 interface VoiceButtonProps {
@@ -28,5 +29,26 @@ export function VoiceButton({ voice, channelOpen }: VoiceButtonProps) {
     >
       <Mic aria-hidden="true" size={20} />
     </button>
+  )
+}
+
+// [F1224-511] Fixed, not sticky: the whole document scrolls, so a sticky bar
+// would leave the screen. No left/right: it keeps the column's left edge.
+export function VoiceBar({ voice }: { voice: VoiceChat }) {
+  const { listening, track } = voice
+  if (!listening) return null
+  return (
+    <div
+      className="flex flex-wrap items-center gap-3 rounded-md px-3 py-2 empty:hidden"
+      style={{
+        position: 'fixed',
+        bottom: 12,
+        zIndex: 10,
+        background: 'var(--color-bg-card)',
+        border: '1px solid var(--color-border)',
+      }}
+    >
+      <MicIndicator track={track} />
+    </div>
   )
 }

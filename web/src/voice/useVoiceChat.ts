@@ -23,7 +23,7 @@ export function useVoiceChat({ channelOpen }: UseVoiceChatOptions) {
     else capture.start()
   }
 
-  return { available: capture.available, listening: capture.listening, toggle }
+  return { available: capture.available, listening: capture.listening, track: capture.track, toggle }
 }
 
 export type VoiceChat = ReturnType<typeof useVoiceChat>

@@ -49,6 +49,12 @@ async function setup() {
 const textbox = () => screen.getByRole<HTMLTextAreaElement>('textbox')
 const mic = (name: string = en.voice.start) => screen.getByRole('button', { name })
 const queryMic = () => screen.queryByRole('button', { name: en.voice.start })
+const lamps = () => screen.queryAllByText(en.voice.listening)
+
+async function press(name?: string) {
+  fireEvent.click(mic(name))
+  await tick()
+}
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -145,5 +151,29 @@ describe('ChatView voice', () => {
     expect(button).toHaveFocus()
     expect(button).toBeEnabled()
     icon()
+  })
+
+  // [F1224-511]
+  it('lamp stays in view while listening', async () => {
+    const view = await setup()
+    const root = view.container.firstElementChild as HTMLElement
+    browser.permission = 'hold'
+    await press()
+    expect(lamps()).toHaveLength(0)
+
+    await act(async () => browser.allow())
+    await tick()
+    expect(lamps()).toHaveLength(1)
+    let bar: HTMLElement | null = lamps()[0]
+    while (bar && bar.style.position !== 'fixed') bar = bar.parentElement
+    expect(bar).not.toBeNull()
+    expect(root.style.paddingBottom).toBe('128px')
+
+    act(() => browser.tracks[0].mute())
+    expect(lamps()).toHaveLength(0)
+
+    await press(en.voice.stop)
+    expect(lamps()).toHaveLength(0)
+    expect(root.style.paddingBottom).toBe('')
   })
 })

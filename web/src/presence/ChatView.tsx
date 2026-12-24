@@ -14,7 +14,7 @@ import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
 import type { ResetCause, ServerFrame, WebSocketCtor } from './useControlChannel'
 import { useVoiceChat } from '../voice/useVoiceChat'
-import { VoiceButton } from '../voice/VoiceControls'
+import { VoiceBar, VoiceButton } from '../voice/VoiceControls'
 
 // [F1209-34] Presence chat page. TASTE-DEFERRED: layout/colors use existing theme vars.
 // The transcript lives in component state. A reload or a dropped line resumes the
@@ -290,7 +290,11 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
             : serverState
 
   return (
-    <div className="flex flex-col gap-4 max-w-3xl" style={{ color: 'var(--color-text-primary)' }}>
+    // [F1224-511] room under the page, so the floating bar covers no button at the bottom
+    <div
+      className="flex flex-col gap-4 max-w-3xl"
+      style={{ color: 'var(--color-text-primary)', ...(voice.listening ? { paddingBottom: 128 } : {}) }}
+    >
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">{t('presence.title')}</h1>
         <div className="flex items-center justify-end gap-3 flex-wrap">
@@ -413,6 +417,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           onSend={submit}
         />
       </div>
+      <VoiceBar voice={voice} />
       <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
         {t('presence.reloadHint')}
       </p>
