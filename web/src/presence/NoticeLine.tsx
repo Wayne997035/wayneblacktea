@@ -54,9 +54,9 @@ function Line({ notice }: { notice: TodayNotice }) {
   const to = LINKS[notice.kind]
   const { busy, failed, put } = useMuteActions()
   const actions = [
-    { label: 'notice.ack', onClick: () => put(notice.key, 'ack') },
-    { label: 'notice.later', onClick: () => put(notice.key, 'tomorrow') },
-    { label: 'notice.muteKind', onClick: () => put(`kind:${notice.kind}`, 'forever') },
+    { labelKey: 'notice.ack', onClick: () => put(notice.key, 'ack') },
+    { labelKey: 'notice.later', onClick: () => put(notice.key, 'tomorrow') },
+    { labelKey: 'notice.muteKind', onClick: () => put(`kind:${notice.kind}`, 'forever') },
   ]
 
   return (
@@ -76,14 +76,14 @@ function Line({ notice }: { notice: TodayNotice }) {
       </p>
       {actions.map((action) => (
         <button
-          key={action.label}
+          key={action.labelKey}
           type="button"
           className={buttonClass}
           style={buttonStyle}
           disabled={busy}
           onClick={action.onClick}
         >
-          {t(action.label)}
+          {t(action.labelKey)}
         </button>
       ))}
       {failed && (
