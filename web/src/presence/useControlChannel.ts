@@ -44,6 +44,10 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set(['presence.state', 'runtime.ste
 // opening would be retried every second for ever).
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000]
 const STABLE_AFTER_MS = 10_000
+// [F1224-412] a 409 means the old line has not been torn down yet (or another tab
+// holds the conversation): ask again every second, this many times in all.
+const CONFLICT_LIMIT = 8
+const CONFLICT_DELAY_MS = 1000
 
 /** A v4 UUID from getRandomValues: randomUUID exists only in secure contexts. */
 function newClientId(): string {
@@ -102,7 +106,8 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
     let stableTimer: ReturnType<typeof setTimeout> | undefined
     let attempts = 0
     // [F1224-413] read once per mount; reconnects use this memory copy only
-    const resumeId = readSessionPointer()
+    let resumeId = readSessionPointer()
+    let conflicts = 0
 
     const degrade = () => {
       if (!disposed) setStatus('degraded')
@@ -162,15 +167,30 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
         body.resume_id = resumeId
         body.last_seq = lastSeq
       }
+      const sent = body.resume_id
       apiFetch<SessionResponse>('/api/presence/sessions', { method: 'POST', body: JSON.stringify(body) })
         .then(({ id }) => {
-          if (!disposed) openSocket(id)
+          if (disposed) return
+          conflicts = 0
+          openSocket(id)
         })
         .catch((err: unknown) => {
           if (disposed) return
+          // [F1224-412] these retries do not use up the backoff. The stored id
+          // stays: the other tab is still using it.
+          if (err instanceof ApiError && err.status === 409 && sent !== undefined) {
+            if (++conflicts >= CONFLICT_LIMIT) {
+              resumeId = null
+              conflicts = 0
+            }
+            setStatus('reconnecting')
+            retryTimer = setTimeout(connect, CONFLICT_DELAY_MS)
+            return
+          }
+          conflicts = 0
           // 401: apiFetch has already shown the login page. A first load with
           // nothing to resume keeps failing fast.
-          if ((err instanceof ApiError && err.status === 401) || (initial && resumeId === null)) degrade()
+          if ((err instanceof ApiError && err.status === 401) || (initial && sent === undefined)) degrade()
           else reconnect()
         })
     }

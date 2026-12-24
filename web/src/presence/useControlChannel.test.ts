@@ -181,6 +181,41 @@ describe('useControlChannel', () => {
     expect(result.current.status).toBe('reconnecting')
   })
 
+  // [F1224-412]
+  it('falls back after 409s', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem(KEY, STORED)
+    const busy = new ApiError(409, '409')
+    vi.mocked(apiFetch).mockRejectedValue(busy)
+    const { result, unmount } = await mount()
+    for (let count = 1; count < 8; count++) {
+      expect(result.current.status).toBe('reconnecting')
+      await tick(999)
+      expect(posts()).toHaveLength(count)
+      await tick(1)
+      expect(posts()).toHaveLength(count + 1)
+    }
+    expect(posts().map((b) => b.resume_id)).toEqual(Array(8).fill(STORED))
+    // the ninth asks for a new conversation; it fails, and only then does the backoff start
+    vi.mocked(apiFetch).mockRejectedValue(new ApiError(503, '503'))
+    await tick(1000)
+    expect(posts()).toHaveLength(9)
+    expect(posts()[8]).not.toHaveProperty('resume_id')
+    expect(posts()[8]).not.toHaveProperty('last_seq')
+    // another tab still uses the stored conversation
+    expect(localStorage.getItem(KEY)).toBe(STORED)
+    let count = 9
+    for (const delay of [1000, 2000, 4000, 8000, 16000]) {
+      await tick(delay - 1)
+      expect(posts()).toHaveLength(count)
+      await tick(1)
+      expect(posts()).toHaveLength(++count)
+    }
+    expect(result.current.status).toBe('degraded')
+    expect(posts().slice(8).some((b) => 'resume_id' in b)).toBe(false)
+    unmount()
+  })
+
   // [F1224-284]
   it('checks the session once after an unexpected close', async () => {
     const open = renderHook(() => useControlChannel({ onFrame: () => {}, webSocketCtor: ctor }))
