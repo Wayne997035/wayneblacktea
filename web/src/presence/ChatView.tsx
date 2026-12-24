@@ -329,7 +329,19 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   // [F1224-510]
   // [F1224-513] speech that could not be sent is added to the draft, never over it
   const keepText = (text: string) => setDraft((prev) => (prev.trim() === '' ? text : `${prev}\n${text}`))
-  const voice = useVoiceChat({ channelOpen: status === 'open', running, sendText, keepText })
+  // [F1224-521] Speaking during a run stops it, then sends the question it was on
+  // together with the new words. A re-answer has no question waiting.
+  // [F1224-526] A run that cannot be stopped keeps the lock: false, nothing sent.
+  const sendHeard = (text: string): boolean => {
+    if (!runningRef.current) return sendText(text)
+    // read before stop(), which forgets it
+    const pending = pendingRef.current
+    const asked = entries.find((e): e is Question => e.role === 'user' && e.id === pending)
+    stop(false)
+    const joined = asked ? `${asked.text}\n${text}` : text
+    return sendText(Array.from(joined).length > MAX_TEXT_RUNES ? text : joined)
+  }
+  const voice = useVoiceChat({ channelOpen: status === 'open', running, sendText: sendHeard, keepText })
   useEffect(() => {
     voiceRef.current = voice
   })

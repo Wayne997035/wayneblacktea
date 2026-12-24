@@ -298,6 +298,8 @@ describe('ChatView voice', () => {
   it('keeps speech heard during a run', async () => {
     await setup()
     enter('今天進度')
+    // [F1224-526] the line is gone and no close event yet: the run cannot be stopped
+    lastSocket().readyState = 3
     expect(mic()).toBeEnabled()
     await press()
     expect(lamps()).toHaveLength(1)
@@ -764,5 +766,76 @@ describe('ChatView voice', () => {
     await say('')
     expect(transcriptions().length).toBeGreaterThan(0)
     expect(browser.spoken()).toEqual([])
+  })
+
+  // [F1224-521]
+  it('barge-in while thinking', async () => {
+    let heard: (body: unknown) => void = () => {}
+    await setup()
+    await press()
+    enter('今天進度')
+    transcription = () => new Promise((resolve) => (heard = resolve))
+    await utter()
+    expect(interrupts()).toHaveLength(0)
+    expect(screen.getByRole('button', { name: en.presence.stop })).toBeInTheDocument()
+
+    await act(async () => heard({ text: '還有明天的' }))
+    await tick()
+    expect(sent().map((f) => f.type)).toEqual(['user.text', 'user.interrupt', 'user.text'])
+    expect(sent()[2]).toEqual({ type: 'user.text', payload: { text: '今天進度\n還有明天的' } })
+    expect(bubbles()).toEqual(['今天進度', '今天進度\n還有明天的'])
+    expect(screen.getByText(en.presence.stopped).previousElementSibling?.textContent).toBe(
+      `${en.presence.you}: 今天進度`,
+    )
+    expect(textbox().value).toBe('')
+
+    // sent before the server heard about the stop
+    await reply({ text: '舊回答' })
+    expect(screen.queryByText('舊回答')).toBeNull()
+    frame('runtime.interrupted', { outcome: 'cancelled', proposal: false })
+    await reply({ text: '新回答' })
+    expect(screen.getByText('新回答')).toBeInTheDocument()
+    expect(browser.spoken()).toEqual(['新回答'])
+  })
+
+  // [F1224-521]
+  it('barge-in while thinking: a second time keeps all three lines', async () => {
+    await setup()
+    await press()
+    enter('今天進度')
+    await say('還有明天的')
+    await say('後天也是')
+    expect(sent()[sent().length - 1]).toEqual({
+      type: 'user.text',
+      payload: { text: '今天進度\n還有明天的\n後天也是' },
+    })
+    expect(interrupts()).toHaveLength(2)
+  })
+
+  // [F1224-521]
+  it('barge-in while thinking: during a re-answer only the new words go', async () => {
+    await setup()
+    await press()
+    await exchange()
+    readOut()
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.button }))
+    await say('換個問法')
+    expect(sent().slice(1)).toEqual([
+      { type: 'answer.retry', payload: { turn_id: 't1' } },
+      { type: 'user.interrupt' },
+      { type: 'user.text', payload: { text: '換個問法' } },
+    ])
+    expect(screen.getByText('A1')).toBeInTheDocument()
+    expect(screen.queryByText(en.presence.stopped)).toBeNull()
+  })
+
+  // [F1224-521]
+  it('barge-in while thinking: too long to join, only the new words go', async () => {
+    await setup()
+    await press()
+    enter('長'.repeat(3999))
+    await say('還有明天的')
+    expect(sent()[sent().length - 1]).toEqual({ type: 'user.text', payload: { text: '還有明天的' } })
+    expect(interrupts()).toHaveLength(1)
   })
 })
