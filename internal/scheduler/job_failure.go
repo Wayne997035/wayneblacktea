@@ -33,14 +33,14 @@ func (s *Scheduler) SetFailureRecorder(r FailureRecorder) {
 }
 
 // jobFailed records that one run of job failed. Only the job name is stored:
-// error text can carry URLs with credentials. It uses its own context, because
-// the job's one may already have expired, and it never affects the job.
-// [F1224-452] [F1224-453]
-func (s *Scheduler) jobFailed(job string) {
+// error text can carry URLs with credentials. ctx is the job's own context: it
+// may already have expired, so the record gets its own time limit. A record that
+// cannot be written never affects the job. [F1224-452] [F1224-453]
+func (s *Scheduler) jobFailed(ctx context.Context, job string) {
 	if s.failures == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), jobFailureRecordTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobFailureRecordTimeout)
 	defer cancel()
 	if err := s.failures.LogActivity(ctx, "scheduler", today.JobFailedAction+job, nil, ""); err != nil {
 		slog.Warn("scheduler: recording a job failure failed", "job", job, "err", err)
