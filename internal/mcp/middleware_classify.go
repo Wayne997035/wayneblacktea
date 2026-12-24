@@ -55,22 +55,42 @@ const (
 	// (LLM04 model-DoS mitigation).
 	mcpClassifyMaxPerWindow = 60
 	mcpClassifyWindow       = time.Minute
+
+	// mcpClassifyMaxPerDay caps classify calls per UTC calendar day, so background
+	// classification cannot drain the provider's daily quota. [F1224-125]
+	// It is lower than mcpClassifyMaxPerWindow, so today the daily cap is always
+	// the one that refuses first; the minute bucket is kept because it takes
+	// effect again if the daily cap is raised. The count lives in memory and a
+	// restart clears it.
+	mcpClassifyMaxPerDay = 50
 )
 
 // mcpClassifyBudget is a simple token-bucket rate limiter that refills the
-// full quota at the start of each window. Sufficient to defend against
-// runaway tool loops without the complexity of golang.org/x/time/rate.
+// full quota at the start of each window, plus a per-UTC-day counter.
+// Sufficient to defend against runaway tool loops without the complexity of
+// golang.org/x/time/rate.
 var mcpClassifyBudget = struct {
-	mu      sync.Mutex
-	tokens  int
-	resetAt time.Time
+	mu       sync.Mutex
+	tokens   int
+	resetAt  time.Time
+	day      string // [F1224-125] UTC date (2006-01-02) that dayCount belongs to
+	dayCount int    // [F1224-125] calls admitted on `day`
 }{tokens: mcpClassifyMaxPerWindow}
 
-// tryAcquireClassifyToken returns true if budget remains in the current
-// window. It refills the bucket when the window has elapsed. Concurrency-safe.
+// tryAcquireClassifyToken returns true if the UTC-day cap is not reached and
+// budget remains in the current window. It refills the bucket when the window
+// has elapsed. Concurrency-safe.
 func tryAcquireClassifyToken(now time.Time) bool {
 	mcpClassifyBudget.mu.Lock()
 	defer mcpClassifyBudget.mu.Unlock()
+	// [F1224-125] Daily cap first: a day that is used up leaves the minute bucket alone.
+	if today := now.UTC().Format(time.DateOnly); mcpClassifyBudget.day != today {
+		mcpClassifyBudget.day = today
+		mcpClassifyBudget.dayCount = 0
+	}
+	if mcpClassifyBudget.dayCount >= mcpClassifyMaxPerDay {
+		return false
+	}
 	if now.After(mcpClassifyBudget.resetAt) {
 		mcpClassifyBudget.tokens = mcpClassifyMaxPerWindow
 		mcpClassifyBudget.resetAt = now.Add(mcpClassifyWindow)
@@ -79,6 +99,7 @@ func tryAcquireClassifyToken(now time.Time) bool {
 		return false
 	}
 	mcpClassifyBudget.tokens--
+	mcpClassifyBudget.dayCount++
 	return true
 }
 
@@ -100,7 +121,7 @@ func (s *Server) maybeClassifyToolCall(toolName, argSummary, resultSummary strin
 	// drain from a looping agent (LLM04). The drop is silent on the response
 	// path; we only log a warning so noisy callers leave a trail.
 	if !tryAcquireClassifyToken(time.Now()) {
-		slog.Warn("maybeClassifyToolCall: rate limit reached, skipping", "tool", toolName)
+		slog.Warn("maybeClassifyToolCall: per-minute or daily limit reached, skipping", "tool", toolName)
 		return
 	}
 
