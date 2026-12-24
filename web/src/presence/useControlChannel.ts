@@ -9,7 +9,12 @@ import { readSessionPointer, removeSessionPointerIf, writeSessionPointer } from 
 
 export type ChannelStatus = 'connecting' | 'reconnecting' | 'open' | 'degraded'
 
-export type ServerFrameType = 'presence.state' | 'runtime.step' | 'runtime.result' | 'context.updated'
+export type ServerFrameType =
+  | 'presence.state'
+  | 'runtime.step'
+  | 'runtime.result'
+  | 'context.updated'
+  | 'runtime.interrupted'
 
 export interface ServerFrame {
   type: ServerFrameType
@@ -53,6 +58,7 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set([
   'runtime.step',
   'runtime.result',
   'context.updated',
+  'runtime.interrupted',
 ])
 
 // [F1224-411] waits before reconnect attempts 1..5, and how long a line must
@@ -111,6 +117,8 @@ export function useControlChannel({
 }: UseControlChannelOptions): ControlChannel {
   const [status, setStatus] = useState<ChannelStatus>('connecting')
   const socketRef = useRef<WebSocket | null>(null)
+  /** [F1224-507] Interrupts sent on this socket that the server has not answered yet. */
+  const pendingAcksRef = useRef(0)
   const startNewRef = useRef<() => boolean>(() => false)
   const onFrameRef = useRef(onFrame)
   const onResetRef = useRef(onReset)
@@ -160,6 +168,8 @@ export function useControlChannel({
       const url = buildControlUrl(API_BASE, window.location.origin, window.location.protocol, id)
       ws = new Ctor(`${url}?client_id=${CLIENT_ID}`)
       socketRef.current = ws
+      // [F1224-507] an answer owed by the old socket never arrives
+      pendingAcksRef.current = 0
       ws.onopen = () => {
         if (disposed) return
         setStatus('open')
@@ -172,6 +182,13 @@ export function useControlChannel({
         const frame = parseFrame(ev.data)
         if (frame === null || frame.seq <= lastSeq) return
         lastSeq = frame.seq
+        // [F1224-507] Until the server has answered every interrupt, these still belong
+        // to a run that was stopped: received (lastSeq moved), never shown.
+        if (frame.type === 'runtime.interrupted') {
+          pendingAcksRef.current = Math.max(0, pendingAcksRef.current - 1)
+        } else if (pendingAcksRef.current > 0 && frame.type !== 'context.updated') {
+          return
+        }
         // [F1224-413] worth resuming only once a run has been accepted
         if (frame.type === 'runtime.result' && frame.payload.status !== 'rejected' && storedId !== currentId) {
           storedId = currentId
@@ -300,7 +317,12 @@ export function useControlChannel({
   )
 
   // [F1224-504]
-  const interrupt = useCallback(() => post({ type: 'user.interrupt' }), [post])
+  const interrupt = useCallback(() => {
+    if (!post({ type: 'user.interrupt' })) return false
+    // [F1224-507] a count, not a flag: each one gets its own answer
+    pendingAcksRef.current += 1
+    return true
+  }, [post])
 
   const startNew = useCallback(() => startNewRef.current(), [])
 

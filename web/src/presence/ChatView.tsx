@@ -167,6 +167,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       void refreshApprovals()
       return
     }
+    // [F1224-507] The answer to a stop. By now another run may be going, so it
+    // never touches the lock, the step line or the state.
+    if (frame.type === 'runtime.interrupted') return
     // runtime.result
     // [F1224-287] any outcome may have changed the data
     refreshToday()

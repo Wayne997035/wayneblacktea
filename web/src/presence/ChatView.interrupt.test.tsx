@@ -257,4 +257,49 @@ describe('ChatView interrupt', () => {
     expect(sentOf('user.interrupt')).toHaveLength(1)
     expect(textbox()).not.toHaveFocus()
   })
+
+  const ack = (proposal = false) => frame('runtime.interrupted', { outcome: 'cancelled', proposal })
+
+  // [F1224-507]
+  it('drops frames until ack', async () => {
+    await setup()
+    enter('q1')
+    clickStop()
+    enter('q2')
+    // what was already on the wire for q1
+    frame('presence.state', { state: 'REASONING' })
+    expect(visual()).toBe('READY')
+    frame('runtime.step', { turn: 7 })
+    expect(screen.queryByText('Working… step 7')).toBeNull()
+    reply({ text: 'stale answer' })
+    expect(screen.queryByText('stale answer')).toBeNull()
+    expect(stopBtn()).not.toBeNull()
+    frame('presence.state', { state: 'READY' })
+    ack()
+    // q2 is still running
+    expect(stopBtn()).not.toBeNull()
+    frame('presence.state', { state: 'REASONING' })
+    expect(visual()).toBe('REASONING')
+    reply({ text: 'A2', turn_id: 't2' })
+    expect(screen.getByText('A2')).toBeInTheDocument()
+    expect(screen.queryByText('stale answer')).toBeNull()
+    expect(stopBtn()).toBeNull()
+  })
+
+  // [F1224-507]
+  it('counts pending acks', async () => {
+    await setup()
+    enter('q1')
+    clickStop()
+    enter('q2')
+    clickStop()
+    enter('q3')
+    ack()
+    reply({ text: 'stale answer' })
+    expect(screen.queryByText('stale answer')).toBeNull()
+    expect(stopBtn()).not.toBeNull()
+    ack()
+    reply({ text: 'fresh answer', turn_id: 't3' })
+    expect(screen.getByText('fresh answer')).toBeInTheDocument()
+  })
 })
