@@ -23,7 +23,7 @@ const (
 	// thinkingOffModels and needs a large output cap. [F1224-354]
 	StrongClaudeModel = "claude-sonnet-5-6"
 	claudeTimeout     = 30 * time.Second
-	claudeMaxBody     = 1 << 20// response cap, same as groqMaxBody [F1124-60]
+	claudeMaxBody     = 1 << 20 // response cap, same as groqMaxBody [F1124-60]
 
 	// claudeProviderName is the stable provider label returned by Name().
 	claudeProviderName = "claude"
