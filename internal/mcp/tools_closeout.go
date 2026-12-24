@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -154,7 +155,7 @@ func (s *Server) fillCloseoutHandoff(ctx context.Context, report *closeoutReport
 	}
 	report.HandoffSet = true
 	report.HandoffSummary = newSafeSessionHandoff(handoff).hardenedIntent()
-	report.HandoffSummaryNotice = storedDataNotice
+	report.HandoffSummaryNotice = safetext.StoredDataNotice
 }
 
 // fillCloseoutCandidates counts pending completion candidates into the report.

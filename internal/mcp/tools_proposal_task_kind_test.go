@@ -8,6 +8,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
@@ -204,7 +205,7 @@ func TestHandleConfirmProposal_TypeTask_InvalidKind_Pg_WarnMode(t *testing.T) {
 // (218 runes), which would be truncated away before reaching the warning,
 // making "warnings has no marker text" trivially true even with zero
 // sanitisation (r2 spec-verifier finding).
-const markerBearingSuggestedKind = "bogus" + storedContextMarkerEnd
+const markerBearingSuggestedKind = "bogus" + safetext.StoredContextMarkerEnd
 
 // TestHandleConfirmProposal_TypeTask_InvalidKind_WarnMode_SanitisesBoundaryMarker
 // pins F173-04: neutralizeCreatedEntity's map[string]any branch
@@ -230,13 +231,13 @@ func TestHandleConfirmProposal_TypeTask_InvalidKind_WarnMode_SanitisesBoundaryMa
 		t.Fatalf("created.warnings = %v, want exactly 1 warning", decoded.Created.Warnings)
 	}
 	warning := decoded.Created.Warnings[0]
-	if strings.Contains(warning, storedContextMarkerEnd) {
-		t.Errorf("[F173-04] created.warnings[0] = %q, must not contain the raw boundary marker %q", warning, storedContextMarkerEnd)
+	if strings.Contains(warning, safetext.StoredContextMarkerEnd) {
+		t.Errorf("[F173-04] created.warnings[0] = %q, must not contain the raw boundary marker %q", warning, safetext.StoredContextMarkerEnd)
 	}
-	if !strings.Contains(warning, boundaryMarkerPlaceholder) {
+	if !strings.Contains(warning, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("[F173-04] created.warnings[0] = %q, want it to contain %q "+
 			"(proof the marker was neutralised, not merely absent)",
-			warning, boundaryMarkerPlaceholder)
+			warning, safetext.BoundaryMarkerPlaceholder)
 	}
 }
 
@@ -260,13 +261,13 @@ func TestHandleConfirmProposal_TypeTask_InvalidKind_StrictMode_SanitisesBoundary
 		t.Fatalf("expected tool error in strict mode, got success: %s", resultText(result))
 	}
 	body := resultText(result)
-	if strings.Contains(body, storedContextMarkerEnd) {
-		t.Errorf("[F173-08] error text = %q, must not contain the raw boundary marker %q", body, storedContextMarkerEnd)
+	if strings.Contains(body, safetext.StoredContextMarkerEnd) {
+		t.Errorf("[F173-08] error text = %q, must not contain the raw boundary marker %q", body, safetext.StoredContextMarkerEnd)
 	}
-	if !strings.Contains(body, boundaryMarkerPlaceholder) {
+	if !strings.Contains(body, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("[F173-08] error text = %q, want it to contain %q "+
 			"(proof the marker was neutralised, not merely absent)",
-			body, boundaryMarkerPlaceholder)
+			body, safetext.BoundaryMarkerPlaceholder)
 	}
 
 	pp, err := s.proposal.Get(ctx, parseTestUUID(t, propID))

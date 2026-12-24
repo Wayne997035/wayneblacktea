@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
@@ -101,6 +102,25 @@ func FillClassifySemForTest() (release func()) {
 			<-classifySem
 		}
 	}
+}
+
+// ResetClassifyDailyForTest clears the per-day classify count ([F1224-220]).
+func ResetClassifyDailyForTest() {
+	classifyDaily.mu.Lock()
+	defer classifyDaily.mu.Unlock()
+	classifyDaily.day = ""
+	classifyDaily.count = 0
+}
+
+// TryAcquireDailyClassifyForTest exposes tryAcquireDailyClassify so a test can
+// choose the time ([F1224-220]).
+func TryAcquireDailyClassifyForTest(now time.Time) bool {
+	return tryAcquireDailyClassify(now)
+}
+
+// ClassifySemInUseForTest reports how many classifySem slots are held.
+func ClassifySemInUseForTest() int {
+	return len(classifySem)
 }
 
 // AutoCreateTaskFromClassifierForTest exposes autoCreateTaskFromClassifier

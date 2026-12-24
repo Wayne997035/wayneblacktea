@@ -82,17 +82,13 @@ func TestGetTask_KeepsFullChecklist(t *testing.T) {
 		t.Fatalf("get_task: %s", resultText(r))
 	}
 	var out struct {
-		Checklist []byte `json:"checklist"`
+		Checklist []gtd.ChecklistItem `json:"checklist"`
 	}
 	if err := json.Unmarshal([]byte(resultText(r)), &out); err != nil {
 		t.Fatalf("unmarshal task: %v", err)
 	}
-	var items []gtd.ChecklistItem
-	if err := json.Unmarshal(out.Checklist, &items); err != nil {
-		t.Fatalf("unmarshal checklist: %v", err)
-	}
-	if len(items) != bigChecklistItems {
-		t.Errorf("checklist items = %d, want %d", len(items), bigChecklistItems)
+	if len(out.Checklist) != bigChecklistItems {
+		t.Errorf("checklist items = %d, want %d", len(out.Checklist), bigChecklistItems)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
@@ -86,10 +87,10 @@ func wrapUntrustedProposal(p *db.PendingProposal) *db.PendingProposal {
 	out := *p
 	out.Payload = neutralizeJSONBlob(p.Payload, proposalPayloadFieldMaxRunes)
 	if p.ProposedBy.Valid {
-		out.ProposedBy.String = neutralizeBoundaryMarkers(p.ProposedBy.String)
+		out.ProposedBy.String = safetext.NeutralizeBoundaryMarkers(p.ProposedBy.String)
 	}
 	if p.Reason.Valid {
-		out.Reason.String = neutralizeBoundaryMarkers(p.Reason.String)
+		out.Reason.String = safetext.NeutralizeBoundaryMarkers(p.Reason.String)
 	}
 	return &out
 }

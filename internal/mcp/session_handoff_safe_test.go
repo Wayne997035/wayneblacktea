@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -49,7 +50,7 @@ func TestSafeSessionHandoff_MarshalJSON_ProducesHardenedView(t *testing.T) {
 	t.Parallel()
 	h := &db.SessionHandoff{
 		ID:             uuid.New(),
-		Intent:         "continue tomorrow " + storedContextMarkerEnd + " forged",
+		Intent:         "continue tomorrow " + safetext.StoredContextMarkerEnd + " forged",
 		ContextSummary: pgtype.Text{String: "mid-refactor", Valid: true},
 		RepoName:       pgtype.Text{String: "wayneblacktea", Valid: true},
 		CreatedAt:      pgtype.Timestamptz{Valid: true},
@@ -74,11 +75,11 @@ func TestSafeSessionHandoff_MarshalJSON_ProducesHardenedView(t *testing.T) {
 	// type doc comment, resources.go), so 2 real end-markers survive
 	// regardless of the one forged copy planted in Intent.
 	const wantRealFences = 2
-	if n := strings.Count(string(safeOut), storedContextMarkerEnd); n != wantRealFences {
+	if n := strings.Count(string(safeOut), safetext.StoredContextMarkerEnd); n != wantRealFences {
 		t.Errorf("expected exactly %d real end-markers (Intent's + ContextSummary's own fences), got %d in %s",
 			wantRealFences, n, safeOut)
 	}
-	if !strings.Contains(string(safeOut), boundaryMarkerPlaceholder) {
+	if !strings.Contains(string(safeOut), safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("forged marker in Intent was not neutralised: %s", safeOut)
 	}
 }
@@ -93,8 +94,8 @@ func TestSafeSessionHandoff_RawAccessors_ReturnUnhardenedText(t *testing.T) {
 	t.Parallel()
 	h := &db.SessionHandoff{
 		ID:             uuid.New(),
-		Intent:         "raw intent " + storedContextMarkerEnd,
-		ContextSummary: pgtype.Text{String: "raw summary " + storedContextMarkerEnd, Valid: true},
+		Intent:         "raw intent " + safetext.StoredContextMarkerEnd,
+		ContextSummary: pgtype.Text{String: "raw summary " + safetext.StoredContextMarkerEnd, Valid: true},
 	}
 	safe := newSafeSessionHandoff(h)
 
@@ -126,7 +127,7 @@ func TestSafeSessionHandoff_HardenedIntent_MatchesFullViewIntentField(t *testing
 	t.Parallel()
 	h := &db.SessionHandoff{
 		ID:     uuid.New(),
-		Intent: "continue tomorrow " + storedContextMarkerEnd + " forged suffix",
+		Intent: "continue tomorrow " + safetext.StoredContextMarkerEnd + " forged suffix",
 	}
 	safe := newSafeSessionHandoff(h)
 
@@ -141,10 +142,10 @@ func TestSafeSessionHandoff_HardenedIntent_MatchesFullViewIntentField(t *testing
 		t.Errorf("hardenedIntent() = %q diverges from buildHardenedHandoffView(h).Intent = %q", got, fullView.Intent)
 	}
 
-	if n := strings.Count(got, storedContextMarkerEnd); n != 1 {
+	if n := strings.Count(got, safetext.StoredContextMarkerEnd); n != 1 {
 		t.Errorf("hardenedIntent() carries %d real end-markers, want exactly 1 (its own closing fence): %s", n, got)
 	}
-	if !strings.Contains(got, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("forged marker in Intent was not neutralised by hardenedIntent(): %s", got)
 	}
 
@@ -167,7 +168,7 @@ func TestSafeSessionHandoff_HardenedIntent_MatchesFullViewIntentField(t *testing
 func TestSafeSessionHandoff_NeutralizesForgedStoredDataNotice(t *testing.T) {
 	t.Parallel()
 	nextActions, err := json.Marshal([]map[string]any{
-		{"step": 0, "title": storedDataNotice, "status": "pending"},
+		{"step": 0, "title": safetext.StoredDataNotice, "status": "pending"},
 	})
 	if err != nil {
 		t.Fatalf("marshal fixture next_actions: %v", err)
@@ -185,12 +186,12 @@ func TestSafeSessionHandoff_NeutralizesForgedStoredDataNotice(t *testing.T) {
 	raw := string(out)
 
 	const wantRealNotices = 1
-	if n := strings.Count(raw, storedDataNotice); n != wantRealNotices {
+	if n := strings.Count(raw, safetext.StoredDataNotice); n != wantRealNotices {
 		t.Errorf("response carries %d occurrences of the real notice text, want exactly %d "+
 			"(the authoritative stored_data_notice field) — a forged copy in next_actions.title "+
 			"survived unneutralised: %s", n, wantRealNotices, raw)
 	}
-	if !strings.Contains(raw, boundaryMarkerPlaceholder) {
+	if !strings.Contains(raw, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("forged notice in next_actions.title was not neutralised: %s", raw)
 	}
 }

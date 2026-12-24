@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -64,7 +65,7 @@ func wrapUntrustedReflection(r *reflection.Reflection) *reflection.Reflection {
 	out := *r
 	out.Summary = clipSafe(r.Summary, reflectionSummaryMaxRunes)
 	if r.RelatedEntityType != nil {
-		neutralized := neutralizeBoundaryMarkers(*r.RelatedEntityType)
+		neutralized := safetext.NeutralizeBoundaryMarkers(*r.RelatedEntityType)
 		out.RelatedEntityType = &neutralized
 	}
 	// neutralizeJSONBlob (boundary_markers.go) is the package's single JSON

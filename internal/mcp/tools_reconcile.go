@@ -20,6 +20,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
@@ -127,7 +128,7 @@ func reconcileMatchesOut(matches []gtd.Match, appliedIDs map[uuid.UUID]bool) []r
 	for _, m := range matches {
 		out = append(out, reconcileMCPMatch{
 			TaskID: m.TaskID.String(), Reason: string(m.Reason),
-			PRUrl: m.PRUrl, PRHeadRef: neutralizeBoundaryMarkers(m.PRHeadRef),
+			PRUrl: m.PRUrl, PRHeadRef: safetext.NeutralizeBoundaryMarkers(m.PRHeadRef),
 			Applied: appliedIDs[m.TaskID], // [F0929-59]
 		})
 	}
@@ -141,7 +142,7 @@ func reconcileAmbiguousOut(ambig []gtd.Ambiguous) []reconcileMCPAmbiguous {
 	for _, a := range ambig {
 		out = append(out, reconcileMCPAmbiguous{
 			TaskID: a.TaskID.String(), Reason: string(a.Reason),
-			PRUrl: a.PRUrl, PRHeadRef: neutralizeBoundaryMarkers(a.PRHeadRef),
+			PRUrl: a.PRUrl, PRHeadRef: safetext.NeutralizeBoundaryMarkers(a.PRHeadRef),
 		})
 	}
 	return out
