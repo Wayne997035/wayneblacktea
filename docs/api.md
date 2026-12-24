@@ -17,6 +17,10 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/health` | No | — | Server liveness: `{"status":"ok"}` |
 | POST | `/api/session` | X-API-Key | — | Issue browser session cookie |
 | GET | `/api/context/today` | Yes | — | Goals + projects + weekly progress + handoff |
+| GET | `/api/today` | Yes | — | In progress, waiting on you, done today, and at most one reminder |
+| GET | `/api/attention/mutes` | Yes | — | Reminders currently muted |
+| POST | `/api/attention/mutes` | Yes | 30/s | Dismiss or postpone a reminder, or turn a kind off |
+| DELETE | `/api/attention/mutes/:key` | Yes | 30/s | Lift one mute |
 | GET | `/api/goals` | Yes | — | Active goals ordered by due date |
 | POST | `/api/goals` | Yes | — | Create goal |
 | DELETE | `/api/goals/:id` | Yes | 30/s | Delete a goal that has no projects |
@@ -326,6 +330,41 @@ the text is stored or logged. A cookie-authenticated `POST` needs a matching
 | 429 | — | rate limit |
 | 502 | `transcription_failed` | Groq failed or took more than 15 seconds; no retry |
 | 503 | `voice_unavailable` | no `GROQ_API_KEY` |
+
+### Reminders
+
+`GET /api/today` has an optional `notice`, the one thing worth saying now. The key is absent when there is nothing to say.
+
+```json
+{"key": "due:7f0c2a52-8a53-4f0e-9d0e-0d6a3f6f3f11:2026-12-24", "kind": "due", "when": "today", "title": "Renew the domain", "count": 2}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `kind` | `setup`, `due`, `job_failed`, `proposals_waiting` or `tasks_stale` |
+| `when` | `due` only: `overdue`, `today` or `tomorrow` |
+| `title` | `due` and `setup` only |
+| `ref` | `setup`: the setting id; `job_failed`: the job name; otherwise absent |
+| `count` | always present. `due`: other tasks with the same `when`; `proposals_waiting` and `tasks_stale`: the total; otherwise 0 |
+
+`GET /api/attention/mutes` returns the mutes still in force, newest first; `{"mutes":[]}` when there are none. A mute without `until` lasts until lifted.
+
+```json
+{"mutes": [{"key": "kind:due", "created_at": "2026-12-24T04:00:00Z"}, {"key": "setup:llm_down", "until": "2027-01-23T04:00:00Z", "created_at": "2026-12-24T04:00:00Z"}]}
+```
+
+`POST /api/attention/mutes` takes `{"key": "...", "mode": "..."}`, at most 1024 bytes, and returns 204. `ack` (30 days) and `tomorrow` (until the next midnight in Asia/Taipei) take only the key of one notice; `forever` takes only `all` or `kind:<kind>`.
+
+`DELETE /api/attention/mutes/:key` takes the URL-encoded key (`encodeURIComponent`) and returns 204, also when there was no mute.
+
+| Status | `error` | When |
+|--------|---------|------|
+| 400 | `invalid_request` | body is not one JSON object, or an unknown key or mode |
+| 401 | — | no valid key or session |
+| 403 | `bad_origin` | cookie write from another origin |
+| 413 | `request_too_large` | more than 1024 bytes |
+| 429 | — | rate limit |
+| 500 | `attention_unavailable` | the mutes could not be read or written |
 
 ---
 

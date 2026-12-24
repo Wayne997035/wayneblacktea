@@ -12,7 +12,8 @@ now live in that table's `PrunerSpec` literal under `cmd/server`: in
 `pgPrunerSpecs`, `registerWebSessionPruner`, `registerPresenceSessionPruner`
 and `registerApprovalPruners` (all `main.go`) for `discipline_event_m8`, the
 Postgres-only jobs, `web_session`, `presence_session` and the two approval
-tables. References below name the function rather than a line
+tables, and in `registerNoticeJobs` (`attention_wiring.go`) for
+`attention_mutes`. References below name the function rather than a line
 number, because line numbers drift with every edit to those files.
 
 | Table | TTL | Enforcement |
@@ -41,7 +42,7 @@ number, because line numbers drift with every edit to those files.
 | `action_approval_requests` | 30 days by `created_at`, decided or not, both backends; the rows hold the text the user was shown (`PrunerSpec{Name:"action_approval_request"}` in `registerApprovalPruners`) | `scheduler.runPrune`, job `daily-action_approval_request-prune` at 05:15 Asia/Taipei |
 | `web_sessions` | rows expire 30 days after last use and are deleted 24 hours after expiry, both backends (`PrunerSpec{Name:"web_session"}` in `registerWebSessionPruner`) | `scheduler.runPrune`, job `daily-web_session-prune` at 05:10 Asia/Taipei |
 | `presence_sessions` | 30 days by `updated_at`, both backends; the rows hold a short redacted summary of the conversation. Rows are deleted; copies in backups last as long as the database keeps them (`PrunerSpec{Name:"presence_session"}` in `registerPresenceSessionPruner`, `main.go`) | `scheduler.runPrune`, job `daily-presence_session-prune` at 05:25 Asia/Taipei |
-| `attention_mutes` | 30 days after `until`, both backends; a row without an end (dismissed forever) is kept | `today.MuteStore.PruneOlderThan` (`internal/today`); the daily job is not registered yet and comes with the next change |
+| `attention_mutes` | 30 days after `until`, both backends; a row without an end (dismissed forever) is kept | `scheduler.runPrune` (`PrunerSpec{Name:"attention_mute"}` in `registerNoticeJobs`), job `daily-attention_mute-prune` at 05:30 Asia/Taipei |
 
 Decisions are intentionally excluded from decay pruning.
 
