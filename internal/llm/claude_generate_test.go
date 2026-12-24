@@ -422,7 +422,7 @@ func TestClaudeGenerate_Refusal(t *testing.T) {
 			c := newCappedClaudeClient(srv.URL)
 			res, err := c.Generate(context.Background(), GenerateRequest{User: "q"})
 			var retry *Retryable
-			if !errors.As(err, &retry) || retry.Reason != "refusal" || res.ErrorClass != "refusal" {
+			if !errors.As(err, &retry) || retry.Reason != ReasonRefusal || res.ErrorClass != ReasonRefusal {
 				t.Fatalf("err = %v, class = %q, want refusal", err, res.ErrorClass)
 			}
 			if res.Text != "" || len(res.ToolCalls) != 0 {
