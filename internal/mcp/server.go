@@ -492,8 +492,9 @@ upsert_project_arch (summary_truncated -> re-fetch with include_full_summary fir
 - Build passes / PR merged / commit pushed -> MUST complete_task(task_id,
   artifact="<PR URL or SHA>").
 - NEVER ask "should I update the GTD?" — just call it.
-- complete_task seeds a draft outcome (result="unknown"); upgrade via
-  record_outcome (expand_tools group "outcome" for more) when the real result is known.
+- complete_task: pass result when you know the real outcome; omitted
+  seeds a draft outcome (result="unknown"), upgrade via record_outcome
+  (expand_tools group "outcome" for more).
 - Read 3+ internal/ files of a repo -> MUST upsert_project_arch (slug=repo,
   summary, file_map=path->purpose).
 

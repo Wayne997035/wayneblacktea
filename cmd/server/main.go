@@ -1039,7 +1039,8 @@ func wireHandlers(
 	// tolerates nil.
 	reconcileH := handler.NewReconcileHandler(stores.GTD(), candidateStore).
 		WithMergedPRsStore(mergedPRsStore).
-		WithWorkspaceStore(stores.Workspace())
+		WithWorkspaceStore(stores.Workspace()).
+		WithOutcomeStore(stores.Outcome(), stores.WorkspaceID()) // [F1224-147]
 	// [GTD ab472814] Reports the chain wireAI already built — deliberately the
 	// same instance the application calls, not a second one built from env.
 	// A health surface constructed independently would report the config

@@ -8,7 +8,7 @@
 import subprocess
 import unittest
 
-from lib.db import mask_dsn
+from lib.db import _redact_dsn, mask_dsn
 
 # ⚠ 夾具的假密碼 NEVER 借用真實供應商的憑證前綴(本檔第一版借了 Aiven 服務密碼那個前綴)。
 # GitHub Push Protection 掃的是**樣態**,不知道你這串是假的 —— 實測整個 push 被擋下,
@@ -39,6 +39,36 @@ class TestMaskDsn(unittest.TestCase):
         也會讓上面每條變綠,而那會把錯誤訊息本身毀掉。"""
         msg = "psql: connection to server at pg-x.aivencloud.com port 23118 failed"
         self.assertEqual(mask_dsn(msg), msg)
+
+    def test_masks_keyword_form(self):
+        # [F1224-205] libpq keyword/value form, bare and quoted with spaces
+        out = mask_dsn(f"host=h user=u password={PW} dbname=x")
+        self.assertNotIn(PW, out)
+        self.assertIn("password=*** dbname=x", out)
+        out = mask_dsn(f"password = '{PW} second-part' host=h")
+        self.assertNotIn(PW, out)
+        self.assertNotIn("second-part", out)
+        self.assertIn("host=h", out)
+
+    def test_masks_query_form(self):
+        # [F1224-205] password passed as a URI query parameter
+        out = mask_dsn(f"postgres://h/x?sslmode=require&password={PW}")
+        self.assertNotIn(PW, out)
+        self.assertIn("password=***", out)
+
+    def test_masks_raw_at_in_password(self):
+        # [F1224-205] an unencoded "@" must not end the masked span early
+        out = mask_dsn(f"postgres://u:p@{PW}@h/db")
+        self.assertNotIn(PW, out)
+        self.assertIn("u:***@h/db", out)
+
+    def test_masks_empty_user(self):
+        # [F1224-205] scheme://:password@host
+        self.assertNotIn(PW, mask_dsn(f"postgres://:{PW}@h/x"))
+
+    def test_empty_dsn_is_not_substituted(self):
+        # [F1224-206] replacing "" would put the marker between every character
+        self.assertEqual(_redact_dsn("psql failed", ""), "psql failed")
 
     def test_url_without_password_is_untouched(self):
         """`scheme://host/path`(無憑證)不得被誤改 —— 那會讓一般 URL 在錯誤訊息裡變形。"""

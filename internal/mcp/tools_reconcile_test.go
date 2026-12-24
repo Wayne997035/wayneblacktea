@@ -1195,3 +1195,43 @@ func TestMCPReconcileMergedPRs_ConfirmDoesNotWriteFalseAutoAppliedCandidate(t *t
 		t.Errorf("task status = %q, want %q", got.Status, gtd.TaskStatusCancelled)
 	}
 }
+
+// [F1224-145] MCP confirm records a success outcome only for the tasks it
+// really closed; preview records nothing.
+func TestMCPReconcileConfirm_RecordsSuccessForAppliedOnly(t *testing.T) {
+	t.Parallel()
+	s, _ := newResultServer(t)
+	s.reconcileResolverOverride = gtd.AssumeSameRepo
+	ctx := context.Background()
+
+	applied := seedBranchedTask(t, s, "outcome-applied", "feature/outcome-applied")
+	skipped := seedBranchedTask(t, s, "outcome-skipped", "feature/outcome-skipped")
+
+	preview := extractReconcileToken(t, callReconcile(t, s, map[string]any{
+		"merged_prs": []map[string]any{
+			{"url": "https://github.com/o/r/pull/301", "head_ref": "feature/outcome-applied", "repo": "o/r"},
+			{"url": "https://github.com/o/r/pull/302", "head_ref": "feature/outcome-skipped", "repo": "o/r"},
+		},
+	}))
+	if len(preview.Matches) != 2 {
+		t.Fatalf("preview matches = %+v, want 2", preview.Matches)
+	}
+	if n := len(outcomesFor(t, s, applied.ID)) + len(outcomesFor(t, s, skipped.ID)); n != 0 {
+		t.Fatalf("preview wrote %d outcome rows, want 0", n)
+	}
+	if _, err := s.gtd.UpdateTaskStatus(ctx, skipped.ID, gtd.TaskStatusCancelled); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+
+	res := callReconcileWithArgs(t, s, nil, map[string]any{
+		"confirm":         true,
+		"reconcile_token": preview.ReconcileToken,
+	})
+	if res.IsError {
+		t.Fatalf("confirm: %s", resultText(res))
+	}
+	assertResultWorkspace(t, assertOneOutcome(t, s, applied.ID, "success"))
+	if rows := outcomesFor(t, s, skipped.ID); len(rows) != 0 {
+		t.Errorf("cancelled task has %d outcome rows, want 0", len(rows))
+	}
+}
