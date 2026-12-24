@@ -192,45 +192,49 @@ func formatExit(fset *token.FileSet, x *ast.CallExpr) (warningsExit, bool) {
 	return warningsExit{pos: fset.Position(x.Pos()).String(), ok: wrapped}, mentioned
 }
 
-func TestWarningsExitsAreSanitized(t *testing.T) {
+// checkWarningsScanner is the scanner self-check on synthetic source: raw exits
+// MUST be flagged and wrapped ones MUST pass, otherwise a scanner that matches
+// nothing (or everything) would leave the real assertion in
+// TestWarningsExitsAreSanitized vacuous.
+func checkWarningsScanner(t *testing.T) {
+	t.Helper()
 	t.Parallel()
-
-	// Scanner self-check on synthetic source: raw exits MUST be flagged and
-	// wrapped ones MUST pass, otherwise a scanner that matches nothing (or
-	// everything) would leave the real assertion below vacuous.
-	t.Run("scanner_self_check", func(t *testing.T) {
-		t.Parallel()
-		bad := `package p
+	bad := `package p
 import "fmt"
 func f(allWarnings []string) {
 	_ = map[string]any{"warnings": allWarnings}
 	_ = fmt.Sprintf("x %v", allWarnings)
 }`
-		ex := scanWarningsExits(t, "bad.go", []byte(bad))
-		if len(ex) != 2 {
-			t.Fatalf("scanner found %d exits in synthetic source, want 2: %+v", len(ex), ex)
+	ex := scanWarningsExits(t, "bad.go", []byte(bad))
+	if len(ex) != 2 {
+		t.Fatalf("scanner found %d exits in synthetic source, want 2: %+v", len(ex), ex)
+	}
+	for _, e := range ex {
+		if e.ok {
+			t.Errorf("scanner failed to flag raw exit %s", e.pos)
 		}
-		for _, e := range ex {
-			if e.ok {
-				t.Errorf("scanner failed to flag raw exit %s", e.pos)
-			}
-		}
-		good := `package p
+	}
+	good := `package p
 import "fmt"
 func f(allWarnings []string) {
 	_ = map[string]any{"warnings": warningsForWire(allWarnings)}
 	_ = fmt.Sprintf("x %v", warningsForWire(allWarnings))
 }`
-		ex = scanWarningsExits(t, "good.go", []byte(good))
-		if len(ex) != 2 {
-			t.Fatalf("scanner found %d exits in wrapped synthetic source, want 2", len(ex))
+	ex = scanWarningsExits(t, "good.go", []byte(good))
+	if len(ex) != 2 {
+		t.Fatalf("scanner found %d exits in wrapped synthetic source, want 2", len(ex))
+	}
+	for _, e := range ex {
+		if !e.ok {
+			t.Errorf("scanner flagged wrapped exit %s", e.pos)
 		}
-		for _, e := range ex {
-			if !e.ok {
-				t.Errorf("scanner flagged wrapped exit %s", e.pos)
-			}
-		}
-	})
+	}
+}
+
+func TestWarningsExitsAreSanitized(t *testing.T) {
+	t.Parallel()
+
+	t.Run("scanner_self_check", checkWarningsScanner)
 
 	// [F1224-131] Scan scope: every non-test .go file in this package, so a
 	// warnings exit added in a new file is seen too. tools_proposal.go rewrites
