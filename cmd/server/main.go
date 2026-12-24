@@ -127,7 +127,7 @@ func run() error {
 	runtimeCands := llm.BuildGenerateClientsFromEnv()
 	// The one query behind GET /api/today and the get_progress capability.
 	progress := today.New(stores.GTD(), stores.Proposal())
-	runner := wireRuntime(stores, runtimeCands, progress)
+	gateway, runner := wireConversation(stores, runtimeCands, progress)
 	slog.Info("runtime: conversation runner",
 		"ready", runner != nil, "candidates", describeRuntimeCandidates(runtimeCands))
 
@@ -153,12 +153,13 @@ func run() error {
 	// [F1209-37] Web text chat: POST /api/presence/sessions + the WebSocket
 	// control channel, behind the api group's auth. A nil runner makes each
 	// message answer runtime_unavailable instead of failing to start.
-	registerPresence(api, newRunnerStarter(runner), allowedOrigins, apiKey, stores.WebSession(), presenceTiming{})
+	hub := registerPresence(api, newRunnerStarter(runner), allowedOrigins, apiKey, stores.WebSession(), presenceTiming{})
 	// Unauthenticated, minimal LLM status for an external uptime monitor.
 	// MUST be registered on the root `e`, never on `api` (GTD decision 39604c84).
 	registerLLMStatusRoute(e, handlers.llmHealth)
 	mutationRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))
 	registerSessionRoutes(e, api, handlers.authSession, mutationRL)
+	registerApprovalRoutes(api, newApprovalHandler(gateway, hub), mutationRL)
 
 	api.GET("/context/today", handlers.ctx.GetTodayContext)
 	registerTodayRoutes(e, api, handler.NewTodayHandler(progress))
@@ -1147,6 +1148,9 @@ func wireScheduler(
 	if err := registerWebSessionPruner(sched, stores.WebSession()); err != nil {
 		return nil, err
 	}
+	if err := registerApprovalPruners(sched, stores); err != nil {
+		return nil, err
+	}
 	if pool := stores.PgxPool(); pool != nil {
 		// [F1203-03] register every Postgres-only pruner from the list so the
 		// wiring is testable without a database.
@@ -1170,6 +1174,30 @@ func registerWebSessionPruner(sched *scheduler.Scheduler, sessions websession.St
 		Minute:    10,
 	}); err != nil {
 		return fmt.Errorf("wiring web_session pruner: %w", err)
+	}
+	return nil
+}
+
+// registerApprovalPruners keeps proposals, which carry what the user wrote, for
+// 30 days on both backends. SQLite also gets the token prune here; on Postgres
+// that one is in pgPrunerSpecs. [F1224-314] [F1224-316]
+func registerApprovalPruners(sched *scheduler.Scheduler, stores storage.ServerStores) error {
+	const retention = 30 * 24 * time.Hour
+	var specs []scheduler.PrunerSpec
+	if ledger := newApprovalLedger(stores); ledger != nil {
+		specs = append(specs, scheduler.PrunerSpec{
+			Name: "action_approval_request", Store: ledger, Retention: retention, Hour: 5, Minute: 15,
+		})
+	}
+	if d := stores.SqliteDB(); d != nil {
+		specs = append(specs, scheduler.PrunerSpec{
+			Name: "action_approval_sqlite", Store: wbtsqlite.NewApprovalStore(d, nil), Retention: retention, Hour: 5, Minute: 20,
+		})
+	}
+	for _, spec := range specs {
+		if err := sched.WithPruner(spec); err != nil {
+			return fmt.Errorf("wiring %s pruner: %w", spec.Name, err)
+		}
 	}
 	return nil
 }

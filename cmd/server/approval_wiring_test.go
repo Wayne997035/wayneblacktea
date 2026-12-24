@@ -5,6 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
+	"go/types"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,9 +26,13 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 )
 
 const (
@@ -53,12 +62,6 @@ func (f *fakeApprovals) add(args string, session *uuid.UUID) uuid.UUID {
 		State: string(capability.StateAwaiting),
 	}
 	return id
-}
-
-func (f *fakeApprovals) state(id uuid.UUID) string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.views[id].State
 }
 
 func (f *fakeApprovals) Pending(context.Context) ([]capability.ApprovalView, error) {
@@ -147,28 +150,108 @@ type approvalApp struct {
 	starter *historyStarter
 }
 
-// newApprovalApp mounts the three endpoints over gw. A nil history takes the
-// Hub the presence routes return, as run() does.
-func newApprovalApp(t *testing.T, gw *fakeApprovals, history *lineHistory) *approvalApp {
+// mountApprovalApp mounts the routes over sessions; build gets the Hub the
+// presence routes return, as run() does.
+func mountApprovalApp(
+	t *testing.T, sessions websession.Store, starter presence.RunStarter,
+	build func(*presence.Hub) *handler.ApprovalHandler,
+) *wiringApp {
 	t.Helper()
-	sessions := wiringSessions(t)
-	a := &approvalApp{
-		wiringApp: &wiringApp{sessions: sessions, key: approvalKey, start: time.Now().UTC()},
-		starter:   &historyStarter{},
-	}
+	a := &wiringApp{sessions: sessions, key: approvalKey, start: time.Now().UTC()}
 	e := echo.New()
 	api := e.Group("/api", apimw.APIKeyMiddleware(approvalKey, sessions, wiringOrigin, nil))
 	noLimit := func(next echo.HandlerFunc) echo.HandlerFunc { return next }
 	registerSessionRoutes(e, api, handler.NewAuthSessionHandler(approvalKey, sessions, nil), noLimit)
-	hub := registerPresence(api, a.starter, wiringOrigin, approvalKey, sessions, presenceTiming{})
-	h := handler.NewApprovalHandler(gw, hub)
-	if history != nil {
-		h = handler.NewApprovalHandler(gw, history)
-	}
-	registerApprovalRoutes(api, h, echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30)))
+	hub := registerPresence(api, starter, wiringOrigin, approvalKey, sessions, presenceTiming{})
+	registerApprovalRoutes(api, build(hub), echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30)))
 	a.srv = httptest.NewServer(e)
 	t.Cleanup(a.srv.Close)
 	return a
+}
+
+// newApprovalApp mounts the three endpoints over the fake gw. A nil history
+// takes the Hub.
+func newApprovalApp(t *testing.T, gw *fakeApprovals, history *lineHistory) *approvalApp {
+	t.Helper()
+	starter := &historyStarter{}
+	build := func(hub *presence.Hub) *handler.ApprovalHandler {
+		if history != nil {
+			return handler.NewApprovalHandler(gw, history)
+		}
+		return handler.NewApprovalHandler(gw, hub)
+	}
+	return &approvalApp{wiringApp: mountApprovalApp(t, wiringSessions(t), starter, build), starter: starter}
+}
+
+// realApp is mountApprovalApp over stores, with the gateway, ledger, Runner and
+// handler built by the functions run() calls; only the model is a fake.
+type realApp struct {
+	*approvalApp
+	stores  storage.ServerStores
+	gateway *capability.Gateway
+}
+
+func newRealApp(t *testing.T, stores storage.ServerStores, cands []llm.GenerateClient) *realApp {
+	t.Helper()
+	gateway, runner := wireConversation(stores, cands, wiringProgress(stores))
+	app := mountApprovalApp(t, stores.WebSession(), newRunnerStarter(runner),
+		func(hub *presence.Hub) *handler.ApprovalHandler { return newApprovalHandler(gateway, hub) })
+	return &realApp{approvalApp: &approvalApp{wiringApp: app}, stores: stores, gateway: gateway}
+}
+
+// propose puts one awaiting create_task proposal in the ledger through the
+// gateway.
+func (a *realApp) propose(t *testing.T, title string) capability.ApprovalView {
+	t.Helper()
+	if a.gateway == nil {
+		t.Fatal("no gateway was built")
+	}
+	args, err := json.Marshal(map[string]string{"title": title})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	out := a.gateway.Invoke(context.Background(), capability.Invocation{
+		RunID: uuid.New(), Name: "create_task", Args: args,
+		Principal: policy.Principal{Kind: policy.KindHuman, ID: "web"},
+	})
+	if out.Decision != policy.RequireConfirmation {
+		t.Fatalf("propose = %+v", out)
+	}
+	return a.view(t, out.ActionID)
+}
+
+func (a *realApp) view(t *testing.T, id uuid.UUID) capability.ApprovalView {
+	t.Helper()
+	views, err := a.gateway.Pending(context.Background())
+	if err != nil {
+		t.Fatalf("Pending: %v", err)
+	}
+	i := slices.IndexFunc(views, func(v capability.ApprovalView) bool { return v.ID == id })
+	if i < 0 {
+		t.Fatalf("proposal %s not listed", id)
+	}
+	return views[i]
+}
+
+func hashBody(v capability.ApprovalView) string { return `{"target_hash":"` + v.TargetHash + `"}` }
+
+// scanCount reads the one value of a COUNT statement.
+func scanCount(t *testing.T, row interface{ Scan(...any) error }) int {
+	t.Helper()
+	var n int
+	if err := row.Scan(&n); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	return n
+}
+
+// countTasks is the number of tasks on the backend in use.
+func countTasks(t *testing.T, stores storage.ServerStores) int {
+	t.Helper()
+	if pool := stores.PgxPool(); pool != nil {
+		return scanCount(t, pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM tasks`))
+	}
+	return scanCount(t, stores.SqliteDB().SqlConn().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM tasks`))
 }
 
 func (a *approvalApp) login(t *testing.T) string {
@@ -217,14 +300,14 @@ const actionsPath = "/api/runtime/actions"
 // [F1224-310] No credential, an API key alone and a cross-origin write are all
 // refused and change nothing; the same proposal then answers 200.
 func TestApprovalAPI_AuthMatrix(t *testing.T) {
-	gw := &fakeApprovals{}
-	a := newApprovalApp(t, gw, &lineHistory{})
-	id := gw.add(`{"title":"A"}`, nil)
+	a := newRealApp(t, wiringStores(t), nil)
+	pending := a.propose(t, "A")
+	id := pending.ID
 	cookie := a.login(t)
 
 	endpoints := []struct{ method, path, body string }{
 		{http.MethodGet, actionsPath, ""},
-		{http.MethodPost, approvePath(id), approvalHashBody},
+		{http.MethodPost, approvePath(id), hashBody(pending)},
 		{http.MethodPost, rejectPath(id), "{}"},
 	}
 	refusals := []struct {
@@ -255,27 +338,27 @@ func TestApprovalAPI_AuthMatrix(t *testing.T) {
 			}
 		}
 	}
-	if got := gw.state(id); got != string(capability.StateAwaiting) {
-		t.Fatalf("state after refusals = %s, want awaiting", got)
+	if got := a.view(t, id).State; got != string(capability.StateAwaiting) || countTasks(t, a.stores) != 0 {
+		t.Fatalf("after refusals: state %s, tasks %d", got, countTasks(t, a.stores))
 	}
 
 	if status, body := a.send(t, browser(cookie), http.MethodGet, actionsPath, ""); status != 200 ||
 		!strings.Contains(body, id.String()) {
 		t.Fatalf("list = %d %s", status, body)
 	}
-	if status, body := a.send(t, browser(cookie), http.MethodPost, approvePath(id), approvalHashBody); status != 200 {
+	if status, body := a.send(t, browser(cookie), http.MethodPost, approvePath(id), hashBody(pending)); status != 200 {
 		t.Fatalf("approve with cookie and origin = %d %s", status, body)
 	}
-	if got := gw.state(id); got != string(capability.StateExecuted) {
-		t.Fatalf("state = %s, want executed", got)
+	if got := a.view(t, id).State; got != string(capability.StateExecuted) || countTasks(t, a.stores) != 1 {
+		t.Fatalf("state = %s, tasks %d", got, countTasks(t, a.stores))
 	}
 }
 
 // [F1224-310] Logging out ends the right to approve.
 func TestApprovalAPI_RevokedSession(t *testing.T) {
-	gw := &fakeApprovals{}
-	a := newApprovalApp(t, gw, &lineHistory{})
-	id := gw.add(`{"title":"A"}`, nil)
+	a := newRealApp(t, wiringStores(t), nil)
+	pending := a.propose(t, "A")
+	id := pending.ID
 	cookie := a.login(t)
 
 	if status, body := a.send(t, browser(cookie), http.MethodGet, actionsPath, ""); status != 200 ||
@@ -285,14 +368,14 @@ func TestApprovalAPI_RevokedSession(t *testing.T) {
 	if status, body := a.send(t, browser(cookie), http.MethodDelete, "/api/session", ""); status != 204 {
 		t.Fatalf("logout = %d %s", status, body)
 	}
-	if status, body := a.send(t, browser(cookie), http.MethodPost, approvePath(id), approvalHashBody); status != 401 {
+	if status, body := a.send(t, browser(cookie), http.MethodPost, approvePath(id), hashBody(pending)); status != 401 {
 		t.Fatalf("approve after logout = %d %s, want 401", status, body)
 	}
-	if got := gw.state(id); got != string(capability.StateAwaiting) {
-		t.Fatalf("state = %s, want awaiting", got)
+	if got := a.view(t, id).State; got != string(capability.StateAwaiting) || countTasks(t, a.stores) != 0 {
+		t.Fatalf("state = %s, tasks %d", got, countTasks(t, a.stores))
 	}
 	// Positive control: a new login decides the same proposal.
-	if status, body := a.send(t, browser(a.login(t)), http.MethodPost, approvePath(id), approvalHashBody); status != 200 {
+	if status, body := a.send(t, browser(a.login(t)), http.MethodPost, approvePath(id), hashBody(pending)); status != 200 {
 		t.Fatalf("approve after a new login = %d %s", status, body)
 	}
 }
@@ -489,5 +572,218 @@ func TestApprovalAPI_HistorySessionGone(t *testing.T) {
 		if status, body := a.send(t, browser(cookie), http.MethodPost, approvePath(id), approvalHashBody); status != 200 {
 			t.Errorf("approve with a %s conversation = %d %s", name, status, body)
 		}
+	}
+}
+
+// proposeCand is the model: it proposes a task when asked to and otherwise
+// answers. It keeps every prompt, which is where the history reaches a model.
+type proposeCand struct {
+	title, due string
+
+	mu      sync.Mutex
+	prompts []string
+}
+
+func (c *proposeCand) Name() string  { return "groq" }
+func (c *proposeCand) Model() string { return "claude-haiku-4-5" }
+func (c *proposeCand) Capabilities() llm.Capabilities {
+	return llm.Capabilities{Text: true, ToolCalling: true}
+}
+
+func (c *proposeCand) Generate(_ context.Context, req llm.GenerateRequest) (llm.GenerateResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prompts = append(c.prompts, req.User)
+	res := llm.GenerateResult{Provider: c.Name(), Model: c.Model(), StopReason: "stop", Text: "answered"}
+	if strings.HasSuffix(req.User, "Current message: add the task") {
+		args, err := json.Marshal(map[string]string{"title": c.title, "due_date": c.due})
+		if err != nil {
+			return res, fmt.Errorf("marshal: %w", err)
+		}
+		res.Text, res.ToolCalls = "", []llm.ToolCallResult{{ID: "t1", Name: "create_task", Input: args}}
+	}
+	return res, nil
+}
+
+func (c *proposeCand) seen() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.prompts)
+}
+
+// listed is what GET /api/runtime/actions answers.
+func (a *realApp) listed(t *testing.T, cookie string) []capability.ApprovalView {
+	t.Helper()
+	status, body := a.send(t, browser(cookie), http.MethodGet, actionsPath, "")
+	var out struct{ Actions []capability.ApprovalView }
+	if err := json.Unmarshal([]byte(body), &out); status != 200 || err != nil {
+		t.Fatalf("list = %d %s", status, body)
+	}
+	return out.Actions
+}
+
+// [F1224-315] Propose in conversation, list, approve, task exists, the next turn
+// knows; on both backends through the functions run() calls.
+func TestWiring_ApprovalEndToEnd(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) storage.ServerStores{
+		"sqlite": wiringStores, "postgres": postgresWiringStores,
+	} {
+		t.Run(name, func(t *testing.T) { approvalEndToEnd(t, open(t)) })
+	}
+}
+
+func approvalEndToEnd(t *testing.T, stores storage.ServerStores) {
+	t.Helper()
+	const title = "整理報稅資料"
+	due := time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly)
+	cand := &proposeCand{title: title, due: due}
+	a := newRealApp(t, stores, []llm.GenerateClient{cand})
+	cookie := a.login(t)
+	conn, status := a.dial(t, cookie)
+	if conn == nil {
+		t.Fatalf("dial: %d", status)
+	}
+
+	say(t, conn, "add the task")
+	if n := countTasks(t, stores); n != 0 {
+		t.Fatalf("tasks before approval = %d", n)
+	}
+	cards := a.listed(t, cookie)
+	if len(cards) != 1 || cards[0].State != string(capability.StateAwaiting) {
+		t.Fatalf("cards = %+v", cards)
+	}
+	card := cards[0]
+	if ttl := card.ExpiresAt.Sub(card.CreatedAt); ttl != 24*time.Hour {
+		t.Fatalf("expires_at - created_at = %v, want 24h", ttl)
+	}
+
+	approveCard(t, a, cookie, card, title, due)
+
+	say(t, conn, "thanks")
+	prompts := cand.seen()
+	line := `[assistant] The user approved; the task "` + title + `" (due ` + due + `) was created.`
+	if len(prompts) != 2 || strings.Count(prompts[1], line) != 1 {
+		t.Fatalf("prompts = %q, want %q once in the second", prompts, line)
+	}
+
+	if status, body := a.send(t, browser(cookie), http.MethodDelete, "/api/session", ""); status != 204 {
+		t.Fatalf("logout = %d %s", status, body)
+	}
+	if status, body := a.send(t, browser(cookie), http.MethodPost, approvePath(card.ID), hashBody(card)); status != 401 {
+		t.Fatalf("approve after logout = %d %s, want 401", status, body)
+	}
+}
+
+// approveCard approves card and checks the one task it created.
+func approveCard(t *testing.T, a *realApp, cookie string, card capability.ApprovalView, title, due string) {
+	t.Helper()
+	status, body := a.send(t, browser(cookie), http.MethodPost, approvePath(card.ID), hashBody(card))
+	var done capability.ApprovalView
+	if err := json.Unmarshal([]byte(body), &done); status != 200 || err != nil || done.TaskID == nil {
+		t.Fatalf("approve = %d %s", status, body)
+	}
+	if n := countTasks(t, a.stores); n != 1 {
+		t.Fatalf("tasks after approval = %d", n)
+	}
+	task, err := a.stores.GTD().GetTaskByID(context.Background(), *done.TaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if task.Title != title || task.DueDate.Time.UTC().Format(time.RFC3339) != due+"T00:00:00Z" {
+		t.Fatalf("task = %q due %v", task.Title, task.DueDate.Time)
+	}
+}
+
+// [F1224-313] With no provider key there is no Runner, and a waiting card can
+// still be listed and decided.
+func TestWiring_ApprovalsWithoutLLMKey(t *testing.T) {
+	stores := wiringStores(t)
+	if _, runner := wireConversation(stores, nil, wiringProgress(stores)); runner != nil {
+		t.Fatal("a Runner was built without a provider key")
+	}
+	a := newRealApp(t, stores, nil)
+	pending := a.propose(t, "old card")
+	cookie := a.login(t)
+
+	if cards := a.listed(t, cookie); len(cards) != 1 || cards[0].ID != pending.ID {
+		t.Fatalf("cards = %+v", cards)
+	}
+	status, body := a.send(t, browser(cookie), http.MethodPost, approvePath(pending.ID), hashBody(pending))
+	if status != 200 || countTasks(t, stores) != 1 {
+		t.Fatalf("approve = %d %s, tasks %d", status, body, countTasks(t, stores))
+	}
+}
+
+// sourceFunc returns the top-level statements of one function of file, and how
+// often each callee and assignment target appears anywhere in it.
+func sourceFunc(t *testing.T, file, name string) (top []string, calls map[string]int) {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, file, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", file, err)
+	}
+	calls = map[string]int{}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != name {
+			continue
+		}
+		for _, stmt := range fn.Body.List {
+			var b strings.Builder
+			if err := printer.Fprint(&b, fset, stmt); err != nil {
+				t.Fatalf("print: %v", err)
+			}
+			top = append(top, b.String())
+		}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				calls[types.ExprString(node.Fun)]++
+			case *ast.AssignStmt:
+				for _, lhs := range node.Lhs {
+					calls["set "+types.ExprString(lhs)]++
+				}
+			}
+			return true
+		})
+	}
+	if len(top) == 0 {
+		t.Fatalf("%s not found in %s", name, file)
+	}
+	return top, calls
+}
+
+// [F1224-315] run() mounts the approval routes, unconditionally, over the
+// gateway and Hub it wired; the function mounts all three.
+func TestWiring_ApprovalRunWiresRoutes(t *testing.T) {
+	top, calls := sourceFunc(t, "main.go", "run")
+	for _, want := range []string{
+		"gateway, runner := wireConversation(stores, runtimeCands, progress)",
+		"hub := registerPresence(api, newRunnerStarter(runner), allowedOrigins, apiKey, stores.WebSession(), presenceTiming{})",
+		"mutationRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))",
+		"registerApprovalRoutes(api, newApprovalHandler(gateway, hub), mutationRL)",
+	} {
+		if !slices.Contains(top, want) {
+			t.Errorf("run() has no top-level statement %q", want)
+		}
+	}
+	for name, want := range map[string]int{
+		"registerApprovalRoutes": 1, "wireConversation": 1, "wireCapabilities": 0, "wireRuntime": 0,
+		"set gateway": 1, "set hub": 1, "set mutationRL": 1,
+	} {
+		if calls[name] != want {
+			t.Errorf("run(): %s appears %d times, want %d", name, calls[name], want)
+		}
+	}
+
+	routes, _ := sourceFunc(t, "main.go", "registerApprovalRoutes")
+	want := []string{
+		`api.GET("/runtime/actions", h.List)`,
+		`api.POST("/runtime/actions/:id/approve", h.Approve, mutationRL)`,
+		`api.POST("/runtime/actions/:id/reject", h.Reject, mutationRL)`,
+	}
+	if !slices.Equal(routes, want) {
+		t.Errorf("registerApprovalRoutes = %q, want %q", routes, want)
 	}
 }
