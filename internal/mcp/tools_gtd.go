@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
@@ -323,6 +324,8 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 		requiredMsg("title", "title and area are required"),
 		requiredMsg("area", "title and area are required"),
 	)
+
+	s.registerGoalMutationTools(ms)
 
 	// Description budget: update_task is in the always-visible core tool set
 	// (toolgroups.go) — same rule as add_task above. Omitted-field semantics
@@ -916,6 +919,9 @@ func (s *Server) handleCreateProject(ctx context.Context, args CreateProjectArgs
 	if errors.Is(err, gtd.ErrConflict) {
 		return mcp.NewToolResultError("project name already exists"), nil
 	}
+	if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
+	}
 	if err != nil {
 		return storeErrorResult("creating project", err), nil
 	}
@@ -940,6 +946,9 @@ func (s *Server) handleUpdateProject(ctx context.Context, args UpdateProjectArgs
 	project, err := s.gtd.UpdateProject(ctx, args.ProjectID, p)
 	if errors.Is(err, gtd.ErrNotFound) {
 		return mcp.NewToolResultError("project not found"), nil
+	}
+	if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
 	}
 	if err != nil {
 		return storeErrorResult("updating project", err), nil
@@ -2496,4 +2505,170 @@ func renderUpcomingBuckets(groups gtd.UpcomingGroups) string {
 	sb = appendBucket(sb, "Upcoming", groups.Upcoming)
 	sb = appendBucket(sb, "High-importance (no due date)", groups.UnscheduledImportant)
 	return string(sb)
+}
+
+// registerGoalMutationTools registers update_goal and delete_goal. Both sit in
+// the "gtd" group and stay out of the core set [F1224-159].
+func (s *Server) registerGoalMutationTools(ms *server.MCPServer) {
+	s.addTool(
+		ms, mcp.NewTool(
+			"update_goal",
+			mcp.WithDescription("Updates a goal; omitted fields are kept, and an empty description or due_date clears it."),
+			mcp.WithString("goal_id", mcp.Description("Goal UUID"), mcp.Required()),
+			mcp.WithString("title", mcp.Description("Goal title (max 500 characters)")),
+			mcp.WithString("area", mcp.Description("Life area")),
+			mcp.WithString("description", mcp.Description("Detailed description (max 5000 characters)")),
+			mcp.WithString("status", mcp.Description("New status"), mcp.Enum("active", "completed", "archived")),
+			mcp.WithString("due_date", mcp.Description("Target date in RFC3339 format")),
+		), seam(s, "update_goal", s.handleUpdateGoal),
+		uuidArgs("goal_id"),
+	)
+
+	s.addTool(
+		ms, mcp.NewTool(
+			"delete_goal",
+			mcp.WithDescription("Permanently deletes a goal that has no projects. TWO-STEP: call with goal_id "+
+				"for a deletion_token, then again with confirm=true and that token within 60s."),
+			mcp.WithString("goal_id", mcp.Description("Goal UUID"), mcp.Required()),
+			mcp.WithBoolean("confirm", mcp.Description("Set true on the second call to actually delete")),
+			mcp.WithString("deletion_token", mcp.Description("Token returned by the first call; required when confirm=true")),
+		), seam(s, "delete_goal", s.handleDeleteGoal),
+		uuidArgs("goal_id"),
+	)
+}
+
+// Length caps of update_goal, in runes.
+const (
+	goalTitleMaxLen       = 500
+	goalDescriptionMaxLen = 5000
+
+	goalTitleTooLongMsg       = "title exceeds 500 characters"
+	goalDescriptionTooLongMsg = "description exceeds 5000 characters"
+)
+
+// goalNotFoundMsg is the caller-facing text of gtd.ErrGoalNotFound and of a
+// goal id that resolves to nothing [F1224-156].
+const goalNotFoundMsg = "goal not found"
+
+// handleUpdateGoal merges the given fields over the stored goal and writes it
+// with the full-replacement UpdateGoal [F1224-151]. The merge starts from the
+// store's values, never from the wrapped ones the response carries.
+func (s *Server) handleUpdateGoal(ctx context.Context, args UpdateGoalArgs) (*mcp.CallToolResult, error) {
+	existing, err := s.gtd.GetGoalByID(ctx, args.GoalID)
+	if errors.Is(err, gtd.ErrNotFound) {
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
+	}
+	if err != nil {
+		return storeErrorResult("loading goal", err), nil
+	}
+	p, msg := buildUpdateGoalParams(args, existing)
+	if msg != "" {
+		return mcp.NewToolResultError(msg), nil
+	}
+	goal, err := s.gtd.UpdateGoal(ctx, args.GoalID, p)
+	if errors.Is(err, gtd.ErrNotFound) {
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
+	}
+	if err != nil {
+		return storeErrorResult("updating goal", err), nil
+	}
+	return jsonText(ackGoal(wrapUntrustedGoal(goal)))
+}
+
+// buildUpdateGoalParams applies args over existing. A nil pointer keeps the
+// stored value. The returned message is non-empty when an argument is invalid.
+func buildUpdateGoalParams(args UpdateGoalArgs, existing *db.Goal) (gtd.UpdateGoalParams, string) {
+	p := gtd.UpdateGoalParams{
+		Title:       existing.Title,
+		Area:        existing.Area.String,
+		Description: existing.Description.String,
+		Status:      gtd.GoalStatus(existing.Status),
+	}
+	if existing.DueDate.Valid {
+		due := existing.DueDate.Time
+		p.DueDate = &due
+	}
+	if args.Title != nil {
+		if strings.TrimSpace(*args.Title) == "" {
+			return p, "title must not be blank"
+		}
+		if utf8.RuneCountInString(*args.Title) > goalTitleMaxLen {
+			return p, goalTitleTooLongMsg
+		}
+		p.Title = *args.Title
+	}
+	if args.Area != nil {
+		if strings.TrimSpace(*args.Area) == "" {
+			return p, "area must not be blank"
+		}
+		p.Area = *args.Area
+	}
+	if args.Description != nil {
+		if utf8.RuneCountInString(*args.Description) > goalDescriptionMaxLen {
+			return p, goalDescriptionTooLongMsg
+		}
+		p.Description = *args.Description
+	}
+	if args.Status != nil {
+		p.Status = gtd.GoalStatus(*args.Status)
+		if !p.Status.IsValid() {
+			return p, "status must be active, completed, or archived"
+		}
+	}
+	if args.DueDate != nil {
+		p.DueDate = nil
+		if *args.DueDate != "" {
+			due, err := time.Parse(time.RFC3339, *args.DueDate)
+			if err != nil {
+				return p, "invalid due_date: must be RFC3339 (e.g. 2026-12-31T00:00:00Z)"
+			}
+			p.DueDate = &due
+		}
+	}
+	return p, ""
+}
+
+// handleDeleteGoal is delete_goal: the two-step flow of deletion_confirm.go
+// over a hard delete the store refuses while projects remain [F1224-152].
+func (s *Server) handleDeleteGoal(ctx context.Context, args DeleteGoalArgs) (*mcp.CallToolResult, error) {
+	id := args.GoalID
+	key := goalDeletionKey(id.String())
+
+	if !args.Confirm {
+		goal, err := s.gtd.GetGoalByID(ctx, id)
+		if errors.Is(err, gtd.ErrNotFound) {
+			return mcp.NewToolResultError(goalNotFoundMsg), nil
+		}
+		if err != nil {
+			return storeErrorResult("loading goal", err), nil
+		}
+		token, expires, refusal := s.issuePendingDeletion(ctx, key, deletionKindGoal, "")
+		if refusal != nil {
+			return refusal, nil
+		}
+		return jsonText(map[string]any{
+			"status":         "confirmation_required",
+			"goal_id":        id.String(),
+			"goal_title":     clipSafe(goal.Title, gtdTitleMaxRunes),
+			"goal_status":    goal.Status,
+			"deletion_token": token,
+			"expires_at":     expires.UTC().Format(time.RFC3339),
+			"message": "Call delete_goal again with confirm=true and the deletion_token to delete this goal. " +
+				"Token expires in 60s.",
+		})
+	}
+
+	if _, refusal := s.spendPendingDeletion(ctx, "delete_goal", "goal_id", key, args.DeletionToken); refusal != nil {
+		return refusal, nil
+	}
+	err := s.gtd.DeleteGoal(ctx, id, s.auditSessionID(ctx))
+	switch {
+	case errors.Is(err, gtd.ErrGoalHasProjects):
+		return mcp.NewToolResultError("goal has projects; move or delete them first"), nil
+	case errors.Is(err, gtd.ErrNotFound):
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
+	case err != nil:
+		return storeErrorResult("deleting goal", err), nil
+	}
+	return mcp.NewToolResultText("goal deleted"), nil
 }

@@ -31,6 +31,8 @@ var MutatingTools = map[string]bool{
 	"update_task":     true,
 	"complete_task":   true,
 	"delete_task":     true,
+	"update_goal":     true, // tools_gtd.go — UpdateGoal [F1224-159]
+	"delete_goal":     true, // tools_gtd.go — DeleteGoal: hard delete [F1224-159]
 	"delete_project":  true, // tools_gtd.go — DeleteProject: deletes the project AND every task under it
 	"restore_project": true, // tools_gtd_restore.go — RestoreProject: writes project + task rows back from deletion_tombstones
 	"set_task_status": true,

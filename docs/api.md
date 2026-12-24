@@ -70,6 +70,8 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 
 `name` (unique slug), `title`, `area` required. `priority` 1–5.
 
+A `goal_id` that names no goal is refused with 400 `goal not found`, here and on `PATCH /api/projects/:id`.
+
 ### POST /api/tasks
 
 ```json

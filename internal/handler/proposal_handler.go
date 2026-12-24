@@ -447,6 +447,9 @@ func (h *ProposalHandler) acceptGoalOrProject(c echo.Context, ctx context.Contex
 		if errors.Is(err, gtd.ErrConflict) {
 			return c.JSON(http.StatusConflict, errResp("project name already exists"))
 		}
+		if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156] the proposal stays pending
+			return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
+		}
 		c.Logger().Errorf("ConfirmProposal accept %s: %v", id, err)
 		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
 	}
@@ -893,6 +896,10 @@ func (h *ProposalHandler) batchResolveOne(
 			}
 			if errors.Is(err, gtd.ErrConflict) {
 				entry.Error = "project name already exists"
+				return entry
+			}
+			if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+				entry.Error = errGoalNotFoundText
 				return entry
 			}
 			c.Logger().Errorf("ConfirmBatch accept via seam %s: %v", id, err)

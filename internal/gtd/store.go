@@ -243,9 +243,16 @@ func (s *Store) CreateProject(ctx context.Context, p CreateProjectParams) (*db.P
 	if priority == 0 {
 		priority = 3
 	}
+	// [F1224-155][F1224-154] The goal check is part of the INSERT, and FOR SHARE
+	// makes it wait out a concurrent DeleteGoal and then re-read the row. No row
+	// inserted and no error therefore means the goal is not there.
 	const q = `INSERT INTO projects
 		(goal_id, name, title, description, status, area, priority, repo_name, workspace_id)
-		VALUES ($1, $2, $3, $4, 'active', $5, $6, $7, $8)
+		SELECT $1::uuid, $2::text, $3::text, $4::text, 'active', $5::text, $6::int, $7::text, $8::uuid
+		WHERE $1::uuid IS NULL OR EXISTS (
+			SELECT 1 FROM goals
+			WHERE id = $1::uuid AND ($8::uuid IS NULL OR workspace_id = $8::uuid)
+			FOR SHARE)
 		RETURNING id, goal_id, name, title, description, status, area, priority,
 		          created_at, updated_at, workspace_id, repo_name`
 	rows, err := s.dbtx.Query(
@@ -278,6 +285,9 @@ func (s *Store) CreateProject(ctx context.Context, p CreateProjectParams) (*db.P
 				return nil, ErrConflict
 			}
 			return nil, fmt.Errorf("iterating create project %q: %w", p.Name, rErr)
+		}
+		if p.GoalID != nil {
+			return nil, ErrGoalNotFound
 		}
 		return nil, fmt.Errorf("creating project %q: no row returned", p.Name)
 	}
@@ -1624,6 +1634,85 @@ func (s *Store) UpdateGoal(ctx context.Context, id uuid.UUID, p UpdateGoalParams
 	return &row, nil
 }
 
+// GetGoalByID returns one goal of this workspace, whatever its status, or
+// ErrNotFound.
+func (s *Store) GetGoalByID(ctx context.Context, id uuid.UUID) (*db.Goal, error) {
+	const q = `SELECT id, title, description, status, area, due_date, created_at, updated_at, workspace_id
+		FROM goals
+		WHERE id = $1 AND ($2::uuid IS NULL OR workspace_id = $2)`
+	var g db.Goal
+	err := s.dbtx.QueryRow(ctx, q, id, s.workspaceID).Scan(
+		&g.ID, &g.Title, &g.Description, &g.Status, &g.Area, &g.DueDate, &g.CreatedAt, &g.UpdatedAt, &g.WorkspaceID,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("querying goal %s: %w", id, err)
+	}
+	return &g, nil
+}
+
+// DeleteGoal hard-deletes a goal no project references and writes the
+// goal_deleted audit row in the same transaction [F1224-153].
+//
+// [F1224-154] The schema does not tie projects to goals, so the goal row is
+// locked first and the project check is a separate statement: under READ COMMITTED that statement
+// takes a fresh snapshot, so it sees an insert the lock made it wait for. The
+// project writers lock the same row FOR SHARE before pointing at it. The
+// project check deliberately ignores the workspace: refusing too often is safe.
+func (s *Store) DeleteGoal(ctx context.Context, id uuid.UUID, actor string) error {
+	beginner, ok := s.dbtx.(interface {
+		BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
+	})
+	if !ok {
+		return errors.New("dbtx does not support BeginTx (cannot delete goal atomically)")
+	}
+	tx, err := beginner.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return fmt.Errorf("deleting goal %s: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var locked uuid.UUID
+	err = tx.QueryRow(ctx,
+		`SELECT id FROM goals WHERE id = $1 AND ($2::uuid IS NULL OR workspace_id = $2) FOR UPDATE`,
+		id, s.workspaceID).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("locking goal %s: %w", id, err)
+	}
+
+	var referenced bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE goal_id = $1)`, id).
+		Scan(&referenced); err != nil {
+		return fmt.Errorf("checking projects of goal %s: %w", id, err)
+	}
+	if referenced {
+		return ErrGoalHasProjects
+	}
+
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM goals WHERE id = $1 AND ($2::uuid IS NULL OR workspace_id = $2)`,
+		id, s.workspaceID); err != nil {
+		return fmt.Errorf("deleting goal %s: %w", id, err)
+	}
+	if _, err := s.q.WithTx(tx).CreateActivityLog(ctx, db.CreateActivityLogParams{
+		Actor:       actor,
+		Action:      "goal_deleted",
+		Notes:       pgconv.ToText("goal_id=" + id.String()),
+		WorkspaceID: s.workspaceID,
+	}); err != nil {
+		return fmt.Errorf("writing delete audit log for goal %s: %w", id, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("committing delete of goal %s: %w", id, err)
+	}
+	return nil
+}
+
 // UpdateProject performs a full update of a project by ID, replacing all mutable fields.
 //
 // Hand-rolled UPDATE (instead of sqlc UpdateProject) so that the repo_name
@@ -1661,6 +1750,10 @@ func (s *Store) UpdateProject(ctx context.Context, id uuid.UUID, p UpdateProject
 			    updated_at  = NOW()
 			WHERE id = $8
 			  AND ($9::uuid IS NULL OR workspace_id = $9)
+			  AND ($6::uuid IS NULL OR goal_id IS NOT DISTINCT FROM $6::uuid OR EXISTS (
+			      SELECT 1 FROM goals g
+			      WHERE g.id = $6::uuid AND ($9::uuid IS NULL OR g.workspace_id = $9::uuid)
+			      FOR SHARE))
 			RETURNING id, goal_id, name, title, description, status, area, priority,
 			          created_at, updated_at, workspace_id, repo_name`
 		rows, err = s.dbtx.Query(
@@ -1680,6 +1773,10 @@ func (s *Store) UpdateProject(ctx context.Context, id uuid.UUID, p UpdateProject
 			    updated_at  = NOW()
 			WHERE id = $7
 			  AND ($8::uuid IS NULL OR workspace_id = $8)
+			  AND ($6::uuid IS NULL OR goal_id IS NOT DISTINCT FROM $6::uuid OR EXISTS (
+			      SELECT 1 FROM goals g
+			      WHERE g.id = $6::uuid AND ($8::uuid IS NULL OR g.workspace_id = $8::uuid)
+			      FOR SHARE))
 			RETURNING id, goal_id, name, title, description, status, area, priority,
 			          created_at, updated_at, workspace_id, repo_name`
 		rows, err = s.dbtx.Query(
@@ -1696,7 +1793,8 @@ func (s *Store) UpdateProject(ctx context.Context, id uuid.UUID, p UpdateProject
 		if rErr := rows.Err(); rErr != nil {
 			return nil, fmt.Errorf("iterating update result for project %s: %w", id, rErr)
 		}
-		return nil, ErrNotFound
+		rows.Close() // frees the connection for the re-read when dbtx is a tx
+		return nil, s.unwrittenProjectUpdate(ctx, id, p.GoalID)
 	}
 	var row db.Project
 	if err := rows.Scan(
@@ -1706,6 +1804,19 @@ func (s *Store) UpdateProject(ctx context.Context, id uuid.UUID, p UpdateProject
 		return nil, fmt.Errorf("scanning updated project %s: %w", id, err)
 	}
 	return &row, nil
+}
+
+// unwrittenProjectUpdate explains an UpdateProject that matched no row: with a
+// goal in the request and the project still readable, the goal is what failed
+// [F1224-155].
+func (s *Store) unwrittenProjectUpdate(ctx context.Context, id uuid.UUID, goalID *uuid.UUID) error {
+	if goalID == nil {
+		return ErrNotFound
+	}
+	if _, err := s.GetProjectByID(ctx, id); err != nil {
+		return err
+	}
+	return ErrGoalNotFound
 }
 
 // UpdateProjectStatus sets the status of a project by ID.
@@ -2562,6 +2673,29 @@ func (s *Store) findAndLockRestorableGroup(ctx context.Context, tx pgx.Tx, id uu
 	return deletionID, payloadName, nil
 }
 
+// clearMissingRestoredGoal drops the goal_id of a just-restored project when
+// that goal no longer exists [F1224-157]. FOR SHARE waits out a concurrent
+// DeleteGoal and holds off a later one until the restore commits [F1224-154].
+func (s *Store) clearMissingRestoredGoal(ctx context.Context, tx pgx.Tx, projectID uuid.UUID) error {
+	var goalID uuid.UUID
+	err := tx.QueryRow(ctx,
+		`SELECT id FROM goals
+		  WHERE id = (SELECT goal_id FROM projects WHERE id = $1)
+		    AND ($2::uuid IS NULL OR workspace_id = $2)
+		    FOR SHARE`,
+		projectID, s.workspaceID).Scan(&goalID)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("checking goal of restored project %s: %w", projectID, err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET goal_id = NULL WHERE id = $1`, projectID); err != nil {
+		return fmt.Errorf("clearing goal of restored project %s: %w", projectID, err)
+	}
+	return nil
+}
+
 // RestoreProject reverses the most recent delete_project for id within the
 // 30-day retention window (design 4, decisions 3cc5350f/17a1086b, F191-11).
 //
@@ -2633,6 +2767,10 @@ func (s *Store) RestoreProject(ctx context.Context, id uuid.UUID, actor string) 
 	}
 
 	if err := clearInvalidRestoredRepoName(ctx, tx, id); err != nil { // [F0925-37]
+		return nil, 0, err
+	}
+	// Before the audit write and on tx, so the lock is held until commit.
+	if err := s.clearMissingRestoredGoal(ctx, tx, id); err != nil {
 		return nil, 0, err
 	}
 
