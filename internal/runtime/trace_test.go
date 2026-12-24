@@ -61,7 +61,7 @@ func blockUntilCtxDone(ctx context.Context, _ int) (runtime.GenerateResponse, er
 func traceParams() runtime.RunParams {
 	return runtime.RunParams{
 		Trigger:   runtime.Trigger{Type: "user_intent", Ref: "r1"},
-		Principal: runtime.Principal{Kind: "user", ID: "principal-id-x"},
+		Principal: runtime.Principal{Kind: policy.KindHuman, ID: "principal-id-x"},
 		Budget:    runtime.Budget{MaxTurns: 12, MaxDuration: 120 * time.Second},
 		Objective: "obj",
 	}

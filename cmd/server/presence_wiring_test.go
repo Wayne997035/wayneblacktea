@@ -15,6 +15,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 )
@@ -64,7 +65,7 @@ func TestRunnerStarter_PassesParamsAndHistory(t *testing.T) { // [F1209-32]
 			if p.Trigger != (wbtruntime.Trigger{Type: "user_intent"}) {
 				t.Errorf("Trigger = %+v", p.Trigger)
 			}
-			if p.Principal != (wbtruntime.Principal{Kind: "user", ID: "web"}) {
+			if p.Principal != (wbtruntime.Principal{Kind: "human", ID: "web"}) {
 				t.Errorf("Principal = %+v", p.Principal)
 			}
 			if p.Budget.MaxTurns != 4 || p.Budget.MaxDuration != 60*time.Second || p.Budget.MaxCostMicroUSD != 0 {
@@ -80,6 +81,18 @@ func TestRunnerStarter_PassesParamsAndHistory(t *testing.T) { // [F1209-32]
 				t.Errorf("History = %+v, want %+v", p.History, tc.history)
 			}
 		})
+	}
+}
+
+// The policy refuses a principal it does not know, reads included, so the
+// conversation must run as the human. [F1224-290]
+func TestRunnerStarter_PrincipalIsHuman(t *testing.T) {
+	cr := &captureRunner{}
+	if _, err := (runnerStarter{run: cr}).Run(context.Background(), uuid.New(), "hi", nil); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if want := (wbtruntime.Principal{Kind: policy.KindHuman, ID: "web"}); cr.got.Principal != want {
+		t.Errorf("Principal = %+v, want %+v", cr.got.Principal, want)
 	}
 }
 

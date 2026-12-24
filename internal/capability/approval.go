@@ -122,6 +122,23 @@ func (g *Gateway) WithApprovals(l ApprovalLedger, ttl time.Duration, now func() 
 	return g
 }
 
+// describer words the sentence shown to the user instead of a model answer.
+type describer interface {
+	Proposed(args json.RawMessage) string
+}
+
+const genericProposal = "Proposed a change. Nothing is changed until the user approves it on screen."
+
+func proposalSentence(c Approvable, args json.RawMessage) string {
+	if d, ok := c.(describer); ok {
+		return d.Proposed(args)
+	}
+	return genericProposal
+}
+
+// clock is the approval clock at the precision both backends store.
+func (g *Gateway) clock() time.Time { return g.now().UTC().Truncate(time.Millisecond) }
+
 // Pending lists the proposals the user should see.
 func (g *Gateway) Pending(_ context.Context) ([]ApprovalView, error) {
 	return nil, ErrApprovalUnavailable
