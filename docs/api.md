@@ -250,6 +250,25 @@ Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The full conve
 
 Re-answering needs `CLAUDE_API_KEY`; `LLM_FALLBACK_PROVIDERS` does not affect it, and each press is a paid request. A turn can be re-answered once, only among the newest 20, and not when it or a later turn proposed a write. A failed attempt keeps the first answer and can be repeated. `error_code` adds `reanswer_unavailable` (no stronger model, unknown or old turn, two versions already, or a proposal) and `model_refused`; `busy` applies while another answer is running.
 
+### Chat: stopping a reply
+
+| Client frame | Payload | Effect |
+|--------------|---------|--------|
+| `user.interrupt` | none (not read) | stops the reply in progress, or takes back one the page had not seen; it does not extend the sign-in session |
+
+Each `user.interrupt` gets exactly one `runtime.interrupted`, in order: `{"outcome": "cancelled", "proposal": false}`.
+
+| Field | Value |
+|-------|-------|
+| `outcome` | `cancelled`: the run in progress was stopped; `retracted`: a result already sent was taken out of the history; `none`: nothing was taken away |
+| `proposal` | true when the run had already created an approval card, which stays |
+
+A stopped run sends no `runtime.step` or `runtime.result`: `presence.state` `READY` comes first, then `runtime.interrupted`. A `user.text` or `answer.retry` sent right behind the stop is accepted, and its frames follow that answer. Stopped answers leave the history and the stored summary.
+
+Stopping is best effort. A card already created is not withdrawn, and the provider may still charge for a cancelled call, which the cost ledger books with 0 tokens under a caller ending in `.cancelled`.
+
+A server without this message closes the socket with 1008, so deploy the server before a page that sends it.
+
 ### Chat: resuming a conversation
 
 The server stores the last 3 exchanges of a session (redacted, then clipped), up to 4 server sentences on each, and the last 5 run outcomes, for 30 days.
