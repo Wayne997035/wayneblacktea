@@ -32,6 +32,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
@@ -92,6 +93,9 @@ type ServerStores interface {
 
 	// Persona holds the stored conversation persona. [F1224-373]
 	Persona() runtime.PersonaStore
+
+	// AttentionMute holds the notices the user dismissed. [F1224-451]
+	AttentionMute() today.MuteStore
 
 	// KnowledgePruner / LearningPruner return decay.PrunerStore for the
 	// active backend's knowledge / concepts stores. Both the Postgres and
