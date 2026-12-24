@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
@@ -56,7 +57,7 @@ func scanMute(rows *sql.Rows) (today.Mute, error) {
 	var until sql.NullString
 	var createdAt string
 	if err := rows.Scan(&m.Key, &until, &createdAt); err != nil {
-		return today.Mute{}, err
+		return today.Mute{}, fmt.Errorf("scan mute: %w", err)
 	}
 	if err := rtParseTimePtr(until, &m.Until); err != nil {
 		return today.Mute{}, err

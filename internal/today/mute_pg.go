@@ -43,7 +43,7 @@ WHERE workspace_id = $1 ORDER BY created_at DESC, mute_key COLLATE "C"`, s.works
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Mute, error) {
 		var m Mute
 		if err := row.Scan(&m.Key, &m.Until, &m.CreatedAt); err != nil {
-			return Mute{}, err
+			return Mute{}, fmt.Errorf("scan mute: %w", err)
 		}
 		m.CreatedAt = m.CreatedAt.UTC()
 		if m.Until != nil {
