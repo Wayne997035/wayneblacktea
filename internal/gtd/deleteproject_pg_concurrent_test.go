@@ -10,7 +10,6 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -433,7 +432,6 @@ const (
 	f202PollLimit   = 10 * time.Second
 	f202PollEvery   = 10 * time.Millisecond
 	f202ReturnLimit = 15 * time.Second
-	f202Deadlock    = "40P01"
 )
 
 // f202Waiter picks client backends of this database, other than the polling
@@ -555,9 +553,9 @@ func f202DeleteProjectAsync(ctx context.Context, fx *f202Fixture, adapter gtd.De
 	return out
 }
 
+// [F1224-121] The probes use the product definition of a deadlock victim.
 func f202IsDeadlock(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == f202Deadlock
+	return gtd.IsDeadlockVictim(err)
 }
 
 // f202Verify holds the checks both interleavings share: no deadlock on either
