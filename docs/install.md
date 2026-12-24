@@ -251,7 +251,7 @@ If missing, add the appropriate directory to your shell profile and restart your
 | **Build from source (full dev setup)** | See [Build from source](#build-from-source) below | Requires Go 1.26.12+, Node.js 22+, Task. |
 
 There is no pre-built-binary channel. Distribution is the git tag plus the Go module proxy —
-`go install …@v1.0.1` fetches, verifies against the checksum database, and builds. Homebrew
+`go install …/v2/cmd/wbt@v2.0.216` fetches, verifies against the checksum database, and builds. Homebrew
 casks, DXT packages, `curl | bash` installers, and cosign signing were all removed once
 `go install` was shown to cover every case they were built for; the removed pipeline had
 never successfully produced a release.
@@ -301,8 +301,7 @@ git clone https://github.com/Wayne997035/wayneblacktea.git
 cd wayneblacktea
 cp .env.example .env             # set API_KEY, DATABASE_URL, ALLOWED_ORIGINS
 
-API_KEY=$(grep ^API_KEY .env | cut -d= -f2)
-docker build --build-arg VITE_API_KEY="${API_KEY}" -f build/Dockerfile -t wayneblacktea .
+docker build -f build/Dockerfile -t wayneblacktea .
 docker run --rm -p "${PORT:-8420}:${PORT:-8420}" --env-file .env wayneblacktea
 ```
 
@@ -310,7 +309,7 @@ Three-stage build: Node 22-alpine builds the React dashboard → golang:1.26.12-
 
 ## Railway / production deploy
 
-The canonical production deployment is a single Railway service built from `build/Dockerfile.server`. The database is managed Postgres with pgvector.
+The canonical production deployment is a single Railway service built from `build/Dockerfile`. The database is managed Postgres with pgvector.
 
 ```bash
 railway link --service <your service name>
@@ -353,8 +352,10 @@ go version -m $(command -v wbt)
 The `mod` line carries the module path, the version, and the `h1:` sum:
 
 ```
-mod  github.com/Wayne997035/wayneblacktea  v1.0.1  h1:+amKxjD400dKOJWCAMN3mCO/BSdgOq2ozkZFkMUI3Ag=
+mod  github.com/Wayne997035/wayneblacktea/v2  v2.0.216  h1:8W9JK2YA8vgxAs5v7FGTzhtvxS0d8O9ESxRQMeQXzt0=
 ```
+
+The module path on the `mod` line must end in `/v2`; a path without it means a v1 binary was installed.
 
 `wbt version` reads the same build info, so a proxy-installed binary reports its real version
 without any link-time injection.
@@ -364,7 +365,7 @@ without any link-time injection.
 - **Never commit `.env`** — it is in `.gitignore`. Verify before every `git add`.
 - **`API_KEY`** gates every `/api/*` route. Use ≥32 random chars (`openssl rand -hex 32`).
 - **`ALLOWED_ORIGINS`** must be explicit origins, not `*` (panics at startup).
-- **`VITE_API_KEY`** is baked into the frontend bundle at build time. It matches `API_KEY` — regenerate both together if compromised.
+- The web dashboard sends your API key to `POST /api/session` at sign-in and gets back an `httpOnly` `wbt_session` cookie; the key is never bundled into the frontend.
 - **API keys in production** must be set as environment variables, never hardcoded.
 
 See [`docs/ci-secrets.md`](./ci-secrets.md) for CI/CD secret management.

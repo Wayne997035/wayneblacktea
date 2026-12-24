@@ -80,8 +80,9 @@ delete, deprecate, or change any tool.
    **and** code-proven functional redundancy with another registered, USED/LATENT tool
    (identical store call + identical response construction, not just "similar").
 
-3. **Telemetry.** `internal/discipline` persists every mutating tool call to
-   `discipline_events` (30-day TTL, `build/Taskfile.yml discipline-prune`). This
+3. **Telemetry.** `internal/discipline` stores one `discipline_events` row for every
+   tool call, read-only and failed calls included, with `is_mutating` and `ok` as
+   columns (30-day TTL, `build/Taskfile.yml discipline-prune`). This
    analysis is read-only and does **not** connect to the production Aiven Postgres
    instance (Boundaries: no prod DB). A pre-existing local dev SQLite file
    outside this worktree was queried read-only (`sqlite3 -readonly ... "SELECT tool_name,
@@ -91,8 +92,8 @@ delete, deprecate, or change any tool.
    (1, 2026-07-20T08:33:31Z). This is local manual-testing noise, not the production
    30-day retained history the SA spec refers to as "full history." Every other tool
    shows 0 events in this local DB — **this is explicitly NOT removal authority**
-   (Threat section, below): unknown external MCP clients and the untested/failed-call
-   population remain invisible to this file.
+   (Threat section, below): unknown external MCP clients, and tools this local manual
+   testing never exercised, remain invisible to this file.
 
 ---
 
@@ -304,16 +305,15 @@ on what this inventory found to be missing or fragile:
   (`SELECT tool_name, COUNT(*), MIN(observed_at), MAX(observed_at) FROM
   discipline_events GROUP BY tool_name`) as a `system_health` sub-report or a new
   read-only MCP tool, gated the same way `system_health` already is.
-- **Distinguish `is_mutating=false` tools from zero telemetry.** `discipline_events`
-  only records tool calls that pass through `disciplineMiddleware()` — verify (a
-  follow-up task, not done here) whether read-only tools are recorded at all, or only
-  `discipline.MutatingTools` members. If reads are never recorded, a health report
-  needs a second counter (e.g. request logs / access logs) to avoid conflating "no
-  read-tool telemetry infra" with "tool never called."
+- **Group by `is_mutating`.** Read-only tools are recorded: `disciplineMiddleware()`
+  writes a `discipline_events` row for every call and stores `is_mutating` as a
+  column. A health report needs no second counter for reads, but it must be able to
+  group by `is_mutating`.
 - **Known-unknowns flag per tool**: surface, for every `LATENT`/`DEAD-CANDIDATE` row,
   the same caveat this manifest states inline — "zero calls observed is not removal
-  authority; unknown external MCP clients and failed/errored calls are invisible to
-  this signal." A health report that silently ranks tools by call count without this
+  authority; unknown external MCP clients are invisible to this signal, and so are
+  failed calls made before F184-05 started recording them." A health report that
+  silently ranks tools by call count without this
   caveat will mislead a future H4 pass into removing tools used only by, e.g., the
   Discord bot or a CLI script that happens not to hit the local/observed workspace.
 - **Track the S1–S4 "wiring class" as a first-class column**, not just a raw count —
@@ -343,9 +343,8 @@ on what this inventory found to be missing or fragile:
   — "full history" means 30 retained days, not lifetime. A tool used quarterly (e.g.
   a seasonal reflection/reporting tool) would show zero calls in any given 30-day
   window without being dead.
-  Additionally, only **successful** calls are persisted (per SA spec finding) —
-  failed/errored invocations, and (unverified in this pass) possibly read-only
-  `is_mutating=false` calls, may not be recorded at all. See H3 above.
+  Failed calls have been recorded (`ok=false`) since F184-05; a window that reaches
+  back before that change holds only successful calls.
 - **This manifest's own telemetry sample is non-representative.** The 3-row local
   dev SQLite snapshot used for best-effort telemetry in §"Telemetry" is manual
   developer testing on one machine, not the production Aiven Postgres instance. It was
