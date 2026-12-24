@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import i18next from 'i18next'
+import type { ReactNode } from 'react'
+import { ChatView } from './ChatView'
+import type { WebSocketCtor } from './useControlChannel'
+import { FakeWebSocket } from './fakeWebSocket'
+import { installFakeVoiceBrowser, type FakeVoiceBrowser } from '../voice/fakeVoiceBrowser'
+import en from '../i18n/en.json'
+import zhTW from '../i18n/zh-TW.json'
+
+vi.mock('../lib/api', async () => ({
+  ...(await vi.importActual<typeof import('../lib/api')>('../lib/api')),
+  apiFetch: vi.fn(),
+}))
+import { apiFetch } from '../lib/api'
+
+const ctor = FakeWebSocket as unknown as WebSocketCtor
+const emptyBlock = { items: [], total: 0, truncated: false }
+
+let browser: FakeVoiceBrowser
+/** What GET /api/voice answers. */
+let voiceEnabled: () => Promise<unknown>
+
+const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
+const lastSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
+
+function wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  )
+}
+
+const renderChat = () => render(<ChatView webSocketCtor={ctor} />, { wrapper })
+
+async function setup() {
+  const view = renderChat()
+  await tick()
+  act(() => lastSocket().open())
+  return view
+}
+
+const textbox = () => screen.getByRole<HTMLTextAreaElement>('textbox')
+const mic = (name: string = en.voice.start) => screen.getByRole('button', { name })
+const queryMic = () => screen.queryByRole('button', { name: en.voice.start })
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  localStorage.clear()
+  FakeWebSocket.reset()
+  browser = installFakeVoiceBrowser()
+  voiceEnabled = () => Promise.resolve({ enabled: true })
+  vi.mocked(apiFetch).mockReset()
+  vi.mocked(apiFetch).mockImplementation((path: string) => {
+    if (path === '/api/voice') return voiceEnabled()
+    if (path === '/api/presence/sessions') return Promise.resolve({ id: 'sess-1' })
+    if (path === '/api/runtime/actions') return Promise.resolve({ actions: [] })
+    if (path === '/api/today')
+      return Promise.resolve({
+        generated_at: '2026-12-24T06:00:00Z',
+        version: { version: 'v1', commit: 'c', build_date: 'd' },
+        doing: emptyBlock,
+        waiting: emptyBlock,
+        done_today: emptyBlock,
+      })
+    return Promise.resolve(undefined)
+  })
+})
+
+afterEach(async () => {
+  vi.useRealTimers()
+  browser.restore()
+  await i18next.changeLanguage('en')
+})
+
+describe('ChatView voice', () => {
+  // [F1224-510]
+  it('button appears only when available', async () => {
+    const off: (() => void)[] = [
+      () => (voiceEnabled = () => Promise.resolve({ enabled: false })),
+      () => (voiceEnabled = () => Promise.reject(new Error('down'))),
+      () => Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: undefined }),
+    ]
+    for (const breakIt of off) {
+      voiceEnabled = () => Promise.resolve({ enabled: true })
+      breakIt()
+      const view = await setup()
+      expect(queryMic()).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(browser.asked).toHaveLength(0)
+      view.unmount()
+    }
+
+    browser.restore()
+    browser = installFakeVoiceBrowser()
+    voiceEnabled = () => Promise.resolve({ enabled: true })
+    for (const copy of [en, zhTW]) {
+      await act(() => i18next.changeLanguage(copy === en ? 'en' : 'zh-TW'))
+      FakeWebSocket.reset()
+      const view = renderChat()
+      await tick()
+      const button = mic(copy.voice.start)
+      expect(button).toBeDisabled()
+      expect(textbox().compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      const send = screen.getByRole('button', { name: copy.presence.send })
+      expect(button.compareDocumentPosition(send)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      act(() => lastSocket().open())
+      expect(button).toBeEnabled()
+      view.unmount()
+    }
+  })
+
+  // [F1224-510] real timers: user-event hangs under fake ones
+  it('toggles with the keyboard and keeps the focus', async () => {
+    vi.useRealTimers()
+    const user = userEvent.setup()
+    renderChat()
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+    act(() => lastSocket().open())
+    const button = await screen.findByRole('button', { name: en.voice.start })
+    const icon = () => {
+      expect(button.querySelector('svg.lucide-mic')).not.toBeNull()
+      expect(button.querySelector('svg.lucide-mic-off')).toBeNull()
+    }
+    icon()
+
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(browser.tracks).toHaveLength(1))
+    expect(browser.tracks[0].readyState).toBe('live')
+    expect(button).toHaveAccessibleName(en.voice.stop)
+    expect(button).toHaveFocus()
+    expect(button).toBeEnabled()
+    icon()
+
+    await user.keyboard(' ')
+    expect(browser.tracks[0].stopCalls).toBeGreaterThan(0)
+    expect(button).toHaveAccessibleName(en.voice.start)
+    expect(button).toHaveFocus()
+    expect(button).toBeEnabled()
+    icon()
+  })
+})

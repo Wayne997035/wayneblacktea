@@ -13,6 +13,8 @@ import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } fro
 import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
 import type { ResetCause, ServerFrame, WebSocketCtor } from './useControlChannel'
+import { useVoiceChat } from '../voice/useVoiceChat'
+import { VoiceButton } from '../voice/VoiceControls'
 
 // [F1209-34] Presence chat page. TASTE-DEFERRED: layout/colors use existing theme vars.
 // The transcript lives in component state. A reload or a dropped line resumes the
@@ -262,6 +264,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     if (canSend && sendText(draft)) setDraft('')
   }
 
+  // [F1224-510]
+  const voice = useVoiceChat({ channelOpen: status === 'open' })
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
@@ -402,6 +407,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           className="flex-1 rounded-md px-3 py-2 text-sm"
           style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
         />
+        <VoiceButton voice={voice} channelOpen={status === 'open'} />
         <ComposerAction
           canSend={canSend}
           onSend={submit}
