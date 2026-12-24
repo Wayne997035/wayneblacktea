@@ -19,8 +19,9 @@ var _ GenerateClient = (*GroqClient)(nil)
 const groqMaxContext = 32_000
 
 // Capabilities implements GenerateClient.
+// [F1224-36] The Router picks a tool-requiring request's provider by this flag.
 func (c *GroqClient) Capabilities() Capabilities {
-	return Capabilities{Text: true, ToolCalling: false, ImageInput: false, MaxContext: groqMaxContext}
+	return Capabilities{Text: true, ToolCalling: true, ImageInput: false, MaxContext: groqMaxContext}
 }
 
 // Generate implements GenerateClient.
@@ -35,6 +36,7 @@ func (c *GroqClient) Generate(ctx context.Context, req GenerateRequest) (Generat
 			return false
 		},
 		bodyRetryAfter: groqBodyRetryAfter,
+		toolsSupported: true, // [F1224-30]
 	}, req)
 }
 
