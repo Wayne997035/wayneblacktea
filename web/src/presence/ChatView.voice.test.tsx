@@ -86,6 +86,7 @@ const transcriptions = () =>
   vi.mocked(apiFetch).mock.calls.filter(([path]) => path.startsWith('/api/voice/transcriptions'))
 
 const sent = () => lastSocket().sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
+const interrupts = () => sent().filter((f) => f.type === 'user.interrupt')
 const bubbles = () =>
   Array.from(document.querySelectorAll('[data-role="user"]'), (el) => el.textContent?.replace(`${en.presence.you}: `, ''))
 
@@ -636,5 +637,58 @@ describe('ChatView voice', () => {
     expect(screen.getByText(en.voice.hearing)).toBeInTheDocument()
     await act(async () => heard({ text: '' }))
     expect(screen.queryByText(en.voice.hearing)).toBeNull()
+  })
+
+  // [F1224-520]
+  it('barge-in while speaking', async () => {
+    await setup()
+    await press()
+    await exchange({ text: THREE })
+    expect(browser.spoken()).toEqual(['第一句。'])
+    const cancels = browser.cancels
+    transcription = () => Promise.resolve({ text: '等一下' })
+
+    // quiet as soon as the voice counts as speech, long before the segment ends
+    await sound(0.5, 450)
+    expect(browser.cancels).toBeGreaterThan(cancels)
+    act(() => browser.finishSpeech())
+    expect(browser.spoken()).toEqual(['第一句。'])
+    expect(transcriptions()).toHaveLength(0)
+    expect(screen.getByText(THREE)).toBeInTheDocument()
+    expect(screen.queryByText(en.presence.stopped)).toBeNull()
+
+    await sound(0.5, 500)
+    await sound(0, 1600)
+    expect(sent().slice(1)).toEqual([{ type: 'user.text', payload: { text: '等一下' } }])
+    expect(interrupts()).toHaveLength(0)
+  })
+
+  // [F1224-520] the louder voice needed while reading still applies
+  it('barge-in while speaking: a quieter sound lets the reading go on', async () => {
+    await setup()
+    await press()
+    await exchange({ text: THREE })
+    const cancels = browser.cancels
+
+    await utter((DEFAULT_THRESHOLD + SPEAKING_THRESHOLD) / 2)
+    expect(browser.cancels).toBe(cancels)
+    act(() => browser.finishSpeech())
+    expect(browser.spoken()).toEqual(['第一句。', '第二句。'])
+    expect(interrupts()).toHaveLength(0)
+  })
+
+  // [F1224-520] cancelling here would also cancel the unlocking utterance
+  it('barge-in while speaking: nothing is cancelled when nothing is read', async () => {
+    await setup()
+    browser.permission = 'hold'
+    await press()
+    await act(async () => browser.allow())
+    await tick()
+    const cancels = browser.cancels
+
+    await sound(0.5, 450)
+    expect(screen.getByText(en.voice.hearing)).toBeInTheDocument()
+    expect(browser.cancels).toBe(cancels)
+    expect(interrupts()).toHaveLength(0)
   })
 })
