@@ -402,6 +402,12 @@ var expectedNewEntries = map[string]bool{
 	// rather than in testdata/schema_golden.sql.
 	"table|f170_21_due_date_backup": true,
 
+	// migrations/sqlite/000093_runtime_actions.up.sql [F1224-11]: the
+	// Capability Gateway audit table and its two indexes, net-new.
+	"table|runtime_actions":                true,
+	"index|idx_runtime_actions_run":        true,
+	"index|idx_runtime_actions_started_at": true,
+
 	// migrations/sqlite/000081_query_indexes.up.sql (F0925-11): 8 of the 10
 	// PG existing-debt indexes (PR #193 scan, decision e0bfb453) — skips
 	// project_status_snapshots (no SQLite store reads it) and guard_bypasses

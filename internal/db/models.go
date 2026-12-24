@@ -411,6 +411,25 @@ type ReviewSchedule struct {
 	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
 }
 
+// WBT 3.0 Capability Gateway audit. No arguments or results. Same 30-day TTL tier as runtime_runs.
+type RuntimeAction struct {
+	ID                 uuid.UUID          `json:"id"`
+	RunID              uuid.UUID          `json:"run_id"`
+	TurnID             pgtype.UUID        `json:"turn_id"`
+	Capability         string             `json:"capability"`
+	CapabilityVersion  string             `json:"capability_version"`
+	EffectClass        string             `json:"effect_class"`
+	RiskTier           int16              `json:"risk_tier"`
+	Status             string             `json:"status"`
+	IdempotencyKey     pgtype.Text        `json:"idempotency_key"`
+	ApprovalID         pgtype.UUID        `json:"approval_id"`
+	ExternalID         pgtype.Text        `json:"external_id"`
+	VerificationStatus pgtype.Text        `json:"verification_status"`
+	StartedAt          pgtype.Timestamptz `json:"started_at"`
+	FinishedAt         pgtype.Timestamptz `json:"finished_at"`
+	ErrorCode          pgtype.Text        `json:"error_code"`
+}
+
 // WBT 3.0 Runtime execution record, one row per run. 30-day TTL via daily-runtime_run-prune (pruned daily by cmd/server wireScheduler runtime_run job).
 type RuntimeRun struct {
 	ID                uuid.UUID          `json:"id"`

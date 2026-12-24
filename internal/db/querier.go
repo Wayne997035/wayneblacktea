@@ -49,11 +49,16 @@ type Querier interface {
 	CreatePendingProposal(ctx context.Context, arg CreatePendingProposalParams) (PendingProposal, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateReviewSchedule(ctx context.Context, arg CreateReviewScheduleParams) (ReviewSchedule, error)
+	// runtime_actions: Capability Gateway audit (migrations/000093).
+	// [F1224-11]
+	CreateRuntimeAction(ctx context.Context, arg CreateRuntimeActionParams) error
 	// [F1127-30] One INSERT per run; the caller supplies id (Run.ID) so GetByID can find it.
 	CreateRuntimeRun(ctx context.Context, arg CreateRuntimeRunParams) (RuntimeRun, error)
 	// [F1127-31] usage_json is passed through as its own parameter ('{}' for empty, decided by the store).
 	CreateRuntimeTurn(ctx context.Context, arg CreateRuntimeTurnParams) (RuntimeTurn, error)
 	CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error)
+	// [F1224-21]
+	DeleteRuntimeActionsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	DeleteRuntimeRunsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	DeleteRuntimeTurnsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	// The Go-side store wraps this in a transaction together with cleanup of
@@ -66,6 +71,8 @@ type Querier interface {
 	// [F1223-47] [F1223-70] Expired spans. A statement of its own so Postgres can
 	// use idx_trace_spans_started_at: an OR with the subquery below forces a scan.
 	DeleteTraceSpansOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
+	// [F1224-17]
+	FinishRuntimeAction(ctx context.Context, arg FinishRuntimeActionParams) (int64, error)
 	GetAllPendingTasks(ctx context.Context, workspaceID pgtype.UUID) ([]Task, error)
 	GetPendingProposal(ctx context.Context, arg GetPendingProposalParams) (PendingProposal, error)
 	GetProjectByID(ctx context.Context, arg GetProjectByIDParams) (Project, error)
@@ -131,6 +138,8 @@ type Querier interface {
 	// regress. Ordering: newest activity first via COALESCE(updated_at, created_at)
 	// DESC so completed rows surface in roughly the order they were finished.
 	ListProjectTasksAllStatuses(ctx context.Context, arg ListProjectTasksAllStatusesParams) ([]Task, error)
+	// [F1224-20]
+	ListRuntimeActionsByRun(ctx context.Context, runID uuid.UUID) ([]RuntimeAction, error)
 	ListRuntimeTurnsByRun(ctx context.Context, runID uuid.UUID) ([]RuntimeTurn, error)
 	// The multi-row INSERT is hand-written (internal/trace/store.go): one statement
 	// through db.DBTX.Exec, which sqlc cannot express without widening DBTX.

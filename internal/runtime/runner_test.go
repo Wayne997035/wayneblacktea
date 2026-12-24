@@ -394,7 +394,11 @@ func startRunnerPostgres() (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range []string{"000089_runtime_runs.up.sql", "000090_runtime_turns.up.sql", "000092_trace_spans.up.sql"} {
+	// [F1224-21] PruneOlderThan also reads runtime_actions.
+	for _, f := range []string{
+		"000089_runtime_runs.up.sql", "000090_runtime_turns.up.sql", "000092_trace_spans.up.sql",
+		"000093_runtime_actions.up.sql",
+	} {
 		body, err := migrationfs.FS.ReadFile(f)
 		if err != nil {
 			return nil, err

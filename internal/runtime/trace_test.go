@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
@@ -482,7 +484,8 @@ func postgresPruneFixture(t *testing.T) pruneFixture {
 	t.Helper()
 	b := openRuntimePostgres(t)
 	truncate := func() {
-		if _, err := pgPool.Exec(context.Background(), `TRUNCATE runtime_runs, runtime_turns, trace_spans`); err != nil {
+		const q = `TRUNCATE runtime_runs, runtime_turns, trace_spans, runtime_actions`
+		if _, err := pgPool.Exec(context.Background(), q); err != nil {
 			t.Fatalf("truncate: %v", err)
 		}
 	}
@@ -525,6 +528,86 @@ func TestRuntimeStore_Postgres_PruneSpanFailureKeepsRuns(t *testing.T) {
 	t.Cleanup(func() {
 		if _, err := pgPool.Exec(ctx, `ALTER TABLE trace_spans_hidden RENAME TO trace_spans`); err != nil {
 			t.Errorf("restore trace_spans: %v", err)
+		}
+	})
+	checkPruneKeepsRuns(t, f)
+}
+
+// seedActions writes one expired and one fresh capability action.
+func seedActions(t *testing.T, store capability.ActionStore) (oldRun, freshRun uuid.UUID) {
+	t.Helper()
+	oldRun, freshRun = uuid.New(), uuid.New()
+	for runID, at := range map[uuid.UUID]time.Time{
+		oldRun: pruneCutoff.Add(-48 * time.Hour), freshRun: pruneCutoff.Add(48 * time.Hour),
+	} {
+		err := store.Create(context.Background(), capability.Action{
+			ID: uuid.New(), RunID: runID, Capability: "probe", EffectClass: policy.EffectRead,
+			Status: capability.StatusExecuted, StartedAt: at,
+		})
+		if err != nil {
+			t.Fatalf("Create action: %v", err)
+		}
+	}
+	return oldRun, freshRun
+}
+
+func checkPruneDeletesActions(t *testing.T, f pruneFixture, actions capability.ActionStore) {
+	t.Helper()
+	seedPrune(t, f)
+	oldRun, freshRun := seedActions(t, actions)
+	n, err := f.store.PruneOlderThan(context.Background(), pruneCutoff)
+	if err != nil {
+		t.Fatalf("PruneOlderThan: %v", err)
+	}
+	for runID, want := range map[uuid.UUID]int{oldRun: 0, freshRun: 1} {
+		rows, err := actions.ListByRun(context.Background(), runID)
+		if err != nil {
+			t.Fatalf("ListByRun: %v", err)
+		}
+		if len(rows) != want {
+			t.Errorf("run %v: %d actions left, want %d", runID, len(rows), want)
+		}
+	}
+	// 3 spans + 1 run + 1 turn + 1 action.
+	if n != 6 {
+		t.Errorf("PruneOlderThan returned %d, want 6", n)
+	}
+}
+
+// [F1224-21]
+func TestRuntimeStore_SQLite_PruneDeletesActions(t *testing.T) {
+	f, d := sqlitePruneFixture(t)
+	checkPruneDeletesActions(t, f, wbtsqlite.NewRuntimeActionStore(d))
+}
+
+// [F1224-21]
+func TestRuntimeStore_Postgres_PruneDeletesActions(t *testing.T) {
+	f := postgresPruneFixture(t)
+	checkPruneDeletesActions(t, f, capability.NewPGActionStore(pgPool))
+}
+
+// [F1224-21]
+func TestRuntimeStore_SQLite_PruneActionFailureKeepsRuns(t *testing.T) {
+	f, d := sqlitePruneFixture(t)
+	seedPrune(t, f)
+	if err := d.ExecContext(context.Background(), `ALTER TABLE runtime_actions RENAME TO runtime_actions_hidden`); err != nil {
+		t.Fatalf("hide runtime_actions: %v", err)
+	}
+	checkPruneKeepsRuns(t, f)
+}
+
+// [F1224-21]
+func TestRuntimeStore_Postgres_PruneActionFailureKeepsRuns(t *testing.T) {
+	f := postgresPruneFixture(t)
+	seedPrune(t, f)
+	ctx := context.Background()
+	if _, err := pgPool.Exec(ctx, `ALTER TABLE runtime_actions RENAME TO runtime_actions_hidden`); err != nil {
+		t.Fatalf("hide runtime_actions: %v", err)
+	}
+	// Cleanups run last-in first-out: the rename back happens before the truncate.
+	t.Cleanup(func() {
+		if _, err := pgPool.Exec(ctx, `ALTER TABLE runtime_actions_hidden RENAME TO runtime_actions`); err != nil {
+			t.Errorf("restore runtime_actions: %v", err)
 		}
 	})
 	checkPruneKeepsRuns(t, f)

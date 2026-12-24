@@ -41,9 +41,9 @@ type StoreIface interface {
 	PersistRun(ctx context.Context, r Run) error
 	// GetByID reads a run back. Turns is always nil; use ListTurnsByRun.
 	GetByID(ctx context.Context, id uuid.UUID) (*Run, error)
-	// PruneOlderThan deletes trace spans, then runs and turns whose own
-	// started_at is before cutoff, and returns the total number of rows removed
-	// from the three tables. A span also goes when its run does.
+	// PruneOlderThan deletes trace spans, capability actions, then runs and
+	// turns whose own started_at is before cutoff, and returns the total number
+	// of rows removed from the four tables. A span also goes when its run does.
 	PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
 	// PersistTurn writes one turn; usageJSON is stored verbatim ("" -> "{}")
 	// after ValidateUsageJSON accepts it.
@@ -198,7 +198,8 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (*Run, error) {
 // Each table is judged by its own started_at; a turn does not need its run.
 // [F1223-47] [F1223-70] Spans go first, in two statements: the expired ones,
 // then those of a run that is about to go. If either fails no run or turn is
-// deleted, so no run loses the row its spans are found by.
+// deleted, so no run loses the row its spans are found by. [F1224-21] Expired
+// runtime_actions go next; if that fails no run or turn is deleted either.
 func (s *Store) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	c := pgTime(cutoff)
 	spans, err := s.q.DeleteTraceSpansOlderThan(ctx, c)
@@ -210,15 +211,19 @@ func (s *Store) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, er
 		return spans, fmt.Errorf("runtime store: prune trace spans of expired runs: %w", err)
 	}
 	spans += orphaned
+	actions, err := s.q.DeleteRuntimeActionsOlderThan(ctx, c) // [F1224-21]
+	if err != nil {
+		return spans, fmt.Errorf("runtime store: prune actions: %w", err)
+	}
 	runs, err := s.q.DeleteRuntimeRunsOlderThan(ctx, c)
 	if err != nil {
-		return spans, fmt.Errorf("runtime store: prune runs: %w", err)
+		return spans + actions, fmt.Errorf("runtime store: prune runs: %w", err)
 	}
 	turns, err := s.q.DeleteRuntimeTurnsOlderThan(ctx, c)
 	if err != nil {
-		return spans + runs, fmt.Errorf("runtime store: prune turns: %w", err)
+		return spans + actions + runs, fmt.Errorf("runtime store: prune turns: %w", err)
 	}
-	return spans + runs + turns, nil
+	return spans + actions + runs + turns, nil
 }
 
 // PersistTurn implements StoreIface. [F1127-31] usageJSON "" is stored as "{}".
