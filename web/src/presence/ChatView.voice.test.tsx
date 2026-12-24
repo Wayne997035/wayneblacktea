@@ -10,6 +10,8 @@ import type { WebSocketCtor } from './useControlChannel'
 import { FakeWebSocket } from './fakeWebSocket'
 import { fakeVoice, installFakeVoiceBrowser, type FakeVoiceBrowser } from '../voice/fakeVoiceBrowser'
 import { toSpeechSegments } from '../voice/speechText'
+import { SPEAKING_THRESHOLD } from '../voice/useVoiceChat'
+import { DEFAULT_THRESHOLD } from '../voice/endpoint'
 import en from '../i18n/en.json'
 import zhTW from '../i18n/zh-TW.json'
 
@@ -475,5 +477,69 @@ describe('ChatView voice', () => {
     act(() => browser.finishSpeech())
     await tick()
     expect(screen.queryByText(en.voice.speakFailed)).toBeNull()
+  })
+
+  // [F1224-517]
+  it('drops echo', async () => {
+    for (const finished of [false, true]) {
+      FakeWebSocket.reset()
+      seq = 0
+      localStorage.clear()
+      const view = await setup()
+      await press()
+      await exchange({ text: THREE })
+      if (finished) {
+        readOut()
+        await tick(1000)
+      }
+      type('打到一半')
+
+      await say('第一句。')
+      expect(transcriptions().length).toBeGreaterThan(0)
+      expect(sent()).toHaveLength(1)
+      expect(bubbles()).toEqual(['問題'])
+      expect(textbox().value).toBe('打到一半')
+      expect(screen.queryByRole('alert')).toBeNull()
+
+      await say('別的句子')
+      expect(sent()).toHaveLength(2)
+      view.unmount()
+    }
+  })
+
+  // [F1224-517]
+  it('echo is judged from the start of the segment', async () => {
+    let heard: (body: unknown) => void = () => {}
+    await setup()
+    await press()
+
+    await exchange({ text: '這是剛唸的那句。' })
+    readOut()
+    await tick(1000)
+    transcription = () => new Promise((resolve) => (heard = resolve))
+    await utter()
+    await tick(5000)
+    await act(async () => heard({ text: '這是剛唸的那句。' }))
+    expect(sent()).toHaveLength(1)
+
+    await tick(10_000)
+    await say('這是剛唸的那句。')
+    expect(sent()).toHaveLength(2)
+  })
+
+  // [F1224-517]
+  it('needs a louder voice while speaking', async () => {
+    const between = (DEFAULT_THRESHOLD + SPEAKING_THRESHOLD) / 2
+    await setup()
+    await press()
+    await exchange({ text: THREE })
+
+    await utter(between)
+    expect(transcriptions()).toHaveLength(0)
+
+    readOut()
+    await tick()
+    await utter(between)
+    expect(transcriptions()).toHaveLength(1)
   })
 })

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { createSpeaker } from './speaker'
+import { isEcho } from './speechText'
 import { useVoiceCapture } from './useVoiceCapture'
+
+/** [F1224-517] Loudness needed while reading aloud, so the loudspeaker is not heard as
+ * the user. Not yet tried on a device. */
+export const SPEAKING_THRESHOLD = 0.06
 
 interface UseVoiceChatOptions {
   channelOpen: boolean
@@ -22,16 +27,21 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
   // [F1224-516] about reading aloud; "no voice" is said once per visit
   const [notice, setNotice] = useState<'noVoice' | 'speakFailed' | null>(null)
   const saidNoVoice = useRef(false)
+  const [speaking, setSpeaking] = useState(false)
+  useEffect(() => speaker.subscribe(setSpeaking), [speaker])
 
   const capture = useVoiceCapture({
     lang: zh ? 'zh' : 'en',
     channelOpen,
     // [F1224-512] what was said goes the same way as what was typed
-    onText: (text) => {
+    onText: (text, startedAt) => {
+      // [F1224-517] our own voice, picked up again: dropped without a word
+      if (isEcho(text, speaker.recentText(startedAt))) return
       // [F1224-513] still waiting for an answer: the words are not thrown away
       if (!sendText(text)) keepText(text)
     },
     onSpeechStart: () => {},
+    threshold: speaking ? SPEAKING_THRESHOLD : undefined,
   })
 
   // [F1224-515] The next question, typed, spoken or asked again, ends the reading.
