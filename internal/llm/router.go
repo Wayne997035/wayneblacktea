@@ -34,7 +34,7 @@ const (
 //	chat:           groq, claude, openrouter, openai-compatible
 //	classify:       groq, openrouter, openai-compatible, claude
 //	deep_reasoning: claude, openrouter, openai-compatible, groq
-//	conversation:   openrouter, groq, claude, openai-compatible
+//	conversation:   claude, groq, openrouter, openai-compatible
 //
 // A candidate absent from a class's list sorts after the listed ones, in
 // Candidates slice order. An empty or unknown TaskClass uses Candidates order.
@@ -42,8 +42,10 @@ var taskClassPriority = map[TaskClass][]string{
 	"chat":           {"groq", "claude", "openrouter", "openai-compatible"},
 	"classify":       {"groq", "openrouter", "openai-compatible", "claude"},
 	"deep_reasoning": {"claude", "openrouter", "openai-compatible", "groq"},
-	// [F1209-13] The free chain first, Claude as the third fallback.
-	TaskClassConversation: {"openrouter", "groq", "claude", "openai-compatible"},
+	// [F1224-240] Claude first: a free Groq account gets 100 requests a day per
+	// model, a question that uses a tool costs two or three of them, and the
+	// background classifiers share that quota.
+	TaskClassConversation: {"claude", "groq", "openrouter", "openai-compatible"},
 }
 
 // TaskClassConversation is the class for interactive conversation turns.

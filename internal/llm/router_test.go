@@ -307,9 +307,9 @@ func TestRouter_SelectExcluding_SkipsExcludedNames(t *testing.T) {
 		fc(provOpenRouter, true, 1000), fc(provGroq, true, 1000), fc(claudeProviderName, true, 1000),
 	}})
 	req := RoutingRequest{TaskClass: TaskClassConversation}
-	// Positive control: nothing excluded -> openrouter (also Select parity).
+	// Positive control: nothing excluded -> claude (also Select parity).
 	c, err := r.SelectExcluding(req, nil)
-	if err != nil || c.Name() != provOpenRouter {
+	if err != nil || c.Name() != claudeProviderName {
 		t.Fatalf("control: got %v %v", c, err)
 	}
 	tests := []struct {
@@ -317,9 +317,9 @@ func TestRouter_SelectExcluding_SkipsExcludedNames(t *testing.T) {
 		exclude map[string]struct{}
 		want    string
 	}{
-		{"skip first", map[string]struct{}{provOpenRouter: {}}, provGroq},
-		{"skip two", map[string]struct{}{provOpenRouter: {}, provGroq: {}}, claudeProviderName},
-		{"unknown name excludes nothing", map[string]struct{}{"nope": {}}, provOpenRouter},
+		{"skip first", map[string]struct{}{claudeProviderName: {}}, provGroq},
+		{"skip two", map[string]struct{}{claudeProviderName: {}, provGroq: {}}, provOpenRouter},
+		{"unknown name excludes nothing", map[string]struct{}{"nope": {}}, claudeProviderName},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -331,8 +331,8 @@ func TestRouter_SelectExcluding_SkipsExcludedNames(t *testing.T) {
 	}
 	t.Run("preferred cannot resurrect excluded", func(t *testing.T) {
 		p := req
-		p.PreferredProvider = provOpenRouter
-		got, err := r.SelectExcluding(p, map[string]struct{}{provOpenRouter: {}})
+		p.PreferredProvider = claudeProviderName
+		got, err := r.SelectExcluding(p, map[string]struct{}{claudeProviderName: {}})
 		if err != nil || got.Name() != provGroq {
 			t.Fatalf("got %v %v want groq", got, err)
 		}
@@ -348,8 +348,8 @@ func TestRouter_SelectExcluding_AllExcluded_ReturnsNoCandidate(t *testing.T) {
 	}
 }
 
-// [F1209-13]
-func TestRouter_ConversationPriority_OpenRouterGroqClaude(t *testing.T) {
+// [F1209-13] [F1224-240]
+func TestRouter_ConversationPriority_ClaudeGroqOpenRouter(t *testing.T) {
 	cands := []GenerateClient{
 		fc(provOpenAICmp, true, 1000), fc(claudeProviderName, true, 1000), fc(provGroq, true, 1000), fc(provOpenRouter, true, 1000),
 	}
@@ -361,9 +361,9 @@ func TestRouter_ConversationPriority_OpenRouterGroqClaude(t *testing.T) {
 		exclude map[string]struct{}
 		want    string
 	}{
-		{"conversation picks openrouter", TaskClassConversation, nil, provOpenRouter},
-		{"then groq", TaskClassConversation, map[string]struct{}{provOpenRouter: {}}, provGroq},
-		{"then claude", TaskClassConversation, map[string]struct{}{provOpenRouter: {}, provGroq: {}}, claudeProviderName},
+		{"conversation picks claude", TaskClassConversation, nil, claudeProviderName},
+		{"then groq", TaskClassConversation, map[string]struct{}{claudeProviderName: {}}, provGroq},
+		{"then openrouter", TaskClassConversation, map[string]struct{}{claudeProviderName: {}, provGroq: {}}, provOpenRouter},
 		{"then openai-compatible", TaskClassConversation, exAll3, provOpenAICmp},
 		{"chat unchanged: groq first", "chat", nil, provGroq},
 	}

@@ -116,19 +116,19 @@ func simpleReq(objective string) GenerateRequest {
 }
 
 // trio builds openrouter/groq/claude fakes sharing one call log, listed in the
-// order claude, groq, openrouter so the router priority, not slice order,
+// order openrouter, groq, claude so the router priority, not slice order,
 // decides who is called first.
 func trio(log *callLog) (or, gq, cl *fakeGen, cands []llm.GenerateClient) {
 	or = &fakeGen{name: provOpenRouter, log: log, res: okResult("from-or", "m-or")}
 	gq = &fakeGen{name: provGroq, log: log, res: okResult("from-groq", "m-groq")}
 	cl = &fakeGen{name: provClaude, log: log, res: okResult("from-claude", modelHaiku)}
-	return or, gq, cl, []llm.GenerateClient{cl, gq, or}
+	return or, gq, cl, []llm.GenerateClient{or, gq, cl}
 }
 
-// [F1209-25] openrouter 429, groq 503, claude 200: each tried once, claude wins.
+// [F1209-25] claude 429, groq 503, openrouter 200: each tried once, openrouter wins.
 func TestRouterModelCaller_FallsThroughOnRetryable(t *testing.T) {
-	t.Run("two failures then claude answers", fallThroughTwoFailures)
-	t.Run("only openrouter fails: groq takes over, claude untouched", fallThroughOnlyFirstFails)
+	t.Run("two failures then openrouter answers", fallThroughTwoFailures)
+	t.Run("only claude fails: groq takes over, openrouter untouched", fallThroughOnlyFirstFails)
 	t.Run("all fail: error from the last provider, each tried once", fallThroughAllFail)
 	t.Run("only two providers, both fail: error, no panic", fallThroughTwoProviders)
 }
@@ -136,15 +136,15 @@ func TestRouterModelCaller_FallsThroughOnRetryable(t *testing.T) {
 func fallThroughTwoFailures(t *testing.T) {
 	log := &callLog{}
 	or, gq, cl, cands := trio(log)
-	or.err, gq.err = retryable(provOpenRouter, "http_429"), retryable(provGroq, "http_5xx")
+	cl.err, gq.err = retryable(provClaude, "http_429"), retryable(provGroq, "http_5xx")
 	resp, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi"))
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	if resp.Output != "from-claude" || resp.Provider != provClaude {
-		t.Errorf("resp = %+v, want claude's answer", resp)
+	if resp.Output != "from-or" || resp.Provider != provOpenRouter {
+		t.Errorf("resp = %+v, want openrouter's answer", resp)
 	}
-	if or.calls() != 1 || gq.calls() != 1 || cl.calls() != 1 {
+	if cl.calls() != 1 || gq.calls() != 1 || or.calls() != 1 {
 		t.Errorf("calls or/groq/claude = %d/%d/%d, want 1/1/1", or.calls(), gq.calls(), cl.calls())
 	}
 }
@@ -152,12 +152,12 @@ func fallThroughTwoFailures(t *testing.T) {
 func fallThroughOnlyFirstFails(t *testing.T) {
 	log := &callLog{}
 	or, gq, cl, cands := trio(log)
-	or.err = retryable(provOpenRouter, "http_429")
+	cl.err = retryable(provClaude, "http_429")
 	resp, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi"))
 	if err != nil || resp.Provider != provGroq {
 		t.Fatalf("resp=%+v err=%v, want groq answer", resp, err)
 	}
-	if cl.calls() != 0 || gq.calls() != 1 || or.calls() != 1 {
+	if or.calls() != 0 || gq.calls() != 1 || cl.calls() != 1 {
 		t.Errorf("calls or/groq/claude = %d/%d/%d, want 1/1/0", or.calls(), gq.calls(), cl.calls())
 	}
 }
@@ -165,39 +165,39 @@ func fallThroughOnlyFirstFails(t *testing.T) {
 func fallThroughAllFail(t *testing.T) {
 	log := &callLog{}
 	or, gq, cl, cands := trio(log)
-	or.err, gq.err, cl.err = retryable(provOpenRouter, "http_429"), retryable(provGroq, "http_5xx"), retryable(provClaude, "timeout")
+	cl.err, gq.err, or.err = retryable(provClaude, "http_429"), retryable(provGroq, "http_5xx"), retryable(provOpenRouter, "timeout")
 	_, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi"))
 	var r *llm.Retryable
-	if !errors.As(err, &r) || r.Provider != provClaude {
-		t.Fatalf("err = %v, want the last provider's *Retryable (claude)", err)
+	if !errors.As(err, &r) || r.Provider != provOpenRouter {
+		t.Fatalf("err = %v, want the last provider's *Retryable (openrouter)", err)
 	}
-	if or.calls() != 1 || gq.calls() != 1 || cl.calls() != 1 {
+	if cl.calls() != 1 || gq.calls() != 1 || or.calls() != 1 {
 		t.Errorf("calls = %d/%d/%d, want 1/1/1 (no endless retry)", or.calls(), gq.calls(), cl.calls())
 	}
 }
 
 func fallThroughTwoProviders(t *testing.T) {
 	log := &callLog{}
-	or, gq, _, _ := trio(log)
-	or.err, gq.err = retryable(provOpenRouter, "http_5xx"), retryable(provGroq, "http_5xx")
-	_, err := newCallerOver(t, gq, or).Generate(context.Background(), simpleReq("hi"))
+	_, gq, cl, _ := trio(log)
+	cl.err, gq.err = retryable(provClaude, "http_5xx"), retryable(provGroq, "http_5xx")
+	_, err := newCallerOver(t, gq, cl).Generate(context.Background(), simpleReq("hi"))
 	if err == nil {
 		t.Fatal("err = nil, want the provider error")
 	}
 }
 
-// [F1209-25] Priority is the router's conversation table, not slice order.
-func TestRouterModelCaller_ConversationOrder_OpenRouterGroqClaude(t *testing.T) {
+// [F1209-25] [F1224-240] Priority is the router's conversation table, not slice order.
+func TestRouterModelCaller_ConversationOrder_ClaudeGroqOpenRouter(t *testing.T) {
 	log := &callLog{}
 	or, gq, cl, cands := trio(log)
-	or.err, gq.err, cl.err = retryable(provOpenRouter, "http_5xx"), retryable(provGroq, "http_5xx"), retryable(provClaude, "http_5xx")
+	cl.err, gq.err, or.err = retryable(provClaude, "http_5xx"), retryable(provGroq, "http_5xx"), retryable(provOpenRouter, "http_5xx")
 	if _, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi")); err == nil {
 		t.Fatal("err = nil, want failure when every provider fails")
 	}
-	if got := log.names(); got != "openrouter,groq,claude" {
-		t.Errorf("call order = %q, want openrouter,groq,claude", got)
+	if got := log.names(); got != "claude,groq,openrouter" {
+		t.Errorf("call order = %q, want claude,groq,openrouter", got)
 	}
-	if got := or.lastReq().Task; got != "conversation" {
+	if got := cl.lastReq().Task; got != "conversation" {
 		t.Errorf("Task = %q, want conversation", got)
 	}
 }
@@ -207,8 +207,8 @@ func TestRouterModelCaller_ConversationOrder_OpenRouterGroqClaude(t *testing.T) 
 func TestRouterModelCaller_NoFallthroughOnNonRetryableOrCancelled(t *testing.T) {
 	t.Run("non-retryable error", func(t *testing.T) {
 		log := &callLog{}
-		or, gq, _, cands := trio(log)
-		or.err = errors.New("invalid_request: bad input")
+		_, gq, cl, cands := trio(log)
+		cl.err = errors.New("invalid_request: bad input")
 		_, err := newCallerOver(t, cands...).Generate(context.Background(), simpleReq("hi"))
 		if err == nil || !strings.Contains(err.Error(), "invalid_request") {
 			t.Fatalf("err = %v, want the original error", err)
@@ -219,8 +219,8 @@ func TestRouterModelCaller_NoFallthroughOnNonRetryableOrCancelled(t *testing.T) 
 	})
 	t.Run("ctx cancelled even though the error is retryable", func(t *testing.T) {
 		log := &callLog{}
-		or, gq, _, cands := trio(log)
-		or.err = retryable(provOpenRouter, "timeout")
+		_, gq, cl, cands := trio(log)
+		cl.err = retryable(provClaude, "timeout")
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		if _, err := newCallerOver(t, cands...).Generate(ctx, simpleReq("hi")); err == nil {
@@ -543,27 +543,27 @@ func TestRouterModelCaller_FailureNamesProvider(t *testing.T) {
 		{
 			name: "non-retryable error: the first provider",
 			cands: []llm.GenerateClient{
-				named(gen(provOpenRouter, badInput), "m-or"), named(gen(provGroq, nil), "m-groq"),
-			},
-			provider: provOpenRouter, model: "m-or",
-		},
-		{
-			name: "every provider fails retryably: the last one",
-			cands: []llm.GenerateClient{
-				named(gen(provClaude, retryable(provClaude, "timeout")), modelHaiku),
-				named(gen(provOpenRouter, retryable(provOpenRouter, "http_429")), "m-or"),
-				named(gen(provGroq, retryable(provGroq, "http_5xx")), "m-groq"),
+				named(gen(provClaude, badInput), modelHaiku), named(gen(provGroq, nil), "m-groq"),
 			},
 			provider: provClaude, model: modelHaiku,
 		},
 		{
-			name: "ctx already cancelled: the provider being called",
+			name: "every provider fails retryably: the last one",
 			cands: []llm.GenerateClient{
 				named(gen(provOpenRouter, retryable(provOpenRouter, "timeout")), "m-or"),
+				named(gen(provClaude, retryable(provClaude, "http_429")), modelHaiku),
+				named(gen(provGroq, retryable(provGroq, "http_5xx")), "m-groq"),
+			},
+			provider: provOpenRouter, model: "m-or",
+		},
+		{
+			name: "ctx already cancelled: the provider being called",
+			cands: []llm.GenerateClient{
+				named(gen(provClaude, retryable(provClaude, "timeout")), modelHaiku),
 				named(gen(provGroq, nil), "m-groq"),
 			},
 			cancelled: true,
-			provider:  provOpenRouter, model: "m-or",
+			provider:  provClaude, model: modelHaiku,
 		},
 		{
 			name:     "provider without Model()",
@@ -655,7 +655,7 @@ func fails(err error) func(context.Context, int, llm.GenerateRequest) (llm.Gener
 
 const (
 	fromOR             = "from-or"
-	orderToolThenPlain = "groq,claude,openrouter"
+	orderToolThenPlain = "claude,groq,openrouter"
 )
 
 var probeTools = []llm.ToolDef{{Name: "probe"}}
@@ -677,18 +677,18 @@ func toolTrio(log *callLog) (gq, cl, or *toolGen) {
 var errBadRequest = errors.New("http_400: tool_use_failed")
 
 // [F1224-27] A non-retryable 4xx in the tool phase still falls back.
-func TestRouterModelCaller_Groq4xx_FallsBackToClaude(t *testing.T) {
+func TestRouterModelCaller_Claude4xx_FallsBackToGroq(t *testing.T) {
 	log := &callLog{}
 	gq, cl, or := toolTrio(log)
-	gq.fn = fails(errBadRequest)
-	resp, err := newCallerOver(t, cl, gq, or).Generate(context.Background(), toolReq())
-	if err != nil || resp.Output != "from-claude" {
-		t.Fatalf("resp=%+v err=%v, want claude's answer", resp, err)
+	cl.fn = fails(errBadRequest)
+	resp, err := newCallerOver(t, gq, cl, or).Generate(context.Background(), toolReq())
+	if err != nil || resp.Output != "from-groq" {
+		t.Fatalf("resp=%+v err=%v, want groq's answer", resp, err)
 	}
-	if got := log.names(); got != "groq,claude" {
-		t.Errorf("order = %q, want groq,claude", got)
+	if got := log.names(); got != "claude,groq" {
+		t.Errorf("order = %q, want claude,groq", got)
 	}
-	if len(gq.requests()[0].Tools) != 1 || len(cl.requests()[0].Tools) != 1 {
+	if len(cl.requests()[0].Tools) != 1 || len(gq.requests()[0].Tools) != 1 {
 		t.Error("both tool-phase requests must carry the tools")
 	}
 }
@@ -698,13 +698,13 @@ func TestRouterModelCaller_ToolProvidersFail_FallsBackWithoutTools(t *testing.T)
 	t.Run("fallback", func(t *testing.T) {
 		log := &callLog{}
 		gq, cl, or := toolTrio(log)
-		gq.fn, cl.fn = fails(retryable(provGroq, "http_5xx")), fails(errBadRequest)
-		resp, err := newCallerOver(t, cl, gq, or).Generate(context.Background(), toolReq())
+		cl.fn, gq.fn = fails(retryable(provClaude, "http_5xx")), fails(errBadRequest)
+		resp, err := newCallerOver(t, gq, cl, or).Generate(context.Background(), toolReq())
 		if err != nil || resp.Output != fromOR {
 			t.Fatalf("resp=%+v err=%v, want openrouter's answer", resp, err)
 		}
 		if got := log.names(); got != orderToolThenPlain {
-			t.Errorf("order = %q, want groq,claude,openrouter", got)
+			t.Errorf("order = %q, want claude,groq,openrouter", got)
 		}
 		if n := len(or.requests()[0].Tools); n != 0 {
 			t.Errorf("fallback request carries %d tools, want 0", n)
@@ -721,13 +721,13 @@ func TestRouterModelCaller_ToolProvidersFail_FallsBackWithoutTools(t *testing.T)
 	t.Run("second phase keeps its non-retryable rule", func(t *testing.T) {
 		log := &callLog{}
 		gq, cl, or := toolTrio(log)
-		gq.fn, cl.fn, or.fn = fails(errBadRequest), fails(errBadRequest), fails(errors.New("invalid_request: x"))
-		_, err := newCallerOver(t, cl, gq, or).Generate(context.Background(), toolReq())
+		cl.fn, gq.fn, or.fn = fails(errBadRequest), fails(errBadRequest), fails(errors.New("invalid_request: x"))
+		_, err := newCallerOver(t, gq, cl, or).Generate(context.Background(), toolReq())
 		if err == nil || !strings.Contains(err.Error(), "invalid_request: x") {
 			t.Fatalf("err = %v, want openrouter's error", err)
 		}
 		if got := log.names(); got != orderToolThenPlain {
-			t.Errorf("order = %q, want groq,claude,openrouter", got)
+			t.Errorf("order = %q, want claude,groq,openrouter", got)
 		}
 	})
 }
@@ -736,16 +736,16 @@ func TestRouterModelCaller_ToolProvidersFail_FallsBackWithoutTools(t *testing.T)
 func TestRouterModelCaller_NoToolPhase_ResetsExclusions(t *testing.T) {
 	log := &callLog{}
 	gq, cl, _ := toolTrio(log)
-	gq.fn = func(_ context.Context, n int, _ llm.GenerateRequest) (llm.GenerateResult, error) {
+	cl.fn = func(_ context.Context, n int, _ llm.GenerateRequest) (llm.GenerateResult, error) {
 		if n == 1 {
 			return llm.GenerateResult{}, errBadRequest
 		}
-		return okResult("groq-second", "m"), nil
+		return okResult("claude-second", "m"), nil
 	}
-	cl.fn = fails(retryable(provClaude, "http_5xx"))
-	resp, err := newCallerOver(t, cl, gq).Generate(context.Background(), toolReq())
-	if err != nil || resp.Output != "groq-second" {
-		t.Fatalf("resp=%+v err=%v, want groq's second answer", resp, err)
+	gq.fn = fails(retryable(provGroq, "http_5xx"))
+	resp, err := newCallerOver(t, gq, cl).Generate(context.Background(), toolReq())
+	if err != nil || resp.Output != "claude-second" {
+		t.Fatalf("resp=%+v err=%v, want claude's second answer", resp, err)
 	}
 }
 
@@ -755,16 +755,16 @@ func TestRouterModelCaller_ToolPhase_CancelledStops(t *testing.T) {
 	gq, cl, or := toolTrio(log)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	gq.fn = func(context.Context, int, llm.GenerateRequest) (llm.GenerateResult, error) {
+	cl.fn = func(context.Context, int, llm.GenerateRequest) (llm.GenerateResult, error) {
 		cancel()
 		return llm.GenerateResult{}, errBadRequest
 	}
-	resp, err := newCallerOver(t, cl, gq, or).Generate(ctx, toolReq())
-	if !errors.Is(err, errBadRequest) || resp.Provider != provGroq {
-		t.Fatalf("resp=%+v err=%v, want groq's error", resp, err)
+	resp, err := newCallerOver(t, gq, cl, or).Generate(ctx, toolReq())
+	if !errors.Is(err, errBadRequest) || resp.Provider != provClaude {
+		t.Fatalf("resp=%+v err=%v, want claude's error", resp, err)
 	}
-	if got := log.names(); got != "groq" {
-		t.Errorf("order = %q, want groq only", got)
+	if got := log.names(); got != "claude" {
+		t.Errorf("order = %q, want claude only", got)
 	}
 }
 
@@ -793,15 +793,15 @@ func TestRouterModelCaller_ToolPhase_SlowProviderLeavesTimeForFallback(t *testin
 	shortenToolTimeout(t)
 	log := &callLog{}
 	gq, cl, or := toolTrio(log)
-	gq.fn, cl.fn = blocksUntilDone, blocksUntilDone
+	cl.fn, gq.fn = blocksUntilDone, blocksUntilDone
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	resp, err := newCallerOver(t, cl, gq, or).Generate(ctx, toolReq())
+	resp, err := newCallerOver(t, gq, cl, or).Generate(ctx, toolReq())
 	if err != nil || resp.Output != fromOR || ctx.Err() != nil {
 		t.Fatalf("resp=%+v err=%v ctx=%v, want openrouter's answer in time", resp, err, ctx.Err())
 	}
 	if got := log.names(); got != orderToolThenPlain {
-		t.Errorf("order = %q, want groq,claude,openrouter", got)
+		t.Errorf("order = %q, want claude,groq,openrouter", got)
 	}
 }
 
@@ -810,11 +810,11 @@ func TestRouterModelCaller_ToolPhase_DeadlineIsPerAttemptOnly(t *testing.T) {
 	shortenToolTimeout(t)
 	log := &callLog{}
 	gq, cl, or := toolTrio(log)
-	gq.fn = blocksUntilDone
-	var claudeEntry error
-	cl.fn = func(ctx context.Context, _ int, _ llm.GenerateRequest) (llm.GenerateResult, error) {
-		claudeEntry = ctx.Err()
-		return llm.GenerateResult{}, retryable(provClaude, "http_5xx")
+	cl.fn = blocksUntilDone
+	var groqEntry error
+	gq.fn = func(ctx context.Context, _ int, _ llm.GenerateRequest) (llm.GenerateResult, error) {
+		groqEntry = ctx.Err()
+		return llm.GenerateResult{}, retryable(provGroq, "http_5xx")
 	}
 	var fallbackDeadline time.Time
 	or.fn = func(ctx context.Context, _ int, _ llm.GenerateRequest) (llm.GenerateResult, error) {
@@ -823,17 +823,17 @@ func TestRouterModelCaller_ToolPhase_DeadlineIsPerAttemptOnly(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := newCallerOver(t, cl, gq, or).Generate(ctx, toolReq()); err != nil {
+	if _, err := newCallerOver(t, gq, cl, or).Generate(ctx, toolReq()); err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	if claudeEntry != nil {
-		t.Errorf("claude entered with ctx error %v, want its own live deadline", claudeEntry)
+	if groqEntry != nil {
+		t.Errorf("groq entered with ctx error %v, want its own live deadline", groqEntry)
 	}
 	if parent, _ := ctx.Deadline(); !fallbackDeadline.Equal(parent) {
 		t.Errorf("fallback deadline = %v, want the parent's %v", fallbackDeadline, parent)
 	}
 	if got := log.names(); got != orderToolThenPlain {
-		t.Errorf("order = %q, want groq,claude,openrouter", got)
+		t.Errorf("order = %q, want claude,groq,openrouter", got)
 	}
 }
 
@@ -978,8 +978,8 @@ func TestRouterModelCaller_RecordsEveryProviderCall(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	want := []aicost.RecordParams{
-		{Caller: "runtime.conversation", Model: "m-groq-client"},
 		{Caller: "runtime.conversation", Model: "claude"},
+		{Caller: "runtime.conversation", Model: "m-groq-client"},
 		{Caller: "runtime.conversation", Model: "m-answer"},
 	}
 	if !reflect.DeepEqual(rec.rows, want) {

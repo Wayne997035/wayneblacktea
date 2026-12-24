@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -92,7 +93,9 @@ func NewRouterModelCaller(router *llm.Router, opts RouterCallerOptions) *RouterM
 // With req.Tools, the first phase offers them to the providers that support
 // tool calls: any error moves on to the next one while ctx is live, and each
 // call has its own toolAttemptTimeout. When none answers, or there is none, the
-// second phase runs without tools and with every provider eligible again.
+// second phase runs without tools and with every provider eligible again, those
+// that just failed last: a hung first choice must not use up the time of a
+// provider that was not asked yet. [F1224-240]
 //
 // The second phase (the only one for a request without tools) moves on after a
 // *llm.Retryable error with a live ctx (each provider is tried at most once);
@@ -116,18 +119,19 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 	}
 
 	var lastErr error
-	var failed GenerateResponse // [F1223-73] names the provider behind lastErr
+	var failed GenerateResponse         // [F1223-73] names the provider behind lastErr
+	justFailed := map[string]struct{}{} // by the first phase; asked last. [F1224-240]
 	if len(req.Tools) > 0 {
-		resp, done, err := c.generateWithTools(ctx, gen, route, req.Tools)
+		resp, done, err := c.generateWithTools(ctx, gen, route, req.Tools, justFailed)
 		if done {
 			return resp, err
 		}
 		failed, lastErr = resp, err
 	}
 
-	exclude := map[string]struct{}{}
+	tried := map[string]struct{}{}
 	for {
-		client, err := c.router.SelectExcluding(route, exclude)
+		client, err := c.selectDeferring(route, tried, justFailed)
 		if err != nil {
 			if lastErr != nil { // candidates used up: report what actually failed
 				return failed, lastErr
@@ -144,19 +148,37 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 		if ctx.Err() != nil || !errors.As(err, &retry) {
 			return failed, lastErr
 		}
-		exclude[client.Name()] = struct{}{}
+		tried[client.Name()] = struct{}{}
 	}
+}
+
+// selectDeferring picks a provider outside tried, preferring one that is not in
+// deferred either. [F1224-240]
+func (c *RouterModelCaller) selectDeferring(
+	route llm.RoutingRequest, tried, deferred map[string]struct{},
+) (llm.GenerateClient, error) {
+	skip := maps.Clone(tried)
+	maps.Copy(skip, deferred)
+	if client, err := c.router.SelectExcluding(route, skip); err == nil {
+		return client, nil
+	}
+	client, err := c.router.SelectExcluding(route, tried)
+	if err != nil {
+		return nil, fmt.Errorf("select without deferral: %w", err)
+	}
+	return client, nil
 }
 
 // generateWithTools is the first phase of Generate. done reports that resp and
 // err are final: a provider answered, or ctx is over. Otherwise they describe
-// the last failure, if any. [F1224-27]
+// the last failure, if any, and exclude names every provider that failed.
+// [F1224-27]
 func (c *RouterModelCaller) generateWithTools(
 	ctx context.Context, gen llm.GenerateRequest, route llm.RoutingRequest, tools []llm.ToolDef,
+	exclude map[string]struct{},
 ) (resp GenerateResponse, done bool, err error) {
 	gen.Tools = tools
 	route.RequiresToolCalling = true
-	exclude := map[string]struct{}{}
 	for {
 		client, serr := c.router.SelectExcluding(route, exclude)
 		if serr != nil { // no candidate left: the caller goes on without tools
