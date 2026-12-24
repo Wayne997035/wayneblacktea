@@ -186,7 +186,6 @@ SQLite schema evolution runs through golang-migrate against the embedded `migrat
 | `daily-review-reminder` | Daily 08:00 | Notifies Discord when spaced-repetition reviews are due |
 | `daily-notion-briefing` | Daily 08:00 | Posts active tasks + pending handoffs to the Notion morning briefing page |
 | `cognitive-stuck-task-detection` | Daily 09:00 | Finds `in_progress` tasks not updated in 7 days and proposes a follow-up task per stuck task |
-| `cognitive-decision-outcome-review` | Daily 10:00 | Finds decisions older than 30 days with no recorded outcome and proposes a follow-up task per decision |
 | `daily-decay-prune` | Daily 23:00 | Runs the memory-decay pruner over stale rows |
 | `daily-discipline-prune` | Daily 23:00 | Deletes `discipline_events` rows older than 30 days |
 | `daily-candidate-prune` | Daily 23:00 | Deletes resolved `completion_candidates` rows older than 30 days |

@@ -1,8 +1,8 @@
 package scheduler
 
-// Cross-backend "same fixture" tests for the 4 cognitive jobs with SQLite
+// Cross-backend "same fixture" tests for the 3 cognitive jobs with SQLite
 // parity (GTD decision G4, 6ea0b014): stuck_task_detection,
-// decision_outcome_review, knowledge_to_skill_candidate, proposal_cleanup.
+// knowledge_to_skill_candidate, proposal_cleanup.
 // Each test seeds an equivalent logical fixture into BOTH a real Postgres
 // testcontainer (testPgPool, wired by TestMain in
 // pending_proposals_prune_pg_test.go) and a fresh SQLite :memory: DB, runs
@@ -107,139 +107,6 @@ func TestStuckTaskDetection_CrossBackend_SameFixture(t *testing.T) {
 	}
 	if pgProps.proposedBys[0] != sqProps.proposedBys[0] {
 		t.Errorf("proposed_by mismatch: PG=%q SQLite=%q", pgProps.proposedBys[0], sqProps.proposedBys[0])
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Job 3 — decision_outcome_review
-// ---------------------------------------------------------------------------
-
-func TestDecisionOutcomeReview_CrossBackend_SameFixture(t *testing.T) {
-	pool := openSchedulerTestPgPool(t)
-	ctx := context.Background()
-	const title = "cross-backend decision"
-	old := time.Now().UTC().AddDate(0, 0, -45)
-
-	// --- Postgres side ---
-	pgWsID := uuid.New()
-	pgDecisionID := uuid.New()
-	seedOldDecision(t, ctx, pgWsID, pgDecisionID, title, old)
-
-	pgProps := &stubProposalStore{}
-	pgSc := &Scheduler{
-		disciplinePool: pool,
-		cognitiveDeps: &cognitiveDeps{
-			proposal:                      pgProps,
-			workspaceID:                   &pgWsID,
-			decisionOutcomeReviewDailyCap: decisionOutcomeReviewDailyCap,
-		},
-	}
-	pgSc.runDecisionOutcomeReview()
-
-	// --- SQLite side ---
-	sqWsID := uuid.New()
-	sqDB := openCrossBackendSQLiteDB(t, sqWsID)
-	sqDecisionID := uuid.New()
-	if err := sqDB.ExecContext(ctx, `INSERT INTO decisions
-		(id, workspace_id, title, context, decision, rationale, created_at)
-		VALUES (?1,?2,?3,'ctx','dec','rationale',?4)`,
-		sqDecisionID.String(), sqWsID.String(), title, sqliteTimeArg(old)); err != nil {
-		t.Fatalf("seed SQLite decision: %v", err)
-	}
-
-	sqProps := &stubProposalStore{}
-	sqSc := &Scheduler{
-		cognitiveDeps: &cognitiveDeps{
-			proposal:                      sqProps,
-			workspaceID:                   &sqWsID,
-			sqlite:                        sqlite.NewCognitiveJobsStore(sqDB),
-			decisionOutcomeReviewDailyCap: decisionOutcomeReviewDailyCap,
-		},
-	}
-	sqSc.runDecisionOutcomeReview()
-
-	if len(pgProps.created) != 1 || len(sqProps.created) != 1 {
-		t.Fatalf("expected 1 proposal on each backend, got PG=%d SQLite=%d", len(pgProps.created), len(sqProps.created))
-	}
-
-	var pgPayload, sqPayload proposal.TaskPayload
-	if err := json.Unmarshal(pgProps.created[0].Payload, &pgPayload); err != nil {
-		t.Fatalf("unmarshal PG payload: %v", err)
-	}
-	if err := json.Unmarshal(sqProps.created[0].Payload, &sqPayload); err != nil {
-		t.Fatalf("unmarshal SQLite payload: %v", err)
-	}
-	if pgPayload.Title != sqPayload.Title {
-		t.Errorf("payload title mismatch: PG=%q SQLite=%q", pgPayload.Title, sqPayload.Title)
-	}
-	if pgPayload.SourceEntityID != pgDecisionID.String() {
-		t.Errorf("PG source_entity_id = %q, want %q", pgPayload.SourceEntityID, pgDecisionID.String())
-	}
-	if sqPayload.SourceEntityID != sqDecisionID.String() {
-		t.Errorf("SQLite source_entity_id = %q, want %q", sqPayload.SourceEntityID, sqDecisionID.String())
-	}
-}
-
-// TestDecisionOutcomeReview_DailyCap_SQLite_LimitsCreatedCount is the SQLite
-// counterpart to TestDecisionOutcomeReview_DailyCap_LimitsCreatedCount
-// (decision_outcome_review_pg_test.go) — pins that the cap now flows through
-// cognitiveDeps.decisionOutcomeReviewDailyCap on the SQLite read site
-// (internal/storage/sqlite.CognitiveJobsStore.DecisionsPendingOutcomeReview's
-// LIMIT parameter) rather than the const default. Injects a cap of 3, seeds 5
-// qualifying decisions with strictly increasing created_at, and asserts
-// exactly the oldest 3 get proposals.
-func TestDecisionOutcomeReview_DailyCap_SQLite_LimitsCreatedCount(t *testing.T) {
-	ctx := context.Background()
-	const testCap = 3
-	const total = 5
-
-	sqWsID := uuid.New()
-	sqDB := openCrossBackendSQLiteDB(t, sqWsID)
-
-	old := time.Now().UTC().AddDate(0, 0, -45)
-	decisionIDs := make([]uuid.UUID, total)
-	for i := 0; i < total; i++ {
-		decisionIDs[i] = uuid.New()
-		if err := sqDB.ExecContext(ctx, `INSERT INTO decisions
-			(id, workspace_id, title, context, decision, rationale, created_at)
-			VALUES (?1,?2,'cap-test','ctx','dec','rationale',?3)`,
-			decisionIDs[i].String(), sqWsID.String(), sqliteTimeArg(old.Add(time.Duration(i)*time.Hour))); err != nil {
-			t.Fatalf("seed SQLite decision[%d]: %v", i, err)
-		}
-	}
-
-	sqProps := &stubProposalStore{}
-	sqSc := &Scheduler{
-		cognitiveDeps: &cognitiveDeps{
-			proposal:                      sqProps,
-			workspaceID:                   &sqWsID,
-			sqlite:                        sqlite.NewCognitiveJobsStore(sqDB),
-			decisionOutcomeReviewDailyCap: testCap,
-		},
-	}
-	sqSc.runDecisionOutcomeReview()
-
-	if len(sqProps.created) != testCap {
-		t.Fatalf("expected exactly %d proposals (daily cap), got %d", testCap, len(sqProps.created))
-	}
-
-	seen := map[string]int{}
-	for _, p := range sqProps.created {
-		var payload proposal.TaskPayload
-		if err := json.Unmarshal(p.Payload, &payload); err != nil {
-			t.Fatalf("unmarshal payload: %v", err)
-		}
-		seen[payload.SourceEntityID]++
-	}
-	for i := 0; i < testCap; i++ {
-		if seen[decisionIDs[i].String()] != 1 {
-			t.Errorf("expected oldest decision[%d]=%s to have a proposal, got count=%d", i, decisionIDs[i], seen[decisionIDs[i].String()])
-		}
-	}
-	for i := testCap; i < total; i++ {
-		if seen[decisionIDs[i].String()] != 0 {
-			t.Errorf("expected newest decision[%d]=%s to be skipped this run (cap), got count=%d", i, decisionIDs[i], seen[decisionIDs[i].String()])
-		}
 	}
 }
 

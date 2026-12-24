@@ -25,8 +25,8 @@ import (
 // against a real Postgres 16 instance (pgvector/pgvector:pg16, same image
 // this package's TestMain uses), not assumed. Column order (type,
 // proposed_by, expression) matches the dedup query's three equality
-// predicates exactly (internal/scheduler/cognitive_jobs.go's
-// pgDecisionsPendingOutcomeReview).
+// predicates exactly (the source plus source_entity_id dedup query shape,
+// still used by the stuck-task and knowledge-to-skill jobs).
 const wantIdx000085Def = "CREATE INDEX idx_pending_proposals_type_proposer_source " +
 	"ON public.pending_proposals USING btree (type, proposed_by, ((payload ->> 'source_entity_id'::text)))"
 
@@ -112,8 +112,8 @@ func TestMigration000085_ProposalDedupIndexExists(t *testing.T) {
 // TestMigration000085_ProposalDedupIndexUsedByQuery is the EXPLAIN proof
 // (D10 ambiguity resolution) that
 // idx_pending_proposals_type_proposer_source is not just present but
-// actually usable for the dedup predicate shape
-// pgDecisionsPendingOutcomeReview's NOT EXISTS subquery filters on: type,
+// actually usable for the source plus source_entity_id dedup query shape
+// (still used by the stuck-task and knowledge-to-skill jobs): type,
 // proposed_by, AND the payload->>'source_entity_id' expression, all three
 // in the Index Cond — none of them relegated to a Filter (which would mean
 // the index only partially covers the predicate). `SET LOCAL
@@ -165,9 +165,9 @@ func migration000085ProposalDedupIndexUsedByQuerySeed(t *testing.T, ctx context.
 }
 
 // migration000085ProposalDedupIndexUsedByQueryExplainPlan runs the isolated
-// single-table form of pgDecisionsPendingOutcomeReview's dedup NOT EXISTS
-// predicate (internal/scheduler/cognitive_jobs.go): same three
-// equality/expression conditions, with d.id::text replaced by a literal so
+// single-table form of the source plus source_entity_id dedup query shape
+// (still used by the stuck-task and knowledge-to-skill jobs): same three
+// equality/expression conditions, with the correlated id replaced by a literal so
 // the plan can be inspected directly. Returns the joined plan text and its
 // individual lines.
 func migration000085ProposalDedupIndexUsedByQueryExplainPlan(t *testing.T, ctx context.Context, pool *pgxpool.Pool) (string, []string) {
