@@ -165,19 +165,20 @@ func (s *Session) rejectLocked(code string) {
 
 // handleText processes one user.text. Admission (in-flight check, history
 // copy, REASONING transition) happens under s.mu; the run itself executes in a
-// goroutine tracked by wg. [F1209-29]
-func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter RunStarter, text string) {
+// goroutine tracked by wg. It reports whether the message was admitted.
+// [F1209-29]
+func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter RunStarter, text string) bool {
 	trimmed := strings.TrimSpace(text)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if trimmed == "" || utf8.RuneCountInString(text) > maxTextRunes {
 		s.rejectLocked(errCodeInvalidText)
-		return
+		return false
 	}
 	if s.inFlight {
 		s.rejectLocked(errCodeBusy)
-		return
+		return false
 	}
 	s.inFlight = true
 	hist := append([]runtime.ChatMessage(nil), s.history...)
@@ -189,6 +190,7 @@ func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter Ru
 		run, err := safeRun(ctx, starter, s.id, text, hist)
 		s.finishRun(text, run, err)
 	}()
+	return true
 }
 
 // safeRun calls the starter and converts a nil starter or a panic into an

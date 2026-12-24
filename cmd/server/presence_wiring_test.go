@@ -2,16 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,8 +13,10 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 )
 
 func TestNewRunnerStarter_NilRunnerReturnsNilInterface(t *testing.T) { // [F1209-32]
@@ -97,7 +93,7 @@ func TestRegisterPresence_RoutesInheritGroupMiddleware(t *testing.T) { // [F1209
 	const key = "wiring-key"
 	e := echo.New()
 	api := e.Group("/api", apimw.APIKeyMiddleware(key, nil, "", nil))
-	registerPresence(api, fakeStarter{}, "http://a")
+	registerPresence(api, fakeStarter{}, "http://a", key, nil, presenceTiming{})
 
 	do := func(method, path string, withKey bool) int {
 		req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
@@ -136,80 +132,63 @@ func TestRegisterPresence_RoutesInheritGroupMiddleware(t *testing.T) { // [F1209
 	}
 }
 
-// [SE229-02] The wiring reads the session cookie's expiry, and ignores it when
-// an X-API-Key authorised the request (the middleware prefers the key).
-func TestSessionCredentialExpiry(t *testing.T) {
-	issued := time.Unix(time.Now().Add(-time.Hour).Unix(), 0)
-	cookie := &http.Cookie{Name: apimw.WbtSessionCookie, Value: strconv.FormatInt(issued.Unix(), 10) + ".sig"}
+// [SE229-02] [F1224-258] The wiring credential follows the request: a key
+// request is always valid, a cookie request is valid exactly while its row is
+// live, and a request with neither is refused.
+func TestSessionCredential(t *testing.T) {
+	const key = "wiring-key"
+	store := wiringSessions(t)
+	now := time.Now()
+	token, sess := seedWiringSession(t, store, key, now)
+	source := sessionCredential(key, store, func() time.Time { return now })
 
-	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-	r.AddCookie(cookie)
-	if got, ok := sessionCredentialExpiry(r); !ok || !got.Equal(issued.Add(24*time.Hour)) {
-		t.Fatalf("cookie request: expiry = %v, %v; want %v, true", got, ok, issued.Add(24*time.Hour))
+	valid := func(r *http.Request) bool {
+		t.Helper()
+		cred, err := source(r)
+		if err != nil {
+			t.Fatalf("source: %v", err)
+		}
+		ok, err := cred.Verify(context.Background())
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		return ok
 	}
-
-	r.Header.Set("X-API-Key", "k")
-	if _, ok := sessionCredentialExpiry(r); ok {
-		t.Fatal("X-API-Key request must report no credential expiry")
+	r := httptest.NewRequestWithContext(auth.WithSessionID(context.Background(), sess), http.MethodGet, "/", nil)
+	r.AddCookie(&http.Cookie{Name: apimw.WbtSessionCookie, Value: token})
+	if !valid(r) {
+		t.Fatal("live cookie session refused")
 	}
-
-	bare := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-	if _, ok := sessionCredentialExpiry(bare); ok {
-		t.Fatal("request without cookie must report no credential expiry")
+	now = now.Add(websession.TTL + time.Second)
+	if valid(r) {
+		t.Fatal("expired cookie session accepted")
+	}
+	r.Header.Set("X-API-Key", key)
+	if !valid(r) {
+		t.Fatal("X-API-Key request refused")
+	}
+	if valid(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)) {
+		t.Fatal("request without a session accepted")
 	}
 }
 
-// [SE229-02] End to end through the real wiring: a session cookie with about
-// two seconds of validity left opens the control socket, and the socket is
-// closed with 1008 once the cookie expires. Dropping CredentialExpiry from
-// registerPresence leaves the socket open for MaxConnAge (24h) and turns
-// this red.
+// [SE229-02] [F1224-258] [F1224-265] End to end through the real wiring: a
+// cookie opens the control socket, the socket is closed with 1008 once the
+// session expires, and the expired cookie cannot open another.
 func TestRegisterPresence_SocketClosesWithSessionCookie(t *testing.T) {
 	const key = "wiring-key"
-	const origin = "http://a"
-	e := echo.New()
-	api := e.Group("/api", apimw.APIKeyMiddleware(key, nil, "", nil))
-	registerPresence(api, fakeStarter{}, origin)
-	srv := httptest.NewServer(e)
-	defer srv.Close()
+	a := newWiringApp(t, key, wiringSessions(t))
+	token, _ := seedWiringSession(t, a.sessions, key, a.clock())
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/presence/sessions", nil)
-	req.Header.Set("X-API-Key", key)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	var created struct{ ID string }
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
-		t.Fatalf("create session: %d %s", rec.Code, rec.Body.String())
+	conn, status := a.dial(t, token)
+	if conn == nil {
+		t.Fatalf("dial with a valid cookie: %d", status)
 	}
-
-	ts := strconv.FormatInt(time.Now().Add(-24*time.Hour+2*time.Second).Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte(ts))
-	h := http.Header{}
-	h.Set("Origin", origin)
-	h.Set("Cookie", apimw.WbtSessionCookie+"="+ts+"."+hex.EncodeToString(mac.Sum(nil)))
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/presence/sessions/" + created.ID + "/control"
-	conn, resp, err := websocket.DefaultDialer.Dial(url, h)
-	if resp != nil {
-		_ = resp.Body.Close()
+	a.advance(websession.TTL + time.Second)
+	if ce := readUntilClose(t, conn); ce.Code != websocket.ClosePolicyViolation {
+		t.Fatalf("close = %d %q, want 1008", ce.Code, ce.Text)
 	}
-	if err != nil {
-		t.Fatalf("dial with a valid cookie: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatalf("set read deadline: %v", err)
-	}
-	for {
-		_, _, err := conn.ReadMessage()
-		if err == nil {
-			continue
-		}
-		var ce *websocket.CloseError
-		if !errors.As(err, &ce) || ce.Code != websocket.ClosePolicyViolation {
-			t.Fatalf("socket outlived the session cookie (want close 1008 within 5s): %v", err)
-		}
-		return
+	if conn, status := a.dial(t, token); conn != nil || status != http.StatusUnauthorized {
+		t.Fatalf("expired cookie: conn=%v status=%d, want 401", conn != nil, status)
 	}
 }

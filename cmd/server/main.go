@@ -217,7 +217,7 @@ func run() error {
 	// [F1209-37] Web text chat: POST /api/presence/sessions + the WebSocket
 	// control channel, behind the api group's auth. A nil runner makes each
 	// message answer runtime_unavailable instead of failing to start.
-	registerPresence(api, newRunnerStarter(runner), allowedOrigins)
+	registerPresence(api, newRunnerStarter(runner), allowedOrigins, apiKey, stores.WebSession(), presenceTiming{})
 	// Unauthenticated, minimal LLM status for an external uptime monitor.
 	// MUST be registered on the root `e`, never on `api` (GTD decision 39604c84).
 	registerLLMStatusRoute(e, handlers.llmHealth)

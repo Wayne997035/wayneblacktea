@@ -8,17 +8,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )
-
-// sessionTokenWindow is the maximum age of a wbt_session token we will accept.
-const sessionTokenWindow = 24 * time.Hour
 
 // Authorized is an opaque capability token proving a request passed auth.
 // The unexported field prevents external construction — only Authenticate()
@@ -125,21 +120,4 @@ func FromContext(c echo.Context) (Authorized, bool) {
 	}
 	a, ok := v.(Authorized)
 	return a, ok
-}
-
-// SessionExpiresAt returns when a session token issued by IssueSession stops
-// being accepted: its issue time plus sessionTokenWindow. It only parses the
-// issue time and does NOT check the signature, so call it only for a token
-// that has already passed Authenticate. A long-lived connection opened with
-// the token uses it to end no later than the credential. [SE229-02]
-func SessionExpiresAt(token string) (time.Time, bool) {
-	ts, _, ok := strings.Cut(token, ".")
-	if !ok || ts == "" {
-		return time.Time{}, false
-	}
-	unixSec, err := strconv.ParseInt(ts, 10, 64)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return time.Unix(unixSec, 0).Add(sessionTokenWindow), true
 }
