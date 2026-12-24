@@ -10,10 +10,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
 	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
+	"github.com/google/uuid"
 )
 
 const (
@@ -84,6 +87,193 @@ func muteStrings(t *testing.T, query func() (next func() bool, scan func(...any)
 		out = append(out, s)
 	}
 	return out
+}
+
+type muteBackend struct {
+	// store returns the store of one workspace over the shared database.
+	store func(ws *uuid.UUID) today.MuteStore
+}
+
+func muteSQLiteBackend(t *testing.T) muteBackend {
+	t.Helper()
+	db := muteOpenSQLite(t, filepath.Join(t.TempDir(), "w.db"))
+	return muteBackend{store: func(ws *uuid.UUID) today.MuteStore { return wbtsqlite.NewAttentionMuteStore(db, ws) }}
+}
+
+// mutePGBackend empties the table first: PruneOlderThan spans workspaces, so
+// its count would include rows other tests left behind.
+func mutePGBackend(t *testing.T) muteBackend {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping Postgres integration test in -short mode (requires Docker)")
+	}
+	if _, err := pgPool.Exec(context.Background(), `DELETE FROM attention_mutes`); err != nil {
+		t.Fatalf("empty table: %v", err)
+	}
+	return muteBackend{store: func(ws *uuid.UUID) today.MuteStore { return today.NewPGMuteStore(pgPool, ws) }}
+}
+
+func muteEachBackend(t *testing.T, run func(t *testing.T, b muteBackend)) {
+	t.Helper()
+	t.Run("sqlite", func(t *testing.T) { run(t, muteSQLiteBackend(t)) })
+	t.Run("postgres", func(t *testing.T) { run(t, mutePGBackend(t)) })
+}
+
+var (
+	muteTaipei = time.FixedZone("tpe", 8*60*60)
+	muteWest   = time.FixedZone("west", -10*60*60)
+	muteBase   = time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+)
+
+func mutePut(t *testing.T, s today.MuteStore, key string, until *time.Time, now time.Time) {
+	t.Helper()
+	if err := s.PutMute(context.Background(), key, until, now); err != nil {
+		t.Fatalf("PutMute(%s): %v", key, err)
+	}
+}
+
+func muteDelete(t *testing.T, s today.MuteStore, key string) {
+	t.Helper()
+	if err := s.DeleteMute(context.Background(), key); err != nil {
+		t.Fatalf("DeleteMute(%s): %v", key, err)
+	}
+}
+
+// muteRows renders every mute as "key until created_at", in list order. A time
+// that is not read back as UTC shows its zone and fails the comparison.
+func muteRows(t *testing.T, s today.MuteStore) []string {
+	t.Helper()
+	mutes, err := s.ListMutes(context.Background())
+	if err != nil {
+		t.Fatalf("ListMutes: %v", err)
+	}
+	out := []string{}
+	for _, m := range mutes {
+		until := "forever"
+		if m.Until != nil {
+			until = muteStamp(*m.Until)
+		}
+		out = append(out, m.Key+" "+until+" "+muteStamp(m.CreatedAt))
+	}
+	return out
+}
+
+func muteStamp(t time.Time) string {
+	s := t.Format(time.RFC3339Nano)
+	if t.Location() != time.UTC {
+		s += "(" + t.Location().String() + ")"
+	}
+	return s
+}
+
+func muteWant(t *testing.T, s today.MuteStore, want ...string) {
+	t.Helper()
+	if got := muteRows(t, s); !slices.Equal(got, want) {
+		t.Fatalf("mutes = %q, want %q", got, want)
+	}
+}
+
+// [F1224-447] Both backends read back what was written, and putting a key again
+// replaces until and created_at instead of adding a row.
+func TestAttentionMuteStore_Upsert(t *testing.T) {
+	muteEachBackend(t, func(t *testing.T, b muteBackend) {
+		ws := uuid.New()
+		s := b.store(&ws)
+		muteWant(t, s)
+
+		// Sub-millisecond digits are cut, not rounded.
+		until := time.Date(2026, 12, 25, 8, 0, 0, 123999000, muteTaipei)
+		mutePut(t, s, "all", &until, muteBase.Add(456999*time.Microsecond).In(muteTaipei))
+		muteWant(t, s, "all 2026-12-25T00:00:00.123Z 2026-12-24T06:00:00.456Z")
+
+		mutePut(t, s, "all", nil, muteBase.Add(time.Hour))
+		muteWant(t, s, "all forever 2026-12-24T07:00:00Z")
+
+		later := muteBase.Add(48 * time.Hour)
+		mutePut(t, s, "all", &later, muteBase.Add(2*time.Hour))
+		muteWant(t, s, "all 2026-12-26T06:00:00Z 2026-12-24T08:00:00Z")
+
+		// Newest created_at first, expired rows included, whatever zone the
+		// caller used; equal times fall back to byte order of the key.
+		past := muteBase.Add(-time.Hour)
+		mutePut(t, s, "old", &past, muteBase.Add(-24*time.Hour).In(muteTaipei))
+		mutePut(t, s, "new", nil, muteBase.Add(3*time.Hour).In(muteWest))
+		mutePut(t, s, "Z-tie", nil, muteBase.Add(2*time.Hour))
+		muteWant(t, s,
+			"new forever 2026-12-24T09:00:00Z",
+			"Z-tie forever 2026-12-24T08:00:00Z",
+			"all 2026-12-26T06:00:00Z 2026-12-24T08:00:00Z",
+			"old 2026-12-24T05:00:00Z 2026-12-23T06:00:00Z")
+
+		muteDelete(t, s, "unknown")
+		muteDelete(t, s, "all")
+		muteDelete(t, s, "Z-tie")
+		muteWant(t, s,
+			"new forever 2026-12-24T09:00:00Z",
+			"old 2026-12-24T05:00:00Z 2026-12-23T06:00:00Z")
+	})
+}
+
+// [F1224-448] Another workspace can neither read, replace nor delete a mute.
+func TestAttentionMuteStore_WorkspaceIsolation(t *testing.T) {
+	muteEachBackend(t, func(t *testing.T, b muteBackend) {
+		first, second := uuid.New(), uuid.New()
+		others := map[string]*uuid.UUID{"another workspace": &second, "no workspace": nil}
+		mine := b.store(&first)
+		mutePut(t, mine, "all", nil, muteBase)
+		const kept = "all forever 2026-12-24T06:00:00Z"
+
+		for name, ws := range others {
+			t.Run(name, func(t *testing.T) {
+				theirs := b.store(ws)
+				muteWant(t, theirs)
+				until := muteBase.Add(time.Hour)
+				mutePut(t, theirs, "all", &until, muteBase.Add(time.Minute))
+				muteWant(t, theirs, "all 2026-12-24T07:00:00Z 2026-12-24T06:01:00Z")
+				muteWant(t, mine, kept)
+				muteDelete(t, theirs, "all")
+				muteWant(t, theirs)
+				muteWant(t, mine, kept)
+			})
+		}
+
+		// No workspace id and the zero id are the same workspace.
+		mutePut(t, b.store(nil), "zero", nil, muteBase)
+		muteWant(t, b.store(&uuid.Nil), "zero forever 2026-12-24T06:00:00Z")
+	})
+}
+
+// [F1224-449] Prune deletes only mutes that ended before the cutoff, in every
+// workspace, and never one without an end.
+func TestAttentionMuteStore_PruneKeepsForever(t *testing.T) {
+	muteEachBackend(t, func(t *testing.T, b muteBackend) {
+		first, second := uuid.New(), uuid.New()
+		a, c := b.store(&first), b.store(&second)
+		cutoff := muteBase.Add(-30 * 24 * time.Hour)
+		// Zones are chosen so that comparing the unconverted local text would
+		// give the opposite answer.
+		justBefore := cutoff.Add(-time.Millisecond).In(muteTaipei)
+		longBefore := cutoff.Add(-time.Hour).In(muteTaipei)
+		atCutoff := cutoff.In(muteWest)
+		justAfter := cutoff.Add(time.Hour).In(muteWest)
+
+		mutePut(t, a, "just-before", &justBefore, muteBase)
+		mutePut(t, c, "long-before", &longBefore, muteBase)
+		mutePut(t, a, "at-cutoff", &atCutoff, muteBase.Add(2*time.Second))
+		mutePut(t, c, "just-after", &justAfter, muteBase.Add(time.Second))
+		mutePut(t, a, "forever", nil, muteBase.Add(time.Second))
+
+		for i, want := range []int64{2, 0} {
+			n, err := a.PruneOlderThan(context.Background(), cutoff.In(muteTaipei))
+			if err != nil || n != want {
+				t.Fatalf("PruneOlderThan #%d = %d, %v; want %d", i+1, n, err, want)
+			}
+		}
+		muteWant(t, a,
+			"at-cutoff 2026-11-24T06:00:00Z 2026-12-24T06:00:02Z",
+			"forever forever 2026-12-24T06:00:01Z")
+		muteWant(t, c, "just-after 2026-11-24T07:00:00Z 2026-12-24T06:00:01Z")
+	})
 }
 
 // [F1224-450] The migration goes down and up again, on both backends.
