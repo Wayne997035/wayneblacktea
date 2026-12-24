@@ -1,6 +1,7 @@
 package buildinfo
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -122,5 +123,29 @@ func assertCIRunsLintServer(t *testing.T) {
 	}
 	if got := buildJob.Steps[i].WorkingDirectory; got != "build" {
 		t.Errorf("lint-server step working-directory = %q, want build", got)
+	}
+}
+
+var (
+	installScriptRe    = regexp.MustCompile(`raw\.githubusercontent\.com/golangci/golangci-lint/\S*install\.sh`)
+	pinnedInstallScrRe = regexp.MustCompile(`raw\.githubusercontent\.com/golangci/golangci-lint/[0-9a-f]{40}/install\.sh`)
+)
+
+// [F0925-28] CI pipes the golangci-lint install script into a shell, so every
+// download must name a full commit: a branch or tag can be moved afterwards.
+func TestCIGolangciInstallScriptIsPinned(t *testing.T) {
+	seen := 0
+	for name, job := range readCIJobs(t) {
+		for _, step := range job.Steps {
+			for _, url := range installScriptRe.FindAllString(step.Run, -1) {
+				seen++
+				if !pinnedInstallScrRe.MatchString(url) {
+					t.Errorf("job %s downloads %s, want a 40-character commit in the path", name, url)
+				}
+			}
+		}
+	}
+	if seen < 2 {
+		t.Errorf("found %d install script downloads, want one in the lint job and one in the build job", seen)
 	}
 }
