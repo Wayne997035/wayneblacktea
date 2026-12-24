@@ -583,11 +583,6 @@ func reconcileMCPHasControlChars(s string) bool {
 	return false
 }
 
-// reconcileCandidateStore returns the server's completion candidate store
-// when the live store actually implements the full completioncandidate.Store
-// interface (PG or SQLite). Returns nil when the feature is disabled or when
-// the wired store is a narrowed fake (e.g. dashboard test stub) that doesn't
-// expose WriteAutoApplied.
 // reconcileRepoResolver builds the task → github_slug resolver for one
 // reconcile call ([F0925-31]). Any load failure degrades to "every repo
 // unknown", which only turns auto-closes into candidates.
@@ -635,6 +630,11 @@ func reconcileMCPWriteUnverifiedCandidates(ctx context.Context, store completion
 	return wrote
 }
 
+// reconcileCandidateStore returns the server's completion candidate store
+// when the live store actually implements the full completioncandidate.Store
+// interface (PG or SQLite). Returns nil when the feature is disabled or when
+// the wired store is a narrowed fake (e.g. dashboard test stub) that doesn't
+// expose WriteAutoApplied.
 func (s *Server) reconcileCandidateStore() completioncandidate.Store {
 	if s.completionCandidates == nil {
 		return nil
