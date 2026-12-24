@@ -50,8 +50,11 @@ func CORSMiddleware(allowedOrigins string) echo.MiddlewareFunc {
 	}
 
 	return echomiddleware.CORSWithConfig(echomiddleware.CORSConfig{
-		AllowOrigins:     origins,
-		AllowMethods:     []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodOptions},
+		AllowOrigins: origins,
+		// PUT is for /api/control/persona. [F1224-376]
+		AllowMethods: []string{
+			http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions,
+		},
 		AllowHeaders:     []string{"Content-Type", "X-API-Key"},
 		AllowCredentials: true,
 	})
