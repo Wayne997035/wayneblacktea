@@ -31,11 +31,33 @@ UUID_RE = re.compile(
 
 
 
-_DSN_CRED = re.compile(r"(?<=://)([^:/@\s]+):([^@/\s]+)(?=@)")
+# [F1224-205] Applied in this order. Each one covers one way of writing a password.
+_DSN_CRED = (
+    # URI userinfo: greedy to the last "@" (an unencoded "@" in the password),
+    # and the user may be empty.
+    (re.compile(r"""(?<=://)([^:/@\s'"]*):[^\s'"]*@"""), r"\1:***@"),
+    # URI query parameter: ?password= / &sslpassword=
+    (re.compile(r"""(?i)([?&](?:ssl)?password=)[^&\s'"]+"""), r"\1***"),
+    # libpq keyword/value: password=x or password = 'a b'
+    (re.compile(r"""(?i)(?<![?&\w])((?:ssl)?password\s*=\s*)('(?:\\.|[^'\\])*'|[^\s'"]+)"""), r"\1***"),
+)
+
+
+def _redact_dsn(text: str, dsn: str) -> str:
+    """[F1224-206] Replace the DSN we hold as a whole, before any pattern runs.
+
+    `repr(dsn)[1:-1]` is the spelling an argv list prints (backslashes doubled).
+    An empty DSN is skipped: replacing "" would insert between every character.
+    """
+    if not dsn:
+        return text
+    for spelling in (dsn, repr(dsn)[1:-1]):
+        text = text.replace(spelling, "<DATABASE_URL redacted>")
+    return text
 
 
 def mask_dsn(text):
-    """把任何 `scheme://user:password@host` 的密碼換成 `***`。
+    """把 URI userinfo、URI query、libpq keyword/value 三種寫法的密碼換成 `***`。
 
     **NEVER 只遮我們自己組的那一份字串。** 實際外洩的路徑是例外物件:
     `subprocess.TimeoutExpired` / `CalledProcessError` 的 `str()` 會把**整個 argv**
@@ -43,7 +65,10 @@ def mask_dsn(text):
     進到 stdout、進到 session transcript、再被複製進報告與 handoff。
     遮在訊息組裝的那一刻,才涵蓋得到所有例外型別。
     """
-    return _DSN_CRED.sub(r"\1:***", str(text))
+    text = str(text)
+    for pattern, replacement in _DSN_CRED:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def _load_env_local(env_path: Path) -> dict:
@@ -121,10 +146,10 @@ def fetch_tasks(env_local: Path, status: str = "pending",
             capture_output=True, text=True, timeout=timeout, env=env,
         )
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(f"psql 執行失敗: {mask_dsn(e)}") from e
+        raise RuntimeError(f"psql 執行失敗: {mask_dsn(_redact_dsn(str(e), dsn))}") from e
     if r.returncode != 0:
         raise RuntimeError(
-            f"psql 回傳非 0(exit {r.returncode}): {mask_dsn(r.stderr.strip())}")
+            f"psql 回傳非 0(exit {r.returncode}): {mask_dsn(_redact_dsn(r.stderr.strip(), dsn))}")
 
     # [F1224-204] the default field limit is 131072, below the size of a real
     # ticket description; the setting is process-global.

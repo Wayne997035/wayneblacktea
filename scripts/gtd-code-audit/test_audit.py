@@ -1058,6 +1058,31 @@ class TestDbFailureExitCode(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(len(rows[0]["description"]), 200000)
 
+    def test_dsn_redacted_on_both_exits(self):
+        # [F1224-206] both error exits replace the whole DSN, including the
+        # backslash-escaped spelling that TimeoutExpired's argv repr prints.
+        pw = "pw-DUMMY-NOT-A-REAL-SECRET"
+        dsns = {
+            "keyword": f"host=h user=u password={pw} dbname=x",
+            "query": f"postgres://h/x?sslmode=require&password={pw}",
+            "empty_user": f"postgres://:{pw}@h/x",
+            "backslash": f"host=h user=u password={pw}\\tail dbname=x",
+        }
+        for name, dsn in dsns.items():
+            exits = {
+                "timeout": {"side_effect": subprocess.TimeoutExpired(cmd=["psql", dsn], timeout=30)},
+                "returncode": {"return_value": subprocess.CompletedProcess(
+                    args=[], returncode=2, stdout="", stderr=f"psql: error: {dsn}\n")},
+            }
+            for exit_name, behaviour in exits.items():
+                with self.subTest(dsn=name, exit=exit_name), \
+                        mock.patch("lib.db.subprocess.run", **behaviour):
+                    rc, out, err = _call_main(["--no-write"], {**_DB_ENV, "DATABASE_URL": dsn})
+                    self.assertEqual(rc, 2)
+                    self.assertEqual(out, "")
+                    self.assertIn("<DATABASE_URL redacted>", err)
+                    self.assertNotIn(pw, err)
+
     def test_offline_tasks_json_still_exits_0(self):
         # [F1124-94] positive control: the new error handling must not
         # catch the offline path.
