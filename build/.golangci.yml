@@ -2,7 +2,9 @@ version: "2"
 
 run:
   go: "1.26.12"
-  timeout: 5m
+  # A whole-repo pass takes about 7 minutes on a busy machine. When this limit
+  # trips, the run dies with "signal: killed" instead of listing its findings.
+  timeout: 20m
   modules-download-mode: readonly
 
 formatters:
