@@ -236,12 +236,14 @@ func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
 	type want struct {
 		retention    time.Duration
 		hour, minute uint
+		store        any // a value of the type the spec must use
 	}
 	expected := map[string]want{
-		"ai_cost_ledger": {30 * 24 * time.Hour, 4, 15},
-		"runtime_run":    {30 * 24 * time.Hour, 4, 55},
+		// [F1203-07] ai_cost_ledger uses its own adapter, never the runtime_run store (decision 81eb1ef6).
+		"ai_cost_ledger": {30 * 24 * time.Hour, 4, 15, scheduler.NewAICostLedgerPrunerAdapter(nil)},
+		"runtime_run":    {30 * 24 * time.Hour, 4, 55, (*wbtruntime.Store)(nil)},
 		// [F1224-49] approval tokens keep 30 days past expiry, pruned at 05:05.
-		"action_approval": {30 * 24 * time.Hour, 5, 5},
+		"action_approval": {30 * 24 * time.Hour, 5, 5, (*policy.PGApprovalStore)(nil)},
 	}
 
 	specs := pgPrunerSpecs(nil)
@@ -260,28 +262,9 @@ func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
 			t.Errorf("pruner %q = retention %v at %02d:%02d, want %v at %02d:%02d",
 				spec.Name, spec.Retention, spec.Hour, spec.Minute, w.retention, w.hour, w.minute)
 		}
-		if spec.Store == nil {
-			t.Errorf("pruner %q has nil Store", spec.Name)
-		}
-		if spec.Name == "runtime_run" {
-			if _, ok := spec.Store.(*wbtruntime.Store); !ok {
-				t.Errorf("pruner %q Store = %T, want *runtime.Store", spec.Name, spec.Store)
-			}
-		}
-		if spec.Name == "action_approval" {
-			// [F1224-49]
-			if _, ok := spec.Store.(*policy.PGApprovalStore); !ok {
-				t.Errorf("pruner %q Store = %T, want *policy.PGApprovalStore", spec.Name, spec.Store)
-			}
-		}
-		if spec.Name == "ai_cost_ledger" {
-			// [F1203-07] ai_cost_ledger must use its own adapter, never the runtime_run store (decision 81eb1ef6).
-			if _, isRuntime := spec.Store.(*wbtruntime.Store); isRuntime {
-				t.Errorf("pruner %q Store = %T, must not be *runtime.Store", spec.Name, spec.Store)
-			}
-			if got, want := reflect.TypeOf(spec.Store), reflect.TypeOf(scheduler.NewAICostLedgerPrunerAdapter(nil)); got != want {
-				t.Errorf("pruner %q Store type = %v, want %v", spec.Name, got, want)
-			}
+		// A nil Store has a nil type, so it fails here too.
+		if got, want := reflect.TypeOf(spec.Store), reflect.TypeOf(w.store); got != want {
+			t.Errorf("pruner %q Store type = %v, want %v", spec.Name, got, want)
 		}
 	}
 	for name := range expected {
