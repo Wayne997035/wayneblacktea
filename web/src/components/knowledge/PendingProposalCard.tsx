@@ -185,7 +185,9 @@ export function PendingProposalCard({
             {proposal.payload.tags.map((tag) => (
               <span
                 key={tag}
-                className="text-label rounded-full px-2 py-0.5"
+                // [F1224-165] a long tag without spaces is clipped inside the card; hover shows it all
+                className="text-label rounded-full px-2 py-0.5 truncate max-w-full"
+                title={`#${tag}`}
                 style={{
                   background: 'var(--color-bg-hover)',
                   color: 'var(--color-text-muted)',

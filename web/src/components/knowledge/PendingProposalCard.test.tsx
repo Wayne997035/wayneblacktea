@@ -60,3 +60,22 @@ describe('PendingProposalCard resolved line in zh-TW', () => {
     expect(screen.queryByText(/Accepted|Rejected|ago|just now/)).toBeNull()
   })
 })
+
+describe('PendingProposalCard tags', () => {
+  const longTag = 'A'.repeat(50)
+
+  // [F1224-165]
+  it('clips long tag', () => {
+    renderCard(makeProposal({ payload: { title: '提案', content: '內容', tags: [longTag] } }))
+    const tag = screen.getByText(`#${longTag}`)
+    expect(tag).toHaveClass('truncate', 'max-w-full')
+    expect(tag).toHaveAttribute('title', `#${longTag}`)
+  })
+
+  // [F1224-165]
+  it('no tags', () => {
+    const { container } = renderCard(makeProposal())
+    expect(screen.queryByText(/^#/)).toBeNull()
+    expect(container.querySelector('.flex-wrap.gap-1.mb-2')).toBeNull()
+  })
+})
