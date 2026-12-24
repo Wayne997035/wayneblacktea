@@ -206,6 +206,8 @@ type verdict struct {
 
 // decide runs one decision in one transaction. Only the human may decide, and
 // that is checked before anything is read. [F1224-294] [F1224-297]
+// Its log lines carry ids, the decision and the reason, never the arguments:
+// they are the user's text. [F1224-307]
 func (g *Gateway) decide(
 	ctx context.Context, id uuid.UUID, p policy.Principal, want ApprovalState, targetHash string,
 ) (ApprovalView, bool, error) {
