@@ -42,7 +42,8 @@ import (
 // [F1224-250] 94 -> 95 for migrations/sqlite/000095_web_sessions (GTD 212e2214).
 // [F1224-308] 95 -> 96 for migrations/sqlite/000096_action_approval_requests (GTD dfd089fa).
 // [F1224-373] 96 -> 97 for migrations/sqlite/000097_interaction_profiles.
-const latestSQLiteSchemaVersion = 97
+// [F1224-394] 97 -> 98 for migrations/sqlite/000098_presence_sessions (GTD 357b8a7d).
+const latestSQLiteSchemaVersion = 98
 
 // frozenSnapshotVersion is the highest migration number whose schema changes
 // are ALREADY reflected in internal/storage/sqlite/schema.sql (the retired

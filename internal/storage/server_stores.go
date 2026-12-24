@@ -24,6 +24,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
+	presencestore "github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
@@ -86,6 +87,8 @@ type ServerStores interface {
 	DisciplineEventStore() watchdog.DisciplineEventStoreIface
 	// WebSession holds the browser login sessions.
 	WebSession() websession.Store
+	// PresenceSession holds the presence conversation summaries. [F1224-395]
+	PresenceSession() presencestore.Store
 
 	// Persona holds the stored conversation persona. [F1224-373]
 	Persona() runtime.PersonaStore

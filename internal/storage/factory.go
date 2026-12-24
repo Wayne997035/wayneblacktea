@@ -21,6 +21,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
+	presencestore "github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
@@ -163,6 +164,7 @@ type postgresServerStores struct {
 	behaviorRuleStore      *behaviorrule.Store
 	disciplineEventM8Store *watchdog.PgDisciplineEventStore
 	webSessionStore        *websession.PGStore
+	presenceSessionStore   *presencestore.PGStore
 }
 
 var _ ServerStores = (*postgresServerStores)(nil)
@@ -217,6 +219,7 @@ func newPostgresServerStores(ctx context.Context, cfg FactoryConfig) (*postgresS
 		behaviorRuleStore:      behaviorrule.New(pool, wsID),
 		disciplineEventM8Store: watchdog.NewPgDisciplineEventStore(pool, wsID),
 		webSessionStore:        websession.NewPGStore(pool),
+		presenceSessionStore:   presencestore.NewPGStore(pool),
 	}, nil
 }
 
@@ -256,6 +259,9 @@ func (p *postgresServerStores) WebSession() websession.Store { return p.webSessi
 func (p *postgresServerStores) Persona() runtime.PersonaStore {
 	return runtime.NewPGPersonaStore(p.pool, p.workspaceID)
 }
+
+// PresenceSession implements ServerStores. [F1224-395]
+func (p *postgresServerStores) PresenceSession() presencestore.Store { return p.presenceSessionStore }
 
 // prunerOrNil narrows s to decay.PrunerStore via a checked type assertion,
 // returning nil instead of panicking when the underlying store doesn't
@@ -459,6 +465,7 @@ type sqliteServerStores struct {
 	behaviorRuleStore      *wbtsqlite.BehaviorRuleStore
 	disciplineEventM8Store *wbtsqlite.DisciplineEventM8Store
 	webSessionStore        *wbtsqlite.WebSessionStore
+	presenceSessionStore   *wbtsqlite.PresenceSessionStore
 }
 
 var _ ServerStores = (*sqliteServerStores)(nil)
@@ -502,6 +509,7 @@ func newSQLiteServerStores(ctx context.Context, cfg FactoryConfig) (*sqliteServe
 		behaviorRuleStore:      wbtsqlite.NewBehaviorRuleStore(sdb),
 		disciplineEventM8Store: wbtsqlite.NewDisciplineEventM8Store(sdb),
 		webSessionStore:        wbtsqlite.NewWebSessionStore(sdb),
+		presenceSessionStore:   wbtsqlite.NewPresenceSessionStore(sdb),
 	}, nil
 }
 
@@ -543,6 +551,9 @@ func (s *sqliteServerStores) WebSession() websession.Store { return s.webSession
 func (s *sqliteServerStores) Persona() runtime.PersonaStore {
 	return wbtsqlite.NewPersonaStore(s.db, s.workspaceID)
 }
+
+// PresenceSession implements ServerStores. [F1224-395]
+func (s *sqliteServerStores) PresenceSession() presencestore.Store { return s.presenceSessionStore }
 
 // KnowledgePruner / LearningPruner: see the postgresServerStores doc comment
 // above — same assertion, SQLite-backed. *wbtsqlite.KnowledgeStore and
