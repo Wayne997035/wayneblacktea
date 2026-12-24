@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import i18next from 'i18next'
+import type { ApprovalView } from '../types/api'
 import { ChatView } from './ChatView'
 import type { WebSocketCtor } from './useControlChannel'
 import { FakeWebSocket } from './fakeWebSocket'
@@ -39,11 +41,16 @@ const todayBody = {
   done_today: emptyBlock,
 }
 
-/** Answers /api/today with `today`, everything else like the session endpoint. */
+// [F1224-323] What GET /api/runtime/actions answers in each test.
+let actions: () => Promise<unknown>
+
+/** Answers /api/today with `today`, the approval list, else like the session endpoint. */
 function answerToday(today: () => Promise<unknown>) {
-  vi.mocked(apiFetch).mockImplementation((path: string) =>
-    path === '/api/today' ? today() : Promise.resolve({ id: 'sess-1' }),
-  )
+  vi.mocked(apiFetch).mockImplementation((path: string) => {
+    if (path === '/api/today') return today()
+    if (path === '/api/runtime/actions') return actions()
+    return Promise.resolve({ id: 'sess-1' })
+  })
 }
 
 const todayCalls = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/today').length
@@ -66,12 +73,13 @@ function type(text: string) {
 }
 
 const sendBtn = () => screen.getByRole('button', { name: en.presence.send })
-const visual = () => screen.getByRole('status').getAttribute('data-visual')
+const visual = () => screen.getByRole('status', { name: en.presence.core.label }).getAttribute('data-visual')
 
 beforeEach(() => {
   FakeWebSocket.reset()
   seq = 0
   vi.mocked(apiFetch).mockReset()
+  actions = () => Promise.resolve({ actions: [] })
   answerToday(() => Promise.resolve(todayBody))
 })
 
@@ -273,5 +281,129 @@ describe('ChatView', () => {
       [...flatten(l.presence, 'presence'), 'nav.presence'].sort()
     expect(keys(zhTW)).toEqual(keys(en))
     expect(keys(en).length).toBeGreaterThan(20)
+  })
+})
+
+const LONG = `${'long line <script> & '.repeat(120)}\nlast line`
+
+const card = (over: Partial<ApprovalView> = {}): ApprovalView => ({
+  id: 'a1',
+  capability: 'create_task',
+  capability_version: '1',
+  args: { title: 'File taxes', description: LONG },
+  target_hash: 'sha256:abc',
+  state: 'awaiting',
+  created_at: '2026-12-24T00:00:00Z',
+  expires_at: '2099-01-01T00:00:00Z',
+  decided_at: null,
+  task_id: null,
+  ...over,
+})
+
+const cards = (...list: ApprovalView[]) => {
+  actions = () => Promise.resolve({ actions: list })
+}
+
+const actionReads = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/runtime/actions').length
+
+// [F1224-323] Cards, the fixed sentence and the state order on the chat page.
+describe('ChatView approvals', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en')
+  })
+
+  it('shows a waiting card after a reload, with both buttons', async () => {
+    cards(card())
+    renderChat()
+    const article = await screen.findByRole('article')
+    expect(within(article).getByRole('button', { name: en.approvals.approve })).toBeEnabled()
+    expect(within(article).getByRole('button', { name: en.approvals.reject })).toBeEnabled()
+  })
+
+  it('shows WAITING_APPROVAL only while no run is in flight', async () => {
+    cards(card())
+    const ws = await setup()
+    frame(ws, 'presence.state', { state: 'READY' })
+    await waitFor(() => expect(visual()).toBe('WAITING_APPROVAL'))
+    type('hi')
+    fireEvent.click(sendBtn())
+    expect(visual()).toBe('READY')
+    frame(ws, 'presence.state', { state: 'REASONING' })
+    expect(visual()).toBe('REASONING')
+    frame(ws, 'runtime.result', { status: 'completed', text: 'ok' })
+    expect(visual()).toBe('WAITING_APPROVAL')
+  })
+
+  it('keeps connecting, error and disconnected above WAITING_APPROVAL', async () => {
+    cards(card())
+    renderChat()
+    await screen.findByRole('article')
+    expect(visual()).toBe('CONNECTING')
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+    const ws = FakeWebSocket.instances[0]
+    act(() => ws.open())
+    expect(visual()).toBe('WAITING_APPROVAL')
+    frame(ws, 'runtime.result', { status: 'failed', error_code: 'model_error' })
+    expect(visual()).toBe('ERROR')
+    act(() => ws.serverClose())
+    expect(visual()).toBe('OFFLINE')
+  })
+
+  it.each([
+    ['past its deadline', card({ expires_at: '2000-01-01T00:00:00Z' })],
+    ['already decided', card({ state: 'executed' })],
+  ])('does not wait for a card %s', async (_name, one) => {
+    cards(one)
+    const ws = await setup()
+    frame(ws, 'presence.state', { state: 'READY' })
+    await screen.findByRole('article')
+    expect(visual()).toBe('READY')
+  })
+
+  it('replaces the server sentence of a proposal with its own, in both languages, and shows the card', async () => {
+    const ws = await setup()
+    frame(ws, 'presence.state', { state: 'READY' })
+    type('create a task')
+    fireEvent.click(sendBtn())
+    cards(card())
+    frame(ws, 'runtime.result', {
+      status: 'completed',
+      finish_reason: 'approval_required',
+      text: 'Proposed creating the task "File taxes". Nothing is created until the user approves it on screen.',
+    })
+    const log = screen.getByRole('log')
+    expect(within(log).getByText(en.approvals.chatProposed)).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('Proposed creating')
+    const article = await screen.findByRole('article')
+    expect(article.querySelector('[data-field="title"]')!.textContent).toBe('File taxes')
+    expect(article.querySelector('[data-field="description"]')!.textContent).toBe(LONG)
+    await act(async () => {
+      await i18next.changeLanguage('zh-TW')
+    })
+    expect(within(log).getByText(zhTW.approvals.chatProposed)).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('Proposed creating')
+  })
+
+  it('reads the cards again after every result', async () => {
+    const ws = await setup()
+    await waitFor(() => expect(actionReads()).toBe(1))
+    frame(ws, 'runtime.step', { turn: 1 })
+    expect(actionReads()).toBe(1)
+    frame(ws, 'runtime.result', { status: 'failed', error_code: 'model_error' })
+    await waitFor(() => expect(actionReads()).toBe(2))
+  })
+
+  it('shows the answer asked for after a result, not the one already on its way', async () => {
+    const answers: ((v: unknown) => void)[] = []
+    actions = () => new Promise((resolve) => answers.push(resolve))
+    const ws = await setup()
+    await waitFor(() => expect(answers).toHaveLength(1))
+    frame(ws, 'runtime.result', { status: 'completed', finish_reason: 'approval_required', text: 'x' })
+    await waitFor(() => expect(answers).toHaveLength(2))
+    await act(async () => {
+      answers[1]({ actions: [card()] })
+      answers[0]({ actions: [] })
+    })
+    expect(await screen.findByRole('article')).toBeInTheDocument()
   })
 })

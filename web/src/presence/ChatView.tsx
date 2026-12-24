@@ -3,6 +3,8 @@ import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
 import { TodayMeta, TodayPanel } from './TodayPanel'
+import { ApprovalCards } from './ApprovalCards'
+import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } from '../hooks/useApprovals'
 import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
 import type { ServerFrame, WebSocketCtor } from './useControlChannel'
@@ -19,6 +21,8 @@ type Entry =
   | { id: number; role: 'user'; text: string }
   | { id: number; role: 'assistant'; text: string }
   | { id: number; role: 'error'; code: string }
+  // [F1224-323] A run that ended in a proposal: our own sentence, never the server's.
+  | { id: number; role: 'proposal' }
 
 interface ChatViewProps {
   /** Injectable for tests; defaults to the global WebSocket. */
@@ -40,6 +44,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const nextId = useRef(1)
   const runningRef = useRef(false)
   const refreshToday = useRefreshToday()
+  const refreshApprovals = useRefreshApprovals()
+  const { data: approvals } = useApprovals()
+  const now = useApprovalClock(approvals)
 
   const onFrame = useCallback((frame: ServerFrame) => {
     if (frame.type === 'presence.state') {
@@ -54,11 +61,17 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // runtime.result
     // [F1224-287] any outcome may have changed the data
     refreshToday()
+    // [F1224-323] and may have proposed a write
+    void refreshApprovals()
     runningRef.current = false
     setRunning(false)
     setStep(null)
-    const { status, text, error_code: code } = frame.payload
+    const { status, text, error_code: code, finish_reason: finishReason } = frame.payload
     const id = nextId.current++
+    if (status === 'completed' && finishReason === 'approval_required') {
+      setEntries((prev) => [...prev, { id, role: 'proposal' }])
+      return
+    }
     if (status === 'completed') {
       setEntries((prev) => [...prev, { id, role: 'assistant', text: typeof text === 'string' ? text : '' }])
       return
@@ -66,7 +79,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // failed / cancelled / rejected / anything else: localized line only, never payload text.
     setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '' }])
     if (status === 'failed') setFailed(true)
-  }, [refreshToday])
+  }, [refreshToday, refreshApprovals])
 
   const { status, send } = useControlChannel({ onFrame, webSocketCtor })
 
@@ -94,7 +107,18 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
   }
 
-  const coreState = status === 'degraded' ? 'DISCONNECTED' : failed ? 'ERROR' : status === 'connecting' ? 'PREPARING' : serverState
+  // [F1224-323] Order: disconnected, error, connecting, waiting for approval, server state.
+  const awaitingApproval = !running && (approvals ?? []).some((a) => isActionable(a, now))
+  const coreState =
+    status === 'degraded'
+      ? 'DISCONNECTED'
+      : failed
+        ? 'ERROR'
+        : status === 'connecting'
+          ? 'PREPARING'
+          : awaitingApproval
+            ? 'WAITING_APPROVAL'
+            : serverState
 
   return (
     <div className="flex flex-col gap-4 max-w-3xl" style={{ color: 'var(--color-text-primary)' }}>
@@ -133,7 +157,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           ) : (
             <div
               key={entry.id}
-              data-role={entry.role}
+              data-role={entry.role === 'proposal' ? 'assistant' : entry.role}
               className={`max-w-[80%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap break-words ${entry.role === 'user' ? 'self-end' : 'self-start'}`}
               style={{
                 background: entry.role === 'user' ? 'var(--color-bg-hover)' : 'var(--color-bg-input)',
@@ -141,7 +165,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
               }}
             >
               <span className="sr-only">{entry.role === 'user' ? t('presence.you') : t('presence.assistant')}: </span>
-              {entry.text}
+              {entry.role === 'proposal' ? t('approvals.chatProposed') : entry.text}
             </div>
           ),
         )}
@@ -151,6 +175,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           </p>
         )}
       </div>
+
+      {/* [F1224-323] between the transcript and the composer */}
+      <ApprovalCards />
 
       <div className="flex gap-2 items-end">
         <textarea
