@@ -120,6 +120,8 @@ type Snapshot struct {
 	Doing       Bucket[DoingItem]   `json:"doing"`
 	Waiting     Bucket[WaitingItem] `json:"waiting"`
 	DoneToday   Bucket[DoneItem]    `json:"done_today"`
+	// Notice is the one thing worth saying now; absent when there is nothing.
+	Notice *Notice `json:"notice,omitempty"`
 }
 
 // Service builds snapshots. It holds no state between calls.
@@ -127,6 +129,8 @@ type Service struct {
 	tasks     TaskSource
 	proposals ProposalSource
 	setup     func(context.Context) []SetupItem
+	mutes     MuteStore
+	clock     ActionClock
 }
 
 // New returns a Service reading tasks and proposals.
@@ -157,6 +161,7 @@ func (s *Service) Build(ctx context.Context, now time.Time) Snapshot {
 		Doing:     s.doing(ctx, now),
 		Waiting:   s.waiting(ctx, now),
 		DoneToday: s.doneToday(ctx, dayStart),
+		Notice:    s.notice(ctx, now),
 	}
 }
 
