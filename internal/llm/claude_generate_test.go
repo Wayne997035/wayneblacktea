@@ -442,7 +442,7 @@ func TestClaudeStrong_NoSDKRetry(t *testing.T) {
 		disable bool
 		want    int32
 	}{
-		"retries disabled":        {true, 1},
+		"retries disabled":         {true, 1},
 		"default client (control)": {false, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
