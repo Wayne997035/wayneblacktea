@@ -38,7 +38,6 @@ const (
 	maxActorLen                 = 200
 	maxActionLen                = 200
 	maxNotesLen                 = 2000
-	maxTaskTitle                = 500
 	maxAutoHandoffMessageBytes  = 8 * 1024
 	untrustedTranscriptBeginFmt = "[BEGIN UNTRUSTED message %d]\n"
 	untrustedTranscriptEnd      = "\n[END UNTRUSTED]"
@@ -356,13 +355,8 @@ func (h *AutologHandler) enrichSummary(ctx context.Context, c echo.Context, mech
 // autoCreateTaskFromClassifier instead so it goes via the proposal queue when
 // proposalStore is wired.
 func (h *AutologHandler) autoCreateTask(ctx context.Context, title string) error {
-	if len(title) > maxTaskTitle {
-		runes := []rune(title)
-		if len(runes) > maxTaskTitle {
-			title = string(runes[:maxTaskTitle])
-		}
-	}
-	title = strings.TrimSpace(title)
+	// [F1224-123] Cut to the same cap, in the same unit, as the accept side.
+	title = truncateAndTrimTitle(title, proposal.TaskTitleMaxLen)
 	if title == "" {
 		return nil
 	}
@@ -427,7 +421,7 @@ func (h *AutologHandler) autoCreateTaskFromClassifier(
 		return h.autoCreateTask(ctx, title)
 	}
 
-	title = truncateAndTrimTitle(title, maxTaskTitle)
+	title = truncateAndTrimTitle(title, proposal.TaskTitleMaxLen) // [F1224-123]
 	// Redact credential-shape patterns from `title` before any persistence.
 	// The classifier may echo a prompt-injected token from `notes` into
 	// `task_title`; without redaction, the auto-accept path persists the raw

@@ -133,7 +133,7 @@ tools can be invoked by name at any time, expanded or not — pinned by
 | `mark_procedural_used` | Procedural | W | No | No |
 | `recall` | Procedural | R | No | No |
 
-**Significant:** triggers background classify middleware (auto-propose follow-up tasks, rate-limited to 60/window).
+**Significant:** triggers background classify middleware (auto-propose follow-up tasks, rate-limited to 60 per minute and 50 per UTC day).
 **Confirm gate:** `propose_*` creates a pending proposal not materialised until `confirm_proposal(action=accept)`.
 
 ---
@@ -866,7 +866,7 @@ The whole response is capped at 8000 runes. The response always carries `truncat
 
 ## Automatic trigger mechanisms
 
-**Classify middleware:** After each significant tool call, a background goroutine may auto-create or propose follow-up tasks only (AI-powered, rate-limited to 60 calls/rolling window).
+**Classify middleware:** After each significant tool call, a background goroutine may auto-create or propose follow-up tasks only (AI-powered, rate-limited to 60 calls per rolling one-minute window and 50 calls per UTC day).
 
 **Stop hook:** `wbt doctor` (or the `wbt-doctor` shim) run as a Claude Code Stop hook writes a health snapshot and, when given the transcript, a ≤500-char summary into the latest unresolved handoff's `summary_text` plus a searchable knowledge item. It does not call `POST /api/auto-handoff` or `POST /api/activity` and does not create a handoff; those endpoints remain for a hook you write yourself.
 
