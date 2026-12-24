@@ -48,6 +48,46 @@
       "discord_degraded": "Discord 機器人運作異常"
     }
   },
+  "notice": {
+    "region": "提醒",
+    "due": {
+      "overdue": "「{{title}}」已逾期",
+      "today": "「{{title}}」今天到期",
+      "tomorrow": "「{{title}}」明天到期"
+    },
+    "others": "（另有 {{count}} 件）",
+    "jobFailed": "{{job}}在過去 24 小時內執行失敗",
+    "job": {
+      "daily-review-reminder": "每日複習提醒",
+      "daily-notion-briefing": "Notion 早報",
+      "daily-pending-proposals-prune": "每日提案清理",
+      "weekly-ai-concept-review": "每週概念複習"
+    },
+    "proposalsWaiting": "有 {{count}} 件提案等你超過 3 天",
+    "tasksStale": "有 {{count}} 件指派給你的任務超過 7 天沒動",
+    "ack": "知道了",
+    "later": "明天再說",
+    "muteKind": "不再提這類",
+    "failed": "沒有存到，請再試一次。",
+    "kind": {
+      "setup": "設定問題",
+      "due": "到期的任務",
+      "job_failed": "排程失敗",
+      "proposals_waiting": "等你的提案",
+      "tasks_stale": "很久沒動的任務"
+    },
+    "settings": {
+      "title": "提醒",
+      "enabled": "在對話頁顯示提醒",
+      "hint": "一次最多一則。一天按掉 3 則後，當天不再出現。",
+      "closedTitle": "已關閉的類別",
+      "noneClosed": "沒有關閉任何類別",
+      "reopen": "重新開啟",
+      "reopenLabel": "重新開啟「{{kind}}」",
+      "unavailable": "目前拿不到提醒設定。",
+      "actionFailed": "操作失敗，請再試一次。"
+    }
+  },
   "nav": {
     "dashboard": "儀表板",
     "gtd": "GTD",
