@@ -647,13 +647,15 @@ func TestNewRegistry_RejectsInvalidRegistration(t *testing.T) {
 // [F1224-23]
 func TestCapabilityGateway_ExecuteFailure_FixedEvidence(t *testing.T) {
 	const errSentinel = "SENTINEL-ERR-77c1"
-	check := func(t *testing.T, store capability.ActionStore, runID uuid.UUID, out capability.Outcome) {
+	const failedText = "the capability failed"
+	check := func(
+		t *testing.T, store capability.ActionStore, runID uuid.UUID, out capability.Outcome, code, evidence string,
+	) {
 		t.Helper()
-		if out.Status != capability.StatusFailed || out.ErrorCode != wantExecution ||
-			out.Evidence != "the capability failed" {
+		if out.Status != capability.StatusFailed || out.ErrorCode != code || out.Evidence != evidence {
 			t.Errorf("outcome = %+v", out)
 		}
-		if row := onlyRow(t, store, runID); row.Status != capability.StatusFailed || row.ErrorCode != wantExecution {
+		if row := onlyRow(t, store, runID); row.Status != capability.StatusFailed || row.ErrorCode != code {
 			t.Errorf("row = %+v", row)
 		}
 		all := fmt.Sprintf("%s|%s|%s|%s|%s", out.Capability, out.Version, out.ErrorCode, out.Evidence, out.NormalizedArgs)
@@ -669,7 +671,8 @@ func TestCapabilityGateway_ExecuteFailure_FixedEvidence(t *testing.T) {
 			return capability.Result{Evidence: errSentinel}, errors.New(errSentinel)
 		}
 		inv := invocation("probe", `{}`)
-		check(t, store, inv.RunID, newGateway(t, store, registration(c)).Invoke(context.Background(), inv))
+		out := newGateway(t, store, registration(c)).Invoke(context.Background(), inv)
+		check(t, store, inv.RunID, out, wantExecution, failedText)
 	})
 
 	t.Run("timeout", func(t *testing.T) {
@@ -692,7 +695,7 @@ func TestCapabilityGateway_ExecuteFailure_FixedEvidence(t *testing.T) {
 		if !hasDeadline || left > c.spec.Timeout {
 			t.Errorf("deadline %v, %v left, want within %v", hasDeadline, left, c.spec.Timeout)
 		}
-		check(t, store, inv.RunID, out)
+		check(t, store, inv.RunID, out, "timeout", "the capability timed out")
 	})
 
 	t.Run("caller_cancel_reaches_execute", func(t *testing.T) {
@@ -719,7 +722,7 @@ func TestCapabilityGateway_ExecuteFailure_FixedEvidence(t *testing.T) {
 		cancel()
 		select {
 		case out := <-done:
-			check(t, store, inv.RunID, out)
+			check(t, store, inv.RunID, out, wantExecution, failedText)
 		case <-giveUp:
 			t.Fatal("Execute did not wake up after the caller cancelled")
 		}
@@ -759,5 +762,72 @@ func TestCapabilityGateway_Declarations_SortedWithSchema(t *testing.T) {
 	}
 	if _, ok := schema.Properties["repo_name"]; !ok || decl.Description == "" {
 		t.Errorf("repo_name or description missing: %+v", decl)
+	}
+}
+
+// A capability that runs out of its own time is told apart from one that
+// failed. [F1224-454]
+func TestCapabilityGateway_Timeout_RecordsTimeoutCode(t *testing.T) {
+	log := captureLog(t)
+	store, _ := openStore(t)
+	c := newTestCap("probe", policy.EffectRead)
+	c.spec.Timeout = 50 * time.Millisecond
+	c.exec = func(ctx context.Context, _ capability.Request) (capability.Result, error) {
+		<-ctx.Done()
+		return capability.Result{}, ctx.Err()
+	}
+	parent, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	inv := invocation("probe", `{}`)
+
+	out := newGateway(t, store, registration(c)).Invoke(parent, inv)
+
+	if out.Status != capability.StatusFailed || out.ErrorCode != "timeout" || out.Evidence != "the capability timed out" {
+		t.Errorf("outcome = %+v", out)
+	}
+	if row := onlyRow(t, store, inv.RunID); row.Status != capability.StatusFailed || row.ErrorCode != "timeout" {
+		t.Errorf("row = %+v", row)
+	}
+	if !strings.Contains(log.String(), "code=timeout") {
+		t.Errorf("log has no code=timeout:\n%s", log)
+	}
+}
+
+// A caller that gives up first is not the capability timing out. [F1224-454]
+func TestCapabilityGateway_CallerCancel_NotTimeout(t *testing.T) {
+	// The deadline case makes the execution context report DeadlineExceeded
+	// too, so only the caller's context tells the two apart.
+	callers := map[string]func() (context.Context, context.CancelFunc){
+		"caller deadline before Spec.Timeout": func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 50*time.Millisecond)
+		},
+		"caller cancels": func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(50*time.Millisecond, cancel)
+			return ctx, cancel
+		},
+	}
+	for name, newCaller := range callers {
+		t.Run(name, func(t *testing.T) {
+			store, _ := openStore(t)
+			c := newTestCap("probe", policy.EffectRead)
+			c.exec = func(ctx context.Context, _ capability.Request) (capability.Result, error) {
+				<-ctx.Done()
+				return capability.Result{}, ctx.Err()
+			}
+			g := newGateway(t, store, registration(c))
+			ctx, cancel := newCaller()
+			defer cancel()
+			inv := invocation("probe", `{}`)
+
+			out := g.Invoke(ctx, inv)
+
+			if out.Status != capability.StatusFailed || out.ErrorCode != wantExecution {
+				t.Errorf("outcome = %+v, want %s", out, wantExecution)
+			}
+			if row := onlyRow(t, store, inv.RunID); row.ErrorCode != wantExecution {
+				t.Errorf("row = %+v", row)
+			}
+		})
 	}
 }
