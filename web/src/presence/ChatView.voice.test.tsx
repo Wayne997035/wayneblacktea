@@ -898,4 +898,86 @@ describe('ChatView voice', () => {
       view.unmount()
     }
   })
+
+  const stopButton = () => screen.queryByRole('button', { name: en.presence.stop })
+  const sendButton = () => screen.queryByRole('button', { name: en.presence.send })
+  const clickStop = (detail?: number) =>
+    fireEvent.click(screen.getByRole('button', { name: en.presence.stop }), detail ? { detail } : {})
+
+  async function readingAloud() {
+    const view = await setup()
+    await press()
+    await exchange({ text: THREE })
+    expect(browser.spoken()).toEqual(['第一句。'])
+    return view
+  }
+
+  function expectQuiet(cancels: number) {
+    expect(browser.cancels).toBeGreaterThan(cancels)
+    act(() => browser.finishSpeech())
+    expect(browser.spoken()).toEqual(['第一句。'])
+    expect(interrupts()).toHaveLength(0)
+  }
+
+  // [F1224-523] while reading, stop only ends the sound: the server would drop the turn
+  it('stop button', async () => {
+    await readingAloud()
+    expect(textbox().value).toBe('')
+    expect(sendButton()).toBeNull()
+    const cancels = browser.cancels
+
+    clickStop(1)
+    await tick()
+    expectQuiet(cancels)
+    expect(screen.getByText(THREE)).toBeInTheDocument()
+    expect(screen.queryByText(en.presence.stopped)).toBeNull()
+    expect(stopButton()).toBeNull()
+    expect(sendButton()).toBeInTheDocument()
+    expect(textbox()).not.toHaveFocus()
+  })
+
+  // [F1224-523]
+  it('stop button: the keyboard gets the focus back in the input', async () => {
+    await readingAloud()
+    const cancels = browser.cancels
+    clickStop()
+    await tick()
+    expectQuiet(cancels)
+    expect(textbox()).toHaveFocus()
+  })
+
+  // [F1224-523]
+  it('stop button: turns back into send when the reading ends', async () => {
+    await readingAloud()
+    expect(stopButton()).toBeInTheDocument()
+    readOut()
+    await tick()
+    expect(stopButton()).toBeNull()
+    expect(sendButton()).toBeInTheDocument()
+  })
+
+  // [F1224-523]
+  it('stop button: stays while reading after listening ended by itself', async () => {
+    await readingAloud()
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    Reflect.deleteProperty(document, 'visibilityState')
+    await tick()
+    expect(lamps()).toHaveLength(0)
+
+    const cancels = browser.cancels
+    clickStop(1)
+    await tick()
+    expectQuiet(cancels)
+  })
+
+  // [F1224-523] positive control for the zero interrupts above
+  it('stop button: during a run it stops the run', async () => {
+    await setup()
+    await press()
+    enter('問題')
+    clickStop(1)
+    await tick()
+    expect(interrupts()).toHaveLength(1)
+  })
 })
