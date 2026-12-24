@@ -313,6 +313,12 @@ func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok b
 			s.discard()
 			return false
 		}, true
+	case frameUserInterrupt:
+		// The payload is not read: only the sender's own run can be stopped.
+		return func(context.Context, *sync.WaitGroup) bool {
+			s.interrupt()
+			return false
+		}, true
 	default:
 		return nil, false
 	}

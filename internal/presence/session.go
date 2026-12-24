@@ -81,6 +81,7 @@ type Session struct {
 	seq       int64
 	history   []historyEntry // [F1224-350]
 	inFlight  bool
+	run       *runHandle // of the run in progress, nil otherwise
 	connected bool
 	closed    bool
 	conn      *websocket.Conn
@@ -231,14 +232,15 @@ func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter Ru
 		s.rejectLocked(errCodeBusy)
 		return false
 	}
-	s.inFlight = true
+	runCtx, h := s.beginRunLocked(ctx)
 	hist := flattenHistory(s.history)
 	s.setStateLocked(StateReasoning)
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		run, err := safeRun(ctx, starter, s.id, text, hist)
+		defer h.finished()
+		run, err := safeRun(runCtx, starter, s.id, text, hist)
 		s.finishRun(text, run, err)
 	}()
 	return true
@@ -264,7 +266,7 @@ func (s *Session) handleRetry(ctx context.Context, wg *sync.WaitGroup, starter R
 		s.rejectRetryLocked(rawID, errCodeReanswerUnavailable)
 		return false
 	}
-	s.inFlight = true
+	runCtx, h := s.beginRunLocked(ctx)
 	question := s.history[at].question
 	hist := flattenHistory(s.history[:at])
 	s.setStateLocked(StateReasoning)
@@ -272,7 +274,8 @@ func (s *Session) handleRetry(ctx context.Context, wg *sync.WaitGroup, starter R
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		run, err := safeRun(ctx, starter, s.id, question, hist)
+		defer h.finished()
+		run, err := safeRun(runCtx, starter, s.id, question, hist)
 		s.finishRetry(id, rawID, run, err)
 	}()
 	return true
@@ -380,10 +383,14 @@ func proposed(run runtime.Run) bool {
 // REASONING can never precede this run's READY. [F1209-29] [F1209-31]
 func (s *Session) finishRun(text string, run runtime.Run, err error) {
 	status, code := resultStatus(run, err)
-	s.logUnanswered(status, code, run, err)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stoppedLocked() {
+		s.dropRunLocked()
+		return
+	}
+	s.logUnanswered(status, code, run, err)
 
 	p := runPayload(status, code, run)
 	if status == string(runtime.StatusCompleted) {
@@ -401,10 +408,14 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 // answer stays and can be asked about again. [F1224-353]
 func (s *Session) finishRetry(id uuid.UUID, rawID string, run runtime.Run, err error) {
 	status, code := resultStatus(run, err)
-	s.logUnanswered(status, code, run, err)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stoppedLocked() {
+		s.dropRunLocked()
+		return
+	}
+	s.logUnanswered(status, code, run, err)
 
 	p := runPayload(status, code, run)
 	p[fieldTurnID], p[fieldRetry] = rawID, true
@@ -430,7 +441,7 @@ func (s *Session) publishLocked(run runtime.Run, result map[string]any) {
 	s.sendLocked(frameResult, result)
 
 	s.setStateLocked(StateReady)
-	s.inFlight = false
+	s.endRunLocked()
 }
 
 // resultStatus maps a run outcome to the wire status and error_code. err and
