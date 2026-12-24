@@ -579,3 +579,19 @@ export interface ApprovalView {
 export interface ApprovalListResponse {
   actions: ApprovalView[]
 }
+
+export const VERBOSITY_LEVELS = ['minimal', 'adaptive', 'detailed'] as const
+export type Verbosity = (typeof VERBOSITY_LEVELS)[number]
+
+export const CONTEXT_MODES = ['incident', 'exploration', 'execution'] as const
+export type ContextMode = (typeof CONTEXT_MODES)[number]
+
+/** [F1224-381] Body of GET and PUT /api/control/persona; PUT takes all six. */
+export interface Persona {
+  directness: number
+  humor: number
+  verbosity: Verbosity
+  initiative: number
+  challenge_level: number
+  context_mode: ContextMode
+}

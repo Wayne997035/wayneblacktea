@@ -804,5 +804,31 @@
     "loadFailed": "Could not load approval requests.",
     "retry": "Retry",
     "chatProposed": "See the card below; nothing is created until you approve. Only one request can be proposed at a time, so ask for several one by one."
+  },
+  "persona": {
+    "title": "Assistant style",
+    "directness": "Directness",
+    "humor": "Humor",
+    "verbosityLabel": "Answer length",
+    "verbosity": {
+      "minimal": "Brief",
+      "adaptive": "Automatic",
+      "detailed": "Detailed"
+    },
+    "initiative": "Initiative",
+    "challenge_level": "Challenge level",
+    "contextModeLabel": "Context mode",
+    "contextMode": {
+      "incident": "Incident",
+      "exploration": "Exploration",
+      "execution": "Execution"
+    },
+    "incidentNote": "Incident mode temporarily overrides humor, directness and answer length. Your saved values are kept.",
+    "fixedRules": "Four rules always apply and cannot be turned off: be truthful, say what is uncertain, state the risks, and be clear about what the assistant can and did do.",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "saveFailed": "Could not save. Your changes are still here.",
+    "loadFailed": "Could not load the style settings."
   }
 }
