@@ -47,6 +47,11 @@ const (
 	errCodeUnavailable = "runtime_unavailable"
 )
 
+// capabilityTimeoutCode is the same word as the timeout error code of
+// internal/capability, which does not export it;
+// TestPresenceSession_StepAlertMatchesGatewayTimeout pins the two. [F1224-492]
+const capabilityTimeoutCode = "timeout"
+
 // writeTimeout bounds every frame write so a stalled client cannot pin the
 // session lock forever.
 const writeTimeout = 10 * time.Second
@@ -417,14 +422,29 @@ func (s *Session) finishRetry(id uuid.UUID, rawID string, run runtime.Run, err e
 	s.publishLocked(run, p)
 }
 
+// toolTimedOut reports whether any capability call of turn (from 1) ran out of
+// time. [F1224-490]
+func toolTimedOut(run runtime.Run, turn int) bool {
+	for _, c := range run.Capabilities {
+		if c.Turn == turn && c.Outcome.ErrorCode == capabilityTimeoutCode {
+			return true
+		}
+	}
+	return false
+}
+
 // publishLocked sends the frames that end a run and releases the in-flight
 // guard. Caller holds s.mu.
 func (s *Session) publishLocked(run runtime.Run, result map[string]any) {
 	for i, t := range run.Turns {
-		s.sendLocked(frameStep, map[string]any{
+		step := map[string]any{
 			"turn":          i + 1,
 			"finish_reason": string(t.FinishReason),
-		})
+		}
+		if toolTimedOut(run, i+1) {
+			step["alert"] = true // the key is absent otherwise [F1224-490]
+		}
+		s.sendLocked(frameStep, step)
 	}
 
 	s.sendLocked(frameResult, result)
