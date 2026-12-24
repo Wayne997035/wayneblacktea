@@ -4,6 +4,8 @@ import { apiFetch } from '../lib/api'
 import type { TodayResponse } from '../types/api'
 
 const TODAY_KEY = ['presence', 'today'] as const
+// [F1224-487] A page left open catches up by itself; a hidden tab does not poll.
+const TODAY_POLL_MS = 5 * 60_000
 
 // [F1224-287] The summary must be current when the page is opened, whatever the
 // app-wide stale time says.
@@ -12,6 +14,7 @@ export function useToday() {
     queryKey: TODAY_KEY,
     queryFn: () => apiFetch<TodayResponse>('/api/today'),
     refetchOnMount: 'always',
+    refetchInterval: TODAY_POLL_MS,
   })
 }
 
@@ -30,11 +33,14 @@ export function useRefetchTodayOnFocus() {
 
 // [F1224-287] A run may have changed the data, so a request already on its way
 // is too old: cancel it before asking again.
+// [F1224-486] The promise settles once the new data has been read.
 export function useRefreshToday() {
   const queryClient = useQueryClient()
-  return useCallback(() => {
-    void queryClient
-      .cancelQueries({ queryKey: TODAY_KEY })
-      .then(() => queryClient.invalidateQueries({ queryKey: TODAY_KEY }))
-  }, [queryClient])
+  return useCallback(
+    () =>
+      queryClient
+        .cancelQueries({ queryKey: TODAY_KEY })
+        .then(() => queryClient.invalidateQueries({ queryKey: TODAY_KEY })),
+    [queryClient],
+  )
 }

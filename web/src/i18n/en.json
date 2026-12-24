@@ -48,6 +48,48 @@
       "discord_degraded": "The Discord bot is not working properly"
     }
   },
+  "notice": {
+    "region": "Reminder",
+    "due": {
+      "overdue": "“{{title}}” is overdue",
+      "today": "“{{title}}” is due today",
+      "tomorrow": "“{{title}}” is due tomorrow"
+    },
+    "others": " (and {{count}} more)",
+    "jobFailed": "{{job}} failed in the last 24 hours",
+    "job": {
+      "daily-review-reminder": "The daily review reminder",
+      "daily-notion-briefing": "The Notion morning briefing",
+      "daily-pending-proposals-prune": "The daily proposal cleanup",
+      "weekly-ai-concept-review": "The weekly concept review"
+    },
+    "proposalsWaiting": "{{count}} proposals have been waiting for you for more than 3 days",
+    "proposalsWaiting_one": "{{count}} proposal has been waiting for you for more than 3 days",
+    "tasksStale": "{{count}} tasks assigned to you have not moved for more than 7 days",
+    "tasksStale_one": "{{count}} task assigned to you has not moved for more than 7 days",
+    "ack": "Got it",
+    "later": "Remind me tomorrow",
+    "muteKind": "Stop showing this kind",
+    "failed": "That was not saved. Please try again.",
+    "kind": {
+      "setup": "Setup problems",
+      "due": "Due tasks",
+      "job_failed": "Failed scheduled jobs",
+      "proposals_waiting": "Proposals waiting for you",
+      "tasks_stale": "Tasks that have not moved"
+    },
+    "settings": {
+      "title": "Reminders",
+      "enabled": "Show reminders on the chat page",
+      "hint": "At most one at a time. After you dismiss three in a day, no more appear that day.",
+      "closedTitle": "Kinds you turned off",
+      "noneClosed": "None are turned off",
+      "reopen": "Turn back on",
+      "reopenLabel": "Turn back on: {{kind}}",
+      "unavailable": "The reminder settings are not available right now.",
+      "actionFailed": "That did not work. Please try again."
+    }
+  },
   "nav": {
     "dashboard": "Dashboard",
     "gtd": "GTD",

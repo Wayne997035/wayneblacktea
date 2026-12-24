@@ -527,6 +527,24 @@ export interface TodayDoneItem {
   completed_at: string
 }
 
+/** The one reminder `GET /api/today` may carry. */
+export interface TodayNotice {
+  key: string
+  /** A plain string: whether it is a known kind is decided at run time. */
+  kind: string
+  when?: string
+  title?: string
+  ref?: string
+  count: number
+}
+
+/** One entry of GET /api/attention/mutes. No `until` means forever. */
+export interface AttentionMute {
+  key: string
+  until?: string
+  created_at: string
+}
+
 /** GET /api/today: the opening summary of the conversation page. */
 export interface TodayResponse {
   generated_at: string
@@ -536,6 +554,7 @@ export interface TodayResponse {
   doing: TodayBlock<TodayDoingItem>
   waiting: TodayBlock<TodayWaitingItem>
   done_today: TodayBlock<TodayDoneItem>
+  notice?: TodayNotice
 }
 
 /** Subset of GET /api/health/llm provider fields used by the dashboard banner. */

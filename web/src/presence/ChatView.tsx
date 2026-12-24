@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
 import { ComposerAction } from './ComposerAction'
 import { TodayMeta, TodayPanel } from './TodayPanel'
+import { NoticeLine } from './NoticeLine'
 import { ApprovalCards } from './ApprovalCards'
 import { ReplyFooter } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
@@ -304,6 +305,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         </div>
       </div>
 
+      <NoticeLine />
       {/* [F1224-286] the three blocks keep their own query state and never gate the conversation */}
       <TodayPanel />
 
