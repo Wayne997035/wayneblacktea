@@ -22,6 +22,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
@@ -232,6 +233,7 @@ func TestToday_ConcurrentReads(t *testing.T) {
 			defer wg.Done()
 			out := gw.Invoke(context.Background(), capability.Invocation{
 				RunID: uuid.New(), Name: "get_progress", Args: json.RawMessage(`{}`),
+				Principal: policy.Principal{Kind: policy.KindHuman, ID: "t"},
 			})
 			if out.Status != capability.StatusExecuted {
 				t.Errorf("Invoke = %s %s", out.Status, out.ErrorCode)

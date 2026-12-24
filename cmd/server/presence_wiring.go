@@ -11,6 +11,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
@@ -45,7 +46,7 @@ func (s runnerStarter) Run(
 ) (wbtruntime.Run, error) {
 	run, err := s.run.Run(ctx, wbtruntime.RunParams{
 		Trigger:           wbtruntime.Trigger{Type: "user_intent"},
-		Principal:         wbtruntime.Principal{Kind: "user", ID: "web"},
+		Principal:         wbtruntime.Principal{Kind: policy.KindHuman, ID: "web"}, // [F1224-290]
 		Budget:            wbtruntime.Budget{MaxTurns: 4, MaxDuration: 60 * time.Second},
 		PresenceSessionID: &sessionID,
 		Objective:         text,

@@ -426,23 +426,26 @@ func TestCapabilityGateway_HostileName_NotPersisted(t *testing.T) {
 	}
 }
 
-// [F1224-14]
-func TestCapabilityGateway_StubPolicy_NonReadCapabilityDenied(t *testing.T) {
-	for _, effect := range []capability.EffectClass{
-		policy.EffectCompute, policy.EffectWriteReversible, policy.EffectWriteExternal, policy.EffectDestructive,
+// The real policy checks who asks before it lets a read through. [F1224-290]
+func TestGateway_Policy_ReadNeedsKnownPrincipal(t *testing.T) {
+	for _, tc := range []struct {
+		kind  string
+		allow bool
+	}{
+		{policy.KindHuman, true}, {"user", false}, {"", false},
 	} {
-		t.Run(effect.String(), func(t *testing.T) {
+		t.Run("kind_"+tc.kind, func(t *testing.T) {
 			store, _ := openStore(t)
-			c := newTestCap("writer", effect)
-			out := newGateway(t, store, registration(c)).Invoke(context.Background(), invocation("writer", `{}`))
-			if out.Decision != policy.Deny || out.Status != capability.StatusDenied || out.ErrorCode != "policy_denied" {
-				t.Errorf("outcome = %+v", out)
+			c := newTestCap("reader", policy.EffectRead)
+			inv := invocation("reader", `{}`)
+			inv.Principal = policy.Principal{Kind: tc.kind, ID: "web"}
+			out := newGateway(t, store, registration(c)).Invoke(context.Background(), inv)
+			decision, status, code, calls := policy.Allow, capability.StatusExecuted, "", int32(1)
+			if !tc.allow {
+				decision, status, code, calls = policy.Deny, capability.StatusDenied, "policy_denied", 0
 			}
-			if out.Evidence != "denied by policy" {
-				t.Errorf("evidence = %q", out.Evidence)
-			}
-			if n := c.calls.Load(); n != 0 {
-				t.Errorf("executed %d times", n)
+			if out.Decision != decision || out.Status != status || out.ErrorCode != code || c.calls.Load() != calls {
+				t.Errorf("outcome = %+v, calls %d", out, c.calls.Load())
 			}
 		})
 	}

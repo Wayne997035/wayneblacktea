@@ -119,7 +119,7 @@ func runWith(
 ) (Run, error) {
 	t.Helper()
 	return RunLoop(context.Background(), caller, RunParams{
-		Principal: Principal{Kind: "user", ID: "u1"},
+		Principal: Principal{Kind: policy.KindHuman, ID: "u1"},
 		Budget:    Budget{MaxTurns: maxTurns, MaxDuration: 10 * time.Second},
 		Objective: "obj",
 	}, LoopOptions{
@@ -432,7 +432,7 @@ func TestRuntimeLoop_InvocationCarriesIdentity(t *testing.T) {
 	if inv.inv.RunID != run.ID || inv.inv.TurnID == nil || *inv.inv.TurnID != run.Turns[0].ID {
 		t.Errorf("invocation = %+v, want run %s turn %s", inv.inv, run.ID, run.Turns[0].ID)
 	}
-	if want := (policy.Principal{Kind: "user", ID: "u1"}); inv.inv.Principal != want {
+	if want := (policy.Principal{Kind: policy.KindHuman, ID: "u1"}); inv.inv.Principal != want {
 		t.Errorf("principal = %+v, want %+v", inv.inv.Principal, want)
 	}
 	if !inv.hasDeadline {

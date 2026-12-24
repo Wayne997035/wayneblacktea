@@ -13,6 +13,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
@@ -129,7 +130,7 @@ func (c *toolCand) Generate(_ context.Context, req llm.GenerateRequest) (llm.Gen
 func wiringRunParams() wbtruntime.RunParams {
 	return wbtruntime.RunParams{
 		Trigger:   wbtruntime.Trigger{Type: "user_intent", Ref: "wiring-test"},
-		Principal: wbtruntime.Principal{Kind: "user", ID: "u"},
+		Principal: wbtruntime.Principal{Kind: policy.KindHuman, ID: "u"},
 		Budget:    wbtruntime.NewInteractiveBudget(),
 		Objective: "list decisions",
 	}

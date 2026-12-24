@@ -419,6 +419,11 @@ var expectedNewEntries = map[string]bool{
 	"index|uq_web_sessions_token_hash":  true,
 	"index|idx_web_sessions_expires_at": true,
 
+	// migrations/sqlite/000096_action_approval_requests.up.sql [F1224-308]:
+	// writes awaiting user approval (GTD dfd089fa), net-new.
+	"table|action_approval_requests":             true,
+	"index|idx_action_approval_requests_created": true,
+
 	// migrations/sqlite/000081_query_indexes.up.sql (F0925-11): 8 of the 10
 	// PG existing-debt indexes (PR #193 scan, decision e0bfb453) — skips
 	// project_status_snapshots (no SQLite store reads it) and guard_bypasses
