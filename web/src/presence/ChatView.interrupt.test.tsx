@@ -68,6 +68,9 @@ function enter(text: string) {
 const sendBtn = () => screen.queryByRole('button', { name: en.presence.send })
 const stopBtn = () => screen.queryByRole('button', { name: en.presence.stop })
 const clickStop = () => fireEvent.click(screen.getByRole('button', { name: en.presence.stop }))
+const sent = () => lastSocket().sent.map((s) => JSON.parse(s) as { type: string })
+const sentOf = (kind: string) => sent().filter((f) => f.type === kind)
+const visual = () => screen.getByRole('status', { name: en.presence.core.label }).getAttribute('data-visual')
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -151,5 +154,38 @@ describe('ChatView interrupt', () => {
     expect(screen.queryByText('Stopped')).toBeNull()
     act(() => socket.serverClose())
     expect(screen.getByText(en.presence.unfinished)).toBeInTheDocument()
+  })
+
+  // [F1224-505]
+  it('unlocks immediately', async () => {
+    await setup()
+    enter('q1')
+    frame('presence.state', { state: 'REASONING' })
+    frame('runtime.step', { turn: 1 })
+    expect(visual()).toBe('REASONING')
+    clickStop()
+    // the server has said nothing
+    expect(stopBtn()).toBeNull()
+    expect(screen.getByText(en.presence.stopped)).toBeInTheDocument()
+    expect(screen.queryByText('Working… step 1')).toBeNull()
+    expect(screen.queryByText(en.presence.unfinished)).toBeNull()
+    expect(visual()).toBe('READY')
+    enter('q2')
+    expect(sent().map((f) => f.type)).toEqual(['user.text', 'user.interrupt', 'user.text'])
+    expect(screen.getAllByText(en.presence.stopped)).toHaveLength(1)
+  })
+
+  // [F1224-505]
+  it('one stop per run', async () => {
+    await setup()
+    enter('q1')
+    const button = screen.getByRole('button', { name: en.presence.stop })
+    // both clicks land before React can redraw the button
+    act(() => {
+      button.click()
+      button.click()
+    })
+    expect(sentOf('user.interrupt')).toHaveLength(1)
+    expect(screen.getAllByText(en.presence.stopped)).toHaveLength(1)
   })
 })

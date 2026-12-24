@@ -48,6 +48,8 @@ interface Question {
   text: string
   /** [F1224-416] the line dropped before an answer came */
   unfinished?: boolean
+  /** [F1224-505] stopped before an answer came; never together with unfinished */
+  stopped?: boolean
 }
 
 type Entry = Question | { id: number; role: 'error'; code: string } | Turn
@@ -233,12 +235,19 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   }
 
   // [F1224-504] the ref, not the redrawn button, says whether there is a run to stop
+  // [F1224-505] the screen is unlocked here, without waiting for the server
   const stop = () => {
     // false: the line is already gone, and the disconnect handling takes it from here
     if (!runningRef.current || !interrupt()) return
+    const pending = pendingRef.current
+    pendingRef.current = null
     runningRef.current = false
     setRunning(false)
-    pendingRef.current = null
+    setStep(null)
+    setFailed(false)
+    setServerState('READY')
+    if (pending === null) return
+    setEntries((prev) => prev.map((e) => (e.id === pending && e.role === 'user' ? { ...e, stopped: true } : e)))
   }
 
   // [F1224-363] no re-answer at or before a turn that proposed a write
@@ -385,6 +394,12 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
               {entry.role === 'user' && entry.unfinished && (
                 <p className="self-end -mt-2 text-xs" style={{ color: 'var(--color-text-muted)' }}>
                   {t('presence.unfinished')}
+                </p>
+              )}
+              {/* [F1224-505] */}
+              {entry.role === 'user' && entry.stopped && (
+                <p className="self-end -mt-2 text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                  {t('presence.stopped')}
                 </p>
               )}
             </Fragment>
