@@ -232,8 +232,9 @@ test('nothing to say', async () => {
   const { synth, speaker } = setup()
   const listener = vi.fn()
   speaker.subscribe(listener)
-  await expect(speaker.speak('```\ncode\n```\nhttps://example.com', 'zh-TW')).resolves.toBe('done')
-  expect(synth.speak).not.toHaveBeenCalled()
+  const result = speaker.speak('```\ncode\n```\nhttps://example.com', 'zh-TW')
+  expect(synth.texts()).toEqual([])
+  await expect(result).resolves.toBe('done')
   expect(listener).not.toHaveBeenCalled()
   expect(speaker.recentText()).toEqual([])
 })
@@ -244,8 +245,9 @@ test('no matching voice', async () => {
   synth.voices = [voice('us', 'en-US'), voice('cn', 'zh-CN'), voice('hk', 'zh-HK')]
   const listener = vi.fn()
   speaker.subscribe(listener)
-  await expect(speaker.speak(THREE, 'zh-TW')).resolves.toBe('noVoice')
-  expect(synth.speak).not.toHaveBeenCalled()
+  const result = speaker.speak(THREE, 'zh-TW')
+  expect(synth.texts()).toEqual([])
+  await expect(result).resolves.toBe('noVoice')
   expect(listener).not.toHaveBeenCalled()
   expect(speaker.recentText()).toEqual([])
 
