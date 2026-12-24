@@ -1010,6 +1010,38 @@ func (s *GTDStore) CountTasksByProjectAllStatuses(ctx context.Context, projectID
 	return count, nil
 }
 
+// insertTaskSQL is the one INSERT behind CreateTask and CreateTaskTx.
+// [F1224-177] The project check is part of the statement: no row inserted and
+// no error means the project (?3) is not in this workspace (?2).
+const insertTaskSQL = `INSERT INTO tasks
+	(id, workspace_id, project_id, title, description, priority,
+	 importance, context, assignee, due_date, kind,
+	 branch_name, pr_url, commit_shas, created_at, updated_at, area)
+	SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16
+	WHERE ?3 IS NULL OR EXISTS (
+		SELECT 1 FROM projects WHERE id = ?3 AND (?2 IS NULL OR workspace_id = ?2))`
+
+// taskInsertResult maps a guarded insert that wrote nothing. [F1224-177]
+func taskInsertResult(res sql.Result, project *uuid.UUID) error {
+	n, err := res.RowsAffected()
+	switch {
+	case err != nil:
+		return errWrap("task insert rows affected", err)
+	case n != 0:
+		return nil
+	case project != nil:
+		return gtd.ErrProjectNotFound
+	default:
+		return errors.New("task insert wrote no row")
+	}
+}
+
+// Each writer names its own statement so the guard test can run it alone.
+const (
+	createTaskSQL   = insertTaskSQL
+	createTaskTxSQL = insertTaskSQL
+)
+
 // CreateTask inserts a new task with all Phase A/B fields supported.
 // Hand-rolled INSERT (instead of sqlc CreateTask) so that branch_name, pr_url,
 // and commit_shas columns added in migration 000047 are included without
@@ -1058,11 +1090,6 @@ func (s *GTDStore) CreateTask(ctx context.Context, p gtd.CreateTaskParams) (*db.
 
 	// commit_shas stored as JSON TEXT in SQLite; always empty on creation.
 	const commitSHAsJSON = "[]"
-	const q = `INSERT INTO tasks
-		(id, workspace_id, project_id, title, description, priority,
-		 importance, context, assignee, due_date, kind,
-		 branch_name, pr_url, commit_shas, created_at, updated_at, area)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16)`
 	now := nowRFC3339()
 	var branchVal any
 	if p.BranchName != nil && *p.BranchName != "" {
@@ -1072,13 +1099,16 @@ func (s *GTDStore) CreateTask(ctx context.Context, p gtd.CreateTaskParams) (*db.
 	if p.PRUrl != nil && *p.PRUrl != "" {
 		prURLVal = *p.PRUrl
 	}
-	_, err := s.db.conn.ExecContext(ctx, q,
+	res, err := s.db.conn.ExecContext(ctx, createTaskSQL,
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.ProjectID),
 		p.Title, nullStringIfEmpty(p.Description), priority, importance,
 		nullStringIfEmpty(p.Context), nullStringIfEmpty(assignee), dueVal, kind,
 		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area))
 	if err != nil {
 		return nil, errWrap("CreateTask", err)
+	}
+	if err := taskInsertResult(res, p.ProjectID); err != nil {
+		return nil, err
 	}
 	return s.taskByID(ctx, id)
 }
@@ -1134,11 +1164,6 @@ func (s *GTDStore) CreateTaskTx(ctx context.Context, tx *sql.Tx, p gtd.CreateTas
 
 	// commit_shas stored as JSON TEXT in SQLite; always empty on creation.
 	const commitSHAsJSON = "[]"
-	const q = `INSERT INTO tasks
-		(id, workspace_id, project_id, title, description, priority,
-		 importance, context, assignee, due_date, kind,
-		 branch_name, pr_url, commit_shas, created_at, updated_at, area)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16)`
 	now := nowRFC3339()
 	var branchVal any
 	if p.BranchName != nil && *p.BranchName != "" {
@@ -1148,13 +1173,16 @@ func (s *GTDStore) CreateTaskTx(ctx context.Context, tx *sql.Tx, p gtd.CreateTas
 	if p.PRUrl != nil && *p.PRUrl != "" {
 		prURLVal = *p.PRUrl
 	}
-	_, err := tx.ExecContext(ctx, q,
+	res, err := tx.ExecContext(ctx, createTaskTxSQL,
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.ProjectID),
 		p.Title, nullStringIfEmpty(p.Description), priority, importance,
 		nullStringIfEmpty(p.Context), nullStringIfEmpty(assignee), dueVal, kind,
 		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area))
 	if err != nil {
 		return uuid.UUID{}, errWrap("CreateTaskTx", err)
+	}
+	if err := taskInsertResult(res, p.ProjectID); err != nil {
+		return uuid.UUID{}, err
 	}
 	return id, nil
 }
@@ -2202,6 +2230,30 @@ func mergeTaskPRFields(existing *db.Task, p gtd.UpdateTaskParams, m *mergedTaskF
 	}
 }
 
+const updateTaskSQL = `UPDATE tasks
+	SET title       = ?2,
+	    description = ?3,
+	    priority    = ?4,
+	    importance  = ?5,
+	    assignee    = ?6,
+	    due_date    = ?7,
+	    context     = ?8,
+	    status      = ?9,
+	    kind        = ?10,
+	    branch_name = ?11,
+	    pr_url      = ?12,
+	    commit_shas = CASE WHEN ?13 IS NOT NULL THEN json_insert(COALESCE(commit_shas, '[]'), '$[#]', ?13) ELSE commit_shas END,
+	    area        = COALESCE(?16, area),
+	    project_id  = CASE WHEN ?17 = 1 THEN ?18 ELSE project_id END,
+	    completed_at = CASE WHEN ?9 = 'completed'
+	        THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?14 END)
+	        ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
+	    updated_at  = ?14
+	WHERE id = ?1
+	  AND (?15 IS NULL OR workspace_id = ?15)
+	  AND (?17 <> 1 OR ?18 IS NULL OR EXISTS (
+	      SELECT 1 FROM projects WHERE id = ?18 AND (?15 IS NULL OR workspace_id = ?15)))` // [F1224-176][F1224-177]
+
 // UpdateTask performs a partial update of a task by ID. nil fields in p are
 // preserved from the existing row; no field is cleared by being nil. Several
 // *string fields, such as Description, Assignee, Context, BranchName and PRUrl,
@@ -2263,27 +2315,6 @@ func (s *GTDStore) UpdateTask(ctx context.Context, id uuid.UUID, p gtd.UpdateTas
 	// see mergeTaskPRFields' doc comment for why. ?13 is nil (SQL NULL) when
 	// the caller didn't pass AppendCommitSHA, in which case the CASE leaves
 	// commit_shas untouched entirely.
-	const q = `UPDATE tasks
-		SET title       = ?2,
-		    description = ?3,
-		    priority    = ?4,
-		    importance  = ?5,
-		    assignee    = ?6,
-		    due_date    = ?7,
-		    context     = ?8,
-		    status      = ?9,
-		    kind        = ?10,
-		    branch_name = ?11,
-		    pr_url      = ?12,
-		    commit_shas = CASE WHEN ?13 IS NOT NULL THEN json_insert(COALESCE(commit_shas, '[]'), '$[#]', ?13) ELSE commit_shas END,
-		    area        = COALESCE(?16, area),
-		    project_id  = CASE WHEN ?17 = 1 THEN ?18 ELSE project_id END,
-		    completed_at = CASE WHEN ?9 = 'completed'
-		        THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?14 END)
-		        ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
-		    updated_at  = ?14
-		WHERE id = ?1
-		  AND (?15 IS NULL OR workspace_id = ?15)`
 	// ?16 is SQL NULL unless this call sets area, so COALESCE keeps the stored
 	// value — see gtd.UpdateTaskParams.Area for why this is done in SQL.
 	// [F1011-13] ?17 is the integer 1 when this call sets or clears project_id and
@@ -2295,7 +2326,7 @@ func (s *GTDStore) UpdateTask(ctx context.Context, id uuid.UUID, p gtd.UpdateTas
 	}
 	now := nowRFC3339()
 	res, err := s.db.conn.ExecContext(
-		ctx, q,
+		ctx, updateTaskSQL,
 		id.String(), m.title, m.desc, m.priority, m.importance, m.assignee, m.dueDate, m.taskCtx, m.status, m.kind,
 		m.branchName, m.prURL, m.appendCommitSHA,
 		now, s.db.workspaceArg(), areaArg,
@@ -2306,7 +2337,14 @@ func (s *GTDStore) UpdateTask(ctx context.Context, id uuid.UUID, p gtd.UpdateTas
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
-		return nil, gtd.ErrNotFound
+		if p.Project == nil || p.Project.ID == nil {
+			return nil, gtd.ErrNotFound
+		}
+		// [F1224-177] 0 rows is either the task or the target project gone.
+		if _, err := s.taskByID(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, gtd.ErrProjectNotFound
 	}
 	return s.taskByID(ctx, id)
 }
