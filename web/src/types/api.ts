@@ -500,3 +500,8 @@ export interface LLMHealth {
   status: 'ok' | 'degraded' | 'impaired' | 'unknown' | 'unconfigured'
   providers: LLMProviderHealth[] | null
 }
+
+/** [F1224-166] Body of a successful DELETE. */
+export interface DeleteResponse {
+  deleted: boolean
+}

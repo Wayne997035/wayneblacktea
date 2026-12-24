@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { ProjectDetailPage } from './ProjectDetailPage'
@@ -15,15 +16,20 @@ vi.mock('../hooks/useTasks', () => ({
   useTasksByProject: (projectId: string, statusFilter: 'active' | 'all' = 'active') =>
     useTasksByProjectMock(projectId, statusFilter),
   useCompleteTask: (projectId?: string) => useCompleteTaskMock(projectId),
+  useDeleteTask: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 
 const useProjectMock = vi.fn()
-vi.mock('../hooks/useProjects', () => ({
+vi.mock('../hooks/useProjects', async (importOriginal) => ({
+  useDeleteProject: (await importOriginal<Record<string, unknown>>()).useDeleteProject,
   useProject: (id: string) => useProjectMock(id),
+  useCreateProject: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUpdateProject: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 
 const useDecisionsMock = vi.fn()
-vi.mock('../hooks/useDecisions', () => ({
+vi.mock('../hooks/useDecisions', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useDecisions: (projectId: string, opts?: { enabled?: boolean }) =>
     useDecisionsMock(projectId, opts),
 }))
@@ -147,5 +153,56 @@ describe('ProjectDetailPage', () => {
     expect(screen.queryByText('COMPLETED')).toBeNull()
     expect(screen.queryByLabelText('Project open tasks')).toBeNull()
     expect(screen.queryByLabelText('Project completed tasks')).toBeNull()
+  })
+})
+
+describe('ProjectDetailPage delete', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  // [F1224-167]
+  it('returns to list after delete', async () => {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        calls.push(`${method} ${url}`)
+        if (method === 'DELETE') return Promise.resolve(new Response('{"deleted":true}', { status: 200 }))
+        const body = url.endsWith('/api/projects/p1') ? JSON.stringify(sampleProject) : '[]'
+        return Promise.resolve(new Response(body, { status: 200 }))
+      }),
+    )
+    const actual = await vi.importActual<typeof import('../hooks/useProjects')>('../hooks/useProjects')
+    useProjectMock.mockImplementation(actual.useProject)
+    // Real decisions query too, so its invalidation re-renders the page as in the app.
+    const decisions = await vi.importActual<typeof import('../hooks/useDecisions')>('../hooks/useDecisions')
+    useDecisionsMock.mockImplementation(decisions.useDecisions)
+    const tasks = await vi.importActual<typeof import('../hooks/useTasks')>('../hooks/useTasks')
+    useTasksByProjectMock.mockImplementation(tasks.useTasksByProject)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/projects/p1']}>
+          <Routes>
+            <Route path="/projects/:id" element={<ProjectDetailPage />} />
+            <Route path="/gtd" element={<p>gtd list</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Edit project' }))
+    await user.click(screen.getByRole('button', { name: 'Delete project' }))
+
+    expect(await screen.findByText('gtd list')).toBeInTheDocument()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    const sent = calls.indexOf('DELETE /api/projects/p1')
+    expect(calls.slice(0, sent)).toContain('GET /api/projects/p1')
+    // Neither the project nor its tasks: both are 404 once it is deleted.
+    expect(calls.slice(sent + 1).filter((c) => c.includes('/api/projects/p1'))).toEqual([])
   })
 })

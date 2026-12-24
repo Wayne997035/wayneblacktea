@@ -32,12 +32,17 @@ export function ProjectDetailPage() {
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
   const [editModalOpen, setEditModalOpen] = useState(false)
 
-  const projectQuery = useProject(id)
+  // [F1224-167] navigate() lands as a low-priority transition, so another query
+  // can re-render this page first; a deleted project must not be asked for again.
+  const [deletedId, setDeletedId] = useState<string | null>(null)
+  const liveId = id === deletedId ? '' : id
+
+  const projectQuery = useProject(liveId)
   const goalsQuery = useGoals()
   // The project-detail page renders BOTH an "open" and a "completed" section,
   // so it MUST request all statuses. The default (`'active'`) stays in place
   // for GTD list pages — only this page opts in.
-  const tasksQuery = useTasksByProject(id, 'all')
+  const tasksQuery = useTasksByProject(liveId, 'all')
   const decisionsQuery = useDecisions(id)
   const completeTask = useCompleteTask(id)
 
@@ -247,6 +252,11 @@ export function ProjectDetailPage() {
           entity={project}
           goals={goals}
           onClose={() => setEditModalOpen(false)}
+          // [F1224-167] this page shows the project that no longer exists
+          onDeleted={() => {
+            setDeletedId(id)
+            navigate('/gtd', { replace: true })
+          }}
         />
       )}
     </div>

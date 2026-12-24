@@ -95,7 +95,10 @@
     "branch": "分支",
     "pullRequest": "Pull Request",
     "commits": "Commits",
-    "projectsTablistLabel": "專案狀態篩選"
+    "projectsTablistLabel": "專案狀態篩選",
+    "deleteTask": "刪除任務",
+    "deleteTaskConfirm": "確定要刪除任務「{{title}}」?無法在網頁上復原。",
+    "taskDeletedToast": "任務已刪除"
   },
   "project": {
     "back": "返回",
@@ -208,12 +211,14 @@
       "saveFailed": "儲存失敗，請重試。",
       "invalidInput": "部分欄位有誤。",
       "rateLimited": "請求過於頻繁，請稍後再試。",
-      "unsavedChanges": "確定要捨棄修改？"
+      "unsavedChanges": "確定要捨棄修改？",
+      "deleteFailed": "刪除失敗,請重試。"
     },
     "today": "今天",
     "tomorrow": "明天",
     "yesterday": "昨天",
-    "justNow": "剛剛"
+    "justNow": "剛剛",
+    "delete": "刪除"
   },
   "goals": {
     "modal": {
@@ -236,8 +241,12 @@
         "titleTooLong": "標題不可超過 200 個字元",
         "areaTooLong": "領域不可超過 80 個字元",
         "descriptionTooLong": "描述不可超過 2000 個字元",
-        "dateInvalid": "無效的日期"
-      }
+        "dateInvalid": "無效的日期",
+        "hasProjects": "這個目標底下還有專案,請先把專案改掛其他目標(或清除關聯)再刪。"
+      },
+      "delete": "刪除目標",
+      "deleteConfirm": "確定要刪除目標「{{title}}」?無法在網頁上復原。",
+      "deletedToast": "目標已刪除"
     },
     "status": {
       "active": "進行中",
@@ -279,8 +288,12 @@
         "nameTooLong": "Slug 不可超過 64 個字元",
         "nameExists": "已有同名 Slug 的專案",
         "areaTooLong": "領域不可超過 80 個字元",
-        "descriptionTooLong": "描述不可超過 2000 個字元"
-      }
+        "descriptionTooLong": "描述不可超過 2000 個字元",
+        "hasTasks": "這個專案底下還有任務(含已完成),請先刪除任務;若只是結束專案,請把狀態改為封存。"
+      },
+      "delete": "刪除專案",
+      "deleteConfirm": "確定要刪除專案「{{title}}」?無法在網頁上復原。",
+      "deletedToast": "專案已刪除"
     },
     "card": {
       "updated": "更新於 {{time}}"

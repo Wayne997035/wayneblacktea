@@ -7,6 +7,8 @@ import { StatusBadge } from '../ui/StatusBadge'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { ImportanceBadge } from './ImportanceBadge'
 import { useDecisions } from '../../hooks/useDecisions'
+import { useDeleteTask } from '../../hooks/useTasks'
+import { useToastStore } from '../../stores/toastStore'
 import { safeHref } from '../../lib/safeHref'
 import type { Task, Project, ProjectStatus } from '../../types/api'
 
@@ -121,6 +123,23 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
   const isCompleted = task.status === 'completed'
   const panelId = `task-detail-${task.id}`
   const importance = task.importance ?? toImportance(task.priority)
+  const deleteTask = useDeleteTask()
+  const addToast = useToastStore((s) => s.addToast)
+
+  // [F1224-168] mutateAsync, not mutate callbacks: the row unmounts when the list refetches.
+  async function handleDelete() {
+    if (!window.confirm(t('gtd.deleteTaskConfirm', { title: task.title }))) return
+    try {
+      await deleteTask.mutateAsync(task.id)
+      addToast({ type: 'success', message: t('gtd.taskDeletedToast') })
+    } catch (err) {
+      const rateLimited = err instanceof Error && err.message.startsWith('429')
+      addToast({
+        type: 'error',
+        message: t(rateLimited ? 'common.errors.rateLimited' : 'common.errors.deleteFailed'),
+      })
+    }
+  }
 
   function handleRowKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -333,6 +352,26 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
           {task.project_id && (
             <RecentDecisions projectId={task.project_id} isExpanded={expanded} />
           )}
+
+          {/* [F1224-168] In the panel, outside the clickable row, so it cannot toggle it */}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => { void handleDelete() }}
+              disabled={deleteTask.isPending}
+              className="px-3 rounded-md text-body-sm"
+              style={{
+                minHeight: '44px',
+                color: 'var(--color-error)',
+                background: 'transparent',
+                border: 'none',
+                cursor: deleteTask.isPending ? 'not-allowed' : 'pointer',
+                opacity: deleteTask.isPending ? 0.6 : 1,
+              }}
+            >
+              {t('gtd.deleteTask')}
+            </button>
+          </div>
         </section>
       )}
 

@@ -95,7 +95,10 @@
     "branch": "Branch",
     "pullRequest": "Pull Request",
     "commits": "Commits",
-    "projectsTablistLabel": "Project status filter"
+    "projectsTablistLabel": "Project status filter",
+    "deleteTask": "Delete task",
+    "deleteTaskConfirm": "Delete the task \"{{title}}\"? This cannot be undone on the web.",
+    "taskDeletedToast": "Task deleted"
   },
   "project": {
     "back": "Back",
@@ -208,12 +211,14 @@
       "saveFailed": "Could not save. Try again.",
       "invalidInput": "Some fields are invalid.",
       "rateLimited": "Too many requests. Try again in a moment.",
-      "unsavedChanges": "Discard your changes?"
+      "unsavedChanges": "Discard your changes?",
+      "deleteFailed": "Could not delete. Try again."
     },
     "today": "Today",
     "tomorrow": "Tomorrow",
     "yesterday": "Yesterday",
-    "justNow": "just now"
+    "justNow": "just now",
+    "delete": "Delete"
   },
   "goals": {
     "modal": {
@@ -236,8 +241,12 @@
         "titleTooLong": "Title must be 200 characters or fewer",
         "areaTooLong": "Area must be 80 characters or fewer",
         "descriptionTooLong": "Description must be 2000 characters or fewer",
-        "dateInvalid": "Invalid date"
-      }
+        "dateInvalid": "Invalid date",
+        "hasProjects": "This goal still has projects. Move them to another goal (or clear the link) before deleting it."
+      },
+      "delete": "Delete goal",
+      "deleteConfirm": "Delete the goal \"{{title}}\"? This cannot be undone on the web.",
+      "deletedToast": "Goal deleted"
     },
     "status": {
       "active": "Active",
@@ -279,8 +288,12 @@
         "nameTooLong": "Slug must be 64 characters or fewer",
         "nameExists": "A project with this slug already exists",
         "areaTooLong": "Area must be 80 characters or fewer",
-        "descriptionTooLong": "Description must be 2000 characters or fewer"
-      }
+        "descriptionTooLong": "Description must be 2000 characters or fewer",
+        "hasTasks": "This project still has tasks (including completed ones). Delete the tasks first; to only close the project, set its status to archived."
+      },
+      "delete": "Delete project",
+      "deleteConfirm": "Delete the project \"{{title}}\"? This cannot be undone on the web.",
+      "deletedToast": "Project deleted"
     },
     "card": {
       "updated": "Updated {{time}}"
