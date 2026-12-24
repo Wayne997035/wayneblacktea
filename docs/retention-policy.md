@@ -7,10 +7,11 @@ As of the `chore/scheduler-prune-factory` refactor (commit `501969e`), the daily
 TTL-prune jobs tagged `PrunerSpec{...}` below run through one shared registry —
 `Scheduler.WithPruner` / `runPrune` (`internal/scheduler/scheduler.go`) —
 instead of one bespoke method per table; each row's retention/schedule values
-now live in that table's `PrunerSpec` literal in `cmd/server/main.go`: in
-`wireScheduler`, or in `pgPrunerSpecs` for the Postgres-only jobs. References
-below name the function rather than a line number, because line numbers drift
-with every edit to `main.go`.
+now live in that table's `PrunerSpec` literal under `cmd/server`: in
+`storePrunerSpecs` (`scheduler_jobs.go`), or in `wireScheduler` and
+`pgPrunerSpecs` (both `main.go`) for `discipline_event_m8` and the
+Postgres-only jobs. References below name the function rather than a line
+number, because line numbers drift with every edit to those files.
 
 | Table | TTL | Enforcement |
 |-------|-----|-------------|
@@ -21,15 +22,15 @@ with every edit to `main.go`.
 | `knowledge_items` | Ebbinghaus decay, low-importance rows only | `decay.Pruner` daily decay job |
 | `concepts` | Ebbinghaus decay, low-importance rows only | `decay.Pruner` daily decay job |
 | `memory_atoms` | 90 days for low-value atoms | `decay.Pruner` via atom store pruning |
-| `session_handoffs`[^3] | Open (unresolved) rows kept forever; resolved rows pruned after 365 days (`PrunerSpec{Name:"session_handoff"}` in `wireScheduler`) | `resolve_handoff` / auto-handoff lifecycle; `scheduler.runPrune`, job `daily-session_handoff-prune` at 04:45 Asia/Taipei |
-| `outcomes` + `evaluations` | 90 days (`PrunerSpec{Name:"outcome"}` in `wireScheduler`) | `scheduler.runPrune`, job `daily-outcome-prune` at 03:30 Asia/Taipei |
-| `reflections` | 180 days (`PrunerSpec{Name:"reflection"}` in `wireScheduler`) | `scheduler.runPrune`, job `daily-reflection-prune` at 03:45 Asia/Taipei |
-| `behavior_rules`[^1] | 365 days (`PrunerSpec{Name:"behavior_rule"}` in `wireScheduler`) | `scheduler.runPrune`, job `daily-behavior_rule-prune` at 04:00 Asia/Taipei |
+| `session_handoffs`[^3] | Open (unresolved) rows kept forever; resolved rows pruned after 365 days (`PrunerSpec{Name:"session_handoff"}` in `storePrunerSpecs`) | `resolve_handoff` / auto-handoff lifecycle; `scheduler.runPrune`, job `daily-session_handoff-prune` at 04:45 Asia/Taipei |
+| `outcomes` + `evaluations` | 90 days (`PrunerSpec{Name:"outcome"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-outcome-prune` at 03:30 Asia/Taipei |
+| `reflections` | 180 days (`PrunerSpec{Name:"reflection"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-reflection-prune` at 03:45 Asia/Taipei |
+| `behavior_rules`[^1] | 365 days (`PrunerSpec{Name:"behavior_rule"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-behavior_rule-prune` at 04:00 Asia/Taipei |
 | `discipline_events_m8` | 90 days (`PrunerSpec{Name:"discipline_event_m8"}` in `wireScheduler`) | `scheduler.runPrune`, job `daily-discipline_event_m8-prune` at 03:50 Asia/Taipei |
 | `ai_cost_ledger`[^2] | 30 days (`PrunerSpec{Name:"ai_cost_ledger"}` in `pgPrunerSpecs`) | `scheduler.runPrune`, job `daily-ai_cost_ledger-prune` at 04:15 Asia/Taipei |
-| `work_session_evidence` | 90 days (`PrunerSpec{Name:"work_session_evidence"}` in `wireScheduler`) | `scheduler.runPrune`, job `daily-work_session_evidence-prune` at 04:20 Asia/Taipei |
-| `activity_log` | 365 days (`PrunerSpec{Name:"activity_log"}` in `wireScheduler`) | `scheduler.runPrune`, job `daily-activity_log-prune` at 04:35 Asia/Taipei |
-| `project_status_snapshots`[^4] | 180 days (`PrunerSpec{Name:"project_status_snapshot"}` in `wireScheduler`) | `scheduler.runPrune`, job `daily-project_status_snapshot-prune` at 04:40 Asia/Taipei |
+| `work_session_evidence` | 90 days (`PrunerSpec{Name:"work_session_evidence"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-work_session_evidence-prune` at 04:20 Asia/Taipei |
+| `activity_log` | 365 days (`PrunerSpec{Name:"activity_log"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-activity_log-prune` at 04:35 Asia/Taipei |
+| `project_status_snapshots`[^4] | 180 days (`PrunerSpec{Name:"project_status_snapshot"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-project_status_snapshot-prune` at 04:40 Asia/Taipei |
 | `runtime_runs` + `runtime_turns` + `trace_spans`[^5] | 30 days by `started_at` (`PrunerSpec{Name:"runtime_run"}` in `pgPrunerSpecs`) | `scheduler.runPrune`, job `daily-runtime_run-prune` at 04:55 Asia/Taipei |
 
 Decisions are intentionally excluded from decay pruning.

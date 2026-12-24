@@ -28,7 +28,6 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decay"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/discord"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/discordbot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	mcpsrv "github.com/Wayne997035/wayneblacktea/v2/internal/mcp"
@@ -76,48 +75,13 @@ func run() error {
 		return fmt.Errorf("resolving storage backend: %w", err)
 	}
 	log.Printf("storage backend: %s", backend)
-	apiKey := os.Getenv("API_KEY")
-	if err := validateAPIKey(apiKey); err != nil {
-		return err
-	}
-	if env := os.Getenv("RAILWAY_ENVIRONMENT"); env != "" && os.Getenv("APP_ENV") == "" {
-		// Secure-by-default: Railway's RAILWAY_ENVIRONMENT is authoritative on
-		// Railway-hosted deploys. Inheriting APP_ENV avoids cookie Secure flag
-		// being off in production when operator forgets to set APP_ENV
-		// explicitly. Set APP_ENV manually to override (e.g. staging-on-Railway).
-		if err := os.Setenv("APP_ENV", env); err != nil {
-			log.Printf("WARNING: failed to inherit APP_ENV from RAILWAY_ENVIRONMENT=%q: %v", env, err)
-		} else {
-			log.Printf("INFO: APP_ENV inherited from RAILWAY_ENVIRONMENT=%q (set APP_ENV explicitly to override)", env)
-		}
-	}
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8420"
-	}
-	allowedOrigins, err := resolveAllowedOrigins(port)
+	apiKey, port, allowedOrigins, err := resolveServerEnv()
 	if err != nil {
 		return err
 	}
 
-	// Auto-migrate is the server's responsibility, not the MCP stdio client's.
-	// MCP stdio (`wbt mcp`) intentionally skips migration: short-lived stdio
-	// processes that die mid-`pg_advisory_lock` leak the migration lock and
-	// stall every subsequent boot. Migration runs here so the long-lived
-	// server owns lock acquisition + release. Set WBT_AUTO_MIGRATE=false to
-	// disable (e.g. CI). SQLite skips migrations (schema.sql handles it).
-	//
-	// 2-minute ceiling on lock acquisition: if Aiven is unreachable or another
-	// process holds the migration lock, fail-closed at startup instead of
-	// hanging indefinitely. golang-migrate's pgx/v5 driver honours context
-	// cancellation on the advisory_lock query.
-	if backend == storage.BackendPostgres {
-		migrateCtx, migrateCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		err := storage.RunMigrations(migrateCtx, os.Getenv("DATABASE_URL"))
-		migrateCancel()
-		if err != nil {
-			return fmt.Errorf("auto-migrate: %w", err)
-		}
+	if err := migrateIfPostgres(backend); err != nil {
+		return err
 	}
 
 	// --- Stores ---------------------------------------------------------
@@ -173,40 +137,7 @@ func run() error {
 		return err
 	}
 	e.IPExtractor = ipExtractor
-	e.Use(echolog.RequestLoggerWithConfig(echolog.RequestLoggerConfig{
-		LogMethod: true, LogURI: true, LogStatus: true,
-		LogLatency: true, LogHost: true, LogError: true,
-		LogValuesFunc: func(c echo.Context, v echolog.RequestLoggerValues) error {
-			if v.URI == "/health" {
-				return nil
-			}
-			fmt.Fprintf(os.Stdout, "INFO REQUEST method=%s uri=%s status=%d latency=%s host=%s\n",
-				v.Method, v.URI, v.Status, v.Latency, v.Host)
-			return nil
-		},
-	}))
-	e.Use(echolog.Recover())
-	e.Use(echolog.BodyLimit("1M"))
-	e.Use(apimw.CORSMiddleware(allowedOrigins))
-	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			c.Response().Header().Set("Content-Security-Policy",
-				"default-src 'self'; "+
-					"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "+
-					"font-src 'self' https://fonts.gstatic.com; "+
-					"script-src 'self'; "+
-					"connect-src 'self'; "+
-					"img-src 'self' data:; "+
-					"frame-ancestors 'none'")
-			c.Response().Header().Set("X-Frame-Options", "DENY")
-			c.Response().Header().Set("X-Content-Type-Options", "nosniff")
-			c.Response().Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-			if os.Getenv("APP_ENV") == "production" {
-				c.Response().Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-			}
-			return next(c)
-		}
-	})
+	useGlobalMiddleware(e, allowedOrigins)
 
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
@@ -1145,9 +1076,10 @@ func wireHandlers(
 // behavior governance, atom consolidation/bridge, cognitive jobs). Daily
 // TTL-prune jobs share one registry loop (scheduler.WithPruner); adding a new
 // observability table's retention job is a single PrunerSpec value, not a new
-// interface/method/exec block. Retention and hour/minute values below are
-// unchanged from the pre-refactor per-table With*Pruner constants. The
-// returned scheduler is not started — the caller runs Start()/defer Stop().
+// interface/method/exec block. Retention and hour/minute values (here and in
+// storePrunerSpecs) are unchanged from the pre-refactor per-table With*Pruner
+// constants. The returned scheduler is not started — the caller runs
+// Start()/defer Stop().
 func wireScheduler(
 	stores storage.ServerStores,
 	aiw aiWiring,
@@ -1170,202 +1102,12 @@ func wireScheduler(
 	if err != nil {
 		return nil, fmt.Errorf("creating scheduler: %w", err)
 	}
-	if candidateStore != nil {
-		// 30-day TTL, 23:00 Asia/Taipei.
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "candidate",
-			Store:     scheduler.NewCandidatePrunerAdapter(candidateStore),
-			Retention: 30 * 24 * time.Hour,
-			Hour:      23,
-			Minute:    0,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring candidate pruner: %w", err)
+	for _, spec := range storePrunerSpecs(stores, snapStore, candidateStore, mergedPRsStore) {
+		if err := sched.WithPruner(spec); err != nil {
+			return nil, fmt.Errorf("wiring %s pruner: %w", spec.Name, err)
 		}
 	}
-	if mergedPRsStore != nil {
-		// 30-day TTL, 03:00 Asia/Taipei — keeps it inside the existing 03:00
-		// pending_proposals cluster instead of growing the 23:00 cluster,
-		// avoiding multiple concurrent DELETEs against large tables.
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "merged_prs_observed",
-			Store:     scheduler.NewMergedPRsPrunerAdapter(mergedPRsStore),
-			Retention: 30 * 24 * time.Hour,
-			Hour:      3,
-			Minute:    0,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring merged_prs_observed pruner: %w", err)
-		}
-	}
-	// Wire outcome pruner — Postgres only (outcomes table requires pgx pool;
-	// SQLite local dev has no growth concern requiring scheduled TTL).
-	// 90-day TTL, 03:30 — avoids overlap with the 03:00 pending_proposals +
-	// merged_prs cluster.
-	if stores.PgxPool() != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "outcome",
-			Store:     stores.Outcome(),
-			Retention: 90 * 24 * time.Hour,
-			Hour:      3,
-			Minute:    30,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring outcome pruner: %w", err)
-		}
-	}
-	// Wire reflection pruner (both backends; reflections accumulate on weekly
-	// Saturday cron + per-cycle generate_reflection; 180-day TTL per §1.3).
-	// 03:45 avoids overlap with the 03:00/03:30 pending_proposals/outcome cluster.
-	if stores.Reflection() != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "reflection",
-			Store:     stores.Reflection(),
-			Retention: 180 * 24 * time.Hour,
-			Hour:      3,
-			Minute:    45,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring reflection pruner: %w", err)
-		}
-	}
-	// Wire behavior rule pruner (both backends; 365-day TTL for rejected/deprecated
-	// rows; active/proposed rows never auto-pruned).
-	// 04:00 is distinct from the 03:00/03:30/03:45 cluster to avoid gocron
-	// singleton-mode reschedule interference under slow DB conditions.
-	if stores.BehaviorRule() != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "behavior_rule",
-			Store:     stores.BehaviorRule(),
-			Retention: 365 * 24 * time.Hour,
-			Hour:      4,
-			Minute:    0,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring behavior rule pruner: %w", err)
-		}
-	}
-	// Wire work_session_evidence pruner (both backends; 90-day TTL,
-	// wbt-2.0 P2.4). 04:20 avoids overlap
-	// with the 03:00-04:15 prune cluster (outcome 03:30, reflection 03:45,
-	// discipline-event-m8 03:50, behavior-rule 04:00, ai-cost-ledger 04:15)
-	// and the 04:15/04:30 weekly/daily atom jobs.
-	if stores.WorkSession() != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "work_session_evidence",
-			Store:     stores.WorkSession(),
-			Retention: 90 * 24 * time.Hour,
-			Hour:      4,
-			Minute:    20,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring work_session_evidence pruner: %w", err)
-		}
-	}
-	// Wire activity_log pruner (both backends; 365-day TTL). 04:35 avoids
-	// the 03:00-04:30 prune
-	// cluster (pending-proposals/merged-prs 03:00, outcome 03:30, reflection
-	// 03:45, discipline-event-m8 03:50, behavior-rule 04:00, ai-cost-ledger
-	// 04:15, work-session-evidence 04:20, atom-consolidation 04:30).
-	if stores.GTD() != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "activity_log",
-			Store:     stores.GTD(),
-			Retention: 365 * 24 * time.Hour,
-			Hour:      4,
-			Minute:    35,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring activity_log pruner: %w", err)
-		}
-	}
-	// Wire project_status_snapshots pruner (Postgres only — snapStore is nil
-	// under SQLite or when CLAUDE_API_KEY is unset; see buildSnapshotDeps).
-	// 180-day TTL.
-	if snapStore != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "project_status_snapshot",
-			Store:     snapStore,
-			Retention: 180 * 24 * time.Hour,
-			Hour:      4,
-			Minute:    40,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring project_status_snapshots pruner: %w", err)
-		}
-	}
-	// Wire session_handoffs pruner (both backends; 365-day TTL for resolved
-	// handoffs; open handoffs never pruned).
-	if stores.Session() != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "session_handoff",
-			Store:     stores.Session(),
-			Retention: 365 * 24 * time.Hour,
-			Hour:      4,
-			Minute:    45,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring session_handoffs pruner: %w", err)
-		}
-	}
-	// [F191-08] Wire deletion_tombstones pruner (both backends; 30-day TTL,
-	// decision 17a1086b). 04:50 avoids the 03:00-04:45 prune cluster
-	// documented on the pruners above.
-	if gtdStore := stores.GTD(); gtdStore != nil {
-		if err := sched.WithPruner(scheduler.PrunerSpec{
-			Name:      "deletion_tombstones",
-			Store:     scheduler.NewDeletionTombstonePrunerAdapter(gtdStore),
-			Retention: gtd.DeletionTombstoneRetention,
-			Hour:      4,
-			Minute:    50,
-		}); err != nil {
-			return nil, fmt.Errorf("wiring deletion_tombstones pruner: %w", err)
-		}
-	}
-	// Wire behavior governance weekly job (Wednesday 04:15 Asia/Taipei). Applies
-	// outcome→rule confidence updates and auto-deprecates stale low-confidence rules.
-	// Startup-fatal if it errors (registering a gocron job should not fail in practice).
-	if err := sched.WithBehaviorGovernance(stores.Outcome(), stores.BehaviorRule(), stores.WorkspaceID()); err != nil {
-		return nil, fmt.Errorf("wiring behavior governance: %w", err)
-	}
-	// Wire Memory-9 atom consolidation (daily 04:30 Asia/Taipei). Skipped when
-	// CLAUDE_API_KEY is absent (atomizer nil) or atom store unavailable. Both
-	// conditions are nil-safe inside WithAtomConsolidator.
-	if atomizer := ai.NewAtomizer(); atomizer != nil {
-		atomizer.WithCostRecorder(aiw.costRecorder, stores.WorkspaceID())
-		if err := sched.WithAtomConsolidator(scheduler.NewAtomConsolidDeps(stores.Atom(), atomizer, stores.WorkspaceID())); err != nil {
-			return nil, fmt.Errorf("wiring atom consolidator: %w", err)
-		}
-	}
-	// Wire atom-bridge weekly job (Saturday 04:15 Asia/Taipei). Promotes
-	// consolidated atoms into pending knowledge proposals. Skipped when atom
-	// or proposal store is unavailable; nil-safe inside WithAtomBridge.
-	if stores.Atom() != nil && stores.Proposal() != nil {
-		if err := sched.WithAtomBridge(scheduler.NewAtomBridgeDeps(stores.Atom(), stores.Proposal(), stores.WorkspaceID())); err != nil {
-			return nil, fmt.Errorf("wiring atom bridge: %w", err)
-		}
-	}
-	// Wire Memory-7 cognitive jobs. All 6 jobs are nil-safe: if the stores are
-	// absent (missing CLAUDE_API_KEY, etc.) each job logs an info-level skip
-	// and returns without error. Jobs 2/3/4/5 (stuck_task_detection,
-	// decision_outcome_review, knowledge_to_skill_candidate,
-	// proposal_cleanup) have SQLite parity via a narrow adapter (GTD decision
-	// G4, 6ea0b014) — cognitiveSQLite stays a true nil interface (not a
-	// typed-nil pointer boxed into a non-nil interface) when the backend is
-	// Postgres, so the jobs' `deps.sqlite != nil` checks behave correctly.
-	var cognitiveSQLite scheduler.CognitiveSQLiteStore
-	if sqliteDB := stores.SqliteDB(); sqliteDB != nil {
-		cognitiveSQLite = wbtsqlite.NewCognitiveJobsStore(sqliteDB)
-	}
-	if err := sched.WithCognitiveDeps(scheduler.NewCognitiveDeps(
-		stores.Reflection(),
-		stores.GTD(),
-		stores.Proposal(),
-		stores.WorkspaceID(),
-		cognitiveSQLite,
-	)); err != nil {
-		return nil, fmt.Errorf("wiring cognitive deps: %w", err)
-	}
-	// Wire the SQLite-only counterpart to daily-pending-proposals-prune (GTD
-	// 80cf80b6 — PR #152 2nd-army finding). Extracted to its own function
-	// (rather than inlined here) purely to keep wireScheduler's cyclomatic
-	// complexity from growing further — wireScheduler was already over the
-	// gocyclo threshold before this PR; this extraction keeps this PR's own
-	// contribution net-zero on that metric rather than adding to a
-	// pre-existing, out-of-scope debt. Mirrors the buildKnowledgeConsolidDeps
-	// extraction precedent in internal/scheduler/scheduler.go.
-	if err := wirePendingProposalsPruneSQLite(sched, stores); err != nil {
+	if err := registerSchedulerJobs(sched, stores, aiw); err != nil {
 		return nil, err
 	}
 	// Wire discipline_events_m8 pruner — both backends, 90-day TTL per §1.3.
@@ -1481,7 +1223,7 @@ func registerLLMStatusRoute(r routeRegistrar, h *handler.LLMHealthHandler) {
 // Postgres registration. pendingProposalsPruneSQLite stays a true nil
 // interface (not a typed-nil pointer boxed into a non-nil interface) when
 // the backend is Postgres, matching the cognitiveSQLite pattern in
-// wireScheduler.
+// registerSchedulerJobs.
 func wirePendingProposalsPruneSQLite(sched *scheduler.Scheduler, stores storage.ServerStores) error {
 	var pendingProposalsPruneSQLite scheduler.PendingProposalsPruneStore
 	if sqliteDB := stores.SqliteDB(); sqliteDB != nil {
