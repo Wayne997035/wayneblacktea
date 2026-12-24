@@ -392,7 +392,11 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stoppedLocked() {
-		s.dropRunLocked()
+		proposal := keptProposal(status, run)
+		if proposal {
+			s.appendTurnLocked(text, answerVersion{text: run.FinalOutput, proposal: true}) // [F1224-500]
+		}
+		s.dropRunLocked(run, proposal)
 		return
 	}
 	s.logUnanswered(status, code, run, err)
@@ -402,7 +406,7 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 		turnID := s.appendTurnLocked(text, answerVersion{text: run.FinalOutput, proposal: proposed(run)})
 		p[fieldTurnID], p[fieldVersion] = turnID.String(), 1
 		p[fieldCanReanswer] = s.canRetry && !proposed(run)
-		s.sent = &sentAnswer{turnID: turnID, version: 1} // [F1224-499]
+		s.sent = &sentAnswer{turnID: turnID, version: 1, runID: run.ID, proposal: proposed(run)} // [F1224-499]
 	}
 	s.recordRunLocked(status, run)
 	s.checkpointLocked() // before the result, so what was seen can be resumed
@@ -418,7 +422,11 @@ func (s *Session) finishRetry(id uuid.UUID, rawID string, run runtime.Run, err e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stoppedLocked() {
-		s.dropRunLocked()
+		proposal := keptProposal(status, run)
+		if proposal {
+			s.pinLocked(id, run.FinalOutput) // no second version [F1224-500]
+		}
+		s.dropRunLocked(run, proposal)
 		return
 	}
 	s.logUnanswered(status, code, run, err)
@@ -428,7 +436,7 @@ func (s *Session) finishRetry(id uuid.UUID, rawID string, run runtime.Run, err e
 	if status == string(runtime.StatusCompleted) &&
 		s.addVersionLocked(id, answerVersion{text: run.FinalOutput, proposal: proposed(run)}) {
 		p[fieldVersion] = 2
-		s.sent = &sentAnswer{turnID: id, version: 2} // [F1224-499]
+		s.sent = &sentAnswer{turnID: id, version: 2, runID: run.ID, proposal: proposed(run)} // [F1224-499]
 	}
 	s.recordRunLocked(status, run)
 	s.checkpointLocked()

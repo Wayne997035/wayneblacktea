@@ -5,6 +5,8 @@ package presence
 
 import (
 	"context"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
@@ -500,4 +503,146 @@ func raceStop(t *testing.T, conn *websocket.Conn, h *held) {
 		return
 	}
 	t.Fatal("no answer to the stop")
+}
+
+// proposalRun is a run that ended with a write waiting for the user.
+func proposalRun() runtime.Run {
+	return answerRun("proposed", "m", runtime.FinishReasonApprovalRequired)
+}
+
+// [F1224-500] A stopped run that had already proposed a write keeps the card:
+// the question and the proposal sentence stay in the history.
+func TestPresenceInterrupt_KeepsProposal(t *testing.T) {
+	h := newHeld()
+	starter := &scripted{fn: func(ctx context.Context, n int) (runtime.Run, error) {
+		if n > 1 {
+			return completedRun("a2", 1), nil
+		}
+		return h.deaf(ctx, proposalRun())
+	}}
+	env := newEnv(t, Config{Starter: starter})
+	conn, _ := env.mustConnect()
+
+	startRun(t, conn, h, func() { sendText(t, conn, "q1") })
+	stopDeaf(t, conn, h, true)
+	ask(t, conn, "q2")
+	wantHistory(t, starter.history(2), userMsg("q1"), botMsg("proposed"))
+}
+
+// [F1224-500] A stopped re-answer that had proposed adds no version, keeps the
+// sentence for the model and blocks re-answering here and before.
+func TestPresenceInterrupt_RetryProposalPinned(t *testing.T) {
+	h := newHeld()
+	normal := &recorder{fn: echoAnswers}
+	strong := &scripted{fn: func(ctx context.Context, _ int) (runtime.Run, error) {
+		return h.deaf(ctx, proposalRun())
+	}}
+	env := newEnv(t, Config{Starter: normal, Retry: strong})
+	conn, _ := env.mustConnect()
+	first := ask(t, conn, "q0").str("turn_id")
+	id := ask(t, conn, "q1").str("turn_id")
+
+	startRun(t, conn, h, func() { sendRetry(t, conn, id) })
+	stopDeaf(t, conn, h, true)
+	refused(t, conn, id, errCodeReanswerUnavailable)
+	refused(t, conn, first, errCodeReanswerUnavailable)
+	ask(t, conn, "q2")
+	wantHistory(t, normal.history(3),
+		userMsg("q0"), botMsg("a1"), userMsg("q1"), botMsg("a2"), botMsg("proposed"))
+}
+
+// [F1224-500] A proposal already sent is not taken back; a re-answer still
+// falls back to the first answer.
+func TestPresenceInterrupt_KeepsSentProposal(t *testing.T) {
+	t.Run("a turn", func(t *testing.T) {
+		rec := &recorder{fn: func(int, []runtime.ChatMessage) (runtime.Run, error) { return proposalRun(), nil }}
+		env := newEnv(t, Config{Starter: rec})
+		conn, _ := env.mustConnect()
+		ask(t, conn, "q1")
+		sendInterrupt(t, conn)
+		wantAck(t, conn, "none", true)
+		sendInterrupt(t, conn)
+		wantAck(t, conn, "none", false)
+		ask(t, conn, "q2")
+		wantHistory(t, rec.history(2), userMsg("q1"), botMsg("proposed"))
+	})
+	t.Run("a re-answer", func(t *testing.T) {
+		normal := &recorder{fn: echoAnswers}
+		strong := &recorder{fn: func(int, []runtime.ChatMessage) (runtime.Run, error) { return proposalRun(), nil }}
+		env := newEnv(t, Config{Starter: normal, Retry: strong})
+		conn, _ := env.mustConnect()
+		id := ask(t, conn, "q1").str("turn_id")
+		retryTurn(t, conn, id)
+		sendInterrupt(t, conn)
+		wantAck(t, conn, "none", true)
+		refused(t, conn, id, errCodeReanswerUnavailable)
+		ask(t, conn, "q2")
+		wantHistory(t, normal.history(2), userMsg("q1"), botMsg("a1"), botMsg("proposed"))
+	})
+}
+
+// [F1224-501] Once the stop is answered, the stored summary has no stopped turn
+// (a proposal aside) and the run is recorded as cancelled.
+func TestRecovery_InterruptedTurnNotSummarised(t *testing.T) {
+	cases := []struct {
+		name     string
+		sentFull bool // the result is read before the stop
+		proposal bool
+		outcome  string
+	}{
+		{name: "stopped during the run", outcome: "cancelled"},
+		{name: "stopped after the result", sentFull: true, outcome: "retracted"},
+		{name: "stopped after a proposal", sentFull: true, proposal: true, outcome: "none"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHeld()
+			starter := &scripted{fn: func(ctx context.Context, n int) (runtime.Run, error) {
+				switch {
+				case n == 1:
+					return completedRun("a0", 1), nil
+				case !tc.sentFull:
+					return h.stoppable(ctx)
+				case tc.proposal:
+					return proposalRun(), nil
+				default:
+					return completedRun("a1", 1), nil
+				}
+			}}
+			st := &hookStore{Store: newStore(t)}
+			st.set(nil, delay(50*time.Millisecond), nil) // an answer sent early reads a stale row
+			env := newEnv(t, Config{Starter: starter, Store: st})
+			conn, id := env.mustConnect()
+			ask(t, conn, "q0")
+
+			if tc.sentFull {
+				ask(t, conn, "q1")
+				sendInterrupt(t, conn)
+			} else {
+				startRun(t, conn, h, func() { sendText(t, conn, "q1") })
+				sendInterrupt(t, conn)
+				wantState(t, conn, StateReady)
+			}
+			wantAck(t, conn, tc.outcome, tc.proposal)
+			got, ok := row(t, st.Store, id)
+			if !ok {
+				t.Fatal("no row")
+			}
+
+			want := []store.Turn{{User: "q0", Assistant: "a0"}}
+			if tc.proposal {
+				want = append(want, store.Turn{User: "q1", Proposal: "proposed"})
+			}
+			if !reflect.DeepEqual(got.Turns, want) {
+				t.Errorf("turns = %+v, want %+v", got.Turns, want)
+			}
+			var statuses []string
+			for _, r := range got.Runs {
+				statuses = append(statuses, r.Status)
+			}
+			if !slices.Equal(statuses, []string{"completed", "cancelled"}) {
+				t.Errorf("recent runs = %q, want completed then cancelled", statuses)
+			}
+		})
+	}
 }
