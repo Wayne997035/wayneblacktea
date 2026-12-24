@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { createSpeaker } from './speaker'
 import { useVoiceCapture } from './useVoiceCapture'
@@ -19,6 +19,9 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
   const zh = i18n.language.startsWith('zh')
   // one speaker per visit to the page
   const [speaker] = useState(() => createSpeaker(window.speechSynthesis))
+  // [F1224-516] about reading aloud; "no voice" is said once per visit
+  const [notice, setNotice] = useState<'noVoice' | 'speakFailed' | null>(null)
+  const saidNoVoice = useRef(false)
 
   const capture = useVoiceCapture({
     lang: zh ? 'zh' : 'en',
@@ -46,6 +49,7 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
 
   // [F1224-510]
   const toggle = () => {
+    setNotice(null)
     if (capture.listening) {
       capture.stop()
       speaker.stop()
@@ -60,7 +64,14 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
   const read = (text: string, proposal: boolean) => {
     // [F1224-515] only answers that arrive while voice mode is on
     if (!capture.listening) return
-    void speaker.speak(proposal ? t('approvals.chatProposed') : text, zh ? 'zh-TW' : 'en-US')
+    void speaker.speak(proposal ? t('approvals.chatProposed') : text, zh ? 'zh-TW' : 'en-US').then((result) => {
+      if (result === 'done') setNotice(null)
+      else if (result === 'failed') setNotice('speakFailed')
+      else if (result === 'noVoice' && !saidNoVoice.current) {
+        saidNoVoice.current = true
+        setNotice('noVoice')
+      }
+    })
   }
 
   return {
@@ -68,6 +79,7 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
     listening: capture.listening,
     track: capture.track,
     error: capture.error,
+    notice,
     toggle,
     read,
     hush: speaker.stop,

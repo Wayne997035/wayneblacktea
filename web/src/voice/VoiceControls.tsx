@@ -36,7 +36,7 @@ export function VoiceButton({ voice, channelOpen }: VoiceButtonProps) {
 // would leave the screen. No left/right: it keeps the column's left edge.
 export function VoiceBar({ voice }: { voice: VoiceChat }) {
   const { t } = useTranslation()
-  const { listening, track, error } = voice
+  const { listening, track, error, notice } = voice
   if (!listening) return null
   return (
     <div
@@ -53,6 +53,12 @@ export function VoiceBar({ voice }: { voice: VoiceChat }) {
       {error !== null && (
         <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>
           {t(`voice.${error}`)}
+        </p>
+      )}
+      {/* [F1224-516] */}
+      {notice !== null && (
+        <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+          {t(`voice.${notice}`)}
         </p>
       )}
     </div>

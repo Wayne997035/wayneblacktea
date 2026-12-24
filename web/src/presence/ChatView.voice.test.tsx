@@ -8,7 +8,7 @@ import type { ReactNode } from 'react'
 import { ChatView } from './ChatView'
 import type { WebSocketCtor } from './useControlChannel'
 import { FakeWebSocket } from './fakeWebSocket'
-import { installFakeVoiceBrowser, type FakeVoiceBrowser } from '../voice/fakeVoiceBrowser'
+import { fakeVoice, installFakeVoiceBrowser, type FakeVoiceBrowser } from '../voice/fakeVoiceBrowser'
 import { toSpeechSegments } from '../voice/speechText'
 import en from '../i18n/en.json'
 import zhTW from '../i18n/zh-TW.json'
@@ -443,5 +443,37 @@ describe('ChatView voice', () => {
 
     act(() => browser.finishSpeech())
     expect(browser.spoken()).toEqual(['第一句。', '第二句。'])
+  })
+
+  // [F1224-516]
+  it('says when there is no voice', async () => {
+    await i18next.changeLanguage('zh-TW')
+    browser.voices = [fakeVoice('en-US')]
+    await setup()
+    await press(zhTW.voice.start)
+    await exchange()
+    expect(screen.getByText(zhTW.voice.noVoice)).toHaveAttribute('role', 'status')
+    expect(screen.getByText('A1')).toBeInTheDocument()
+
+    await press(zhTW.voice.stop)
+    await press(zhTW.voice.start)
+    expect(screen.queryByText(zhTW.voice.noVoice)).toBeNull()
+    await exchange({ text: 'A2' })
+    expect(screen.queryByText(zhTW.voice.noVoice)).toBeNull()
+  })
+
+  // [F1224-516]
+  it('says when reading failed', async () => {
+    await setup()
+    await press()
+    await exchange()
+    act(() => browser.failSpeech())
+    await tick()
+    expect(screen.getByText(en.voice.speakFailed)).toHaveAttribute('role', 'status')
+
+    await exchange({ text: 'A2' })
+    act(() => browser.finishSpeech())
+    await tick()
+    expect(screen.queryByText(en.voice.speakFailed)).toBeNull()
   })
 })
