@@ -378,6 +378,12 @@ func (s *ProposalStore) MarkAndDeleteStaleProposals(
 	return markedRows, deletedRows, markErr
 }
 
+// sqliteStaleGoalFamilyWhere is the one definition of "a stale goal-family
+// proposal"; the dry-run COUNT and the real UPDATE both use it, with ?1 bound
+// to the cutoff. [F1224-103]
+const sqliteStaleGoalFamilyWhere = `status = 'pending'` +
+	` AND type IN ('goal', 'project', 'concept', 'knowledge', 'playbook') AND created_at < ?1`
+
 // MarkStaleGoalFamilyProposals is the SQLite-native counterpart to
 // scheduler.go's markStaleGoalFamilyProposalsPG (F184-06: the 90-day
 // goal/project/concept/knowledge/playbook TTL; F184-07: its dry-run gate).
@@ -403,10 +409,7 @@ func (s *ProposalStore) MarkStaleGoalFamilyProposals(
 	cutoff := time.Now().UTC().Add(-retention).Format(sqliteMillisLayout)
 
 	if dryRun {
-		const countQ = `SELECT COUNT(*) FROM pending_proposals
-			WHERE status = 'pending'
-			  AND type IN ('goal', 'project', 'concept', 'knowledge', 'playbook')
-			  AND created_at < ?1`
+		const countQ = `SELECT COUNT(*) FROM pending_proposals WHERE ` + sqliteStaleGoalFamilyWhere
 		if scanErr := s.db.conn.QueryRowContext(ctx, countQ, cutoff).Scan(&rows); scanErr != nil {
 			return 0, errWrap("MarkStaleGoalFamilyProposals dry-run count", scanErr)
 		}
@@ -415,11 +418,9 @@ func (s *ProposalStore) MarkStaleGoalFamilyProposals(
 
 	markedAt := sqliteNowMillis()
 	const markQ = `UPDATE pending_proposals
-		SET status = 'rejected', resolved_at = ?1, reason = ?2
-		WHERE status = 'pending'
-		  AND type IN ('goal', 'project', 'concept', 'knowledge', 'playbook')
-		  AND created_at < ?3`
-	res, execErr := s.db.conn.ExecContext(ctx, markQ, markedAt, markReason, cutoff)
+		SET status = 'rejected', resolved_at = ?2, reason = ?3
+		WHERE ` + sqliteStaleGoalFamilyWhere
+	res, execErr := s.db.conn.ExecContext(ctx, markQ, cutoff, markedAt, markReason)
 	if execErr != nil {
 		return 0, errWrap("MarkStaleGoalFamilyProposals mark", execErr)
 	}
