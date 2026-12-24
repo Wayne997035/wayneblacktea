@@ -56,14 +56,23 @@ func (f *fakeProposalStore) ListPending(_ context.Context) ([]db.PendingProposal
 	return f.pending, nil
 }
 
-func (f *fakeProposalStore) ListAll(_ context.Context, _ string, _ int32) ([]db.PendingProposal, error) {
+// ListAll filters by type like the real stores do: ListProposals without ?type
+// calls it once per type, so ignoring the argument would repeat every row.
+func (f *fakeProposalStore) ListAll(_ context.Context, proposalType string, _ int32) ([]db.PendingProposal, error) {
 	if f.listAllErr != nil {
 		return nil, f.listAllErr
 	}
-	if f.all != nil {
-		return f.all, nil
+	rows := f.all
+	if rows == nil {
+		rows = f.pending
 	}
-	return f.pending, nil
+	var out []db.PendingProposal
+	for _, r := range rows {
+		if r.Type == proposalType {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeProposalStore) Get(_ context.Context, id uuid.UUID) (*db.PendingProposal, error) {
