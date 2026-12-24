@@ -39,6 +39,8 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/search` | Yes | 20/min | Cross-domain search (`q`) |
 | GET | `/api/control/persona` | Yes | — | Conversation persona (the defaults when none is stored) |
 | PUT | `/api/control/persona` | Yes | 30/s | Replace the persona |
+| GET | `/api/voice` | Yes | — | Whether voice input is on: `{"enabled":bool}` |
+| POST | `/api/voice/transcriptions` | Yes | 1/s, burst 5 | Turn one recorded clip into text (`lang`=`zh` or `en`) |
 | GET | `/api/dashboard/stats` | Yes | 30/min | Aggregate counts |
 | GET | `/api/dashboard/recent-decisions` | Yes | 30/min | Recent decisions |
 | GET | `/api/learning/reviews` | Yes | — | Concepts due for review |
@@ -305,6 +307,25 @@ any error nothing is written.
 | 403 | `bad_origin` | cookie write from another origin |
 | 413 | `request body too large` | more than 1024 bytes |
 | 500 | `internal server error` | the settings could not be read or written |
+
+### Voice input: /api/voice/transcriptions
+
+The body is the raw audio, at most 1 MiB, with `Content-Type` `audio/webm`,
+`audio/mp4` or `audio/ogg` (parameters allowed). Success is 200
+`{"text":"..."}`; a clip with no human voice gives `""`. Voice input needs
+`GROQ_API_KEY`: each request is sent to Groq and is paid. Neither the audio nor
+the text is stored or logged. A cookie-authenticated `POST` needs a matching
+`Origin`.
+
+| Status | `error` | When |
+|--------|---------|------|
+| 400 | `invalid_request` | `lang` is not `zh` or `en`, or the body is empty |
+| 401, 403 | `unauthorized`, `bad_origin` | no valid credential; cookie write from another origin |
+| 413 | `audio_too_large` | more than 1 MiB. A request that declares a `Content-Length` over the server-wide 1 MB limit gets the server's generic 413 body instead |
+| 415 | `unsupported_audio` | other content type |
+| 429 | — | rate limit |
+| 502 | `transcription_failed` | Groq failed or took more than 15 seconds; no retry |
+| 503 | `voice_unavailable` | no `GROQ_API_KEY` |
 
 ---
 

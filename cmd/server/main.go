@@ -168,6 +168,8 @@ func run() error {
 	registerApprovalRoutes(api, newApprovalHandler(gateway, hub), mutationRL)
 	// [F1224-377] No LLM key needed: the settings are stored either way.
 	registerPersonaRoutes(api, handler.NewPersonaHandler(stores.Persona()), mutationRL)
+	// [F1224-460] Speech-to-text; off without GROQ_API_KEY.
+	registerVoiceRoutes(api, newVoiceTranscriber(os.Getenv("GROQ_API_KEY")))
 
 	api.GET("/context/today", handlers.ctx.GetTodayContext)
 	registerTodayRoutes(e, api, handler.NewTodayHandler(progress))
