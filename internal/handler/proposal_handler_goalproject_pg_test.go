@@ -505,29 +505,3 @@ func assertBatchResultOK(t *testing.T, body []byte, wantID string) {
 		t.Errorf("unexpected entry.Error = %q", entry.Error)
 	}
 }
-
-// TestConfirmProposal_TypePlaybook_PG_ResolveOnly proves playbook accept
-// never routes through h.goalProjectAdapter on the PG backend either: the PG
-// AcceptAdapter's Materialize returns an "A1-seam TODO" error for
-// TypePlaybook (accept_pg.go), so a regression here would surface as 500.
-func TestConfirmProposal_TypePlaybook_PG_ResolveOnly(t *testing.T) {
-	pool := openGoalProjectTestPgPool(t)
-	ctx := context.Background()
-	h, propStore := newGoalProjectPGHandler(pool)
-
-	p, err := propStore.Create(ctx, proposal.CreateParams{Type: proposal.TypePlaybook, Payload: []byte(`{"title":"pb"}`)})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM pending_proposals WHERE id = $1", p.ID) })
-
-	e := newEcho()
-	e.POST("/api/proposals/:id/confirm", h.ConfirmProposal)
-	rec := performRequest(e, http.MethodPost, "/api/proposals/"+p.ID.String()+"/confirm", `{"action":"accept"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("want 200 (resolve-only), got %d: %s", rec.Code, rec.Body.String())
-	}
-	if strings.Contains(rec.Body.String(), "A1-seam") {
-		t.Errorf("playbook accept must not hit the goal/project adapter; body=%s", rec.Body.String())
-	}
-}

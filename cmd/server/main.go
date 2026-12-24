@@ -1002,7 +1002,8 @@ func wireHandlers(
 	decH := handler.NewDecisionHandler(stores.Decision())
 	knowledgeH := handler.NewKnowledgeHandler(stores.Knowledge(), stores.Proposal())
 	proposalH := handler.NewProposalHandler(stores.Proposal()).
-		WithGoalProjectAccept(buildGoalProjectAcceptAdapter(stores))
+		WithGoalProjectAccept(buildGoalProjectAcceptAdapter(stores)).
+		WithPlaybookStore(stores.Playbook()) // [F1224-248]
 	searchH := handler.NewSearchHandler(stores.Knowledge(), stores.Decision(), stores.GTD())
 	learningH := handler.NewLearningHandler(
 		stores.Learning(),
