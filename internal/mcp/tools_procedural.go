@@ -230,7 +230,11 @@ func (s *Server) handleQueryProcedural(ctx context.Context, req mcp.CallToolRequ
 		return mcp.NewToolResultError("keywords is required"), nil
 	}
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 10
 	}

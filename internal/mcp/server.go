@@ -626,22 +626,12 @@ func stringArg(args map[string]any, key string) string {
 	return v
 }
 
-// numberArg extracts a float64 argument and returns it as int32, silently
-// truncating any fractional part (F9, U12: e.g. priority=2.5 becomes 2
-// with no error). Kept as-is for its existing
-// call sites — changing its signature to reject fractional input would
-// require updating every caller in the same commit, which spans files this
-// PR's lane split does not own (tools_atom.go, tools_behaviorrule.go,
-// tools_contextpack.go, tools_decision.go, tools_health.go,
-// tools_knowledge.go, tools_learning.go, tools_outcome.go,
-// tools_procedural.go, tools_proposal.go, tools_reflection.go,
-// tools_skill.go, tools_vision.go, tools_watchdog.go, tools_worksession.go —
-// see this dispatch's final report for the tracked list). New call sites
-// should use requireIntArg below instead, which shares isWholeNumber's guard
-// with decodeIntField (toolspec.go) and rejects rather than truncates.
-func numberArg(args map[string]any, key string) int32 {
-	v, _ := args[key].(float64)
-	return int32(v)
+// fitsSignedInt reports whether v lies inside a signed integer of the given
+// bit width. Converting a float outside that range is implementation-defined,
+// so it is checked before the conversion. [F1224-132] [F1224-133]
+func fitsSignedInt(v float64, bits int) bool {
+	lim := math.Ldexp(1, bits-1)
+	return v >= -lim && v < lim
 }
 
 // isWholeNumber reports whether v has no fractional part — the one shared
@@ -654,10 +644,9 @@ func isWholeNumber(v float64) bool {
 }
 
 // requireIntArg extracts a required integer argument, returning a
-// ready-to-send MCP error result when the key is missing, non-numeric, or
-// carries a fractional part (see numberArg's doc comment for why numberArg
-// itself keeps its old truncating behaviour instead of being changed
-// in-place). Prefer this over numberArg for any new or migrated call site.
+// ready-to-send MCP error result when the key is missing, non-numeric,
+// carries a fractional part, or does not fit in 32 bits. Optional arguments
+// use optionalIntArg (tools_context.go).
 func requireIntArg(args map[string]any, key string) (int32, *mcp.CallToolResult) {
 	raw, present := args[key]
 	if !present {
@@ -669,6 +658,9 @@ func requireIntArg(args map[string]any, key string) (int32, *mcp.CallToolResult)
 	}
 	if !isWholeNumber(v) {
 		return 0, mcp.NewToolResultError(fmt.Sprintf("%s must be a whole number, got %v", key, v))
+	}
+	if !fitsSignedInt(v, 32) { // [F1224-133]
+		return 0, mcp.NewToolResultError(fmt.Sprintf("%s is out of range, got %v", key, v))
 	}
 	return int32(v), nil
 }

@@ -221,7 +221,7 @@ func parseTaskIDsFromField(args map[string]any, field string) ([]uuid.UUID, *mcp
 	for _, rawID := range rawIDs {
 		id, err := uuid.Parse(rawID)
 		if err != nil {
-			return nil, inputErrorResultf(err, "invalid UUID in %s %q", field, rawID)
+			return nil, inputErrorResultf(err, "invalid UUID in %s %q", field, clipSafe(rawID, callerEchoMaxRunes)) // [F1224-130]
 		}
 		ids = append(ids, id)
 	}
@@ -326,7 +326,9 @@ func validateStartWorkArgs(args map[string]any) (startWorkArgs, *mcp.CallToolRes
 	}
 	if !validWorkSessionSources[source] {
 		return startWorkArgs{}, mcp.NewToolResultError(
-			fmt.Sprintf("invalid source %q: must be one of manual, confirm_plan, hook, other", source),
+			// [F1224-130]
+			fmt.Sprintf("invalid source %q: must be one of manual, confirm_plan, hook, other",
+				clipSafe(source, callerEchoMaxRunes)),
 		)
 	}
 	return startWorkArgs{repoName: repoName, title: title, goal: goal, source: source}, nil
@@ -514,7 +516,7 @@ func parseFinishWorkEvidenceParams(args map[string]any) (finishWorkEvidenceParam
 	if v := stringArg(args, "verification_status"); v != "" {
 		if !worksession.AllowedVerificationStatuses[v] {
 			return p, mcp.NewToolResultError(fmt.Sprintf(
-				"invalid verification_status %q: must be one of not_run, passed, failed, unknown", v,
+				"invalid verification_status %q: must be one of not_run, passed, failed, unknown", clipSafe(v, callerEchoMaxRunes), // [F1224-130]
 			))
 		}
 		p.verificationStatus = &v
@@ -538,7 +540,7 @@ func parseFinishWorkEvidenceParams(args map[string]any) (finishWorkEvidenceParam
 	if v := stringArg(args, "final_result"); v != "" {
 		if !worksession.AllowedFinalResults[v] {
 			return p, mcp.NewToolResultError(fmt.Sprintf(
-				"invalid final_result %q: must be one of success, failure, partial, unknown, regressed", v,
+				"invalid final_result %q: must be one of success, failure, partial, unknown, regressed", clipSafe(v, callerEchoMaxRunes), // [F1224-130]
 			))
 		}
 		p.finalResult = &v
@@ -595,12 +597,14 @@ func parseFinishWorkEvidence(args map[string]any) ([]worksession.EvidenceInput, 
 	for i, item := range items {
 		if !worksession.AllowedEvidenceTypes[item.EvidenceType] {
 			return nil, mcp.NewToolResultError(fmt.Sprintf(
-				"evidence[%d]: invalid evidence_type %q: must be one of command, pr, ci, railway, manual_note", i, item.EvidenceType,
+				"evidence[%d]: invalid evidence_type %q: must be one of command, pr, ci, railway, manual_note",
+				i, clipSafe(item.EvidenceType, callerEchoMaxRunes), // [F1224-130]
 			))
 		}
 		if !worksession.AllowedEvidenceStatuses[item.Status] {
 			return nil, mcp.NewToolResultError(fmt.Sprintf(
-				"evidence[%d]: invalid status %q: must be one of passed, failed, unknown", i, item.Status,
+				"evidence[%d]: invalid status %q: must be one of passed, failed, unknown",
+				i, clipSafe(item.Status, callerEchoMaxRunes), // [F1224-130]
 			))
 		}
 		if item.Command != nil {
@@ -893,7 +897,11 @@ func (s *Server) handleListRecentWorkSessions(ctx context.Context, req mcp.CallT
 	args := req.GetArguments()
 
 	repoName := stringArg(args, "repo_name")
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 20
 	}

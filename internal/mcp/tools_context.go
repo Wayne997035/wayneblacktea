@@ -954,14 +954,12 @@ func toRepoListItem(raw, r *db.Repo) repoListItem {
 }
 
 // optionalIntArg extracts an optional integer argument, applying the same
-// whole-number guard requireIntArg (server.go) applies to required ones: an
-// absent key yields 0 with no error, but a present-but-fractional or
-// non-numeric value is REJECTED rather than silently truncated the way
-// numberArg would (F9). Declared here rather than alongside its siblings in
-// server.go because this dispatch does not own that file. [F170-01]
+// guards requireIntArg (server.go) applies to required ones: an absent or null
+// key yields 0 with no error, but a fractional, out-of-range or non-numeric
+// value is REJECTED rather than silently altered (F9). [F170-01] [F1224-133]
 func optionalIntArg(args map[string]any, key string) (int32, *mcp.CallToolResult) {
 	raw, present := args[key]
-	if !present {
+	if !present || raw == nil {
 		return 0, nil
 	}
 	v, ok := raw.(float64)
@@ -970,6 +968,9 @@ func optionalIntArg(args map[string]any, key string) (int32, *mcp.CallToolResult
 	}
 	if !isWholeNumber(v) {
 		return 0, mcp.NewToolResultError(key + " must be a whole number")
+	}
+	if !fitsSignedInt(v, 32) {
+		return 0, mcp.NewToolResultError(key + " is out of range")
 	}
 	return int32(v), nil
 }
