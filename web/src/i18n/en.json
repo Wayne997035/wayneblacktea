@@ -829,6 +829,7 @@
   },
   "persona": {
     "title": "Assistant style",
+    "panelToggle": "Adjust assistant style",
     "directness": "Directness",
     "humor": "Humor",
     "verbosityLabel": "Answer length",

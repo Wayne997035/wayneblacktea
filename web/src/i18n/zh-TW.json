@@ -827,6 +827,7 @@
   },
   "persona": {
     "title": "助理風格",
+    "panelToggle": "調整助理風格",
     "directness": "直接程度",
     "humor": "幽默",
     "verbosityLabel": "回答長度",
