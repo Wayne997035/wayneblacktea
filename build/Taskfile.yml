@@ -126,11 +126,20 @@ tasks:
       - eslint.config.*
     generates:
       - ../cmd/server/web/dist/**
+    # [F1224-203] sources only hashes the inputs; status also compares dist with
+    # the manifest recorded below, and both must hold to skip. So when the dist
+    # contents differ from what last passed here (for example after
+    # build-frontend produced something else), the whole gate runs again.
+    status:
+      - sh ../build/frontend-dist-manifest.sh verify
     cmds:
       - task: _frontend-build
       - npm run lint
       - npm test
       - task: _frontend-copy-dist
+      # Recorded only here, after lint and tests passed; never in
+      # _frontend-copy-dist, which build-frontend also uses without the gate.
+      - sh ../build/frontend-dist-manifest.sh write
     dir: ../web
 
   build-frontend:
