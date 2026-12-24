@@ -61,7 +61,8 @@
       "recentKnowledge": "最近知識",
       "moreItems": "+ {{count}} 筆",
       "upcomingTasks": "即將到來的任務"
-    }
+    },
+    "lastRefreshed": "上次更新 {{time}}"
   },
   "gtd": {
     "title": "GTD",
@@ -208,7 +209,11 @@
       "invalidInput": "部分欄位有誤。",
       "rateLimited": "請求過於頻繁，請稍後再試。",
       "unsavedChanges": "確定要捨棄修改？"
-    }
+    },
+    "today": "今天",
+    "tomorrow": "明天",
+    "yesterday": "昨天",
+    "justNow": "剛剛"
   },
   "goals": {
     "modal": {
@@ -238,6 +243,10 @@
       "active": "進行中",
       "completed": "已完成",
       "archived": "封存"
+    },
+    "card": {
+      "daysLeft": "剩 {{days}} 天",
+      "daysOverdue": "逾期 {{days}} 天"
     }
   },
   "projects": {
@@ -272,6 +281,9 @@
         "areaTooLong": "領域不可超過 80 個字元",
         "descriptionTooLong": "描述不可超過 2000 個字元"
       }
+    },
+    "card": {
+      "updated": "更新於 {{time}}"
     }
   },
   "error": {
@@ -382,7 +394,8 @@
     "active": "進行中",
     "on_hold": "暫停",
     "completed": "已完成",
-    "archived": "封存"
+    "archived": "封存",
+    "pending": "待辦"
   },
   "api": {
     "connected": "API 已連線",
@@ -413,7 +426,8 @@
     "conceptReviewCount": "{{count}} 次複習",
     "conceptNextReview": "下次：{{date}}",
     "conceptDaysLearning": "學習 {{days}} 天",
-    "noItems": "尚無學習紀錄"
+    "noItems": "尚無學習紀錄",
+    "streakDays": "{{days}} 天"
   },
   "calendar": {
     "controls": {
@@ -470,7 +484,36 @@
     "resolvedAgo": "{{time}} 前"
   },
   "vision": {
-    "empty": "目前沒有願景項目"
+    "empty": "目前沒有願景項目",
+    "title": "願景",
+    "new": "新增願景",
+    "newAria": "建立新的願景項目",
+    "tabs": {
+      "all": "全部"
+    },
+    "status": {
+      "open": "開放中",
+      "discussing": "討論中",
+      "maturing": "成熟中",
+      "promoted": "已升級",
+      "dismissed": "已捨棄"
+    },
+    "filterLabel": "願景狀態篩選",
+    "loadFailed": "願景項目載入失敗。",
+    "initiative": "所屬計畫:{{name}}",
+    "statusFieldLabel": "狀態:",
+    "changeStatusAria": "變更「{{title}}」的狀態",
+    "form": {
+      "dialogLabel": "建立願景項目",
+      "heading": "新增願景項目",
+      "titleLabel": "標題",
+      "whyLabel": "卡住原因",
+      "titleRequired": "標題為必填",
+      "whyRequired": "卡住原因為必填",
+      "whyPlaceholder": "目前是什麼讓它還不能開始做?",
+      "create": "建立",
+      "creating": "建立中…"
+    }
   },
   "candidates": {
     "title": "完工候選清單",

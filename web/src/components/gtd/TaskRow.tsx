@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import { PriorityDot } from '../ui/PriorityDot'
 import { StatusBadge } from '../ui/StatusBadge'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
@@ -25,18 +26,19 @@ interface TaskRowProps {
 }
 
 function formatDueDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(dateStr).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
 }
 
 function isPastDue(dateStr: string): boolean {
   return new Date(dateStr) < new Date()
 }
 
-function toDisplayStatus(status: string): ProjectStatus {
+// [F1224-161] A pending task has its own label; it is not "on hold".
+function toDisplayStatus(status: string): ProjectStatus | 'pending' {
   if (status === 'completed') return 'completed'
   if (status === 'cancelled') return 'archived'
   if (status === 'in_progress') return 'active'
-  return 'on_hold'
+  return 'pending'
 }
 
 function toImportance(priority: 1 | 2 | 3 | 4 | 5): 1 | 2 | 3 {
@@ -46,7 +48,7 @@ function toImportance(priority: 1 | 2 | 3 | 4 | 5): 1 | 2 | 3 {
 }
 
 function formatDecisionDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' })
+  return new Date(dateStr).toLocaleDateString(uiLocale(), { year: 'numeric', month: '2-digit', day: '2-digit' })
 }
 
 interface RecentDecisionsProps {

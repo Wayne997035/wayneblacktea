@@ -2,8 +2,9 @@
 // scheme allowlist (http/https/wbt, control-char/leading-whitespace
 // rejection) instead of a hand-rolled `startsWith('https://')` guard, so it
 // gets the same XSS hardening as KnowledgeCard.tsx's link.
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, afterEach } from 'vitest'
+import { render, screen, act } from '@testing-library/react'
+import i18next from 'i18next'
 import { TaskRow } from './TaskRow'
 import type { Task } from '../../types/api'
 
@@ -49,5 +50,50 @@ describe('TaskRow PR link safety', () => {
       'href',
       'wbt://internal-artifact/1',
     )
+  })
+})
+
+function renderTask(overrides: Partial<Task>) {
+  return render(
+    <ul>
+      <TaskRow task={makeTask(overrides)} expanded={false} onToggle={() => {}} />
+    </ul>,
+  )
+}
+
+describe('TaskRow status badge', () => {
+  // [F1224-161]
+  it('pending is not on hold', () => {
+    renderTask({ status: 'pending' })
+    expect(screen.getByText('Pending')).toBeInTheDocument()
+    expect(screen.queryByText('On Hold')).toBeNull()
+  })
+
+  // [F1224-161]
+  it.each([
+    ['in_progress', 'Active'],
+    ['cancelled', 'Archived'],
+    ['completed', 'Completed'],
+  ] as const)('maps task statuses: %s', (status, label) => {
+    renderTask({ status })
+    expect(screen.getByText(label)).toBeInTheDocument()
+  })
+})
+
+describe('TaskRow due date', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en')
+  })
+
+  // [F1224-163]
+  it('due date follows ui language', async () => {
+    await i18next.changeLanguage('zh-TW')
+    renderTask({ due_date: '2026-03-05T12:00:00Z' })
+    expect(screen.getByText('3月5日')).toBeInTheDocument()
+
+    await act(async () => {
+      await i18next.changeLanguage('en')
+    })
+    expect(screen.getByText('Mar 5')).toBeInTheDocument()
   })
 })

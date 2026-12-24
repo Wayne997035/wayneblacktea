@@ -1,4 +1,6 @@
 import { Pencil } from 'lucide-react'
+import i18n from 'i18next'
+import { useTranslation } from 'react-i18next'
 import type { Goal } from '../../types/api'
 
 interface GoalCardProps {
@@ -14,16 +16,19 @@ function getDaysLeft(dueDateStr: string): { label: string; color: string } {
   const diffMs = due.getTime() - now.getTime()
   const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24))
 
+  // [F1224-163]
   if (diffDays < 0) {
-    return { label: `${Math.abs(diffDays)}d overdue`, color: 'var(--color-error)' }
+    return { label: i18n.t('goals.card.daysOverdue', { days: Math.abs(diffDays) }), color: 'var(--color-error)' }
   }
+  const label = i18n.t('goals.card.daysLeft', { days: diffDays })
   if (diffDays < 7) {
-    return { label: `${diffDays}d left`, color: 'var(--color-warning)' }
+    return { label, color: 'var(--color-warning)' }
   }
-  return { label: `${diffDays}d left`, color: 'var(--color-text-muted)' }
+  return { label, color: 'var(--color-text-muted)' }
 }
 
 export function GoalCard({ goal, completedTasks, totalTasks, onEdit }: GoalCardProps) {
+  useTranslation() // [F1224-163] re-render the due label on language change
   const pct = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0
   const daysLeft = goal.due_date ? getDaysLeft(goal.due_date) : null
 

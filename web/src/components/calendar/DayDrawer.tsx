@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import { useNavigate } from 'react-router-dom'
 import { X } from 'lucide-react'
 import type { TimelineEvent, TimelineKind } from '../../types/api'
@@ -44,7 +45,7 @@ function resolveDeepLink(ev: TimelineEvent): string | null {
 }
 
 function fmtTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, {
+  return new Date(iso).toLocaleTimeString(uiLocale(), {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -53,7 +54,7 @@ function fmtTime(iso: string): string {
 }
 
 function fmtFullDate(d: Date): string {
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString(uiLocale(), {
     weekday: 'long',
     year: 'numeric',
     month: 'long',

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Pencil } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../utils/locale'
 import { useProject } from '../hooks/useProjects'
 import { useGoals } from '../hooks/useGoals'
 import { useTasksByProject, useCompleteTask } from '../hooks/useTasks'
@@ -21,7 +22,7 @@ function formatCompletedAt(iso: string | null | undefined): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
 }
 
 export function ProjectDetailPage() {

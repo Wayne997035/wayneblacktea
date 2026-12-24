@@ -1,6 +1,7 @@
 import { Calendar } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
 import {
@@ -19,7 +20,7 @@ interface BucketSection {
 }
 
 function formatDueDate(due: string): string {
-  return new Date(due).toLocaleDateString('en', { month: 'short', day: 'numeric' })
+  return new Date(due).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
 }
 
 function TaskRow({ task }: { task: UpcomingTaskItem }) {

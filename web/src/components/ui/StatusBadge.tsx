@@ -2,15 +2,17 @@ import { useTranslation } from 'react-i18next'
 import type { ProjectStatus } from '../../types/api'
 
 interface StatusBadgeProps {
-  status: ProjectStatus;
+  status: ProjectStatus | 'pending';
   size?: 'sm' | 'md';
 }
 
-const statusStyles: Record<ProjectStatus, { bg: string; text: string }> = {
+const statusStyles: Record<ProjectStatus | 'pending', { bg: string; text: string }> = {
   active:    { bg: 'var(--color-status-active-bg)',    text: 'var(--color-status-active-text)' },
   on_hold:   { bg: 'var(--color-status-on-hold-bg)',   text: 'var(--color-status-on-hold-text)' },
   completed: { bg: 'var(--color-status-completed-bg)', text: 'var(--color-status-completed-text)' },
   archived:  { bg: 'var(--color-status-archived-bg)',  text: 'var(--color-status-archived-text)' },
+  // [F1224-161]
+  pending:   { bg: 'var(--color-status-archived-bg)',  text: 'var(--color-status-archived-text)' },
 }
 
 export function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
