@@ -17,5 +17,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
+    // [F1224-249] The image build runs these too. On a starved builder a 100 ms
+    // test can stall past the 5 s default; a real hang still fails.
+    testTimeout: 20_000,
   },
 })
