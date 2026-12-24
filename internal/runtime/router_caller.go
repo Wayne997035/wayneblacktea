@@ -149,7 +149,7 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 	var failed GenerateResponse         // [F1223-73] names the provider behind lastErr
 	justFailed := map[string]struct{}{} // by the first phase; asked last. [F1224-240]
 	if len(req.Tools) > 0 {
-		resp, done, err := c.generateWithTools(ctx, gen, route, req.Tools, justFailed)
+		resp, done, err := c.generateWithTools(ctx, gen, route, req.Tools, justFailed, req.Persona)
 		if done {
 			return resp, err
 		}
@@ -165,7 +165,7 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 			}
 			return GenerateResponse{}, fmt.Errorf("runtime: select provider: %w", err)
 		}
-		res, err := c.call(ctx, client, gen)
+		res, err := c.call(ctx, client, gen, req.Persona)
 		if err == nil {
 			return mapResult(res, false), nil
 		}
@@ -202,7 +202,7 @@ func (c *RouterModelCaller) selectDeferring(
 // [F1224-27]
 func (c *RouterModelCaller) generateWithTools(
 	ctx context.Context, gen llm.GenerateRequest, route llm.RoutingRequest, tools []llm.ToolDef,
-	exclude map[string]struct{},
+	exclude map[string]struct{}, persona *PersonaSettings,
 ) (resp GenerateResponse, done bool, err error) {
 	gen.Tools = tools
 	route.RequiresToolCalling = true
@@ -212,7 +212,7 @@ func (c *RouterModelCaller) generateWithTools(
 			return resp, false, err
 		}
 		actx, cancel := context.WithTimeout(ctx, toolAttemptTimeout)
-		res, cerr := c.call(actx, client, gen)
+		res, cerr := c.call(actx, client, gen, persona)
 		cancel()
 		if cerr == nil {
 			return mapResult(res, true), true, nil
@@ -227,11 +227,12 @@ func (c *RouterModelCaller) generateWithTools(
 
 // call is the only place a provider is called: it builds the system prompt for
 // the tools this call sends and records the call in the cost ledger, whether it
-// succeeded or not. [F1224-230] [F1224-234]
+// succeeded or not. The prompt is built here, per call, because a fallback call
+// may offer no tools. [F1224-230] [F1224-234] [F1224-372]
 func (c *RouterModelCaller) call(
-	ctx context.Context, client llm.GenerateClient, gen llm.GenerateRequest,
+	ctx context.Context, client llm.GenerateClient, gen llm.GenerateRequest, persona *PersonaSettings,
 ) (llm.GenerateResult, error) {
-	gen.System = chatSystemPrompt(gen.Tools, c.now())
+	gen.System = BuildSystemPrompt(chatSystemPrompt(gen.Tools, c.now()), persona, len(gen.Tools) > 0)
 	res, err := client.Generate(ctx, gen)
 	c.recordCost(ctx, client, res)
 	if err != nil {
