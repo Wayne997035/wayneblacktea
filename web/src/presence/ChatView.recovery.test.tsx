@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import i18next from 'i18next'
 import type { ReactNode } from 'react'
 import { ChatView } from './ChatView'
 import type { WebSocketCtor } from './useControlChannel'
@@ -102,8 +103,9 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers()
+  await i18next.changeLanguage('en')
 })
 
 describe('ChatView recovery', () => {
@@ -197,6 +199,14 @@ describe('ChatView recovery', () => {
     ])
     expect(calls('/api/today')).toBeGreaterThan(reads[0])
     expect(calls('/api/runtime/actions')).toBeGreaterThan(reads[1])
+
+    // the time follows the interface language, not the browser's
+    await act(async () => {
+      await i18next.changeLanguage('zh-TW')
+    })
+    expect(log.getAllByRole('listitem')[0].textContent).toContain(
+      new Date('2026-12-24T01:02:03Z').toLocaleString('zh-TW'),
+    )
 
     // a payload of the wrong shape draws nothing and throws nothing
     frame('context.updated', { summary: 'x', recent_runs: {} })
