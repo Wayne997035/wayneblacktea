@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/discord"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
@@ -229,6 +230,8 @@ func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
 	expected := map[string]want{
 		"ai_cost_ledger": {30 * 24 * time.Hour, 4, 15},
 		"runtime_run":    {30 * 24 * time.Hour, 4, 55},
+		// [F1224-49] approval tokens keep 30 days past expiry, pruned at 05:05.
+		"action_approval": {30 * 24 * time.Hour, 5, 5},
 	}
 
 	specs := pgPrunerSpecs(nil)
@@ -253,6 +256,12 @@ func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
 		if spec.Name == "runtime_run" {
 			if _, ok := spec.Store.(*wbtruntime.Store); !ok {
 				t.Errorf("pruner %q Store = %T, want *runtime.Store", spec.Name, spec.Store)
+			}
+		}
+		if spec.Name == "action_approval" {
+			// [F1224-49]
+			if _, ok := spec.Store.(*policy.PGApprovalStore); !ok {
+				t.Errorf("pruner %q Store = %T, want *policy.PGApprovalStore", spec.Name, spec.Store)
 			}
 		}
 		if spec.Name == "ai_cost_ledger" {

@@ -35,6 +35,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/notion"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
@@ -1419,6 +1420,14 @@ func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
 			Retention: 30 * 24 * time.Hour,
 			Hour:      4,
 			Minute:    55,
+		},
+		// [F1224-49] action_approvals, PG-only, 30 days past expires_at.
+		{
+			Name:      "action_approval",
+			Store:     policy.NewPGApprovalStore(pool, nil),
+			Retention: 30 * 24 * time.Hour,
+			Hour:      5,
+			Minute:    5,
 		},
 	}
 }

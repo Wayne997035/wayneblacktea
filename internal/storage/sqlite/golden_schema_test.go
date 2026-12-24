@@ -408,6 +408,11 @@ var expectedNewEntries = map[string]bool{
 	"index|idx_runtime_actions_run":        true,
 	"index|idx_runtime_actions_started_at": true,
 
+	// migrations/sqlite/000094_action_approvals.up.sql: single-use approval
+	// tokens (GTD ac6ed696). Net-new versus the frozen golden baseline.
+	"table|action_approvals":            true,
+	"index|idx_action_approvals_expiry": true,
+
 	// migrations/sqlite/000081_query_indexes.up.sql (F0925-11): 8 of the 10
 	// PG existing-debt indexes (PR #193 scan, decision e0bfb453) — skips
 	// project_status_snapshots (no SQLite store reads it) and guard_bypasses
