@@ -374,7 +374,8 @@ func promptObjectiveAndItems(t *testing.T) {
 	if strings.Contains(got.User, "Conversation so far:") {
 		t.Errorf("empty history must omit the Conversation block: %q", got.User)
 	}
-	if got.Task != "conversation" || got.System != BuildSystemPrompt(chatSystemPrompt(nil, routerTestNow), nil, false) || got.MaxTokens != 1024 {
+	wantSystem := BuildSystemPrompt(chatSystemPrompt(nil, routerTestNow), nil, false)
+	if got.Task != "conversation" || got.System != wantSystem || got.MaxTokens != 1024 {
 		t.Errorf("Task=%q System=%q MaxTokens=%d", got.Task, got.System, got.MaxTokens)
 	}
 }
