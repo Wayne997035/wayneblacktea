@@ -13,6 +13,14 @@ export type ClientFrame =
   | { type: 'answer.retry'; payload: { turn_id: string } }
   | { type: 'answer.select'; payload: { turn_id: string; version: AnswerVersion } }
 
+/** [F1224-509] Payload of `runtime.interrupted`; the server sends one per `user.interrupt`, in order. */
+export interface InterruptedPayload {
+  /** cancelled: a run was stopped. retracted: a sent result was taken out of history. none: neither. */
+  outcome: 'cancelled' | 'retracted' | 'none'
+  /** An approval card had been made, and it stays. */
+  proposal: boolean
+}
+
 export interface RuntimeResultPayload {
   status: string
   text?: string

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
@@ -21,6 +21,27 @@ const ctor = FakeWebSocket as unknown as WebSocketCtor
 const STORED = '11111111-2222-4333-8444-555555555555'
 const emptyBlock = { items: [], total: 0, truncated: false }
 const copy = en.presence.reanswer
+
+/** What GET /api/runtime/actions answers. */
+let actions: unknown[]
+const card = {
+  id: 'a1',
+  capability: 'create_task',
+  capability_version: '1',
+  args: { title: 'Buy milk' },
+  target_hash: 'sha256:abc',
+  state: 'awaiting',
+  created_at: '2026-12-24T00:00:00Z',
+  expires_at: '2099-01-01T00:00:00Z',
+  decided_at: null,
+  task_id: null,
+}
+const calls = (path: string) => vi.mocked(apiFetch).mock.calls.filter(([p]) => p === path).length
+/** The re-answer buttons under each answer bubble, oldest first. */
+const retryOffered = () =>
+  Array.from(screen.getByRole('log').querySelectorAll<HTMLElement>('[data-role="assistant"]'), (b) =>
+    within(b).queryByRole('button', { name: copy.button }) !== null,
+  )
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
 const lastSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
@@ -78,9 +99,10 @@ beforeEach(() => {
   localStorage.clear()
   FakeWebSocket.reset()
   seq = 0
+  actions = []
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation((path: string) => {
-    if (path === '/api/runtime/actions') return Promise.resolve({ actions: [] })
+    if (path === '/api/runtime/actions') return Promise.resolve({ actions })
     if (path === '/api/today')
       return Promise.resolve({
         generated_at: '2026-12-24T06:00:00Z',
@@ -319,5 +341,71 @@ describe('ChatView interrupt', () => {
     expect(retry()).toBeEnabled()
     fireEvent.click(retry())
     expect(sentOf('answer.retry')).toHaveLength(2)
+  })
+
+  // [F1224-509]
+  it.each([true, false])('refreshes approvals (proposal: %s)', async (proposal) => {
+    await setup()
+    enter('q1')
+    reply()
+    enter('q2')
+    await tick()
+    clickStop()
+    const before = [calls('/api/runtime/actions'), calls('/api/today')]
+    if (proposal) actions = [card]
+    ack(proposal)
+    await tick()
+    expect([calls('/api/runtime/actions'), calls('/api/today')]).toEqual([before[0] + 1, before[1] + 1])
+    expect(screen.queryByText('Buy milk') !== null).toBe(proposal)
+    // a card was made: asking again at or before it could make a second one
+    expect(retryOffered()).toEqual([!proposal])
+  })
+
+  // [F1224-509]
+  it('matches acks in order', async () => {
+    await setup()
+    enter('q1')
+    reply()
+    enter('q2')
+    reply({ text: 'B1', turn_id: 't2' })
+    fireEvent.click(screen.getAllByRole('button', { name: copy.button })[0])
+    clickStop()
+    enter('q3')
+    clickStop()
+    ack(true)
+    ack(false)
+    expect(retryOffered()).toEqual([false, true])
+  })
+
+  // [F1224-509]
+  it.each([
+    [
+      'a reconnect',
+      async () => {
+        act(() => lastSocket().serverClose())
+        await tick(1000)
+      },
+    ],
+    [
+      'a new conversation',
+      async () => {
+        fireEvent.click(screen.getByRole('button', { name: en.presence.newConversation }))
+        await tick()
+      },
+    ],
+  ])('forgets stop targets with the transcript: %s', async (_name, leave) => {
+    await setup()
+    enter('q1')
+    clickStop()
+    await leave()
+    act(() => lastSocket().open())
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    enter('q2')
+    reply({ text: 'B1', turn_id: 't2' })
+    expect(retryOffered()).toEqual([true])
+    enter('q3')
+    clickStop()
+    ack(true)
+    expect(retryOffered()).toEqual([false])
   })
 })

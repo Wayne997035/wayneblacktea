@@ -84,4 +84,26 @@ describe('useControlChannel interrupt', () => {
     result(1)
     expect(second.frames.map((f) => f.seq)).toEqual([1])
   })
+
+  // [F1224-509]
+  it('remembers the conversation only for a stopped proposal', async () => {
+    const stored = () => localStorage.getItem('wbt.presence.session')
+    const { result: channel, frames } = await mount()
+    const ack = (seq: number, proposal: boolean) =>
+      emit('runtime.interrupted', seq, { outcome: 'cancelled', proposal })
+    act(() => {
+      channel.current.interrupt()
+    })
+    // the stopped run's result says nothing about the conversation
+    result(1)
+    expect(stored()).toBeNull()
+    ack(2, false)
+    expect(stored()).toBeNull()
+    act(() => {
+      channel.current.interrupt()
+    })
+    ack(3, true)
+    expect(stored()).toBe(STORED)
+    expect(frames.map((f) => f.type)).toEqual(['runtime.interrupted', 'runtime.interrupted'])
+  })
 })
