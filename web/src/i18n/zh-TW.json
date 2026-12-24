@@ -301,7 +301,10 @@
   },
   "error": {
     "loadFailed": "載入失敗",
-    "fieldRequired": "此欄位為必填"
+    "fieldRequired": "此欄位為必填",
+    "pageCrashed": "這個頁面出了問題,其他頁面仍可使用。",
+    "reload": "重新載入",
+    "backHome": "回首頁"
   },
   "knowledge": {
     "title": "知識庫",
@@ -311,18 +314,24 @@
     "pendingConcepts": "待確認概念提案",
     "newConcept": "新增",
     "proposals": {
-      "sectionTitle": "待確認概念提案",
+      "sectionTitle": "待審提案",
       "awaiting": "{{count}} 筆待審",
       "accept": "接受",
       "reject": "拒絕",
-      "acceptedToast": "概念已接受，已加入學習佇列",
+      "acceptedToast": "提案已接受",
       "rejectedToast": "提案已拒絕",
       "confirmReject": "確認拒絕此提案？",
       "expand": "展開提案區塊",
       "collapse": "收起提案區塊",
       "batchAcceptedToast": "{{count}} 筆提案已接受",
       "batchRejectedToast": "{{count}} 筆提案已拒絕",
-      "batchFailedToast": "{{count}} 筆未處理:{{error}}"
+      "batchFailedToast": "{{count}} 筆未處理:{{error}}",
+      "batchAcceptTitle": "接受 {{count}} 筆提案?",
+      "batchRejectTitle": "拒絕 {{count}} 筆提案?",
+      "batchAcceptDesc": "選取的提案會全部接受並建立資料。",
+      "batchRejectDesc": "選取的提案會全部拒絕,無法復原。",
+      "batchAcceptConfirm": "全部接受",
+      "batchRejectConfirm": "全部拒絕"
     },
     "form": {
       "type": "類型",
@@ -495,7 +504,29 @@
       "rejected": "已拒絕",
       "pending": "待處理"
     },
-    "resolvedAgo": "{{time}} 前"
+    "resolvedAgo": "{{time}} 前",
+    "showMore": "顯示全部",
+    "showLess": "收合",
+    "types": {
+      "goal": "目標",
+      "project": "專案",
+      "task": "任務",
+      "concept": "概念",
+      "knowledge": "知識",
+      "decision": "決策",
+      "playbook": "做事慣例",
+      "other": "其他"
+    },
+    "typeSingle": {
+      "goal": "目標",
+      "project": "專案",
+      "task": "任務",
+      "concept": "概念",
+      "knowledge": "知識",
+      "decision": "決策",
+      "playbook": "做事慣例",
+      "other": "其他"
+    }
   },
   "vision": {
     "empty": "目前沒有願景項目",

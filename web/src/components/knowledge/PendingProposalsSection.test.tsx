@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import i18next from 'i18next'
 import { PendingProposalsSection } from './PendingProposalsSection'
 import { useToastStore } from '../../stores/toastStore'
 
@@ -152,5 +153,153 @@ describe('PendingProposalsSection batch results', () => {
       expect(checkbox(title)).not.toBeChecked()
     }
     expect(toasts()).toEqual([])
+  })
+})
+
+const row = (id: string, type: string, payload: Record<string, unknown>) => ({
+  id,
+  type,
+  status: 'pending',
+  payload,
+  proposed_by: null,
+  created_at: '2026-01-01T00:00:00Z',
+  resolved_at: null,
+})
+
+function serve(rows: unknown[]) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        if (url.endsWith('/api/proposals/confirm-batch')) batchBodies.push(JSON.parse(String(init.body)))
+        return Promise.resolve(new Response(JSON.stringify({ results: [] }), { status: 200 }))
+      }
+      return Promise.resolve(new Response(JSON.stringify(rows), { status: 200 }))
+    }),
+  )
+}
+
+function renderSection() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <PendingProposalsSection />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+// A group is its heading button plus the cards beside it.
+const group = (heading: RegExp) => {
+  const button = screen.getByRole('button', { name: heading })
+  return { button, cards: within(button.parentElement as HTMLElement) }
+}
+
+const mixed = [
+  row('k1', 'brand_new', { title: 'new kind' }),
+  row('k2', 'playbook', { trigger_pattern: 'when it breaks', action_template: 'read the log' }),
+  row('k3', 'decision', { title: 'a decision', decision: 'use X' }),
+  row('k4', 'constructor', { title: 'odd kind' }),
+]
+
+// [F1224-332] Playbooks have their own group; types this build does not know share "Other".
+describe('PendingProposalsSection groups', () => {
+  // [F1224-332]
+  it('lists playbooks after decisions and unknown types last', async () => {
+    serve(mixed)
+    renderSection()
+    await screen.findByRole('article', { name: 'when it breaks' })
+
+    const headings = screen
+      .getAllByRole('button', { expanded: true })
+      .map((b) => b.textContent)
+      .filter(Boolean)
+    expect(headings).toEqual(['Decisions1', 'Playbooks1', 'Other2'])
+    expect(group(/^Playbooks/).cards.getByRole('article', { name: 'when it breaks' })).toBeInTheDocument()
+    expect(group(/^Other/).cards.getByRole('article', { name: 'new kind' })).toBeInTheDocument()
+    expect(group(/^Other/).cards.getByRole('article', { name: 'odd kind' })).toBeInTheDocument()
+  })
+
+  // [F1224-332]
+  it('collapses the playbook and other groups', async () => {
+    serve(mixed)
+    renderSection()
+    const user = userEvent.setup()
+    await screen.findByRole('article', { name: 'when it breaks' })
+
+    await user.click(group(/^Playbooks/).button)
+    expect(group(/^Playbooks/).button).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('article', { name: 'when it breaks' })).toBeNull()
+    expect(screen.getByRole('article', { name: 'new kind' })).toBeInTheDocument()
+
+    await user.click(group(/^Other/).button)
+    expect(screen.queryByRole('article', { name: 'new kind' })).toBeNull()
+
+    await user.click(group(/^Other/).button)
+    expect(screen.getByRole('article', { name: 'new kind' })).toBeInTheDocument()
+  })
+
+  // [F1224-332]
+  it('select all then batch accept sends the playbook and unknown rows', async () => {
+    serve(mixed)
+    renderSection()
+    const user = userEvent.setup()
+    await screen.findByRole('article', { name: 'when it breaks' })
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select all proposals' }))
+    await user.click(screen.getByRole('button', { name: 'Accept 4' }))
+
+    await waitFor(() =>
+      expect(batchBodies).toEqual([{ ids: ['k1', 'k2', 'k3', 'k4'], action: 'accept' }]),
+    )
+  })
+})
+
+const five = [1, 2, 3, 4, 5].map((n) => row(`f${n}`, 'task', { title: `task ${n}` }))
+
+// [F1224-335] The heading, the toast and the batch dialog speak of proposals, not concepts.
+describe('PendingProposalsSection wording', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en')
+  })
+
+  // [F1224-335]
+  it.each([
+    ['en', 'PENDING PROPOSALS', 'Proposal accepted', 'Accept'],
+    ['zh-TW', '待審提案', '提案已接受', '接受'],
+  ])('heading and accept toast in %s', async (lng, heading, toast, accept) => {
+    await i18next.changeLanguage(lng)
+    serve([five[0]])
+    renderSection()
+    const user = userEvent.setup()
+    const card = await screen.findByRole('article', { name: 'task 1' })
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(heading)
+
+    await user.click(within(card).getByRole('button', { name: accept }))
+
+    await waitFor(() => expect(toasts()).toEqual([{ type: 'success', message: toast }]))
+  })
+
+  // [F1224-335]
+  it.each([
+    ['en', 'Accept 5', 'Accept 5 proposals?', 'All selected proposals will be accepted and created.', 'Accept all'],
+    ['en', 'Reject 5', 'Reject 5 proposals?', 'All selected proposals will be permanently rejected.', 'Reject all'],
+    ['zh-TW', 'Accept 5', '接受 5 筆提案?', '選取的提案會全部接受並建立資料。', '全部接受'],
+    ['zh-TW', 'Reject 5', '拒絕 5 筆提案?', '選取的提案會全部拒絕,無法復原。', '全部拒絕'],
+  ])('batch dialog in %s after %s', async (lng, barButton, title, desc, confirm) => {
+    await i18next.changeLanguage(lng)
+    serve(five)
+    renderSection()
+    const user = userEvent.setup()
+    await screen.findByRole('article', { name: 'task 1' })
+    await user.click(screen.getByRole('checkbox', { name: 'Select all proposals' }))
+    await user.click(screen.getByRole('button', { name: barButton }))
+
+    const dialog = document.querySelector('dialog[open]') as HTMLElement
+    expect(dialog.querySelector('h3')?.textContent).toBe(title)
+    expect(dialog.querySelector('p')?.textContent).toBe(desc)
+    expect(within(dialog).getByRole('button', { name: confirm })).toBeInTheDocument()
+    expect(dialog.textContent).not.toMatch(/learning queue|學習佇列/)
   })
 })

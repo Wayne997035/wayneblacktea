@@ -301,7 +301,10 @@
   },
   "error": {
     "loadFailed": "Failed to load",
-    "fieldRequired": "This field is required"
+    "fieldRequired": "This field is required",
+    "pageCrashed": "This page ran into a problem. Other pages still work.",
+    "reload": "Reload",
+    "backHome": "Back to home"
   },
   "knowledge": {
     "title": "Knowledge",
@@ -311,18 +314,24 @@
     "pendingConcepts": "Pending Concept Proposals",
     "newConcept": "New",
     "proposals": {
-      "sectionTitle": "PROPOSED CONCEPTS",
+      "sectionTitle": "PENDING PROPOSALS",
       "awaiting": "{{count}} awaiting review",
       "accept": "Accept",
       "reject": "Reject",
-      "acceptedToast": "Concept accepted — added to learning queue",
+      "acceptedToast": "Proposal accepted",
       "rejectedToast": "Proposal rejected",
       "confirmReject": "Reject this proposal?",
       "expand": "Expand proposals section",
       "collapse": "Collapse proposals section",
       "batchAcceptedToast": "{{count}} proposals accepted",
       "batchRejectedToast": "{{count}} proposals rejected",
-      "batchFailedToast": "{{count}} proposals failed: {{error}}"
+      "batchFailedToast": "{{count}} proposals failed: {{error}}",
+      "batchAcceptTitle": "Accept {{count}} proposals?",
+      "batchRejectTitle": "Reject {{count}} proposals?",
+      "batchAcceptDesc": "All selected proposals will be accepted and created.",
+      "batchRejectDesc": "All selected proposals will be permanently rejected.",
+      "batchAcceptConfirm": "Accept all",
+      "batchRejectConfirm": "Reject all"
     },
     "form": {
       "type": "Type",
@@ -497,7 +506,29 @@
       "rejected": "Rejected",
       "pending": "Pending"
     },
-    "resolvedAgo": "{{time}} ago"
+    "resolvedAgo": "{{time}} ago",
+    "showMore": "Show all",
+    "showLess": "Show less",
+    "types": {
+      "goal": "Goals",
+      "project": "Projects",
+      "task": "Tasks",
+      "concept": "Concepts",
+      "knowledge": "Knowledge",
+      "decision": "Decisions",
+      "playbook": "Playbooks",
+      "other": "Other"
+    },
+    "typeSingle": {
+      "goal": "Goal",
+      "project": "Project",
+      "task": "Task",
+      "concept": "Concept",
+      "knowledge": "Knowledge",
+      "decision": "Decision",
+      "playbook": "Playbook",
+      "other": "Other"
+    }
   },
   "vision": {
     "empty": "No vision items yet",
