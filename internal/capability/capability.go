@@ -85,6 +85,9 @@ type Invocation struct {
 	Principal policy.Principal
 	Name      string
 	Args      json.RawMessage
+	// PresenceSessionID is the conversation the proposal came from, kept with
+	// an approval so the outcome can be reported back to it.
+	PresenceSessionID *uuid.UUID
 }
 
 // Status is the state of an action; the values match the table CHECK.

@@ -100,6 +100,13 @@ func canonicalArgs(raw json.RawMessage) string {
 	return string(out)
 }
 
+// awaitingApproval reports whether the latest outcome waits for the user, and
+// the sentence to answer with. [F1224-302]
+func awaitingApproval(run Run) (string, bool) {
+	out := run.Capabilities[len(run.Capabilities)-1].Outcome
+	return out.Evidence, out.Decision == policy.RequireConfirmation
+}
+
 // invokeIntent runs the first intent of a turn through the Gateway, records the
 // outcome on run and returns obs with what the model should see next. The other
 // intents are not run. [F1224-29] [F1224-233]
@@ -113,6 +120,8 @@ func invokeIntent(
 		Principal: policy.Principal{Kind: run.Principal.Kind, ID: run.Principal.ID},
 		Name:      intents[0].Name,
 		Args:      intents[0].Args,
+
+		PresenceSessionID: run.PresenceSessionID,
 	})
 	run.Capabilities = append(run.Capabilities, CapabilityRecord{Turn: turn, Outcome: out})
 	// [F1224-233] Only a non-read that really ran counts as a write.

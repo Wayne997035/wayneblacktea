@@ -41,6 +41,11 @@ const auditTimeout = 2 * time.Second
 type Gateway struct {
 	reg   *Registry
 	store ActionStore
+
+	// Set by WithApprovals. Without a ledger every write is refused.
+	ledger ApprovalLedger
+	ttl    time.Duration
+	now    func() time.Time
 }
 
 // NewGateway returns a Gateway over reg that audits into store.
@@ -77,7 +82,7 @@ func (g *Gateway) Invoke(ctx context.Context, inv Invocation) Outcome {
 	g.normalizeArgs(c)
 	g.classify(c)
 	g.openAudit(ctx, c)
-	g.authorize(c)
+	g.authorize(ctx, c)
 	g.reserveIdempotency(c)
 	g.execute(ctx, c)
 	g.reconcile(c)
@@ -156,24 +161,61 @@ func (g *Gateway) openAudit(ctx context.Context, c *call) {
 	}
 }
 
-// stubAuthorize allows reads and refuses everything else until the real policy
-// is wired in. [F1224-14]
-func stubAuthorize(effect EffectClass) policy.Decision {
-	if effect == policy.EffectRead {
-		return policy.Allow
-	}
-	return policy.Deny
-}
-
-func (g *Gateway) authorize(c *call) {
+// authorize asks the policy. Only a read runs on ALLOW; a reversible write that
+// needs confirmation is proposed to the user; everything else is refused,
+// errors included. [F1224-290] [F1224-292]
+func (g *Gateway) authorize(ctx context.Context, c *call) {
 	if c.denied() {
 		return
 	}
-	if stubAuthorize(c.out.EffectClass) != policy.Allow {
+	decision, err := policy.Authorize(ctx, policy.Request{
+		Principal: c.inv.Principal, Effect: c.out.EffectClass, RiskTier: c.out.RiskTier,
+	})
+	switch {
+	case err == nil && decision == policy.Allow && c.out.EffectClass == policy.EffectRead:
+		c.out.Decision = policy.Allow
+	case err == nil && decision == policy.RequireConfirmation && c.out.EffectClass == policy.EffectWriteReversible:
+		g.propose(ctx, c)
+	default:
+		c.deny(errCodePolicyDenied, evidenceDenied)
+	}
+}
+
+// propose stores the write for the user to approve. Nothing runs. A capability
+// that cannot be approved, or a Gateway without a ledger, is a refusal, and so
+// is a proposal that cannot be stored. [F1224-291] [F1224-298]
+func (g *Gateway) propose(ctx context.Context, c *call) {
+	capa, ok := c.entry.reg.Capability.(Approvable)
+	if !ok || g.ledger == nil {
 		c.deny(errCodePolicyDenied, evidenceDenied)
 		return
 	}
-	c.out.Decision = policy.Allow
+	now := g.clock()
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
+	defer cancel()
+	err := g.ledger.Propose(pctx, NewApproval{
+		ActionID:          c.out.ActionID,
+		PresenceSessionID: c.inv.PresenceSessionID,
+		Capability:        c.out.Capability,
+		CapabilityVersion: c.out.Version,
+		ArgsJSON:          c.args,
+		Binding: policy.ApprovalBinding{
+			Capability:        c.out.Capability,
+			CapabilityVersion: c.out.Version,
+			TargetHash:        policy.TargetHash(c.args),
+			PrincipalKind:     c.inv.Principal.Kind,
+			PrincipalID:       c.inv.Principal.ID,
+		},
+		CreatedAt: now,
+		ExpiresAt: now.Add(g.ttl),
+	})
+	if err != nil {
+		slog.Warn("capability approval: propose failed",
+			"run_id", c.inv.RunID, "action_id", c.out.ActionID, "capability", c.out.Capability, "error", err)
+		c.deny(errCodeAuditUnavailable, evidenceAuditUnavailable)
+		return
+	}
+	c.out.Decision, c.out.Evidence = policy.RequireConfirmation, proposalSentence(capa, c.args)
 }
 
 // reserveIdempotency passes through: reads need no idempotency key.
@@ -182,7 +224,7 @@ func (g *Gateway) reserveIdempotency(*call) {}
 // execute runs an allowed capability under its own timeout. The error text
 // goes to the log only. [F1224-10] [F1224-23]
 func (g *Gateway) execute(ctx context.Context, c *call) {
-	if c.denied() {
+	if c.denied() || c.out.Decision != policy.Allow {
 		return
 	}
 	execCtx, cancel := context.WithTimeout(ctx, c.entry.spec.Timeout)
@@ -204,10 +246,11 @@ func (g *Gateway) reconcile(*call) {}
 func (g *Gateway) verify(*call) {}
 
 // record closes the audit row, also when the caller has gone away. A failure
-// here does not change the Outcome. [F1224-16] [F1224-17]
+// here does not change the Outcome. A proposal waiting for the user stays
+// pending. [F1224-16] [F1224-17] [F1224-291]
 func (g *Gateway) record(ctx context.Context, c *call) {
 	c.out.FinishedAt = time.Now().UTC().Truncate(time.Millisecond)
-	if !c.recorded {
+	if !c.recorded || c.out.Decision == policy.RequireConfirmation {
 		return
 	}
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)

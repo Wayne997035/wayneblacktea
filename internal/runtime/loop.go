@@ -57,6 +57,9 @@ const (
 	// FinishReasonToolUse marks a turn that asked for a tool call. It never ends
 	// a run. [F1224-25]
 	FinishReasonToolUse FinishReason = "tool_use"
+	// FinishReasonApprovalRequired means a proposed write waits for the user,
+	// so the model was not asked again. [F1224-302]
+	FinishReasonApprovalRequired FinishReason = "approval_required"
 )
 
 const (
@@ -623,6 +626,13 @@ func runTurns(
 				continue
 			}
 			observations = invokeIntent(runCtx, tm.caps, &run, seq, turnID, resp.Intents, observations)
+			// [F1224-302] A proposal ends the run: the model gets no turn in
+			// which to claim the write happened or to propose more.
+			if sentence, waiting := awaitingApproval(run); waiting {
+				run.FinalOutput = sentence
+				finish(StatusCompleted, FinishReasonApprovalRequired)
+				return run, nil
+			}
 			continue
 		}
 

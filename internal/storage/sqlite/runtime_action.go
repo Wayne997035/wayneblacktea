@@ -62,6 +62,39 @@ func (s *RuntimeActionStore) Finish(ctx context.Context, id uuid.UUID, status ca
 	return nil
 }
 
+// auditRuntimeActionTx rewrites the outcome of one audit row inside tx; a nil
+// finishedAt clears finished_at. An id with no row is an error. [F1224-295]
+func auditRuntimeActionTx(
+	ctx context.Context, tx *sql.Tx, id uuid.UUID, status capability.Status, errorCode string, finishedAt *time.Time,
+) error {
+	res, err := tx.ExecContext(ctx,
+		`UPDATE runtime_actions SET status = ?, error_code = ?, finished_at = ? WHERE id = ?`,
+		string(status), nullText(errorCode), rtTimePtr(finishedAt), id.String())
+	return requireActionRow(res, err)
+}
+
+// linkRuntimeActionApprovalTx records the approval token on the audit row
+// inside tx. An id with no row is an error. [F1224-298]
+func linkRuntimeActionApprovalTx(ctx context.Context, tx *sql.Tx, actionID, approvalID uuid.UUID) error {
+	res, err := tx.ExecContext(ctx,
+		`UPDATE runtime_actions SET approval_id = ? WHERE id = ?`, approvalID.String(), actionID.String())
+	return requireActionRow(res, err)
+}
+
+func requireActionRow(res sql.Result, err error) error {
+	if err != nil {
+		return fmt.Errorf("update runtime action: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update runtime action: %w", err)
+	}
+	if n != 1 {
+		return capability.ErrActionNotFound
+	}
+	return nil
+}
+
 // ListByRun implements capability.ActionStore.
 func (s *RuntimeActionStore) ListByRun(ctx context.Context, runID uuid.UUID) ([]capability.Action, error) {
 	rows, err := s.db.SqlConn().QueryContext(ctx, `SELECT id, run_id, turn_id, capability, capability_version,
