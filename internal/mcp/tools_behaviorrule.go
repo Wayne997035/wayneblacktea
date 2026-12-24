@@ -138,7 +138,7 @@ func (s *Server) handleProposeBehaviorRule(ctx context.Context, req mcp.CallTool
 	sourceType := stringArg(args, "source_type")
 	if !behaviorrule.AllowedSourceTypes[sourceType] {
 		return mcp.NewToolResultError(fmt.Sprintf(
-			"invalid source_type %q; must be one of: reflection, outcome, manual", sourceType,
+			"invalid source_type %q; must be one of: reflection, outcome, manual", clipSafe(sourceType, callerEchoMaxRunes), // [F1224-130]
 		)), nil
 	}
 
@@ -188,7 +188,7 @@ func (s *Server) handleListBehaviorRules(ctx context.Context, req mcp.CallToolRe
 	if st := stringArg(args, "status"); st != "" {
 		if !behaviorrule.AllowedStatuses[st] {
 			return mcp.NewToolResultError(fmt.Sprintf(
-				"invalid status %q; must be one of: proposed, active, rejected, deprecated", st,
+				"invalid status %q; must be one of: proposed, active, rejected, deprecated", clipSafe(st, callerEchoMaxRunes), // [F1224-130]
 			)), nil
 		}
 		params.Status = &st

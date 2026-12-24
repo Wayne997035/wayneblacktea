@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -230,16 +231,29 @@ func f(allWarnings []string) {
 		}
 	})
 
-	// Scan scope: exactly tools_gtd.go and tools_vision.go (the only files
-	// that return validator warnings to an MCP caller). tools_proposal.go
-	// sanitises its own "warnings" field via neutralizeTaskWarningsField.
-	files := []string{"tools_gtd.go", "tools_vision.go"}
+	// [F1224-131] Scan scope: every non-test .go file in this package, so a
+	// warnings exit added in a new file is seen too. tools_proposal.go rewrites
+	// its "warnings" field by index assignment (neutralizeTaskWarningsField),
+	// which is not one of the exit shapes counted here.
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read package dir: %v", err)
+	}
+	var files []string
+	for _, e := range entries {
+		if name := e.Name(); strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			files = append(files, name)
+		}
+	}
+	if len(files) <= 20 || !slices.Contains(files, "tools_proposal.go") {
+		t.Fatalf("scan list looks wrong (%d files): %v", len(files), files)
+	}
 	const wantExits = 3 // gtd JSON exit + gtd strict-mode text exit + vision JSON exit
 	var all []warningsExit
 	perFile := map[string]int{}
 	for _, name := range files {
-		// name comes from the fixed two-element allowlist above, never input.
-		src, err := os.ReadFile(name) //nolint:gosec // G304: fixed allowlist of source files in this package dir
+		// name is a directory entry of this package, never input.
+		src, err := os.ReadFile(name) //nolint:gosec // G304: source files listed from this package dir
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
