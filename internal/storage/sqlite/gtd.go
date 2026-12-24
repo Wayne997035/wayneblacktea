@@ -3233,16 +3233,18 @@ func (s *GTDStore) ListRecentAutomation(ctx context.Context, limit int32) ([]db.
 	return out, nil
 }
 
+// latestActionAtQuery is served by idx_activity_log_action_created_at. [F1224-527]
+const latestActionAtQuery = `SELECT created_at FROM activity_log
+		WHERE action = ?1
+		  AND (?2 IS NULL OR workspace_id = ?2)
+		ORDER BY created_at DESC LIMIT 1`
+
 // LatestActionAt returns the created_at of the most-recent activity_log row
 // matching the given action, workspace-scoped, or nil if none found.
 // SQLite parity with gtd.Store.LatestActionAt.
 func (s *GTDStore) LatestActionAt(ctx context.Context, action string) (*time.Time, error) {
-	const q = `SELECT created_at FROM activity_log
-		WHERE action = ?1
-		  AND (?2 IS NULL OR workspace_id = ?2)
-		ORDER BY created_at DESC LIMIT 1`
 	var createdNS sql.NullString
-	row := s.db.conn.QueryRowContext(ctx, q, action, s.db.workspaceArg())
+	row := s.db.conn.QueryRowContext(ctx, latestActionAtQuery, action, s.db.workspaceArg())
 	if err := row.Scan(&createdNS); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil //nolint:nilnil // sentinel: no matching action row is not an error; callers render null timestamp

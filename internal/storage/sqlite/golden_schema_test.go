@@ -437,6 +437,10 @@ var expectedNewEntries = map[string]bool{
 	// notices, net-new.
 	"table|attention_mutes": true,
 
+	// migrations/sqlite/000100_activity_log_action_idx.up.sql [F1224-527]:
+	// serves LatestActionAt, net-new.
+	"index|idx_activity_log_action_created_at": true,
+
 	// migrations/sqlite/000081_query_indexes.up.sql (F0925-11): 8 of the 10
 	// PG existing-debt indexes (PR #193 scan, decision e0bfb453) — skips
 	// project_status_snapshots (no SQLite store reads it) and guard_bypasses
