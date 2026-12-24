@@ -98,8 +98,9 @@ type handler struct {
 }
 
 // RegisterRoutes mounts the presence endpoints on g, so the group's middleware
-// (APIKeyMiddleware) runs on the handshake. [F1209-30]
-func RegisterRoutes(g *echo.Group, cfg Config) {
+// (APIKeyMiddleware) runs on the handshake. The returned Hub reaches the
+// sessions these routes hold. [F1209-30] [F1224-312]
+func RegisterRoutes(g *echo.Group, cfg Config) *Hub {
 	if cfg.Credential == nil {
 		panic("presence: Config.Credential is required")
 	}
@@ -116,6 +117,7 @@ func RegisterRoutes(g *echo.Group, cfg Config) {
 	}
 	g.POST("/presence/sessions", h.create)
 	g.GET("/presence/sessions/:id/control", h.control)
+	return &Hub{reg: h.reg}
 }
 
 // originAllowed is the CSWSH defence. An Origin must equal one allow-list entry
