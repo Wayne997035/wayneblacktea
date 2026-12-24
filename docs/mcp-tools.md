@@ -7,12 +7,12 @@ The MCP server (`wbt mcp` stdio, or the HTTP transport at `/mcp`) connects Claud
 ## Tool-list visibility (progressive disclosure)
 
 `tools/list` advertises only a 17-tool **core set** (18 124 serialized bytes, ~5 500 tokens,
-budgeted by `TestCoreToolSet_SerializedBytesWithinBudget`); the other 75 tools are revealed
+budgeted by `TestCoreToolSet_SerializedBytesWithinBudget`); the other 80 tools are revealed
 on demand by `expand_tools`.
 
 **Hiding a tool never makes it uncallable.** mcp-go applies tool filters only inside
 `handleListTools` (`server/server.go:1523-1530`); `handleToolCall` (`:1556-1605`) looks the
-name up in the global registry and never consults a filter. Every one of the 92 registered
+name up in the global registry and never consults a filter. Every one of the 97 registered
 tools can be invoked by name at any time, expanded or not — pinned by
 `TestAllTools_CallableWhenHidden` (`internal/mcp/tools_expand_test.go`).
 
@@ -55,6 +55,8 @@ Integer arguments must be whole numbers within the 32-bit range. A fractional va
 | `create_project` | GTD | W | No | No |
 | `get_project` | GTD | R | No | No |
 | `update_project_status` | GTD | W | Yes | No |
+| `delete_project` | GTD | W | No | No |
+| `restore_project` | GTD | W | No | No |
 | `list_tasks` | GTD | R | No | No |
 | `add_task` | GTD | W | No | No |
 | `update_task` | GTD | W | No | No |
@@ -200,7 +202,7 @@ Read-only. Optional: `limit` (default 50, max 200), `offset` (default 0).
 
 Return an **object**, not a bare array: `projects` / `goals`, plus `returned`, `limit`, `offset`, `has_more`, `truncated_by_budget`.
 
-`description` is projected down to 500 runes on the list view, with `description_truncated: true` on any row that was cut. `list_goals` has no single-goal read tool today, so a truncated `description` there is NOT recoverable in full elsewhere; `list_projects`' full text is available via `get_project`. Never write a truncated list-view `description` back through `update_project` — it REPLACES the stored value entirely.
+`description` is projected down to 500 runes on the list view, with `description_truncated: true` on any row that was cut. `list_goals` has no single-goal read tool today, so a truncated `description` there is NOT recoverable in full elsewhere; `list_projects`' full text is available via `get_project`. Never write a truncated list-view `description` back through `update_project` or `update_goal` — each REPLACES the stored value entirely.
 
 ### `list_tasks`
 Optional `project_id` (UUID) filter. `limit` default 10, max 100. With `summary=true` (default) each row omits `updated_at` and `due_date` is `YYYY-MM-DD`; use `summary=false` or `get_task` for full timestamps. `truncated_by_budget` (see below). Optional `q`: case-insensitive substring match on task title (2-200 chars); omit for no filter.
@@ -507,6 +509,23 @@ Updates mutable fields of a project. All params except project_id are optional. 
 |-----|----------|
 | `project_id` | Yes — Project UUID |
 | `title` (max 500) `description` (max 5000) `area` `priority` (1-5) `status` (`active`/`completed`/`archived`/`on_hold`) `goal_id` (empty string clears the link) `repo_name` (empty string clears the link) | No |
+
+### `delete_project`
+
+Permanently deletes a project and every task under it. TWO-STEP: the first call with only `project_id` returns `{deletion_token, expires_at, tasks_to_delete}`; the second call MUST include `confirm=true` and `deletion_token`. Tokens expire after 60s and are bound to the MCP session that issued them. If the project's tasks changed since the preview, the delete is refused; preview again. References from the activity log, decisions, knowledge items, session handoffs and work sessions are cleared, not deleted. `restore_project` undoes it for 30 days.
+
+| Arg | Required |
+|-----|----------|
+| `project_id` | Yes — Project UUID |
+| `confirm` `deletion_token` | No — required together on the second (confirming) call |
+
+### `restore_project`
+
+Restores a project and its tasks removed by `delete_project` within the last 30 days. Single-step. Returns `{restored_project_id, name, tasks_restored}`. Fails if the id or name is already in use, or if no deletion is found within the window. References cleared by the delete are not restored.
+
+| Arg | Required |
+|-----|----------|
+| `project_id` | Yes — UUID of the deleted project |
 
 ### `begin_task`
 

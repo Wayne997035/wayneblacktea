@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `cmd/server` is linted locally and in CI, and the frontend gate reruns when the embedded `dist` no longer matches its sources.
 - Local files such as `.env*` stay out of the Docker build context.
+- `docs/mcp-tool-retention-matrix.md` records why each of the 97 MCP tools stays; tests keep it and `docs/mcp-tools.md` in step with the registered tools.
 
 ### Added — Full-repo audit
 
