@@ -302,4 +302,22 @@ describe('ChatView interrupt', () => {
     reply({ text: 'fresh answer', turn_id: 't3' })
     expect(screen.getByText('fresh answer')).toBeInTheDocument()
   })
+
+  // [F1224-508]
+  it('keeps the answer when a retry is stopped', async () => {
+    await setup()
+    enter('q1')
+    reply()
+    const retry = () => screen.getByRole('button', { name: copy.button })
+    fireEvent.click(retry())
+    expect(screen.getByText(copy.asking)).toBeInTheDocument()
+    clickStop()
+    expect(screen.queryByText(copy.asking)).toBeNull()
+    expect(screen.getByText('A1')).toBeInTheDocument()
+    expect(screen.queryByText(en.presence.stopped)).toBeNull()
+    expect(stopBtn()).toBeNull()
+    expect(retry()).toBeEnabled()
+    fireEvent.click(retry())
+    expect(sentOf('answer.retry')).toHaveLength(2)
+  })
 })

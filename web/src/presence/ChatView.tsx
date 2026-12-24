@@ -248,6 +248,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     runningRef.current = false
     setRunning(false)
     setStep(null)
+    // [F1224-508] a stopped re-answer leaves its bubble exactly as before it was asked
+    setAskingTurn(null)
     setFailed(false)
     setServerState('READY')
     // [F1224-506] with an empty draft the button turns disabled and would drop the focus.
