@@ -19,6 +19,7 @@ const (
 	errCodePolicyDenied      = "policy_denied"
 	errCodeAuditUnavailable  = "audit_unavailable"
 	errCodeExecution         = "execution_error"
+	errCodeTimeout           = "timeout"
 )
 
 // Fixed texts the model sees. None carries anything the model sent.
@@ -27,6 +28,7 @@ const (
 	evidenceInvalidArguments = "arguments are not valid for this capability"
 	evidenceDenied           = "denied by policy"
 	evidenceFailed           = "the capability failed"
+	evidenceTimedOut         = "the capability timed out"
 	evidenceAuditUnavailable = "the action could not be recorded"
 )
 
@@ -222,7 +224,8 @@ func (g *Gateway) propose(ctx context.Context, c *call) {
 func (g *Gateway) reserveIdempotency(*call) {}
 
 // execute runs an allowed capability under its own timeout. The error text
-// goes to the log only. [F1224-10] [F1224-23]
+// goes to the log only. Running out of that timeout has its own code; a caller
+// that gave up first does not count. [F1224-10] [F1224-23] [F1224-454]
 func (g *Gateway) execute(ctx context.Context, c *call) {
 	if c.denied() || c.out.Decision != policy.Allow {
 		return
@@ -231,9 +234,13 @@ func (g *Gateway) execute(ctx context.Context, c *call) {
 	defer cancel()
 	res, err := c.entry.reg.Capability.Execute(execCtx, Request{RunID: c.inv.RunID, TurnID: c.inv.TurnID, Args: c.args})
 	if err != nil {
+		code, evidence := errCodeExecution, evidenceFailed
+		if ctx.Err() == nil && errors.Is(execCtx.Err(), context.DeadlineExceeded) {
+			code, evidence = errCodeTimeout, evidenceTimedOut
+		}
 		slog.Warn("capability execution failed",
-			"run_id", c.inv.RunID, "capability", c.out.Capability, "code", errCodeExecution, "error", err)
-		c.out.Status, c.out.ErrorCode, c.out.Evidence = StatusFailed, errCodeExecution, evidenceFailed
+			"run_id", c.inv.RunID, "capability", c.out.Capability, "code", code, "error", err)
+		c.out.Status, c.out.ErrorCode, c.out.Evidence = StatusFailed, code, evidence
 		return
 	}
 	c.out.Status, c.out.Evidence = StatusExecuted, res.Evidence
