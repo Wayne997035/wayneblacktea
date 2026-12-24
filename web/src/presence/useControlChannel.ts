@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, apiFetch } from '../lib/api'
 import type { AnswerVersion, ClientFrame, SessionRequest, SessionResponse } from '../types/presence'
-import { readSessionPointer, writeSessionPointer } from './sessionPointer'
+import { readSessionPointer, removeSessionPointerIf, writeSessionPointer } from './sessionPointer'
 
 // [F1209-33] Control-channel client for /presence: creates (or resumes) a session
 // over HTTP, then opens the same-origin WebSocket. A line that drops is
@@ -186,7 +186,11 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
           if (id !== currentId) lastSeq = 0
           currentId = id
           if (resumed === true) resumeId = id
-          else if (sent !== undefined) resumeId = null
+          else if (sent !== undefined) {
+            resumeId = null
+            // [F1224-414] unless another tab has stored its own id meanwhile
+            removeSessionPointerIf(sent)
+          }
           openSocket(id)
         })
         .catch((err: unknown) => {

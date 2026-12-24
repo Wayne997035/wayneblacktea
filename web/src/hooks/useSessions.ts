@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiFetch } from '../lib/api'
 import { useAuthStore } from '../stores/authStore'
 import type { WebSession } from '../types/api'
+import { removeSessionPointer } from '../presence/sessionPointer'
 
 const SESSIONS_KEY = ['auth', 'sessions'] as const
 
@@ -39,6 +40,8 @@ export function useSignOut() {
     mutationFn: () => apiFetch<void>('/api/session', { method: 'DELETE' }),
     onSuccess: () => {
       setStatus('unauthenticated')
+      // [F1224-414] signing out clears what this browser kept locally
+      removeSessionPointer()
       // [F1224-288] The next sign-in in this tab must not start from the old data.
       queryClient.clear()
     },
