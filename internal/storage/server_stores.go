@@ -27,6 +27,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
@@ -85,6 +86,9 @@ type ServerStores interface {
 	DisciplineEventStore() watchdog.DisciplineEventStoreIface
 	// WebSession holds the browser login sessions.
 	WebSession() websession.Store
+
+	// Persona holds the stored conversation persona. [F1224-373]
+	Persona() runtime.PersonaStore
 
 	// KnowledgePruner / LearningPruner return decay.PrunerStore for the
 	// active backend's knowledge / concepts stores. Both the Postgres and
