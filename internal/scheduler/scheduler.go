@@ -307,14 +307,21 @@ const weeklyAIReviewTimeout = 5 * time.Minute
 // must have before it is eligible for AI evaluation.
 const aiReviewMinReviewCount = 5
 
+// notionPageWriter is what the morning briefing job needs from the Notion
+// client.
+type notionPageWriter interface {
+	UpsertDailyPage(ctx context.Context, b *notion.DailyBriefing) error
+}
+
 // Scheduler wraps gocron and coordinates scheduled background jobs.
 type Scheduler struct {
 	s                     gocron.Scheduler
 	learning              learning.StoreIface
 	discord               DiscordSender
-	notion                *notion.Client
+	notion                notionPageWriter
 	briefingStores        notion.BriefingStores
 	reviewer              ai.ConceptReviewerIface
+	failures              FailureRecorder // nil: failures are only logged
 	reflectionDeps        *reflectionDeps
 	consolidDeps          *consolidationDeps
 	knowledgeConsolidDeps *knowledgeConsolidationDeps
@@ -678,7 +685,6 @@ func New(
 		s:                     s,
 		learning:              ls,
 		discord:               dc,
-		notion:                notionClient,
 		briefingStores:        briefingStores,
 		reviewer:              reviewer,
 		reflectionDeps:        rDeps,
@@ -688,6 +694,11 @@ func New(
 		pruner:                pruner,
 		playbookDeps:          pbDeps,
 		disciplinePool:        disciplinePool,
+	}
+
+	// A nil *notion.Client stored in the interface would compare non-nil.
+	if notionClient != nil {
+		sc.notion = notionClient
 	}
 
 	if err := sc.registerDailyJobs(s); err != nil {
@@ -705,7 +716,7 @@ func (sc *Scheduler) registerDailyJobs(s gocron.Scheduler) error {
 	_, err := s.NewJob(
 		gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(8, 0, 0))),
 		gocron.NewTask(sc.sendDailyReviewReminder),
-		gocron.WithName("daily-review-reminder"),
+		gocron.WithName(dailyReviewReminderJobName),
 	)
 	if err != nil {
 		return fmt.Errorf("registering daily review job: %w", err)
@@ -715,7 +726,7 @@ func (sc *Scheduler) registerDailyJobs(s gocron.Scheduler) error {
 		_, err = s.NewJob(
 			gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(8, 0, 0))),
 			gocron.NewTask(sc.sendDailyNotionBriefing),
-			gocron.WithName("daily-notion-briefing"),
+			gocron.WithName(dailyNotionBriefingJobName),
 			// LimitModeReschedule drops a run if the previous one is still
 			// executing (e.g. Notion API slow). Prevents goroutine pile-up.
 			gocron.WithSingletonMode(gocron.LimitModeReschedule),
@@ -816,7 +827,7 @@ func (sc *Scheduler) registerWeeklyJobs(s gocron.Scheduler) error {
 		_, err := s.NewJob(
 			gocron.WeeklyJob(1, gocron.NewWeekdays(time.Sunday), gocron.NewAtTimes(gocron.NewAtTime(2, 0, 0))),
 			gocron.NewTask(sc.weeklyAIConceptReview),
-			gocron.WithName("weekly-ai-concept-review"),
+			gocron.WithName(weeklyAIConceptReviewJobName),
 			// LimitModeReschedule prevents goroutine pile-up if Claude is slow.
 			gocron.WithSingletonMode(gocron.LimitModeReschedule),
 		)
@@ -966,6 +977,7 @@ func (s *Scheduler) sendDailyReviewReminder() {
 	count, err := s.learning.CountDueReviews(ctx)
 	if err != nil {
 		slog.Warn("daily review reminder: counting due reviews failed", "err", err)
+		s.jobFailed(dailyReviewReminderJobName)
 		return
 	}
 
@@ -978,6 +990,7 @@ func (s *Scheduler) sendDailyReviewReminder() {
 	msg := fmt.Sprintf("You have %d concepts due for review today", count)
 	if err := s.discord.Send(ctx, msg); err != nil {
 		slog.Warn("daily review reminder: sending discord notification failed", "err", err)
+		s.jobFailed(dailyReviewReminderJobName)
 	}
 }
 
@@ -995,6 +1008,7 @@ func (s *Scheduler) sendDailyNotionBriefing() {
 		// embeds time/tzdata in cmd/server/main.go so this is effectively
 		// unreachable, but we still log a warn and bail rather than panic.
 		slog.Warn("daily notion briefing: loading Asia/Taipei timezone failed", "err", err)
+		s.jobFailed(dailyNotionBriefingJobName)
 		return
 	}
 	now := time.Now().In(loc)
@@ -1002,6 +1016,7 @@ func (s *Scheduler) sendDailyNotionBriefing() {
 	briefing, err := notion.BuildDailyBriefing(ctx, s.briefingStores, now)
 	if err != nil {
 		slog.Warn("daily notion briefing: building briefing failed", "err", err, "date", now.Format("2006-01-02"))
+		s.jobFailed(dailyNotionBriefingJobName)
 		return
 	}
 
@@ -1013,6 +1028,7 @@ func (s *Scheduler) sendDailyNotionBriefing() {
 			"in_progress_count", len(briefing.InProgressTasks),
 			"recent_decision_count", len(briefing.RecentDecisions),
 		)
+		s.jobFailed(dailyNotionBriefingJobName)
 		return
 	}
 
@@ -1214,6 +1230,7 @@ WHERE status = 'pending' AND type = 'task'
 	markedRows := int64(0)
 	if markErr != nil {
 		slog.Warn("daily pending_proposals prune: mark TTL-stale task proposals failed", "err", markErr)
+		s.jobFailed(dailyPendingProposalsPruneJobName)
 	} else {
 		markedRows = markTag.RowsAffected()
 		slog.Info(
@@ -1254,9 +1271,11 @@ WHERE status = 'pending' AND type = 'task'
 				"decision_retention", pendingProposalsPendingDecisionRetention,
 				"resolved_retention", pendingProposalsResolvedRetention,
 			)
+			s.jobFailed(dailyPendingProposalsPruneJobName)
 			return
 		}
 		slog.Warn("daily pending_proposals prune: DELETE failed", "err", err)
+		s.jobFailed(dailyPendingProposalsPruneJobName)
 		return
 	}
 	slog.Info(
@@ -1291,6 +1310,7 @@ WHERE status = 'pending' AND type IN ('goal', 'project', 'concept', 'knowledge',
   AND created_at < NOW() - INTERVAL '` + pendingProposalsPendingGoalFamilyTTLRetention + `'`
 		if err := s.disciplinePool.QueryRow(ctx, countQ).Scan(&rows); err != nil {
 			slog.Warn("daily pending_proposals prune: goal-family TTL dry-run count failed", "err", err)
+			s.jobFailed(dailyPendingProposalsPruneJobName)
 			return 0
 		}
 		slog.Info(
@@ -1309,6 +1329,7 @@ WHERE status = 'pending' AND type IN ('goal', 'project', 'concept', 'knowledge',
 	tag, err := s.disciplinePool.Exec(ctx, markQ)
 	if err != nil {
 		slog.Warn("daily pending_proposals prune: goal-family TTL mark failed", "err", err)
+		s.jobFailed(dailyPendingProposalsPruneJobName)
 		return 0
 	}
 	rows = tag.RowsAffected()
@@ -1355,6 +1376,7 @@ func (s *Scheduler) runDailyPendingProposalsPruneSQLite(ctx context.Context) {
 		// destructive DELETE actually removed.
 		slog.Warn("daily pending_proposals prune (SQLite): mark/delete failed",
 			"err", err, "marked_rows", markedRows, "rows_deleted", deletedRows)
+		s.jobFailed(dailyPendingProposalsPruneJobName)
 		return
 	}
 	slog.Info(
@@ -1394,6 +1416,7 @@ func (s *Scheduler) markStaleGoalFamilyProposalsSQLite(ctx context.Context) {
 	)
 	if err != nil {
 		slog.Warn("daily pending_proposals prune (SQLite): goal-family TTL step failed", "err", err)
+		s.jobFailed(dailyPendingProposalsPruneJobName)
 		return
 	}
 	if pendingProposalsGoalFamilyTTLDryRun {
@@ -1424,6 +1447,7 @@ func (s *Scheduler) weeklyAIConceptReview() {
 	concepts, err := s.learning.ListForAIReview(ctx, aiReviewMinReviewCount)
 	if err != nil {
 		slog.Warn("weekly AI concept review: listing concepts failed", "err", err)
+		s.jobFailed(weeklyAIConceptReviewJobName)
 		return
 	}
 
@@ -1444,6 +1468,10 @@ func (s *Scheduler) weeklyAIConceptReview() {
 	}
 
 	results := s.reviewer.ReviewConcepts(ctx, inputs)
+	// nil: the model gave nothing usable. Empty but not nil: nothing to change.
+	if results == nil {
+		s.jobFailed(weeklyAIConceptReviewJobName)
+	}
 	if len(results) == 0 {
 		slog.Info("weekly AI concept review: no status changes recommended")
 		return
@@ -1461,6 +1489,7 @@ func (s *Scheduler) weeklyAIConceptReview() {
 				"new_status", res.NewStatus,
 				"err", err,
 			)
+			s.jobFailed(weeklyAIConceptReviewJobName)
 			continue
 		}
 		updated++
