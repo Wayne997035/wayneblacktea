@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
 	"github.com/google/uuid"
@@ -319,5 +320,34 @@ func TestStore_LearningStats_WorkspaceIsolation(t *testing.T) {
 	}
 	if statsB.TotalConcepts != 0 {
 		t.Errorf("SECURITY: wsB's LearningStats counted wsA's concept: TotalConcepts=%d, want 0", statsB.TotalConcepts)
+	}
+}
+
+// [F1224-402] The streak counts Taipei days, same cases as the SQLite test.
+func TestStore_LearningStats_StreakCountsTaipeiDays(t *testing.T) {
+	pool := openTestPgPool(t)
+	wsID := uuid.New()
+	store := learning.NewStore(pool, &wsID)
+	ctx := context.Background()
+	midnight := learning.ReviewDay(time.Now()).Add(-8 * time.Hour) // 00:00 in Taipei
+	for title, at := range map[string]time.Time{
+		"noon today":      midnight.Add(12 * time.Hour),
+		"early yesterday": midnight.Add(-24*time.Hour + 30*time.Minute),
+	} {
+		c, err := store.CreateConcept(ctx, title, "content", nil)
+		if err != nil {
+			t.Fatalf("CreateConcept: %v", err)
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE review_schedule SET review_count = 1, last_review_at = $1 WHERE concept_id = $2`, at, c.ID); err != nil {
+			t.Fatalf("set review time: %v", err)
+		}
+	}
+	stats, err := store.LearningStats(ctx)
+	if err != nil {
+		t.Fatalf("LearningStats: %v", err)
+	}
+	if stats.StreakDays != 2 {
+		t.Fatalf("StreakDays = %d, want 2", stats.StreakDays)
 	}
 }

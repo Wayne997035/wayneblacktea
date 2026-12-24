@@ -22,6 +22,16 @@ type ConceptHistoryRow struct {
 	Status          string     `json:"status"` // "new"|"learning"|"reviewing"|"mastered"
 }
 
+// taipei is the zone a review day is counted in; no daylight saving, so a fixed
+// offset is exact.
+var taipei = time.FixedZone("Asia/Taipei", 8*60*60)
+
+// ReviewDay returns the Taipei calendar day of at, as midnight UTC. // [F1224-402]
+func ReviewDay(at time.Time) time.Time {
+	year, month, day := at.In(taipei).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
 // LearningStatsResult is the response shape for GET /api/learning/stats.
 type LearningStatsResult struct {
 	TotalReviews  int `json:"total_reviews"`

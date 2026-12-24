@@ -305,9 +305,9 @@ func (s *Store) LearningStats(ctx context.Context) (*LearningStatsResult, error)
 		return nil, fmt.Errorf("learning stats: %w", err)
 	}
 
-	// Compute streak: count consecutive days ending today where ≥1 review occurred.
+	// [F1224-402] Streak: consecutive Taipei days ending today with ≥1 review.
 	const streakQ = `
-		SELECT DISTINCT DATE(last_review_at AT TIME ZONE 'UTC') AS review_day
+		SELECT DISTINCT DATE(last_review_at AT TIME ZONE 'Asia/Taipei') AS review_day
 		FROM review_schedule
 		WHERE review_count > 0
 		  AND ($1::uuid IS NULL OR workspace_id = $1)
@@ -318,9 +318,8 @@ func (s *Store) LearningStats(ctx context.Context) (*LearningStatsResult, error)
 	}
 	defer streakRows.Close()
 
-	today := time.Now().UTC().Truncate(24 * time.Hour)
 	streak := 0
-	expected := today
+	expected := ReviewDay(time.Now())
 	for streakRows.Next() {
 		var d pgtype.Date
 		if err := streakRows.Scan(&d); err != nil {

@@ -245,3 +245,38 @@ func findDueReview(t *testing.T, reviews []learning.DueReview, conceptID uuid.UU
 	t.Fatalf("missing due review for concept %s in %+v", conceptID, reviews)
 	return learning.DueReview{}
 }
+
+// [F1224-402] The streak counts Taipei days. Noon today and 00:30 yesterday in
+// Taipei are two days in a row there, but not in UTC, where 00:30 is the day before.
+func TestLearningStore_LearningStats_StreakCountsTaipeiDays(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, err := sqlite.OpenTemplated(t, ctx, ":memory:", "")
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	s := sqlite.NewLearningStore(d)
+	midnight := learning.ReviewDay(time.Now()).Add(-8 * time.Hour) // 00:00 in Taipei
+	for title, at := range map[string]time.Time{
+		"noon today":      midnight.Add(12 * time.Hour),
+		"early yesterday": midnight.Add(-24*time.Hour + 30*time.Minute),
+	} {
+		c, err := s.CreateConcept(ctx, title, "content", nil)
+		if err != nil {
+			t.Fatalf("CreateConcept: %v", err)
+		}
+		if err := d.ExecContext(ctx,
+			`UPDATE review_schedule SET review_count = 1, last_review_at = ?1 WHERE concept_id = ?2`,
+			at.Format("2006-01-02T15:04:05.000Z"), c.ID.String()); err != nil {
+			t.Fatalf("set review time: %v", err)
+		}
+	}
+	stats, err := s.LearningStats(ctx)
+	if err != nil {
+		t.Fatalf("LearningStats: %v", err)
+	}
+	if stats.StreakDays != 2 {
+		t.Fatalf("StreakDays = %d, want 2", stats.StreakDays)
+	}
+}

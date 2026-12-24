@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { taipeiDay } from '../utils/dueDate'
 import { uiLocale } from '../utils/locale'
 import { useLearningHistory } from '../hooks/useLearningHistory'
 import { useLearningStats } from '../hooks/useLearningStats'
@@ -27,36 +28,36 @@ function isValidFilter(s: string | null): s is FilterStatus {
 // ----- Heatmap helpers -----
 
 /**
- * Build a map of "YYYY-MM-DD" -> count from last_reviewed_at dates.
+ * [F1224-400] Build a map of Taipei day "YYYY-MM-DD" -> count from last_reviewed_at.
  */
 function buildDayCountMap(items: ConceptHistoryItem[]): Map<string, number> {
   const map = new Map<string, number>()
   for (const item of items) {
     if (item.last_reviewed_at) {
-      const day = item.last_reviewed_at.slice(0, 10)
+      const day = taipeiDay(new Date(item.last_reviewed_at))
       map.set(day, (map.get(day) ?? 0) + 1)
     }
   }
   return map
 }
 
+const DAY_MS = 86_400_000
+
 /**
- * Generate the last 90 calendar days as Date objects (oldest first).
+ * [F1224-400] The last 90 Taipei days as "YYYY-MM-DD", oldest first. Counted in
+ * UTC from today's date text, so the browser's timezone never moves a day.
  */
-function last90Days(): Date[] {
-  const days: Date[] = []
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  for (let i = 89; i >= 0; i--) {
-    const d = new Date(today)
-    d.setDate(today.getDate() - i)
-    days.push(d)
-  }
-  return days
+function last90Days(): string[] {
+  const today = Date.parse(taipeiDay())
+  return Array.from({ length: 90 }, (_, i) =>
+    new Date(today - (89 - i) * DAY_MS).toISOString().slice(0, 10))
 }
 
-function toIsoDate(d: Date): string {
-  return d.toISOString().slice(0, 10)
+/** [F1224-401] Monday-first weekday initials in the interface language. */
+function weekdayInitials(): string[] {
+  const format = new Intl.DateTimeFormat(uiLocale(), { weekday: 'narrow', timeZone: 'UTC' })
+  // 2024-01-01 was a Monday.
+  return Array.from({ length: 7 }, (_, i) => format.format(Date.UTC(2024, 0, 1 + i)))
 }
 
 /** Returns 0–4 intensity level for a count. */
@@ -156,7 +157,7 @@ function Heatmap({ items }: HeatmapProps) {
   // Pad days to align to start on Monday (0=Sun, 1=Mon, ...)
   // Find the day-of-week of the first day (0=Sun) and shift to Mon=0 system
   const firstDay = days[0]
-  const rawDow = firstDay.getDay() // 0=Sun
+  const rawDow = new Date(firstDay).getUTCDay() // 0=Sun
   // We want Mon=0..Sun=6. If rawDow=0 (Sun), padding=6; if rawDow=1 (Mon), padding=0
   const padding = rawDow === 0 ? 6 : rawDow - 1
   const paddingCells = Array.from({ length: padding })
@@ -181,7 +182,7 @@ function Heatmap({ items }: HeatmapProps) {
           marginBottom: '3px',
         }}
       >
-        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
+        {weekdayInitials().map((d, i) => (
           <div
             key={i}
             className="text-caption text-center"
@@ -206,8 +207,7 @@ function Heatmap({ items }: HeatmapProps) {
           <div key={`pad-${i}`} style={{ aspectRatio: '1', borderRadius: '2px' }} />
         ))}
         {/* Day cells */}
-        {days.map((day) => {
-          const dateStr = toIsoDate(day)
+        {days.map((dateStr) => {
           const count = countMap.get(dateStr) ?? 0
           const level = heatLevel(count)
           const label = count > 0
