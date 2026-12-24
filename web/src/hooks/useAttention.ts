@@ -1,7 +1,8 @@
 import { useRef } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../lib/api'
 import { useRefreshToday } from './useToday'
+import type { AttentionMute } from '../types/api'
 
 // [F1224-485] The kinds of reminder this page can word, in the server's order.
 export const NOTICE_KINDS = ['setup', 'due', 'job_failed', 'proposals_waiting', 'tasks_stale'] as const
@@ -15,6 +16,19 @@ const PATH = '/api/attention/mutes'
 interface MuteRequest {
   path: string
   init: RequestInit
+}
+
+// [F1224-488] Anything but a list is a failed read, never "nothing is muted".
+export function useMutes() {
+  return useQuery<AttentionMute[]>({
+    queryKey: MUTES_KEY,
+    queryFn: async () => {
+      const body = await apiFetch<{ mutes?: unknown } | null>(PATH)
+      if (!Array.isArray(body?.mutes)) throw new Error('unreadable mute list')
+      return body.mutes as AttentionMute[]
+    },
+    refetchOnMount: 'always',
+  })
 }
 
 // [F1224-486] One POST or DELETE at a time. It stays busy until what it changed

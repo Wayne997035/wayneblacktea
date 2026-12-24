@@ -7,6 +7,7 @@ import { useWorkspaceSettings, useUpdateWorkspaceSettings } from '../hooks/useWo
 import { ALLOWED_MODELS, type AllowedModel } from '../types/api'
 import { RepoCard } from '../components/workspace/RepoCard'
 import { SignedInDevices } from '../components/workspace/SignedInDevices'
+import { NoticeSettings } from '../components/workspace/NoticeSettings'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 
@@ -131,6 +132,7 @@ export function WorkspacePage() {
         </p>
       </section>
 
+      <NoticeSettings />
       <SignedInDevices />
 
       {isError && (
