@@ -2,6 +2,8 @@ import { useCallback, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
+import { TodayMeta, TodayPanel } from './TodayPanel'
+import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
 import type { ServerFrame, WebSocketCtor } from './useControlChannel'
 
@@ -37,6 +39,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const [failed, setFailed] = useState(false)
   const nextId = useRef(1)
   const runningRef = useRef(false)
+  const refreshToday = useRefreshToday()
 
   const onFrame = useCallback((frame: ServerFrame) => {
     if (frame.type === 'presence.state') {
@@ -49,6 +52,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       return
     }
     // runtime.result
+    // [F1224-287] any outcome may have changed the data
+    refreshToday()
     runningRef.current = false
     setRunning(false)
     setStep(null)
@@ -61,7 +66,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // failed / cancelled / rejected / anything else: localized line only, never payload text.
     setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '' }])
     if (status === 'failed') setFailed(true)
-  }, [])
+  }, [refreshToday])
 
   const { status, send } = useControlChannel({ onFrame, webSocketCtor })
 
@@ -95,8 +100,14 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     <div className="flex flex-col gap-4 max-w-3xl" style={{ color: 'var(--color-text-primary)' }}>
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">{t('presence.title')}</h1>
-        <CoreState state={coreState} />
+        <div className="flex items-center justify-end gap-3 flex-wrap">
+          <TodayMeta />
+          <CoreState state={coreState} />
+        </div>
       </div>
+
+      {/* [F1224-286] the three blocks keep their own query state and never gate the conversation */}
+      <TodayPanel />
 
       {status === 'degraded' && (
         <div

@@ -20,6 +20,30 @@
     "unavailable": "The device list is not available right now.",
     "actionFailed": "That did not work. Please try again."
   },
+  "today": {
+    "doing": "Doing",
+    "waiting": "Waiting on you",
+    "doneToday": "Done today",
+    "empty": "Nothing here",
+    "unavailable": "Not available right now",
+    "stale": "Untouched for over 7 days",
+    "more": "{{count}} more",
+    "expand": "Show all",
+    "collapse": "Show fewer",
+    "expandLabel": "Show all in {{block}}",
+    "collapseLabel": "Show fewer in {{block}}",
+    "meta": "Running {{version}} · updated {{time}}",
+    "kind": {
+      "setup": "Setup:",
+      "task": "Task:",
+      "proposal": "Proposal:"
+    },
+    "setup": {
+      "conversation_unconfigured": "Set up an AI provider so conversations work",
+      "llm_down": "Every AI provider keeps failing",
+      "discord_degraded": "The Discord bot is not working properly"
+    }
+  },
   "nav": {
     "dashboard": "Dashboard",
     "gtd": "GTD",

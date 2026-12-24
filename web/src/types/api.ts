@@ -497,6 +497,49 @@ export interface WebSession {
   current: boolean
 }
 
+/** One block of GET /api/today. `error` set means the data could not be read. */
+export interface TodayBlock<T> {
+  items: T[]
+  total: number
+  truncated: boolean
+  error?: 'unavailable'
+}
+
+export interface TodayDoingItem {
+  id: string
+  title: string
+  assignee: string
+  updated_at: string
+  stale: boolean
+}
+
+export interface TodayWaitingItem {
+  kind: 'setup' | 'task' | 'proposal'
+  id: string
+  title: string
+  proposal_type?: string
+  updated_at?: string
+  stale: boolean
+}
+
+export interface TodayDoneItem {
+  id: string
+  title: string
+  assignee: string
+  completed_at: string
+}
+
+/** GET /api/today: the opening summary of the conversation page. */
+export interface TodayResponse {
+  generated_at: string
+  timezone: string
+  day: string
+  version: { version: string; commit: string; build_date: string }
+  doing: TodayBlock<TodayDoingItem>
+  waiting: TodayBlock<TodayWaitingItem>
+  done_today: TodayBlock<TodayDoneItem>
+}
+
 /** Subset of GET /api/health/llm provider fields used by the dashboard banner. */
 export interface LLMProviderHealth {
   provider: string

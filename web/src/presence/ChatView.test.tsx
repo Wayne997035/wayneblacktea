@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { ChatView } from './ChatView'
 import type { WebSocketCtor } from './useControlChannel'
 import { FakeWebSocket } from './fakeWebSocket'
@@ -11,8 +13,43 @@ import { apiFetch } from '../lib/api'
 
 const ctor = FakeWebSocket as unknown as WebSocketCtor
 
+// Same query defaults as main.tsx, except retry so a failure shows at once.
+function appClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 30_000 } },
+  })
+}
+
+function renderChat(client = appClient()) {
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ChatView webSocketCtor={ctor} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const emptyBlock = { items: [], total: 0, truncated: false }
+const todayBody = {
+  generated_at: '2026-12-24T06:00:00Z',
+  version: { version: 'v1', commit: 'c', build_date: 'd' },
+  doing: emptyBlock,
+  waiting: emptyBlock,
+  done_today: emptyBlock,
+}
+
+/** Answers /api/today with `today`, everything else like the session endpoint. */
+function answerToday(today: () => Promise<unknown>) {
+  vi.mocked(apiFetch).mockImplementation((path: string) =>
+    path === '/api/today' ? today() : Promise.resolve({ id: 'sess-1' }),
+  )
+}
+
+const todayCalls = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/today').length
+
 async function setup() {
-  render(<ChatView webSocketCtor={ctor} />)
+  renderChat()
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
   const ws = FakeWebSocket.instances[0]
   act(() => ws.open())
@@ -35,7 +72,7 @@ beforeEach(() => {
   FakeWebSocket.reset()
   seq = 0
   vi.mocked(apiFetch).mockReset()
-  vi.mocked(apiFetch).mockResolvedValue({ id: 'sess-1' })
+  answerToday(() => Promise.resolve(todayBody))
 })
 
 describe('ChatView', () => {
@@ -124,7 +161,7 @@ describe('ChatView', () => {
 
   // [F1209-34]
   it('drives CoreState from presence.state and shows ERROR after a failed result until the next state', async () => {
-    render(<ChatView webSocketCtor={ctor} />)
+    renderChat()
     expect(visual()).toBe('CONNECTING')
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
     const ws = FakeWebSocket.instances[0]
@@ -156,6 +193,74 @@ describe('ChatView', () => {
     expect(sendBtn()).toBeDisabled()
     type('a'.repeat(4000))
     expect(sendBtn()).toBeEnabled()
+  })
+
+  // [F1224-286]
+  it('keeps the composer usable when today fails', async () => {
+    answerToday(() => Promise.reject(new Error('500: boom')))
+    const ws = await setup()
+    expect(await screen.findAllByText(en.today.unavailable)).toHaveLength(3)
+    type('still here')
+    fireEvent.click(sendBtn())
+    expect(JSON.parse(ws.sent[0])).toEqual({ type: 'user.text', payload: { text: 'still here' } })
+  })
+
+  // [F1224-286]
+  it('sends while the three blocks are still loading', async () => {
+    answerToday(() => new Promise(() => {}))
+    const ws = await setup()
+    type('no waiting')
+    fireEvent.click(sendBtn())
+    expect(JSON.parse(ws.sent[0])).toEqual({ type: 'user.text', payload: { text: 'no waiting' } })
+    expect(screen.getAllByText(en.common.loading)).toHaveLength(3)
+  })
+
+  // [F1224-287]
+  it('refetches today after a runtime result', async () => {
+    const ws = await setup()
+    await screen.findAllByText(en.today.empty)
+    expect(todayCalls()).toBe(1)
+    frame(ws, 'runtime.step', { turn: 1 })
+    expect(todayCalls()).toBe(1)
+    frame(ws, 'runtime.result', { status: 'completed', text: 'done' })
+    await waitFor(() => expect(todayCalls()).toBe(2))
+  })
+
+  // [F1224-287]
+  it('also refetches after a failed run', async () => {
+    const ws = await setup()
+    await screen.findAllByText(en.today.empty)
+    frame(ws, 'runtime.result', { status: 'failed', error_code: 'model_error' })
+    await waitFor(() => expect(todayCalls()).toBe(2))
+  })
+
+  // [F1224-287] an answer that was requested before the run must not count
+  it('starts a new request when a result arrives during the first load', async () => {
+    answerToday(() => new Promise(() => {}))
+    const ws = await setup()
+    frame(ws, 'runtime.result', { status: 'completed', text: 'done' })
+    await waitFor(() => expect(todayCalls()).toBe(2))
+  })
+
+  // [F1224-287]
+  it('fetches again when the page is reopened within the stale time', async () => {
+    const client = appClient()
+    const first = renderChat(client)
+    await screen.findAllByText(en.today.empty)
+    first.unmount()
+    renderChat(client)
+    await waitFor(() => expect(todayCalls()).toBe(2))
+  })
+
+  // [F1224-287]
+  it('fetches again when the window gets focus', async () => {
+    renderChat()
+    await screen.findAllByText(en.today.empty)
+    expect(todayCalls()).toBe(1)
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() => expect(todayCalls()).toBe(2))
   })
 
   // [F1209-36]

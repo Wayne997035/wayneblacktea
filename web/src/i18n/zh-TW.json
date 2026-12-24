@@ -20,6 +20,30 @@
     "unavailable": "目前拿不到裝置清單。",
     "actionFailed": "操作失敗，請再試一次。"
   },
+  "today": {
+    "doing": "正在做",
+    "waiting": "等你的",
+    "doneToday": "今天完成",
+    "empty": "目前沒有",
+    "unavailable": "目前拿不到",
+    "stale": "超過 7 天沒動",
+    "more": "還有 {{count}} 件",
+    "expand": "展開",
+    "collapse": "收合",
+    "expandLabel": "展開{{block}}",
+    "collapseLabel": "收合{{block}}",
+    "meta": "線上 {{version}} · {{time}} 更新",
+    "kind": {
+      "setup": "設定：",
+      "task": "任務：",
+      "proposal": "提案："
+    },
+    "setup": {
+      "conversation_unconfigured": "尚未設定 AI 供應商，對話無法使用",
+      "llm_down": "所有 AI 供應商持續失敗",
+      "discord_degraded": "Discord 機器人運作異常"
+    }
+  },
   "nav": {
     "dashboard": "儀表板",
     "gtd": "GTD",
