@@ -430,3 +430,19 @@ func TestRouter_CostBudget_OpenRouterAllModelsMustBeKnown(t *testing.T) {
 		})
 	}
 }
+
+// [F1224-113] a cost-capped request can select Groq on its default model.
+func TestRouter_CostBudget_GroqDefaultModelEligible(t *testing.T) {
+	groq, err := NewGroqClient(GroqConfig{APIKey: "test-key"})
+	if err != nil {
+		t.Fatalf("construct: %v", err)
+	}
+	r := mustRouter(t, RouterConfig{Candidates: []GenerateClient{groq}})
+	got, err := r.Select(RoutingRequest{CostBudgetMicroUSD: 1_000_000})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if got.Name() != provGroq {
+		t.Errorf("Select = %q, want %q", got.Name(), provGroq)
+	}
+}
