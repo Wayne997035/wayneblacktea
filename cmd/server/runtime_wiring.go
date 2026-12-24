@@ -73,7 +73,7 @@ func buildRuntime(
 		ContextAssembler: assembler,
 		WorkSessionStore: stores.WorkSession(),
 		Capabilities:     capabilityInvoker(gateway), // [F1224-232]
-	}, store), sqliteRecorder
+	}, store).WithPersonaStore(stores.Persona()), sqliteRecorder // [F1224-377]
 }
 
 // newContextAssembler is the context pack compiler over stores.
@@ -168,7 +168,8 @@ func newReanswerStarter(stores storage.ServerStores, gateway *capability.Gateway
 	loop.ContextAssembler = assembler
 	loop.WorkSessionStore = stores.WorkSession()
 	loop.Capabilities = capabilityInvoker(gateway)
-	runner := wbtruntime.NewRunner(wbtruntime.NewRouterModelCaller(router, caller), loop, newRunStore(stores))
+	runner := wbtruntime.NewRunner(wbtruntime.NewRouterModelCaller(router, caller), loop, newRunStore(stores)).
+		WithPersonaStore(stores.Persona()) // [F1224-403]
 	return runnerStarter{run: runner, maxDuration: reanswerRunTimeout}
 }
 

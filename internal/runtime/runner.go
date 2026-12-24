@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -16,6 +17,10 @@ import (
 // and this bound keeps a slow database from holding the reply longer. [F1209-26]
 const persistTimeout = 5 * time.Second
 
+// personaLoadTimeout bounds the persona read of one run, so a slow database
+// does not hold the reply. [F1224-374]
+const personaLoadTimeout = 5 * time.Second
+
 // Runner runs a conversation through RunLoop and records the run. It holds no
 // mutable per-run state: every Run wraps the caller in its own
 // usageRecordingCaller, so one Runner is safe for concurrent use. [F1209-17]
@@ -24,6 +29,8 @@ type Runner struct {
 	caller ModelCaller
 	opts   LoopOptions
 	store  StoreIface
+	// persona, when set, is read once per run. [F1224-374]
+	persona PersonaStore
 }
 
 // NewRunner builds a Runner. A nil store means runs are not persisted.
@@ -32,13 +39,43 @@ func NewRunner(caller ModelCaller, opts LoopOptions, store StoreIface) *Runner {
 	return &Runner{caller: caller, opts: opts, store: store}
 }
 
+// WithPersonaStore sets the store every run reads the persona from once; a
+// change is picked up by the next run. Call it while wiring, before the first
+// Run. [F1224-374]
+func (r *Runner) WithPersonaStore(s PersonaStore) *Runner {
+	r.persona = s
+	return r
+}
+
+// loadPersona returns the persona of one run: nil without a store, the defaults
+// when the stored one cannot be read or is invalid. The log carries neither the
+// values nor the error text, which may quote a stored value. [F1224-374]
+func (r *Runner) loadPersona(ctx context.Context) *PersonaSettings {
+	if r.persona == nil {
+		return nil
+	}
+	lctx, cancel := context.WithTimeout(ctx, personaLoadTimeout)
+	defer cancel()
+	s, err := r.persona.GetPersona(lctx)
+	if err == nil {
+		err = s.Validate()
+	}
+	if err != nil {
+		slog.Warn("runtime: persona not loaded, using the defaults",
+			"invalid", errors.Is(err, ErrInvalidPersona),
+			"timeout", errors.Is(err, context.DeadlineExceeded))
+		s = DefaultPersonaSettings()
+	}
+	return &s
+}
+
 // Run executes one run through RunLoop and then, when a store is set and the
 // run was actually created (run.ID != uuid.Nil; a start-up rejection returns
 // Run{}), writes the run, its turns and its trace spans. The write-back is
 // best-effort and synchronous: any error is logged and never changes the
 // returned (Run, error). [F1209-26]
 func (r *Runner) Run(ctx context.Context, p RunParams) (Run, error) {
-	rec := &usageRecordingCaller{inner: r.caller}
+	rec := &usageRecordingCaller{inner: r.caller, persona: r.loadPersona(ctx)}
 	run, err := RunLoop(ctx, rec, p, r.opts)
 	if r.store != nil && run.ID != uuid.Nil {
 		r.persist(ctx, p, run, rec)
@@ -112,12 +149,17 @@ type callRecord struct {
 // shared. [F1209-26]
 type usageRecordingCaller struct {
 	inner ModelCaller
-	mu    sync.Mutex
-	usage []turnUsage
-	calls []callRecord
+	// persona goes on every request of this run. [F1224-374]
+	persona *PersonaSettings
+	mu      sync.Mutex
+	usage   []turnUsage
+	calls   []callRecord
 }
 
 func (c *usageRecordingCaller) Generate(ctx context.Context, req GenerateRequest) (GenerateResponse, error) {
+	if c.persona != nil {
+		req.Persona = c.persona
+	}
 	started := time.Now()
 	resp, err := c.inner.Generate(ctx, req)
 	call := callRecord{

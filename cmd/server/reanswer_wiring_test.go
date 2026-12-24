@@ -24,6 +24,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 )
 
@@ -295,6 +296,39 @@ func TestWiring_RetryProposesThroughSameLedger(t *testing.T) {
 				t.Errorf("requests = %d, want 1", n)
 			}
 		})
+	}
+}
+
+// The stronger model reads the stored persona too, and its prompt still ends with
+// the fixed rules. [F1224-403]
+func TestWiring_RetryUsesStoredPersona(t *testing.T) {
+	const text = `{"id":"m","type":"message","role":"assistant","model":"claude-sonnet-5-6",` +
+		`"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn",` +
+		`"usage":{"input_tokens":10,"output_tokens":10}}`
+	stores := wiringStores(t)
+	persona := wbtruntime.DefaultPersonaSettings()
+	persona.Profile.Humor = 0.99
+	if err := stores.Persona().UpsertPersona(context.Background(), persona); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	stub := useClaudeStub(t, http.StatusOK, text)
+	a := reanswerApp(t, stores, []llm.GenerateClient{&proposeCand{}})
+	conn := dialReanswer(t, a, a.login(t))
+	first := frameResultOf(t, conn, "user.text", map[string]any{"text": "hello"})
+	got := frameResultOf(t, conn, "answer.retry", map[string]any{"turn_id": first["turn_id"]})
+	reqs := stub.requests()
+	if got["status"] != "completed" || len(reqs) != 1 {
+		t.Fatalf("retry = %v, requests = %d", got, len(reqs))
+	}
+	blocks, _ := reqs[0]["system"].([]any)
+	if len(blocks) == 0 {
+		t.Fatalf("system = %v, want text blocks", reqs[0]["system"])
+	}
+	last, _ := blocks[len(blocks)-1].(map[string]any)
+	system, _ := last["text"].(string)
+	rules := strings.Index(system, "\nFixed rules.")
+	if values := strings.Index(system, "humor 0.99"); values < 0 || rules < values {
+		t.Fatalf("system = %q, want the stored humor and then the fixed rules", system)
 	}
 }
 

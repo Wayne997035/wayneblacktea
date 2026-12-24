@@ -37,6 +37,8 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/proposals/pending` | Yes | 10/min | Pending proposals |
 | POST | `/api/proposals/:id/confirm` | Yes | 10/min | Accept or reject proposal |
 | GET | `/api/search` | Yes | 20/min | Cross-domain search (`q`) |
+| GET | `/api/control/persona` | Yes | — | Conversation persona (the defaults when none is stored) |
+| PUT | `/api/control/persona` | Yes | 30/s | Replace the persona |
 | GET | `/api/dashboard/stats` | Yes | 30/min | Aggregate counts |
 | GET | `/api/dashboard/recent-decisions` | Yes | 30/min | Recent decisions |
 | GET | `/api/learning/reviews` | Yes | — | Concepts due for review |
@@ -244,6 +246,39 @@ Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The conversati
 | `retry` | true when the result answers `answer.retry` |
 
 Re-answering needs `CLAUDE_API_KEY`; `LLM_FALLBACK_PROVIDERS` does not affect it, and each press is a paid request. A turn can be re-answered once, only among the newest 20, and not when it or a later turn proposed a write. A failed attempt keeps the first answer and can be repeated. `error_code` adds `reanswer_unavailable` (no stronger model, unknown or old turn, two versions already, or a proposal) and `model_refused`; `busy` applies while another answer is running.
+
+### Persona: /api/control/persona
+
+`GET` answers 200 with the stored settings, or the defaults below. `PUT` replaces
+the whole object and answers 200 with what it wrote. A change applies to the next
+message.
+
+```json
+{"directness":0.85,"humor":0.25,"verbosity":"adaptive","initiative":0.65,"challenge_level":0.7,"context_mode":"execution"}
+```
+
+Exactly these six keys, all required, matched case-sensitively. The four numbers
+are in [0,1]; `verbosity` is `minimal`, `adaptive` or `detailed`; `context_mode`
+is `incident`, `exploration` or `execution`. The body is at most 1024 bytes.
+`incident` changes what is sent to the model (humor 0, directness 1, verbosity
+`minimal`), not what is stored. The fixed rules (truthfulness, uncertainty and
+risk disclosure, authority visibility) have no setting.
+
+A cookie-authenticated `PUT` needs a matching `Origin`. No LLM key is needed. On
+any error nothing is written.
+
+| Status | `error` | When |
+|--------|---------|------|
+| 400 | `invalid request body` | not a JSON object, a wrong type, or data after the object |
+| 400 | `unknown field` | any key other than the six |
+| 400 | `all of directness, humor, verbosity, initiative, challenge_level, context_mode are required` | a key is missing or `null` |
+| 400 | `directness, humor, initiative and challenge_level must be numbers between 0 and 1` | out of range |
+| 400 | `verbosity must be one of minimal, adaptive, detailed` | other value |
+| 400 | `context_mode must be one of incident, exploration, execution` | other value |
+| 401 | — | no valid key or session |
+| 403 | `bad_origin` | cookie write from another origin |
+| 413 | `request body too large` | more than 1024 bytes |
+| 500 | `internal server error` | the settings could not be read or written |
 
 ---
 

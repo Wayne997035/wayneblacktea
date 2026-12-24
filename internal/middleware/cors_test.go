@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/labstack/echo/v4"
@@ -69,5 +70,22 @@ func TestCORSMiddleware_RejectsUnlistedOrigin(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
 		t.Fatalf("Access-Control-Allow-Credentials = %q, want empty", got)
+	}
+}
+
+// [F1224-376] PUT /api/control/persona needs its preflight to pass.
+func TestCORSMiddleware_AllowsPut(t *testing.T) {
+	e := echo.New()
+	e.Use(CORSMiddleware("https://app.example.com"))
+	e.PUT("/api/control/persona", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodOptions, "/api/control/persona", nil)
+	req.Header.Set("Origin", "https://app.example.com")
+	req.Header.Set("Access-Control-Request-Method", http.MethodPut)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, http.MethodPut) {
+		t.Fatalf("Access-Control-Allow-Methods = %q, want PUT", got)
 	}
 }

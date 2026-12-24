@@ -141,8 +141,9 @@ func TestRouterModelCaller_SystemPrompt_TaipeiDate(t *testing.T) {
 			if _, err := newCallerOver(t, g).Generate(context.Background(), tc.req); err != nil {
 				t.Fatalf("err = %v", err)
 			}
-			if got := g.requests()[0].System; got != tc.want {
-				t.Errorf("System = %q\nwant %q", got, tc.want)
+			want := BuildSystemPrompt(tc.want, nil, len(tc.req.Tools) > 0)
+			if got := g.requests()[0].System; got != want {
+				t.Errorf("System = %q\nwant %q", got, want)
 			}
 		})
 	}
@@ -379,7 +380,7 @@ func promptObjectiveAndItems(t *testing.T) {
 	if strings.Contains(got.User, "Conversation so far:") {
 		t.Errorf("empty history must omit the Conversation block: %q", got.User)
 	}
-	if got.Task != "conversation" || got.System != chatSystemPrompt(nil, routerTestNow) || got.MaxTokens != 1024 {
+	if got.Task != "conversation" || got.System != BuildSystemPrompt(chatSystemPrompt(nil, routerTestNow), nil, false) || got.MaxTokens != 1024 {
 		t.Errorf("Task=%q System=%q MaxTokens=%d", got.Task, got.System, got.MaxTokens)
 	}
 }
@@ -888,7 +889,7 @@ func TestRouterModelCaller_ToolFallback_RebuildsSystemPrompt(t *testing.T) {
 			t.Errorf("%s system = %q, want V1 plus the tool sentence", g.name, sys)
 		}
 	}
-	if got := or.requests()[0].System; got != chatSystemPrompt(nil, routerTestNow) ||
+	if got := or.requests()[0].System; got != BuildSystemPrompt(chatSystemPrompt(nil, routerTestNow), nil, false) ||
 		strings.Contains(got, chatSystemToolSentence) {
 		t.Errorf("no-tool system = %q, want no tool sentence", got)
 	}
@@ -1216,5 +1217,31 @@ func TestRouterCaller_ReanswerLedger(t *testing.T) {
 				t.Errorf("ledger = %+v, want caller %s", ledger.rows, tc.want)
 			}
 		})
+	}
+}
+
+// [F1224-372] Each provider call builds its own prompt: the persona is the same,
+// the tool fact follows what that call sends.
+func TestRouterModelCaller_ToolFallback_PersonaRebuiltPerCall(t *testing.T) {
+	log := &callLog{}
+	gq, cl, or := toolTrio(log)
+	gq.fn, cl.fn = fails(retryable(provGroq, "http_5xx")), fails(retryable(provClaude, "http_5xx"))
+	s := customPersona("exploration")
+	req := toolReq()
+	req.Persona = &s
+	if _, err := newCallerOver(t, cl, gq, or).Generate(context.Background(), req); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	const values = "directness 0.10, humor 0.90, verbosity detailed, initiative 0.20, challenge_level 0.30."
+	for _, g := range []*toolGen{cl, gq, or} {
+		sys := g.requests()[0].System
+		withTools := g != or
+		if strings.Contains(sys, chatSystemToolSentence) != withTools ||
+			strings.Contains(sys, wantNoTools) == withTools {
+			t.Errorf("%s: wrong tool sentences: %q", g.name, sys)
+		}
+		if !strings.Contains(sys, values) || !strings.HasSuffix(sys, wantInvariants) {
+			t.Errorf("%s: system = %q", g.name, sys)
+		}
 	}
 }

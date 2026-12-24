@@ -24,6 +24,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/search"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
@@ -250,6 +251,11 @@ func (p *postgresServerStores) DisciplineEventStore() watchdog.DisciplineEventSt
 }
 
 func (p *postgresServerStores) WebSession() websession.Store { return p.webSessionStore }
+
+// Persona returns the persona store; it holds no state of its own. [F1224-373]
+func (p *postgresServerStores) Persona() runtime.PersonaStore {
+	return runtime.NewPGPersonaStore(p.pool, p.workspaceID)
+}
 
 // prunerOrNil narrows s to decay.PrunerStore via a checked type assertion,
 // returning nil instead of panicking when the underlying store doesn't
@@ -532,6 +538,11 @@ func (s *sqliteServerStores) DisciplineEventStore() watchdog.DisciplineEventStor
 }
 
 func (s *sqliteServerStores) WebSession() websession.Store { return s.webSessionStore }
+
+// Persona returns the persona store; it holds no state of its own. [F1224-373]
+func (s *sqliteServerStores) Persona() runtime.PersonaStore {
+	return wbtsqlite.NewPersonaStore(s.db, s.workspaceID)
+}
 
 // KnowledgePruner / LearningPruner: see the postgresServerStores doc comment
 // above — same assertion, SQLite-backed. *wbtsqlite.KnowledgeStore and

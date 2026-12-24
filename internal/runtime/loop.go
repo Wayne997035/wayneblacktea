@@ -147,6 +147,9 @@ type GenerateRequest struct {
 	Tools []llm.ToolDef
 	// Observations are the results of earlier tool calls, oldest first.
 	Observations []Observation
+	// Persona is how the reply should be written. nil means the defaults.
+	// [F1224-370]
+	Persona *PersonaSettings
 }
 
 // ChatMessage is one prior conversation message. [F1209-16]
