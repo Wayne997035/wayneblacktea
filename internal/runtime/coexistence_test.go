@@ -92,6 +92,7 @@ func runOnce(t *testing.T, store runtime.StoreIface, caller runtime.ModelCaller)
 		Budget:    runtime.Budget{MaxTurns: 3, MaxDuration: 30 * time.Second},
 	})
 }
+
 func openMemory(t *testing.T) *wbtsqlite.DB {
 	t.Helper()
 	d, err := wbtsqlite.Open(context.Background(), ":memory:", "")
