@@ -655,5 +655,30 @@
       "OFFLINE": "Offline",
       "UNKNOWN": "Unknown state"
     }
+  },
+  "approvals": {
+    "region": "Waiting for your approval",
+    "capability": {
+      "create_task": "Create task"
+    },
+    "field": {
+      "title": "Title",
+      "description": "Description",
+      "due_date": "Due date"
+    },
+    "datePassed": "This date has passed",
+    "expiresAt": "Decide before {{time}}",
+    "approve": "Approve",
+    "reject": "Reject",
+    "executed": "Created",
+    "openTasks": "Open tasks",
+    "rejected": "Rejected",
+    "expired": "Expired, nothing was done",
+    "targetChanged": "The content changed, nothing was done",
+    "tryAgain": "Could not do that right now. Please try again.",
+    "unknown": "This request has content this page does not recognize, so it cannot be approved here.",
+    "loadFailed": "Could not load approval requests.",
+    "retry": "Retry",
+    "chatProposed": "See the card below; nothing is created until you approve. Only one request can be proposed at a time, so ask for several one by one."
   }
 }

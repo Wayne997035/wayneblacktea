@@ -653,5 +653,30 @@
       "OFFLINE": "離線",
       "UNKNOWN": "未知狀態"
     }
+  },
+  "approvals": {
+    "region": "等待你的核准",
+    "capability": {
+      "create_task": "建立任務"
+    },
+    "field": {
+      "title": "標題",
+      "description": "說明",
+      "due_date": "到期日"
+    },
+    "datePassed": "此日期已過",
+    "expiresAt": "請在 {{time}} 前決定",
+    "approve": "同意",
+    "reject": "拒絕",
+    "executed": "已建立",
+    "openTasks": "查看任務",
+    "rejected": "已拒絕",
+    "expired": "已逾期,沒有執行",
+    "targetChanged": "內容已變更,沒有執行",
+    "tryAgain": "暫時無法處理,請再試",
+    "unknown": "這個請求有本頁不認得的內容,無法在這裡同意。",
+    "loadFailed": "讀取核准卡片失敗。",
+    "retry": "重試",
+    "chatProposed": "請看下方卡片,按同意後才會建立。一次只能提一張,要建多張請分次說。"
   }
 }
