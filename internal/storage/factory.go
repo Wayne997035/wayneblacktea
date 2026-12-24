@@ -30,6 +30,7 @@ import (
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
 	"github.com/google/uuid"
@@ -160,6 +161,7 @@ type postgresServerStores struct {
 	reflectionStore        *reflection.Store
 	behaviorRuleStore      *behaviorrule.Store
 	disciplineEventM8Store *watchdog.PgDisciplineEventStore
+	webSessionStore        *websession.PGStore
 }
 
 var _ ServerStores = (*postgresServerStores)(nil)
@@ -213,6 +215,7 @@ func newPostgresServerStores(ctx context.Context, cfg FactoryConfig) (*postgresS
 		reflectionStore:        reflection.New(pool, wsID),
 		behaviorRuleStore:      behaviorrule.New(pool, wsID),
 		disciplineEventM8Store: watchdog.NewPgDisciplineEventStore(pool, wsID),
+		webSessionStore:        websession.NewPGStore(pool),
 	}, nil
 }
 
@@ -245,6 +248,8 @@ func (p *postgresServerStores) BehaviorRule() behaviorrule.StoreIface { return p
 func (p *postgresServerStores) DisciplineEventStore() watchdog.DisciplineEventStoreIface {
 	return p.disciplineEventM8Store
 }
+
+func (p *postgresServerStores) WebSession() websession.Store { return p.webSessionStore }
 
 // prunerOrNil narrows s to decay.PrunerStore via a checked type assertion,
 // returning nil instead of panicking when the underlying store doesn't
@@ -447,6 +452,7 @@ type sqliteServerStores struct {
 	reflectionStore        *wbtsqlite.ReflectionStore
 	behaviorRuleStore      *wbtsqlite.BehaviorRuleStore
 	disciplineEventM8Store *wbtsqlite.DisciplineEventM8Store
+	webSessionStore        *wbtsqlite.WebSessionStore
 }
 
 var _ ServerStores = (*sqliteServerStores)(nil)
@@ -489,6 +495,7 @@ func newSQLiteServerStores(ctx context.Context, cfg FactoryConfig) (*sqliteServe
 		reflectionStore:        wbtsqlite.NewReflectionStore(sdb),
 		behaviorRuleStore:      wbtsqlite.NewBehaviorRuleStore(sdb),
 		disciplineEventM8Store: wbtsqlite.NewDisciplineEventM8Store(sdb),
+		webSessionStore:        wbtsqlite.NewWebSessionStore(sdb),
 	}, nil
 }
 
@@ -523,6 +530,8 @@ func (s *sqliteServerStores) BehaviorRule() behaviorrule.StoreIface { return s.b
 func (s *sqliteServerStores) DisciplineEventStore() watchdog.DisciplineEventStoreIface {
 	return s.disciplineEventM8Store
 }
+
+func (s *sqliteServerStores) WebSession() websession.Store { return s.webSessionStore }
 
 // KnowledgePruner / LearningPruner: see the postgresServerStores doc comment
 // above — same assertion, SQLite-backed. *wbtsqlite.KnowledgeStore and
