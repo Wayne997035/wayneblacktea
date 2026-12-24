@@ -481,7 +481,7 @@ func (s *GTDStore) ImportGoal(ctx context.Context, g db.Goal) error {
 }
 
 // ImportTask inserts a task row using t's own id/created_at/updated_at/status
-// (plus checklist/vision_item_id, which CreateTask does not set) instead of
+// (plus checklist, which CreateTask does not set) instead of
 // generating fresh ones. See ImportProject doc comment for the full
 // rationale (cmd/qa-seed fidelity import).
 func (s *GTDStore) ImportTask(ctx context.Context, t db.Task) error {
@@ -1016,8 +1016,8 @@ func (s *GTDStore) CountTasksByProjectAllStatuses(ctx context.Context, projectID
 const insertTaskSQL = `INSERT INTO tasks
 	(id, workspace_id, project_id, title, description, priority,
 	 importance, context, assignee, due_date, kind,
-	 branch_name, pr_url, commit_shas, created_at, updated_at, area)
-	SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16
+	 branch_name, pr_url, commit_shas, created_at, updated_at, area, vision_item_id)
+	SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17
 	WHERE ?3 IS NULL OR EXISTS (
 		SELECT 1 FROM projects WHERE id = ?3 AND (?2 IS NULL OR workspace_id = ?2))`
 
@@ -1103,7 +1103,7 @@ func (s *GTDStore) CreateTask(ctx context.Context, p gtd.CreateTaskParams) (*db.
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.ProjectID),
 		p.Title, nullStringIfEmpty(p.Description), priority, importance,
 		nullStringIfEmpty(p.Context), nullStringIfEmpty(assignee), dueVal, kind,
-		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area))
+		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area), nullStringFromUUID(p.VisionItemID))
 	if err != nil {
 		return nil, errWrap("CreateTask", err)
 	}
@@ -1177,7 +1177,7 @@ func (s *GTDStore) CreateTaskTx(ctx context.Context, tx *sql.Tx, p gtd.CreateTas
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.ProjectID),
 		p.Title, nullStringIfEmpty(p.Description), priority, importance,
 		nullStringIfEmpty(p.Context), nullStringIfEmpty(assignee), dueVal, kind,
-		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area))
+		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area), nullStringFromUUID(p.VisionItemID))
 	if err != nil {
 		return uuid.UUID{}, errWrap("CreateTaskTx", err)
 	}

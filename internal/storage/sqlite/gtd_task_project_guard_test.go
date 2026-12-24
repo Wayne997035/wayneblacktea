@@ -65,7 +65,7 @@ func rawInsert(t *testing.T, s *GTDStore, query string, project any) int64 {
 	//nolint:unqueryvet // query is the production statement constant under test; every value is bound
 	res, err := s.db.conn.ExecContext(context.Background(), query,
 		uuid.NewString(), s.db.workspaceArg(), project, "raw", nil, 3, nil, nil, nil, nil,
-		"general", nil, nil, "[]", nowRFC3339(), "unsorted")
+		"general", nil, nil, "[]", nowRFC3339(), "unsorted", nil)
 	if err != nil {
 		t.Fatalf("raw insert: %v", err)
 	}
@@ -165,16 +165,16 @@ func TestTaskWriters_ProjectGuardInStatement(t *testing.T) {
 	})
 }
 
-// sqliteTaskColumns are the columns the two task inserts set. vision_item_id is
-// left out: neither SQLite insert writes it.
+// sqliteTaskColumns are the columns the two task inserts set.
 var sqliteTaskColumns = []string{
 	"workspace_id", "project_id", "title", "description", "status", "priority", "importance", "context",
 	"assignee", "due_date", "artifact", "kind", "branch_name", "pr_url", "commit_shas", "area", "completed_at",
+	"vision_item_id",
 }
 
 const sqliteTaskRowSQL = `SELECT workspace_id, project_id, title, description, status, priority, importance, context,
 	assignee, due_date, artifact, kind, branch_name, pr_url, commit_shas, area, completed_at,
-	created_at, updated_at
+	vision_item_id, created_at, updated_at
 	FROM tasks WHERE id = ?1`
 
 func assertSQLiteTaskRow(t *testing.T, d *DB, id uuid.UUID, want map[string]string) {
@@ -227,6 +227,7 @@ func TestTaskWriters_AllColumnsRoundTrip(t *testing.T) {
 		"description": "rt-description", "status": "pending", "priority": "1", "importance": "2",
 		"context": "rt-context", "assignee": actor, "due_date": dueText, "kind": "refactor",
 		"branch_name": branch, "pr_url": prURL, "commit_shas": "[]", "area": "rt-area",
+		"vision_item_id": vision.String(),
 	}
 	wantBare := map[string]string{
 		"workspace_id": workspace, "title": "rt-bare", "status": "pending", "priority": "3",

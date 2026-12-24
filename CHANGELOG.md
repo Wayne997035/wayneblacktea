@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update_goal` and `delete_goal` MCP tools. A goal that still has projects is not deleted.
 - `complete_task` takes an optional `result` (`success`, `partial`, `failure`) and stores it as the task's real outcome. Reconciling a merged PR records its result too.
 - Goals, projects and tasks can be deleted from the web UI after a confirmation.
+- `DELETE /api/goals/:id`, `/api/projects/:id` and `/api/tasks/:id`. A goal with projects and a project with tasks answer 409 and nothing is deleted.
 
 ### Removed — wbt-2.0 close-out
 
@@ -31,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default Groq model has a price, so its spend shows up in the AI cost report.
 - `openai-compatible` API keys are not sent to another origin when the provider redirects.
 - URL redaction covers URLs without a host, spaces after a quote, split schemes and every DSN password spelling.
+- A task created or moved while its project is being deleted no longer ends up pointing at the missing project.
+- On SQLite, a task promoted from a vision item keeps the link to that item.
 - Skill outcomes are recorded in one transaction, and decision read-backs stay inside the workspace.
 - Web UI: dialogs are centred, pending tasks read as pending, long proposal tags are clipped, and each result of a batch proposal action lands on its own row.
 - Discord shutdown is bounded in time.
