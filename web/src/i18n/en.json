@@ -830,6 +830,7 @@
   "persona": {
     "title": "Assistant style",
     "panelToggle": "Adjust assistant style",
+    "unsaved": "You have unsaved changes",
     "directness": "Directness",
     "humor": "Humor",
     "verbosityLabel": "Answer length",

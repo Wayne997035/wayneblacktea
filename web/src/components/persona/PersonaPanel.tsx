@@ -17,6 +17,7 @@ export function PersonaPanel() {
   const [open, setOpen] = useState(false)
   // The form mounts on the first opening and stays, so closing loses nothing.
   const [opened, setOpened] = useState(false)
+  const [unsaved, setUnsaved] = useState(false)
   /** An opening that began without the form and still owes a scroll. */
   const awaitingForm = useRef(false)
 
@@ -45,6 +46,8 @@ export function PersonaPanel() {
   const toggle = () => {
     if (!open) {
       awaitingForm.current = !formShown
+      // [F1224-495] The first opening reads by mounting the form; later ones ask again.
+      if (opened) void queryClient.invalidateQueries({ queryKey: PERSONA_KEY })
       setOpened(true)
     }
     setOpen(!open)
@@ -67,8 +70,12 @@ export function PersonaPanel() {
           style={{ transition: 'transform 200ms', transform: open ? 'rotate(90deg)' : 'rotate(0deg)' }}
         />
       </button>
+      {/* [F1224-495] Outside the hidden container; the live region itself is always present. */}
+      <p role="status" className="text-sm" style={{ color: 'var(--color-warning)' }}>
+        {unsaved ? t('persona.unsaved') : ''}
+      </p>
       <div ref={contentRef} id={contentId} hidden={!open} className="mt-2">
-        {opened && <PersonaSettings />}
+        {opened && <PersonaSettings onUnsavedChange={setUnsaved} />}
       </div>
     </div>
   )

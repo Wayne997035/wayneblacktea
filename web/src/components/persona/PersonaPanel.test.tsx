@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import i18next from 'i18next'
 import { PersonaPanel } from './PersonaPanel'
 import en from '../../i18n/en.json'
+import zhTW from '../../i18n/zh-TW.json'
 import type { Persona } from '../../types/api'
 
 const stored: Persona = {
@@ -147,6 +148,159 @@ describe('PersonaPanel opening', () => {
       expect(call.arg).toEqual({ block: 'nearest' })
       expect(call.id).toBe(toggle().getAttribute('aria-controls'))
       expect(call.hidden).toBe(false)
+    }
+  })
+})
+
+const slider = (name: string) => screen.getByRole('slider', { name })
+const change = (name: string, value: string) => fireEvent.change(slider(name), { target: { value } })
+const save = () => fireEvent.click(screen.getByRole('button', { name: en.persona.save }))
+
+async function press(name?: string) {
+  fireEvent.click(toggle(name))
+  await settle()
+}
+
+// [F1224-495] closing keeps the changes, opening shows what the server holds now.
+describe('PersonaPanel reopening', () => {
+  it('keeps unsaved changes when closed', async () => {
+    renderPanel()
+    await press()
+    change(en.persona.humor, '0.6')
+    await press()
+    await press()
+    expect(slider(en.persona.humor)).toHaveValue('0.6')
+  })
+
+  it('reads again on every opening', async () => {
+    renderPanel()
+    await press()
+    expect(reads).toBe(1)
+    change(en.persona.humor, '0.6')
+    await press()
+    expect(reads).toBe(1)
+
+    server = { ...server, directness: 0.9 }
+    await press()
+    expect(reads).toBe(2)
+    expect(slider(en.persona.directness)).toHaveValue('0.9')
+    expect(slider(en.persona.humor)).toHaveValue('0.6')
+
+    save()
+    await settle()
+    expect(bodies).toStrictEqual([{ ...stored, directness: 0.9, humor: 0.6 }])
+  })
+
+  it('reads again on every opening: a value set back follows the server', async () => {
+    renderPanel()
+    await press()
+    change(en.persona.humor, '0.6')
+    change(en.persona.humor, String(stored.humor))
+    await press()
+    server = { ...server, humor: 0.8 }
+    await press()
+    expect(slider(en.persona.humor)).toHaveValue('0.8')
+    expect(screen.queryByText(en.persona.unsaved)).toBeNull()
+
+    save()
+    await settle()
+    expect(bodies).toStrictEqual([{ ...stored, humor: 0.8 }])
+  })
+
+  it('recovers after a failed read', async () => {
+    getStatus = 500
+    renderPanel()
+    await press()
+    expect(content()).toContainElement(screen.getByRole('alert'))
+    expect(screen.getByRole('alert')).toHaveTextContent(en.persona.loadFailed)
+    expect(scrolls).toHaveLength(1)
+    await press()
+
+    getStatus = 200
+    scrolls = []
+    const release = holdReads()
+    await press()
+    expect(scrolls).toHaveLength(1)
+    await release()
+    expect(screen.getAllByRole('slider')).toHaveLength(4)
+    expect(scrolls).toHaveLength(2)
+    expect(scrolls[1].sliders).toBe(4)
+  })
+
+  it('recovers after a failed read: with an older value still cached', async () => {
+    renderPanel()
+    await press()
+    await press()
+    getStatus = 500
+    await press()
+    expect(screen.getByRole('alert')).toHaveTextContent(en.persona.loadFailed)
+    await press()
+
+    getStatus = 200
+    scrolls = []
+    const release = holdReads()
+    await press()
+    expect(screen.queryByRole('slider')).toBeNull()
+    expect(scrolls).toHaveLength(1)
+    await release()
+    expect(scrolls).toHaveLength(2)
+    expect(scrolls[1].sliders).toBe(4)
+  })
+
+  it('says when changes are not saved', async () => {
+    for (const [language, copy] of [
+      ['en', en],
+      ['zh-TW', zhTW],
+    ] as const) {
+      await i18next.changeLanguage(language)
+      server = { ...stored }
+      putStatus = 200
+      const view = renderPanel()
+      // The live region is there before it has anything to say.
+      const line = screen.getByRole('status')
+      expect(line).toBeEmptyDOMElement()
+      const flip = () => press(copy.persona.panelToggle)
+      const unsaved = () => screen.queryByText(copy.persona.unsaved)
+      const humor = (value: string) => change(copy.persona.humor, value)
+      const submit = () => fireEvent.click(screen.getByRole('button', { name: copy.persona.save }))
+
+      await flip()
+      humor('0.6')
+      expect(unsaved()).toBeVisible()
+      expect(unsaved()).toBe(line)
+      await flip()
+      expect(unsaved()).toBeVisible()
+      await flip()
+      humor(String(stored.humor))
+      expect(unsaved()).toBeNull()
+
+      // The server catching up with a change leaves nothing to save.
+      humor('0.6')
+      await flip()
+      server = { ...stored, humor: 0.6 }
+      await flip()
+      expect(unsaved()).toBeNull()
+
+      putStatus = 500
+      humor('0.7')
+      submit()
+      await settle()
+      expect(screen.getByRole('alert')).toHaveTextContent(copy.persona.saveFailed)
+      expect(unsaved()).toBeVisible()
+
+      putStatus = 200
+      let release!: () => void
+      holdPut = new Promise((resolve) => (release = resolve))
+      submit()
+      await settle()
+      expect(screen.getByText(copy.persona.saving)).toBeVisible()
+      expect(unsaved()).toBeVisible()
+      holdPut = null
+      release()
+      await settle()
+      expect(screen.getByText(copy.persona.saved)).toBeVisible()
+      expect(unsaved()).toBeNull()
+      view.unmount()
     }
   })
 })
