@@ -9,7 +9,7 @@ import { readSessionPointer, removeSessionPointerIf, writeSessionPointer } from 
 
 export type ChannelStatus = 'connecting' | 'reconnecting' | 'open' | 'degraded'
 
-export type ServerFrameType = 'presence.state' | 'runtime.step' | 'runtime.result'
+export type ServerFrameType = 'presence.state' | 'runtime.step' | 'runtime.result' | 'context.updated'
 
 export interface ServerFrame {
   type: ServerFrameType
@@ -37,7 +37,12 @@ interface ControlChannel {
 
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? ''
 
-const KNOWN_TYPES: ReadonlySet<string> = new Set(['presence.state', 'runtime.step', 'runtime.result'])
+const KNOWN_TYPES: ReadonlySet<string> = new Set([
+  'presence.state',
+  'runtime.step',
+  'runtime.result',
+  'context.updated',
+])
 
 // [F1224-411] waits before reconnect attempts 1..5, and how long a line must
 // stay open before the count starts over (else a line that is closed right after

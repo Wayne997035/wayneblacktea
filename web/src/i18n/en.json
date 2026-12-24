@@ -662,6 +662,14 @@
     "transcript": "Conversation",
     "you": "You",
     "assistant": "Assistant",
+    "summaryTitle": "Summary of the earlier conversation",
+    "summaryProposal": "This turn proposed creating a task.",
+    "recentRuns": "Recent runs",
+    "runStatus": {
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
     "reanswer": {
       "button": "Ask the stronger model",
       "asking": "Asking again…",

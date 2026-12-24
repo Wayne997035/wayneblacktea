@@ -5,6 +5,7 @@ import { CoreState } from './CoreState'
 import { TodayMeta, TodayPanel } from './TodayPanel'
 import { ApprovalCards } from './ApprovalCards'
 import { ReplyFooter } from './ReplyFooter'
+import { ConversationSummary } from './ConversationSummary'
 import type { ReanswerNotice } from './ReplyFooter'
 import type { AnswerVersion, RuntimeResultPayload } from '../types/presence'
 import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } from '../hooks/useApprovals'
@@ -76,6 +77,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const [failed, setFailed] = useState(false)
   // [F1224-361] the turn being asked again, if any
   const [askingTurn, setAskingTurn] = useState<string | null>(null)
+  // [F1224-415] payload of the last context.updated: what a resumed conversation held
+  const [summary, setSummary] = useState<Record<string, unknown> | null>(null)
   const nextId = useRef(1)
   const runningRef = useRef(false)
   const refreshToday = useRefreshToday()
@@ -89,6 +92,17 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     )
   }, [])
 
+  // Empties the transcript and everything that belonged to it. The draft stays.
+  const clearTranscript = useCallback(() => {
+    setEntries([])
+    setSummary(null)
+    setStep(null)
+    runningRef.current = false
+    setRunning(false)
+    setAskingTurn(null)
+    setFailed(false)
+  }, [])
+
   const onFrame = useCallback((frame: ServerFrame) => {
     if (frame.type === 'presence.state') {
       if (typeof frame.payload.state === 'string') setServerState(frame.payload.state)
@@ -97,6 +111,14 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
     if (frame.type === 'runtime.step') {
       setStep(typeof frame.payload.turn === 'number' ? frame.payload.turn : 0)
+      return
+    }
+    // [F1224-415] the summary replaces the transcript, it is never appended
+    if (frame.type === 'context.updated') {
+      clearTranscript()
+      setSummary(frame.payload)
+      refreshToday()
+      void refreshApprovals()
       return
     }
     // runtime.result
@@ -142,7 +164,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // failed / cancelled / rejected / anything else: localized line only, never payload text.
     setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '' }])
     if (status === 'failed') setFailed(true)
-  }, [refreshToday, refreshApprovals, patchTurn])
+  }, [refreshToday, refreshApprovals, patchTurn, clearTranscript])
 
   const { status, send, retry, select } = useControlChannel({ onFrame, webSocketCtor })
 
@@ -238,6 +260,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         className="flex flex-col gap-3 min-h-64 rounded-md p-4"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
+        {summary !== null && <ConversationSummary payload={summary} />}
         {entries.map((entry, index) => {
           if (entry.role === 'error') {
             return (

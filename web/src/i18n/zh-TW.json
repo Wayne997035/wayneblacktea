@@ -660,6 +660,14 @@
     "transcript": "對話內容",
     "you": "你",
     "assistant": "助理",
+    "summaryTitle": "之前對話的摘要",
+    "summaryProposal": "這一輪提出了一張建立任務的核准卡片。",
+    "recentRuns": "最近的執行",
+    "runStatus": {
+      "completed": "完成",
+      "failed": "失敗",
+      "cancelled": "已取消"
+    },
     "reanswer": {
       "button": "用強模型重答",
       "asking": "重答中…",
