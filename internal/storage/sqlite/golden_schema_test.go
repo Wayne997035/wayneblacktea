@@ -424,6 +424,11 @@ var expectedNewEntries = map[string]bool{
 	"table|action_approval_requests":             true,
 	"index|idx_action_approval_requests_created": true,
 
+	// migrations/sqlite/000098_presence_sessions.up.sql [F1224-394]:
+	// presence conversation summaries (GTD 357b8a7d), net-new.
+	"table|presence_sessions":                true,
+	"index|idx_presence_sessions_updated_at": true,
+
 	// migrations/sqlite/000081_query_indexes.up.sql (F0925-11): 8 of the 10
 	// PG existing-debt indexes (PR #193 scan, decision e0bfb453) — skips
 	// project_status_snapshots (no SQLite store reads it) and guard_bypasses
