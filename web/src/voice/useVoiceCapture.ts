@@ -25,8 +25,8 @@ export interface VoiceBrowser {
 export interface UseVoiceCaptureOptions {
   lang: VoiceLang
   channelOpen: boolean
-  /** Only called with non-empty text. */
-  onText: (text: string) => void
+  /** Only called with non-empty text; `startedAt` is when its speech began (epoch ms). */
+  onText: (text: string, startedAt: number) => void
   onSpeechStart: () => void
   /** Loudness that counts as voice; takes effect on the next reading. */
   threshold?: number
@@ -38,6 +38,8 @@ export interface VoiceCapture {
   listening: boolean
   track: MediaStreamTrack | null
   error: VoiceError | null
+  /** [F1224-519] Some segment has started and has no result yet. */
+  hearing: boolean
   start: () => void
   stop: () => void
 }
@@ -59,9 +61,15 @@ const isDenied = (err: unknown) =>
 interface RoundEvents {
   latest: () => UseVoiceCaptureOptions
   setError: (error: VoiceError | null) => void
+  setHearing: (hearing: boolean) => void
   /** The round has to end: its track ended, or nobody spoke. */
   stop: () => void
   fail: () => void
+}
+
+interface Segment {
+  blob: Blob
+  startedAt: number
 }
 
 /**
@@ -76,7 +84,15 @@ function listen(stream: MediaStream, browser: VoiceBrowser, events: RoundEvents)
   let current: { recorder: MediaRecorder; chunks: Blob[]; openedAt: number } | null = null
   // [F1224-471] per round, so that an old request can neither block nor unblock a new one
   let busy = false
-  let waiting: Blob | null = null
+  let waiting: Segment | null = null
+  /** [F1224-517] Date.now(), the clock the speaker uses; not performance.now(). */
+  let segmentStartedAt = 0
+  // [F1224-519] segments that have started and have no result yet
+  let unsettled = 0
+  const count = (change: number) => {
+    unsettled += change
+    events.setHearing(unsettled > 0)
+  }
 
   // [F1224-469]
   const release = () => {
@@ -89,25 +105,27 @@ function listen(stream: MediaStream, browser: VoiceBrowser, events: RoundEvents)
   }
 
   // [F1224-471] one request at a time; only the newest segment waits
-  const send = (blob: Blob) => {
+  const send = (segment: Segment) => {
     if (over) return
     if (busy) {
-      waiting = blob
+      if (waiting) count(-1) // pushed out by a newer one
+      waiting = segment
       return
     }
     busy = true
-    void transcribe(blob, events.latest().lang)
+    void transcribe(segment.blob, events.latest().lang)
       .then(
         (text) => {
           if (over) return
           events.setError(null)
-          if (text !== '') events.latest().onText(text)
+          if (text !== '') events.latest().onText(text, segment.startedAt)
         },
         () => {
           if (!over) events.setError('failed')
         },
       )
       .finally(() => {
+        if (!over) count(-1)
         busy = false
         const next = waiting
         waiting = null
@@ -155,6 +173,8 @@ function listen(stream: MediaStream, browser: VoiceBrowser, events: RoundEvents)
 
       if (event === 'speechStart') {
         heardAt = now
+        segmentStartedAt = Date.now()
+        count(1)
         events.latest().onSpeechStart()
       }
       if (over || !current) return
@@ -162,7 +182,9 @@ function listen(stream: MediaStream, browser: VoiceBrowser, events: RoundEvents)
       const done = current
       if (event === 'segmentEnd') {
         heardAt = now
-        done.recorder.onstop = () => send(new Blob(done.chunks, { type: done.recorder.mimeType }))
+        const startedAt = segmentStartedAt
+        done.recorder.onstop = () =>
+          send({ blob: new Blob(done.chunks, { type: done.recorder.mimeType }), startedAt })
         done.recorder.stop()
         open()
       }
@@ -197,6 +219,7 @@ export function useVoiceCapture(options: UseVoiceCaptureOptions): VoiceCapture {
   const [listening, setListening] = useState(false)
   const [track, setTrack] = useState<MediaStreamTrack | null>(null)
   const [error, setError] = useState<VoiceError | null>(null)
+  const [hearing, setHearing] = useState(false)
 
   const browser = options.browser ?? defaultBrowser()
   // [F1224-466]
@@ -217,6 +240,7 @@ export function useVoiceCapture(options: UseVoiceCaptureOptions): VoiceCapture {
     round.release()
     setListening(false)
     setTrack(null)
+    setHearing(false)
   }, [])
 
   const start = useCallback(() => {
@@ -255,6 +279,7 @@ export function useVoiceCapture(options: UseVoiceCaptureOptions): VoiceCapture {
         round.release = listen(stream, browser, {
           latest: () => latest.current.options,
           setError,
+          setHearing,
           stop,
           fail: () => {
             stop()
@@ -296,5 +321,5 @@ export function useVoiceCapture(options: UseVoiceCaptureOptions): VoiceCapture {
     if (!options.channelOpen) stop()
   }, [options.channelOpen, stop])
 
-  return { available, listening, track, error, start, stop }
+  return { available, listening, track, error, hearing, start, stop }
 }

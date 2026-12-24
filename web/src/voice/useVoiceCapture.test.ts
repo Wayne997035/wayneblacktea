@@ -141,7 +141,7 @@ async function setup({ browser: shape, options, strict }: SetupOptions = {}) {
     MediaRecorder: FakeRecorder,
     AudioContext: FakeAudioContext,
   } as unknown as VoiceBrowser
-  const onText = vi.fn<(text: string) => void>()
+  const onText = vi.fn<(text: string, startedAt: number) => void>()
   const onSpeechStart = vi.fn<() => void>()
   const props: UseVoiceCaptureOptions = {
     lang: 'zh',
@@ -435,7 +435,7 @@ describe('useVoiceCapture', () => {
     expect(uploads()).toEqual([1])
     expect(transcribe).toHaveBeenCalledWith(expect.anything(), 'zh')
     expect(vi.mocked(transcribe).mock.calls[0][0].type).toBe('audio/webm;codecs=opus')
-    expect(voice.onText).toHaveBeenCalledWith('今天進度')
+    expect(voice.onText).toHaveBeenCalledWith('今天進度', expect.any(Number))
     expect(recorders).toHaveLength(2)
   })
 
@@ -488,7 +488,7 @@ describe('useVoiceCapture', () => {
     act(() => voice.rerender({ onText, onSpeechStart, lang: 'en' }))
     await segment()
     expect(onSpeechStart).toHaveBeenCalledTimes(1)
-    expect(onText).toHaveBeenCalledWith('今天進度')
+    expect(onText).toHaveBeenCalledWith('今天進度', expect.any(Number))
     expect(transcribe).toHaveBeenCalledWith(expect.anything(), 'en')
     expect(voice.onText).not.toHaveBeenCalled()
     expect(voice.onSpeechStart).not.toHaveBeenCalled()
@@ -508,7 +508,7 @@ describe('useVoiceCapture', () => {
     await act(async () => pending[0].resolve('一'))
     expect(uploads()).toEqual([1, 3])
     await act(async () => pending[1].resolve(''))
-    expect(voice.onText.mock.calls).toEqual([['一']])
+    expect(voice.onText.mock.calls).toEqual([['一', expect.any(Number)]])
 
     // one in flight and one waiting when it stops
     await segment()
@@ -516,7 +516,7 @@ describe('useVoiceCapture', () => {
     voice.stop()
     await act(async () => pending[2].resolve('二'))
     expect(transcribe).toHaveBeenCalledTimes(3)
-    expect(voice.onText.mock.calls).toEqual([['一']])
+    expect(voice.onText.mock.calls).toEqual([['一', expect.any(Number)]])
   })
 
   // [F1224-471]
@@ -548,7 +548,71 @@ describe('useVoiceCapture', () => {
 
     await act(async () => pending[1].resolve('新的'))
     expect(transcribe).toHaveBeenCalledTimes(3)
-    expect(voice.onText.mock.calls).toEqual([['新的']])
+    expect(voice.onText.mock.calls).toEqual([['新的', expect.any(Number)]])
+  })
+
+  // [F1224-517]
+  it('tells when the segment began', async () => {
+    const pending = holdTranscriptions()
+    const voice = await setup()
+    const began: number[] = []
+    voice.onSpeechStart.mockImplementation(() => began.push(Date.now()))
+    await voice.start()
+    await segment()
+    await segment() // starts while the first one still waits for its reply
+    expect(began).toHaveLength(2)
+
+    await act(async () => pending[0].resolve('一'))
+    expect(voice.onText).toHaveBeenLastCalledWith('一', began[0])
+    await act(async () => pending[1].resolve('二'))
+    expect(voice.onText).toHaveBeenLastCalledWith('二', began[1])
+  })
+
+  // [F1224-519]
+  it('reports speech until every segment is settled', async () => {
+    const pending = holdTranscriptions()
+    const voice = await setup()
+    const hearing = () => voice.result.current.hearing
+    await voice.start()
+    expect(hearing()).toBe(false)
+
+    await speak(1000)
+    expect(hearing()).toBe(true) // not ended yet
+    await quiet(1600)
+    await act(async () => pending[0].resolve(''))
+    expect(hearing()).toBe(false)
+
+    // the first reply arrives while the second one is being said
+    await segment()
+    await speak(1000)
+    await act(async () => pending[1].resolve('一'))
+    expect(hearing()).toBe(true)
+    await quiet(1600)
+    await act(async () => pending[2].resolve('二'))
+    expect(hearing()).toBe(false)
+
+    // a third segment pushes the queued second one out
+    await segment()
+    await segment()
+    await segment()
+    await act(async () => pending[3].resolve('三'))
+    expect(hearing()).toBe(true)
+    await act(async () => pending[4].resolve('五'))
+    expect(hearing()).toBe(false)
+
+    await segment()
+    await act(async () => pending[5].reject(new Error('502')))
+    expect(hearing()).toBe(false)
+
+    // stopping ends it at once; the old reply does not touch the new round
+    await segment()
+    expect(hearing()).toBe(true)
+    voice.stop()
+    expect(hearing()).toBe(false)
+    await voice.start()
+    await speak(1000)
+    await act(async () => pending[6].resolve('舊的'))
+    expect(hearing()).toBe(true)
   })
 
   // [F1224-471]
