@@ -261,3 +261,28 @@ describe('TaskRow delete', () => {
     await waitFor(() => expect(toasts()).toEqual([{ type: 'error', message: 'Could not delete. Try again.' }]))
   })
 })
+
+// [F1224-342]
+describe('TaskRow due date west of Taipei', () => {
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    expect(new Date('2026-12-24T00:00:00Z').getTimezoneOffset()).toBe(480)
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  // [F1224-342]
+  it.each([
+    ['2026-12-24T00:00:00Z', 'Dec 24'],
+    ['2026-12-24T17:00:00Z', 'Dec 25'],
+  ])('shows %s as %s', (due, shown) => {
+    render(
+      <ul>
+        <TaskRow task={makeTask({ due_date: due })} expanded={false} onToggle={() => {}} />
+      </ul>,
+    )
+    expect(screen.getByText(shown)).toBeInTheDocument()
+  })
+})

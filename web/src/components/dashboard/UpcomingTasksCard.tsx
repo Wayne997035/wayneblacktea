@@ -1,7 +1,8 @@
 import { Calendar } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { uiLocale } from '../../utils/locale'
+// [F1224-342]
+import { formatDueDate } from '../../utils/dateFormat'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
 import {
@@ -17,10 +18,6 @@ interface BucketSection {
   key: string
   label: string
   tasks: UpcomingTaskItem[]
-}
-
-function formatDueDate(due: string): string {
-  return new Date(due).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
 }
 
 function TaskRow({ task }: { task: UpcomingTaskItem }) {
@@ -41,7 +38,7 @@ function TaskRow({ task }: { task: UpcomingTaskItem }) {
     >
       <span className="text-body-sm flex-1 min-w-0 truncate">{task.title}</span>
       <span className="text-caption shrink-0" style={{ color: 'var(--color-text-muted)' }}>
-        {task.due_date ? formatDueDate(task.due_date) : '—'}
+        {task.due_date ? formatDueDate(task.due_date, { relative: false }) : '—'}
       </span>
     </Link>
   )

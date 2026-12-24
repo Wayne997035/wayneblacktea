@@ -1,6 +1,7 @@
 import { CheckSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { uiLocale } from '../../utils/locale'
+// [F1224-342]
+import { formatDueDate } from '../../utils/dateFormat'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
 import { useDashboardNextTask } from '../../hooks/useDashboardNextTask'
@@ -44,10 +45,6 @@ function getPriorityStyle(priority: number | null): PriorityStyle | null {
     border: 'var(--color-accent-blue)',
     leftBorder: 'var(--color-accent-blue)',
   }
-}
-
-function formatDueDate(due: string): string {
-  return new Date(due).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
 }
 
 export function NextTaskCard({ onNavigate }: NextTaskCardProps) {
@@ -153,7 +150,7 @@ export function NextTaskCard({ onNavigate }: NextTaskCardProps) {
 
       {task.due_date && (
         <p className="text-caption" style={{ color: 'var(--color-text-muted)' }}>
-          {t('dashboard.widgets.dueDate', { date: formatDueDate(task.due_date) })}
+          {t('dashboard.widgets.dueDate', { date: formatDueDate(task.due_date, { relative: false }) })}
         </p>
       )}
     </article>

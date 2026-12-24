@@ -1,6 +1,8 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { uiLocale } from '../utils/locale'
+// [F1224-342]
+import { formatDueDate } from '../utils/dateFormat'
 import { ArrowLeft, GitBranch } from 'lucide-react'
 import { useRepoOverview } from '../hooks/useRepoOverview'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
@@ -163,7 +165,7 @@ function PendingSection({ tasks }: { tasks: RepoOverviewPendingTask[] }) {
               </span>
               {task.due_date && (
                 <span className="text-caption shrink-0" style={{ color: 'var(--color-text-muted)' }}>
-                  {fmtDate(task.due_date)}
+                  {formatDueDate(task.due_date, { relative: false, year: true })}
                 </span>
               )}
             </li>
