@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { useMuteActions } from '../hooks/useAttention'
+import { NOTICE_KINDS, useMuteActions } from '../hooks/useAttention'
 import { useToday } from '../hooks/useToday'
 import type { TodayNotice } from '../types/api'
 
@@ -9,6 +9,20 @@ import type { TodayNotice } from '../types/api'
 // never come from the data.
 
 const LINKS: Record<string, string> = { due: '/gtd', tasks_stale: '/gtd', proposals_waiting: '/proposals' }
+
+const DUE_WHENS: readonly string[] = ['overdue', 'today', 'tomorrow']
+
+const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
+
+// [F1224-487] A notice this page cannot word in full is not shown at all.
+function isReadable(notice: TodayNotice, hasText: (key: string) => boolean): boolean {
+  const { key, kind, when, title, ref, count } = notice
+  if (!isText(key) || !(NOTICE_KINDS as readonly string[]).includes(kind)) return false
+  if (kind === 'due') return DUE_WHENS.includes(when ?? '') && isText(title)
+  if (kind === 'setup') return (isText(ref) && hasText(`today.setup.${ref}`)) || isText(title)
+  if (kind === 'job_failed') return isText(ref)
+  return Number.isInteger(count) && count > 0
+}
 
 // [F1224-485]
 function useSentence(notice: TodayNotice): string {
@@ -20,7 +34,7 @@ function useSentence(notice: TodayNotice): string {
   }
   if (kind === 'setup') {
     const key = `today.setup.${notice.ref}`
-    return i18n.exists(key) ? t(key) : (notice.title ?? '')
+    return isText(notice.ref) && i18n.exists(key) ? t(key) : (notice.title ?? '')
   }
   if (kind === 'job_failed') {
     const key = `notice.job.${notice.ref}`
@@ -81,8 +95,12 @@ function Line({ notice }: { notice: TodayNotice }) {
   )
 }
 
+// [F1224-487] No frame, no "nothing to say", nothing while loading. Keyed by the
+// notice so that the next one starts without the last one's failure line.
 export function NoticeLine() {
-  const { data } = useToday()
-  if (!data?.notice) return null
-  return <Line key={data.notice.key} notice={data.notice} />
+  const { i18n } = useTranslation()
+  const { data, isError } = useToday()
+  const notice = isError ? undefined : data?.notice
+  if (!notice || !isReadable(notice, (key) => i18n.exists(key))) return null
+  return <Line key={notice.key} notice={notice} />
 }

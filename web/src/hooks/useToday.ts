@@ -4,6 +4,8 @@ import { apiFetch } from '../lib/api'
 import type { TodayResponse } from '../types/api'
 
 const TODAY_KEY = ['presence', 'today'] as const
+// [F1224-487] A page left open catches up by itself; a hidden tab does not poll.
+const TODAY_POLL_MS = 5 * 60_000
 
 // [F1224-287] The summary must be current when the page is opened, whatever the
 // app-wide stale time says.
@@ -12,6 +14,7 @@ export function useToday() {
     queryKey: TODAY_KEY,
     queryFn: () => apiFetch<TodayResponse>('/api/today'),
     refetchOnMount: 'always',
+    refetchInterval: TODAY_POLL_MS,
   })
 }
 

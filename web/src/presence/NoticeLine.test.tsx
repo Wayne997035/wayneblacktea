@@ -284,3 +284,34 @@ describe('NoticeLine buttons', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+describe('NoticeLine absence', () => {
+  // [F1224-487]
+  it('renders nothing without a notice', async () => {
+    const unreadable: unknown[] = [
+      undefined,
+      null,
+      { key: 'x', kind: 'other', title: 'T', count: 1 },
+      { ...due('today', 0), key: '' },
+      due('later', 0),
+      { key: 'proposals_waiting:2026-52', kind: 'proposals_waiting', count: 0 },
+    ]
+    for (const notice of unreadable) {
+      todayCount = 0
+      serve(notice)
+      const view = renderLine()
+      await waitFor(() => expect(client.getQueryData(['presence', 'today'])).toBeDefined())
+      await act(() => new Promise((r) => setTimeout(r, 0)))
+      expect(view.container).toBeEmptyDOMElement()
+      view.unmount()
+    }
+
+    // a later read that fails takes the line away
+    todayCount = 0
+    todayReads = [{ status: 200, notice: FIRST }, { status: 500 }]
+    const view = renderLine()
+    await region()
+    await act(() => client.invalidateQueries({ queryKey: ['presence', 'today'] }))
+    await waitFor(() => expect(view.container).toBeEmptyDOMElement())
+  })
+})
