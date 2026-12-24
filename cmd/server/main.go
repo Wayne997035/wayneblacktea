@@ -181,7 +181,7 @@ func run() error {
 	// reconcile handler wiring (sprint feature/gtd-enforce-server-side GTD-fix 9/12)
 	// Closes the "PR merged but task still pending" gap: Claude posts a list of
 	// recently-merged PRs and the server auto-applies the matching tasks.
-	// Rate limit shared with other mutation endpoints (30 req/min) — reconcile
+	// Rate limit shared with other mutation endpoints (30 req/s per IP) — reconcile
 	// is bursty (post-merge sweep) but capped by 200-entry payload limit anyway.
 	api.POST("/tasks/reconcile-merged-prs", handlers.reconcile.Reconcile, mutationRL)
 
@@ -197,8 +197,9 @@ func run() error {
 	api.GET("/workspace/settings", handlers.workspace.GetSettings)
 	api.PATCH("/workspace/settings", handlers.workspace.PatchSettings, mutationRL)
 
-	// handoffRL caps POST /auto-handoff at 5 req/min — each request may
-	// spawn a Gemini embedding call; keep well below Gemini free-tier quota.
+	// handoffRL caps POST /auto-handoff at 5 req/s per IP — each request may
+	// spawn a Gemini embedding call. 5 req/s, burst 5 — this does not by itself
+	// keep usage under a per-minute embedding quota.
 	handoffRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(5))
 
 	api.GET("/vision", handlers.vision.ListVision)
@@ -263,7 +264,7 @@ func run() error {
 	api.GET("/learning/stats", handlers.learning.GetStats)
 
 	activityRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))
-	// postToolUseRL is deliberately more permissive (120 req/min) because
+	// postToolUseRL is deliberately more permissive (120 req/s per IP) because
 	// wbt-hook fires on every Claude Code tool call, including fast loops.
 	postToolUseRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(120))
 	api.POST("/activity", handlers.autolog.LogActivity, activityRL)
