@@ -30,6 +30,9 @@ type Querier interface {
 	// completed_at keeps the original value when the task is already completed
 	// (re-completing only to add an artifact must not move the completion time).
 	CompleteTask(ctx context.Context, arg CompleteTaskParams) (Task, error)
+	// [F1224-41] [F1224-43] [F1224-44] [F1224-45] [F1224-46] The single statement
+	// that decides an approval: never read first and update afterwards.
+	ConsumeActionApproval(ctx context.Context, arg ConsumeActionApprovalParams) (int64, error)
 	CountCompletedTasksThisWeek(ctx context.Context, workspaceID pgtype.UUID) (int64, error)
 	// COUNT-only twin of ListProjectTasksAllStatuses, same WHERE
 	// clause — delete_project's step-1 preview only ever needed len(tasks), not
@@ -39,6 +42,8 @@ type Querier interface {
 	// (1) completed this week, OR
 	// (2) pending/in_progress AND (due_date this week OR created this week)
 	CountWeeklyRelevantTasks(ctx context.Context, workspaceID pgtype.UUID) (int64, error)
+	// [F1224-40]
+	CreateActionApproval(ctx context.Context, arg CreateActionApprovalParams) error
 	CreateActivityLog(ctx context.Context, arg CreateActivityLogParams) (ActivityLog, error)
 	CreateConcept(ctx context.Context, arg CreateConceptParams) (Concept, error)
 	// actor_session_id / confirmed_by_human (migration 000076): caller-code-path
@@ -54,6 +59,8 @@ type Querier interface {
 	// [F1127-31] usage_json is passed through as its own parameter ('{}' for empty, decided by the store).
 	CreateRuntimeTurn(ctx context.Context, arg CreateRuntimeTurnParams) (RuntimeTurn, error)
 	CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error)
+	// [F1224-48]
+	DeleteActionApprovalsExpiredBefore(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	DeleteRuntimeRunsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	DeleteRuntimeTurnsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	// The Go-side store wraps this in a transaction together with cleanup of
@@ -66,6 +73,8 @@ type Querier interface {
 	// [F1223-47] [F1223-70] Expired spans. A statement of its own so Postgres can
 	// use idx_trace_spans_started_at: an OR with the subquery below forces a scan.
 	DeleteTraceSpansOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
+	// [F1224-47]
+	GetActionApproval(ctx context.Context, id uuid.UUID) (ActionApproval, error)
 	GetAllPendingTasks(ctx context.Context, workspaceID pgtype.UUID) ([]Task, error)
 	GetPendingProposal(ctx context.Context, arg GetPendingProposalParams) (PendingProposal, error)
 	GetProjectByID(ctx context.Context, arg GetProjectByIDParams) (Project, error)

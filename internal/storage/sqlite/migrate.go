@@ -37,7 +37,9 @@ import (
 // [F1127-37] 89 -> 90 for migrations/sqlite/000090_runtime_turns (GTD 55d814f6, seq 3d).
 // [F1203-75] 90 -> 91 for migrations/sqlite/000091_tasks_completed_at.
 // [F1223-42] 91 -> 92 for migrations/sqlite/000092_trace_spans (GTD 5a207d9b).
-const latestSQLiteSchemaVersion = 92
+// [F1224-42] 92 -> 94 for migrations/sqlite/000094_action_approvals (GTD ac6ed696;
+// 000093 ships in the same release).
+const latestSQLiteSchemaVersion = 94
 
 // frozenSnapshotVersion is the highest migration number whose schema changes
 // are ALREADY reflected in internal/storage/sqlite/schema.sql (the retired

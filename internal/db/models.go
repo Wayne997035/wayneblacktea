@@ -10,6 +10,19 @@ import (
 	"github.com/pgvector/pgvector-go"
 )
 
+// WBT 3.0 single-use approval tokens. 30-day TTL counted from expires_at.
+type ActionApproval struct {
+	ID                uuid.UUID          `json:"id"`
+	Capability        string             `json:"capability"`
+	CapabilityVersion string             `json:"capability_version"`
+	TargetHash        string             `json:"target_hash"`
+	PrincipalKind     string             `json:"principal_kind"`
+	PrincipalID       string             `json:"principal_id"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt        pgtype.Timestamptz `json:"consumed_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
 type ActivityLog struct {
 	ID          uuid.UUID          `json:"id"`
 	Actor       string             `json:"actor"`
