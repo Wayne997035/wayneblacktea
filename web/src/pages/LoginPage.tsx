@@ -54,7 +54,8 @@ export function LoginPage() {
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <input
             type="password"
-            placeholder="Enter API key"
+            placeholder={t('auth.keyPlaceholder')}
+            aria-label={t('auth.keyPlaceholder')}
             value={key}
             onChange={(e) => setKey(e.target.value)}
             autoComplete="current-password"
@@ -86,7 +87,7 @@ export function LoginPage() {
               color: 'var(--color-bg-base)', // [F0925-25]
             }}
           >
-            {loading ? 'Signing in…' : 'Sign in'}
+            {t(loading ? 'auth.signingIn' : 'auth.signIn')}
           </button>
         </form>
       </div>

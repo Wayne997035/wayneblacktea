@@ -75,7 +75,7 @@ export function App() {
         className="flex items-center justify-center min-h-screen"
         style={{ background: 'var(--color-bg-base)', color: 'var(--color-text-muted)' }}
       >
-        <span className="text-sm">Loading…</span>
+        <span className="text-sm">{t('common.loading')}</span>
       </div>
     )
   }

@@ -50,6 +50,8 @@ function BlockView({ id, heading, accent, loading, block }: BlockViewProps) {
   const data = block && !block.error && Array.isArray(block.items) ? block : null
   const shown = data ? (expanded ? data.items : data.items.slice(0, VISIBLE)) : []
   const rest = data ? data.total - shown.length : 0
+  // [F1224-288] The server stops reading at its cap, so a truncated total is only a floor.
+  const totalText = data?.truncated ? `${data.total}+` : data?.total
 
   return (
     <section
@@ -59,7 +61,7 @@ function BlockView({ id, heading, accent, loading, block }: BlockViewProps) {
     >
       <h2 id={id} className="flex items-center justify-between gap-2 text-body-sm font-semibold mb-2">
         <span>{heading}</span>
-        {data && <span style={{ color: accent }}> {data.total}</span>}
+        {data && <span style={{ color: accent }}> {totalText}</span>}
       </h2>
 
       {loading ? (
@@ -103,7 +105,7 @@ function BlockView({ id, heading, accent, loading, block }: BlockViewProps) {
 
       {rest > 0 && (
         <p className="text-caption mt-1" style={mutedStyle}>
-          {t('today.more', { count: rest })}
+          {t(data?.truncated ? 'today.moreAtLeast' : 'today.more', { count: rest })}
         </p>
       )}
 

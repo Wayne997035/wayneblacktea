@@ -123,6 +123,15 @@ describe('TodayPanel', () => {
     expect(done.queryByRole('button')).toBeNull()
   })
 
+  // [F1224-288]
+  it('shows a truncated total as a lower bound', async () => {
+    const items = Array.from({ length: 5 }, (_, i) => task(`d${i}`, `item ${i}`))
+    response = json(payload({ doing: block(items, { total: 500, truncated: true }) }))
+    renderPanel()
+    expect(await screen.findByRole('heading', { name: new RegExp(`^${en.today.doing}\\s*500\\+$`) })).toBeInTheDocument()
+    expect(screen.getByText(en.today.moreAtLeast.replace('{{count}}', '495'))).toBeInTheDocument()
+  })
+
   // [F1224-285]
   it('shows one block as unavailable and leaves the other two', async () => {
     response = json(payload({ waiting: block([], { error: 'unavailable' }) }))

@@ -26,6 +26,7 @@ let devices: ReturnType<typeof device>[] = []
 let listStatus = 200
 let revokeStatus = 204
 let calls: string[] = []
+let client: QueryClient
 
 function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const method = init?.method ?? 'GET'
@@ -49,7 +50,7 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
 }
 
 function renderDevices() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <SignedInDevices />
@@ -129,6 +130,15 @@ describe('SignedInDevices', () => {
     fireEvent.click(await screen.findByRole('button', { name: en.devices.signOutHere }))
     await waitFor(() => expect(useAuthStore.getState().status).toBe('unauthenticated'))
     expect(deletes()).toEqual(['DELETE /api/session'])
+  })
+
+  // [F1224-288]
+  it('drops cached data when this device signs out', async () => {
+    renderDevices()
+    client.setQueryData(['presence', 'today'], { day: '2026-12-24' })
+    fireEvent.click(await screen.findByRole('button', { name: en.devices.signOutHere }))
+    await waitFor(() => expect(useAuthStore.getState().status).toBe('unauthenticated'))
+    expect(client.getQueryData(['presence', 'today'])).toBeUndefined()
   })
 
   // [F1224-283]

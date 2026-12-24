@@ -13,8 +13,8 @@ afterEach(async () => {
 async function submit(fetchImpl: () => Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn(fetchImpl))
   const view = render(<LoginPage />)
-  fireEvent.change(screen.getByPlaceholderText('Enter API key'), { target: { value: 'k' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  fireEvent.change(screen.getByPlaceholderText(i18next.t('auth.keyPlaceholder')), { target: { value: 'k' } })
+  fireEvent.click(screen.getByRole('button', { name: i18next.t('auth.signIn') }))
   return view
 }
 
@@ -46,5 +46,13 @@ describe('LoginPage', () => {
     await i18next.changeLanguage('zh-TW')
     await submit(status(401))
     expect(await screen.findByRole('alert')).toHaveTextContent(zhTW.auth.wrongKey)
+  })
+
+  // [F1224-288]
+  it('shows the sign-in form in the interface language', async () => {
+    await i18next.changeLanguage('zh-TW')
+    render(<LoginPage />)
+    expect(screen.getByPlaceholderText(zhTW.auth.keyPlaceholder)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: zhTW.auth.signIn })).toBeInTheDocument()
   })
 })

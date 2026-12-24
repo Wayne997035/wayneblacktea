@@ -3,7 +3,10 @@
     "unreachable": "連不上伺服器。",
     "wrongKey": "API 金鑰錯誤",
     "tooMany": "嘗試次數太多，請稍候",
-    "serverUnavailable": "伺服器暫時連不上"
+    "serverUnavailable": "伺服器暫時連不上",
+    "keyPlaceholder": "輸入 API 金鑰",
+    "signIn": "登入",
+    "signingIn": "登入中…"
   },
   "devices": {
     "title": "已登入裝置",
@@ -28,6 +31,7 @@
     "unavailable": "目前拿不到",
     "stale": "超過 7 天沒動",
     "more": "還有 {{count}} 件",
+    "moreAtLeast": "至少還有 {{count}} 件",
     "expand": "展開",
     "collapse": "收合",
     "expandLabel": "展開{{block}}",

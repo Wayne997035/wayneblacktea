@@ -34,8 +34,13 @@ export function useRevokeSession() {
 
 export function useSignOut() {
   const setStatus = useAuthStore((s) => s.setStatus)
+  const queryClient = useQueryClient()
   return useMutation<void, Error, void>({
     mutationFn: () => apiFetch<void>('/api/session', { method: 'DELETE' }),
-    onSuccess: () => setStatus('unauthenticated'),
+    onSuccess: () => {
+      setStatus('unauthenticated')
+      // [F1224-288] The next sign-in in this tab must not start from the old data.
+      queryClient.clear()
+    },
   })
 }

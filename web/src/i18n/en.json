@@ -3,7 +3,10 @@
     "unreachable": "Cannot reach the server.",
     "wrongKey": "Invalid API key",
     "tooMany": "Too many attempts, wait a moment",
-    "serverUnavailable": "The server is temporarily unreachable"
+    "serverUnavailable": "The server is temporarily unreachable",
+    "keyPlaceholder": "Enter API key",
+    "signIn": "Sign in",
+    "signingIn": "Signing in…"
   },
   "devices": {
     "title": "Signed-in devices",
@@ -28,6 +31,7 @@
     "unavailable": "Not available right now",
     "stale": "Untouched for over 7 days",
     "more": "{{count}} more",
+    "moreAtLeast": "At least {{count}} more",
     "expand": "Show all",
     "collapse": "Show fewer",
     "expandLabel": "Show all in {{block}}",
