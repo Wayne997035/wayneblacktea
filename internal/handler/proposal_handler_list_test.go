@@ -68,6 +68,8 @@ func listProposals(t *testing.T, store *wbtsqlite.ProposalStore, query string) (
 func TestListProposals_OmittedTypeReturnsAllTypes(t *testing.T) {
 	_, store, sdb := openGoalProjectSQLiteHandler(t)
 	accepted := proposal.StatusAccepted
+	// [F1224-247] playbook is one of the types.
+	book := seedProposal(t, store, sdb, proposal.TypePlaybook, accepted, "2026-01-07T00:00:00.000Z")
 	// Insertion order, the fixed type order and the expected order all differ.
 	task := seedProposal(t, store, sdb, proposal.TypeTask, accepted, "2026-01-05T00:00:00.000Z")
 	concept := seedProposal(t, store, sdb, proposal.TypeConcept, accepted, "2026-01-02T00:00:00.000Z")
@@ -77,9 +79,29 @@ func TestListProposals_OmittedTypeReturnsAllTypes(t *testing.T) {
 	project := seedProposal(t, store, sdb, proposal.TypeProject, accepted, "2026-01-04T00:00:00.000Z")
 
 	_, ids, _ := listProposals(t, store, "?status=accepted")
-	want := []string{knowledge, task, project, decision, concept, goal}
+	want := []string{book, knowledge, task, project, decision, concept, goal}
 	if !slices.Equal(ids, want) {
 		t.Errorf("ids = %v, want %v", ids, want)
+	}
+}
+
+// [F1224-247] ?type=playbook is a filter like the others.
+func TestListProposals_PlaybookFilter(t *testing.T) {
+	_, store, sdb := openGoalProjectSQLiteHandler(t)
+	book := seedProposal(t, store, sdb, proposal.TypePlaybook, proposal.StatusPending, "2026-01-01T00:00:00.000Z")
+	seedProposal(t, store, sdb, proposal.TypeTask, proposal.StatusPending, "2026-01-02T00:00:00.000Z")
+
+	_, ids, types := listProposals(t, store, "?type=playbook")
+	if !slices.Equal(ids, []string{book}) {
+		t.Errorf("ids = %v (types %v), want [%s]", ids, types, book)
+	}
+
+	e := newEcho()
+	e.GET("/api/proposals", handler.NewProposalHandler(store).ListProposals)
+	rec := performRequest(e, http.MethodGet, "/api/proposals?type=bogus", "")
+	const want = "type must be concept, goal, project, task, decision, knowledge, or playbook"
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("bogus type: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

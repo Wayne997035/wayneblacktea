@@ -5,6 +5,8 @@ import { uiLocale } from '../../utils/locale'
 import type { PendingProposal, ProposalStatus } from '../../types/api'
 import { SourceBadge } from './SourceBadge'
 import type { SourceType } from './SourceBadge'
+import { ProposalBody } from './ProposalBody'
+import { proposalBody, proposalTitle, proposalTypeKey } from '../../utils/proposalDisplay'
 
 interface PendingProposalCardProps {
   proposal: PendingProposal
@@ -59,6 +61,13 @@ export function PendingProposalCard({
     ? toSourceType(proposal.payload.source_item_type)
     : 'agent-proposed'
 
+  // [F1224-332] Name, title and text per type; a title-less card is named by its type.
+  const title = proposalTitle(proposal) || t(proposalTypeKey(proposal.type, 'single'))
+  const content = proposalBody(proposal)
+  // The payload is model-written, so tags may be any JSON.
+  const rawTags: unknown = proposal.payload.tags
+  const tags = Array.isArray(rawTags) ? rawTags.filter((tag): tag is string => typeof tag === 'string') : []
+
   // Effective status: use optimistic override if present, else proposal.status
   const effectiveStatus: ProposalStatus = optimisticStatus ?? proposal.status
 
@@ -110,7 +119,7 @@ export function PendingProposalCard({
             type="checkbox"
             checked={selected}
             onChange={(e) => onSelectChange(proposal.id, e.target.checked)}
-            aria-label={`Select proposal: ${proposal.payload.title}`}
+            aria-label={`Select proposal: ${title}`}
             style={{
               width: '16px',
               height: '16px',
@@ -160,29 +169,16 @@ export function PendingProposalCard({
           className="text-card-title mb-1"
           style={{ color: 'var(--color-text-primary)' }}
         >
-          {proposal.payload.title}
+          {title}
         </h3>
 
-        {/* Content (3-line clamp) */}
-        {proposal.payload.content && (
-          <p
-            className="text-body-sm mb-2"
-            style={{
-              color: 'var(--color-text-muted)',
-              display: '-webkit-box',
-              WebkitLineClamp: 3,
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden',
-            }}
-          >
-            {proposal.payload.content}
-          </p>
-        )}
+        {/* [F1224-336] Three lines until expanded */}
+        <ProposalBody text={content} className="mb-2" />
 
         {/* Tags */}
-        {proposal.payload.tags && proposal.payload.tags.length > 0 && (
+        {tags.length > 0 && (
           <div className="flex flex-wrap gap-1 mb-2">
-            {proposal.payload.tags.map((tag) => (
+            {tags.map((tag) => (
               <span
                 key={tag}
                 // [F1224-165] a long tag without spaces is clipped inside the card; hover shows it all
@@ -284,7 +280,7 @@ export function PendingProposalCard({
             className="text-body-sm mb-4"
             style={{ color: 'var(--color-text-muted)' }}
           >
-            {proposal.payload.title}
+            {title}
           </p>
           <div className="flex justify-end gap-2">
             <button

@@ -674,7 +674,7 @@ func (s *Server) seamAdapter(id uuid.UUID, actorSessionID string) proposal.Accep
 	return nil
 }
 
-// seamPayloadGate decodes the payload of a seam-routed type ahead of the seam
+// seamPayloadGate decodes the payload of a proposal ahead of its accept
 // and returns the tool error for an undecodable one, or nil when it is usable.
 // [F1223-25] [F1223-34] [F1223-52] [F1223-56]
 func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
@@ -695,6 +695,8 @@ func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 		_, _, err = proposal.DecodeTaskParams(prop.Payload, validator.StrictModeEnabled())
 	case proposal.TypeKnowledge:
 		_, err = proposal.DecodeKnowledgePayload(prop.Payload) // [F1223-56]
+	case proposal.TypePlaybook:
+		_, err = proposal.DecodePlaybookParams(prop) // [F1224-245]
 	default:
 	}
 	if err == nil {
@@ -747,68 +749,33 @@ func acceptedResult(resolved *db.PendingProposal, created any) (*mcp.CallToolRes
 	return jsonText(confirmResult{Proposal: wrapUntrustedProposal(resolved), Created: neutralizeCreatedEntity(created)})
 }
 
-// acceptPlaybookProposal creates the playbook and then resolves the proposal as
-// two separate writes: the playbook store has no transactional form, and SQLite
-// has a single connection, so creating inside an accept tx would deadlock. A
-// failed resolve therefore leaves the playbook created and the proposal
-// pending, and the error text says the entity already exists. When another
-// request resolved the proposal in between, the caller is told only that; the
-// playbook created here stays. [F1223-60]
+// acceptPlaybookProposal runs the shared playbook accept
+// (proposal.AcceptPlaybook), which writes twice: a failed resolve leaves the
+// playbook created and the proposal pending, and the error text says the
+// entity already exists. When another request resolved the proposal in
+// between, the caller is told only that; the playbook created here stays.
+// [F1223-60]
 func (s *Server) acceptPlaybookProposal(ctx context.Context, prop *db.PendingProposal) (*mcp.CallToolResult, error) {
-	cp, errMsg := decodePlaybookPayload(prop.Payload, proposalWorkspaceID(prop)) // [F1223-61]
-	if errMsg != "" {
-		return mcp.NewToolResultError(errMsg), nil
+	if rejected := seamPayloadGate(prop); rejected != nil { // [F1223-61]
+		return rejected, nil
+	}
+	params, err := proposal.DecodePlaybookParams(prop)
+	if err != nil {
+		return storeErrorResult("decoding playbook payload", err), nil
 	}
 	if s.playbook == nil {
 		return mcp.NewToolResultError("playbook proposal materialisation requires playbook store"), nil
 	}
-	created, err := s.playbook.Create(ctx, cp)
-	if err != nil {
-		return storeErrorResult("creating playbook", err), nil
-	}
-	resolved, err := s.proposal.Resolve(ctx, prop.ID, proposal.StatusAccepted)
+	resolved, created, err := proposal.AcceptPlaybook(ctx, prop.ID, params, s.playbook, s.proposal)
 	if errors.Is(err, proposal.ErrNotFound) {
 		return mcp.NewToolResultError("proposal already resolved by concurrent request"), nil
 	}
+	var opErr *proposal.OpError
+	if errors.As(err, &opErr) {
+		return storeErrorResult(opErr.Op, opErr.Err), nil
+	}
 	if err != nil {
-		return storeErrorResult("resolving proposal (entity already created)", err), nil
+		return storeErrorResult("accepting proposal", err), nil
 	}
 	return acceptedResult(resolved, created)
-}
-
-// proposalWorkspaceID safely unpacks the optional workspace UUID from a
-// pending_proposals row.
-func proposalWorkspaceID(prop *db.PendingProposal) *uuid.UUID {
-	if !prop.WorkspaceID.Valid {
-		return nil
-	}
-	id := uuid.UUID(prop.WorkspaceID.Bytes)
-	return &id
-}
-
-// decodePlaybookPayload extracts a playbook.CreateParams from a proposal payload JSON.
-func decodePlaybookPayload(payload []byte, wsID *uuid.UUID) (playbook.CreateParams, string) {
-	var p struct {
-		TriggerPattern    string      `json:"trigger_pattern"`
-		ActionTemplate    string      `json:"action_template"`
-		SourceDecisionIDs []uuid.UUID `json:"source_decision_ids"`
-	}
-	if err := json.Unmarshal(payload, &p); err != nil {
-		return playbook.CreateParams{}, storeErrorText("decoding playbook payload", err)
-	}
-	if p.TriggerPattern == "" || p.ActionTemplate == "" {
-		return playbook.CreateParams{}, "playbook payload missing trigger_pattern or action_template"
-	}
-	const maxTriggerLen = 500
-	const maxContentLen = 600
-	if len([]rune(p.TriggerPattern)) > maxTriggerLen || len([]rune(p.ActionTemplate)) > maxContentLen {
-		return playbook.CreateParams{}, "playbook payload fields exceed length limits"
-	}
-	return playbook.CreateParams{
-		WorkspaceID:       wsID,
-		TriggerPattern:    p.TriggerPattern,
-		ActionTemplate:    p.ActionTemplate,
-		SourceDecisionIDs: p.SourceDecisionIDs,
-		Confidence:        0.50,
-	}, ""
 }

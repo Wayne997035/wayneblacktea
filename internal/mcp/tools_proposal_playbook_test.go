@@ -93,6 +93,12 @@ func TestAcceptProposal_Playbook_PayloadGate(t *testing.T) {
 			want: "decoding playbook payload failed (ref ", prefix: true,
 		},
 		{name: "exactly 500 and 600 runes", payload: payload(strings.Repeat("中", 500), strings.Repeat("中", 600)), rows: 1},
+		{
+			// [F1224-245] fixed text: the uuid package's error quotes its input.
+			name:    "bad source_decision_ids",
+			payload: `{"trigger_pattern":"when X","action_template":"do Y","source_decision_ids":["SECRET-PAYLOAD"]}`,
+			want:    "playbook payload has an invalid source_decision_ids entry",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, fix := newTestWorkSessionServerWithDB(t)

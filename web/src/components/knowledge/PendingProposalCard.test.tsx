@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { PendingProposalCard } from './PendingProposalCard'
 import type { PendingProposal, ProposalStatus } from '../../types/api'
@@ -58,6 +59,62 @@ describe('PendingProposalCard resolved line in zh-TW', () => {
     resolved(status, msAgo)
     expect(screen.getByText(expected)).toBeInTheDocument()
     expect(screen.queryByText(/Accepted|Rejected|ago|just now/)).toBeNull()
+  })
+})
+
+const typed = (type: string, payload: Record<string, unknown>) =>
+  makeProposal({ type, payload } as unknown as Partial<PendingProposal>)
+
+// [F1224-332] The review card shows what the reader is about to accept, for every type.
+describe('PendingProposalCard content by type', () => {
+  // [F1224-332]
+  it('playbook is named by its trigger and shows its action', () => {
+    renderCard(typed('playbook', { trigger_pattern: 'when the build breaks', action_template: 'read the log' }))
+    const card = screen.getByRole('article', { name: 'when the build breaks' })
+    expect(within(card).getByText('read the log')).toBeInTheDocument()
+    expect(
+      within(card).getByRole('checkbox', { name: 'Select proposal: when the build breaks' }),
+    ).toBeInTheDocument()
+    expect(card.querySelector('dialog p')).toHaveTextContent('when the build breaks')
+  })
+
+  // [F1224-332]
+  it('decision shows the decision and its rationale', () => {
+    renderCard(typed('decision', { title: 'D', decision: 'use X', rationale: 'because Y' }))
+    expect(screen.getByText(/use X\s+because Y/)).toBeInTheDocument()
+  })
+
+  // [F1224-332]
+  it('task shows its description', () => {
+    renderCard(typed('task', { title: 'T', description: 'task text' }))
+    expect(screen.getByText('task text')).toBeInTheDocument()
+  })
+
+  // [F1224-332]
+  it.each([
+    ['playbook', 'Playbook'],
+    ['brand_new', 'Other'],
+  ])('a %s without a title is named by its type', (type, name) => {
+    renderCard(typed(type, {}))
+    expect(screen.getByRole('article', { name })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: `Select proposal: ${name}` })).toBeInTheDocument()
+  })
+
+  // [F1224-332]
+  it('tags that are not a list of strings do not break the card', () => {
+    renderCard(typed('brand_new', { title: 'N', tags: 'oops' }))
+    // A second id: the card's title element is looked up by it.
+    renderCard({ ...typed('brand_new', { title: 'M', tags: [{ a: 1 }, 'ok'] }), id: 'p2' })
+    expect(screen.getByRole('article', { name: 'N' })).toBeInTheDocument()
+    expect(within(screen.getByRole('article', { name: 'M' })).getByText('#ok')).toBeInTheDocument()
+  })
+
+  // [F1224-336] The card uses the expandable body, not its own clamped paragraph.
+  it('long text on a card can be expanded', async () => {
+    const user = userEvent.setup()
+    renderCard(typed('concept', { title: 'C', content: 'line one\nline two' }))
+    await user.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true')
   })
 })
 

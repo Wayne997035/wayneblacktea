@@ -1,0 +1,127 @@
+// [F1224-331] The proposals page shows every type, including ones it does not know.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import i18next from 'i18next'
+import { ProposalsPage } from './ProposalsPage'
+
+const PAYLOADS: [string, Record<string, unknown>][] = [
+  ['goal', { title: 'goal title', description: 'goal text' }],
+  ['project', { name: 'p', title: 'project title', description: 'project text' }],
+  ['task', { title: 'task title', description: 'task text' }],
+  ['concept', { title: 'concept title', content: 'concept text' }],
+  ['knowledge', { title: 'knowledge title', content: 'knowledge line one\nknowledge line two' }],
+  ['decision', { title: 'decision title', decision: 'decision text', rationale: 'rationale text' }],
+  // The shape internal/scheduler/playbook_promoter.go writes.
+  [
+    'playbook',
+    { trigger_pattern: 'when the build breaks', action_template: 'read the log first', source_decision_ids: ['d1'] },
+  ],
+  ['brand_new', { title: 'new kind title', content: 'new kind text' }],
+]
+
+const proposals = PAYLOADS.map(([type, payload], i) => ({
+  id: `p${i + 1}`,
+  type,
+  status: 'pending',
+  payload,
+  proposed_by: null,
+  created_at: '2026-01-01T00:00:00Z',
+  resolved_at: null,
+}))
+
+const posts: { url: string; body: unknown }[] = []
+
+beforeEach(() => {
+  posts.length = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push({ url, body: JSON.parse(String(init.body)) })
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }))
+      }
+      return Promise.resolve(new Response(JSON.stringify(proposals), { status: 200 }))
+    }),
+  )
+})
+
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  await i18next.changeLanguage('en')
+})
+
+async function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <ProposalsPage />
+    </QueryClientProvider>,
+  )
+  return screen.findAllByRole('article')
+}
+
+const cardWith = (text: string) => {
+  const card = screen.getByText(text).closest('article')
+  if (!card) throw new Error(`no card around ${text}`)
+  return within(card)
+}
+
+describe('ProposalsPage proposal types', () => {
+  // [F1224-331]
+  it('lists all seven types and an unknown one with their names, titles and text', async () => {
+    const cards = await renderPage()
+    expect(cards).toHaveLength(8)
+
+    const playbook = cardWith('when the build breaks')
+    expect(playbook.getByText('read the log first')).toBeInTheDocument()
+    expect(playbook.getByText('Playbook')).toBeInTheDocument()
+
+    expect(cardWith('goal title').getByText('goal text')).toBeInTheDocument()
+    expect(cardWith('project title').getByText('project text')).toBeInTheDocument()
+    expect(cardWith('task title').getByText('task text')).toBeInTheDocument()
+    expect(cardWith('task title').getByText('Task')).toBeInTheDocument()
+    expect(cardWith('concept title').getByText('concept text')).toBeInTheDocument()
+    expect(cardWith('knowledge title').getByText(/knowledge line one/)).toBeInTheDocument()
+    expect(cardWith('decision title').getByText(/decision text\s+rationale text/)).toBeInTheDocument()
+    expect(cardWith('new kind title').getByText('new kind text')).toBeInTheDocument()
+    expect(cardWith('new kind title').getByText('Other')).toBeInTheDocument()
+    expect(screen.queryByText('brand_new')).toBeNull()
+  })
+
+  // [F1224-331]
+  it('an unknown type can still be rejected', async () => {
+    const user = userEvent.setup()
+    await renderPage()
+    const card = cardWith('new kind title')
+
+    await user.click(card.getByRole('button', { name: 'Reject' }))
+    await user.click(card.getByRole('button', { name: 'Reject this proposal?' }))
+
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].url).toMatch(/\/api\/proposals\/p8\/confirm$/)
+    expect(posts[0].body).toEqual({ action: 'reject' })
+  })
+
+  // [F1224-336] The page uses the expandable body, not its own clamped paragraph.
+  it('long text on a card can be expanded', async () => {
+    const user = userEvent.setup()
+    await renderPage()
+    const card = cardWith('knowledge title')
+
+    await user.click(card.getByRole('button', { name: 'Show all' }))
+    expect(card.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  // [F1224-335]
+  it.each([
+    ['en', 'PENDING PROPOSALS'],
+    ['zh-TW', '待審提案'],
+  ])('heading in %s speaks of proposals', async (lng, heading) => {
+    await i18next.changeLanguage(lng)
+    await renderPage()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(heading)
+    expect(screen.getByRole('tablist', { name: heading })).toBeInTheDocument()
+  })
+})

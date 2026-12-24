@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A task created or moved while its project is being deleted no longer ends up pointing at the missing project.
 - On SQLite, a task promoted from a vision item keeps the link to that item.
 - Skill outcomes are recorded in one transaction, and decision read-backs stay inside the workspace.
+- Accepting a playbook proposal over HTTP (`POST /api/proposals/:id/confirm` and `/confirm-batch`) creates the playbook. It used to mark the proposal accepted and create nothing.
+- `GET /api/proposals` lists playbook proposals and accepts `type=playbook`.
+- Web UI: the proposals page no longer crashes on a playbook proposal or an unknown type, shows the text of task, decision and playbook proposals in full on request, and a page that crashes keeps the menu.
 - Web UI: dialogs are centred, pending tasks read as pending, long proposal tags are clipped, and each result of a batch proposal action lands on its own row.
 - Discord shutdown is bounded in time.
 

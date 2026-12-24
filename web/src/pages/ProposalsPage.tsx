@@ -6,29 +6,22 @@ import { useAllProposals } from '../hooks/usePendingProposals'
 import { useResolveProposal } from '../hooks/useResolveProposal'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { ProposalBody } from '../components/knowledge/ProposalBody'
+import { proposalBadgeStyle, proposalBody, proposalTitle, proposalTypeKey } from '../utils/proposalDisplay'
 import type { PendingProposal } from '../types/api'
 
 type Tab = 'pending' | 'accepted' | 'rejected' | 'all'
 
 function ProposalTypeBadge({ type }: { type: PendingProposal['type'] }) {
-  const colorMap: Record<PendingProposal['type'], { bg: string; text: string }> = {
-    goal:      { bg: 'var(--color-status-active-bg)',    text: 'var(--color-status-active-text)' },
-    project:   { bg: 'var(--color-status-on-hold-bg)',   text: 'var(--color-status-on-hold-text)' },
-    task:      { bg: 'var(--color-status-archived-bg)',  text: 'var(--color-status-archived-text)' },
-    // [F0925-25] --color-accent-blue-bg newly defined in @theme, fallback dropped.
-    // --color-status-on-hold-bg was ALREADY defined (#2e1f00) before this change, so its
-    // rgba(210,153,34,.15) fallback here was already dead/unreachable — dropping it changes nothing rendered.
-    concept:   { bg: 'var(--color-accent-blue-bg)', text: 'var(--color-accent-blue)' },
-    knowledge: { bg: 'var(--color-status-completed-bg)', text: 'var(--color-status-completed-text)' },
-    decision:  { bg: 'var(--color-status-on-hold-bg)', text: 'var(--color-status-on-hold-text)' },
-  }
-  const { bg, text } = colorMap[type]
+  const { t } = useTranslation()
+  // [F1224-331] An unknown type gets the neutral style instead of throwing.
+  const { bg, color } = proposalBadgeStyle(type)
   return (
     <span
       className="px-2 py-0.5 rounded-full font-mono text-label whitespace-nowrap uppercase"
-      style={{ background: bg, color: text, fontSize: '10px' }}
+      style={{ background: bg, color, fontSize: '10px' }}
     >
-      {type}
+      {t(proposalTypeKey(type, 'single'))}
     </span>
   )
 }
@@ -71,8 +64,8 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
     }
   }, [confirming])
 
-  const title = 'title' in proposal.payload ? proposal.payload.title : ''
-  const content = 'content' in proposal.payload ? proposal.payload.content : ''
+  const title = proposalTitle(proposal)
+  const content = proposalBody(proposal)
 
   function handleAccept() {
     resolve({ id: proposal.id, action: 'accept' })
@@ -116,20 +109,7 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
         </p>
       )}
 
-      {content && (
-        <p
-          className="text-body-sm mb-3"
-          style={{
-            color: 'var(--color-text-muted)',
-            display: '-webkit-box',
-            WebkitLineClamp: 3,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-          }}
-        >
-          {content}
-        </p>
-      )}
+      <ProposalBody text={content} className="mb-3" />
 
       {isError && (
         <p

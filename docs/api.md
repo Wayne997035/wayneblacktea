@@ -33,7 +33,7 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/knowledge` | Yes | — | List knowledge (`limit`, `offset`) |
 | POST | `/api/knowledge` | Yes | — | Save knowledge item |
 | GET | `/api/knowledge/search` | Yes | — | Full-text + vector search (`q`, `limit`) |
-| GET | `/api/proposals` | Yes | — | List proposals, newest first (`status`=`pending` (default), `accepted`, `rejected`, `all`; `type`; omitting `type` returns all types) |
+| GET | `/api/proposals` | Yes | — | List proposals, newest first (`status`=`pending` (default), `accepted`, `rejected`, `all`; `type` = `concept`, `goal`, `project`, `task`, `decision`, `knowledge` or `playbook`; omitting `type` returns all types) |
 | GET | `/api/proposals/pending` | Yes | 10/min | Pending proposals |
 | POST | `/api/proposals/:id/confirm` | Yes | 10/min | Accept or reject proposal |
 | GET | `/api/search` | Yes | 20/min | Cross-domain search (`q`) |
@@ -129,6 +129,10 @@ Response includes `concept_proposal_id` when a spaced-repetition card is auto-pr
 ```
 
 `action`: `accept` (materialises entity) or `reject`.
+
+Accepting a `playbook` proposal creates the playbook first and marks the proposal second; these are two separate writes. If marking fails, the response is an error, the playbook already exists and the proposal stays pending, so accepting it again creates a second playbook. Two requests accepting the same proposal at the same time can also create two. `POST /api/proposals/confirm-batch` applies the same rule to each id.
+
+A proposal of a type the server does not know is never marked accepted; it can still be rejected.
 
 ### POST /api/learning/reviews/:id/submit
 
