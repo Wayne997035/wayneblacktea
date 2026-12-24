@@ -49,7 +49,6 @@ const (
 	mcpArgSummaryMaxRunes    = 500
 	mcpResultSummaryMaxRunes = 300
 	mcpClassifyTimeout       = 15 * time.Second
-	mcpTaskMaxTitle          = 500
 
 	// mcpClassifyMaxPerWindow caps Haiku classify calls per rolling window to
 	// prevent API budget drain from a looping agent or prompt-injected client
@@ -201,7 +200,7 @@ func (s *Server) autoCaptureMCPTask(
 		return nil
 	}
 
-	title = truncateAndTrimTitleMCP(title, mcpTaskMaxTitle)
+	title = truncateAndTrimTitleMCP(title, proposal.TaskTitleMaxLen) // [F1224-123]
 	// Redact credential-shape patterns from `title` before any persistence.
 	// The classifier may echo a prompt-injected token from argSummary into
 	// `task_title`; without redaction, the auto-accept path persists the raw

@@ -706,14 +706,14 @@ func TestAutoCaptureMCPTask_CreatesProposal(t *testing.T) {
 }
 
 // TestAutoCaptureMCPTask_TruncatesTitle verifies rune-safe truncation
-// applied to the proposal payload title (NOT to a task row).
+// applied to the proposal payload title (NOT to a task row). [F1224-123]
 func TestAutoCaptureMCPTask_TruncatesTitle(t *testing.T) {
 	t.Parallel()
 	p := &mockProposalStore{}
 	s := &Server{proposal: p}
 
 	// Build a long rune string (3-byte UTF-8).
-	runes := make([]rune, mcpTaskMaxTitle+100)
+	runes := make([]rune, 600)
 	for i := range runes {
 		runes[i] = 'あ'
 	}
@@ -729,8 +729,8 @@ func TestAutoCaptureMCPTask_TruncatesTitle(t *testing.T) {
 		t.Fatalf("decode payload: %v", err)
 	}
 	gotRunes := []rune(payload.Title)
-	if len(gotRunes) > mcpTaskMaxTitle {
-		t.Errorf("payload title rune length = %d, want ≤ %d", len(gotRunes), mcpTaskMaxTitle)
+	if len(gotRunes) > 500 {
+		t.Errorf("payload title rune length = %d, want ≤ %d", len(gotRunes), 500)
 	}
 }
 
