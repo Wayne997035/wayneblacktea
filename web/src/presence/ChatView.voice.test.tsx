@@ -691,4 +691,78 @@ describe('ChatView voice', () => {
     expect(browser.cancels).toBe(cancels)
     expect(interrupts()).toHaveLength(0)
   })
+
+  // [F1224-525]
+  it('waits for the user to finish before reading', async () => {
+    let heard: (body: unknown) => void = () => {}
+    await setup()
+    await press()
+    enter('問題')
+    transcription = () => new Promise((resolve) => (heard = resolve))
+    await sound(0.5, 450)
+    await reply({ text: '舊回答' })
+    expect(screen.getByText('舊回答')).toBeInTheDocument()
+    expect(browser.spoken()).toEqual([])
+
+    // a raised threshold would cut the segment here and send it off
+    await sound((DEFAULT_THRESHOLD + SPEAKING_THRESHOLD) / 2, 2000)
+    expect(transcriptions()).toHaveLength(0)
+    await sound(0, 1600)
+    expect(transcriptions()).toHaveLength(1)
+
+    await act(async () => heard({ text: '換一題' }))
+    await tick()
+    expect(sent().slice(1)).toEqual([{ type: 'user.text', payload: { text: '換一題' } }])
+    expect(interrupts()).toHaveLength(0)
+    expect(browser.spoken()).toEqual([])
+
+    await reply({ text: '新回答' })
+    readOut()
+    await tick()
+    await say('')
+    expect(browser.spoken()).toEqual(['新回答'])
+  })
+
+  // [F1224-525] two segments: read only after the last one has come to nothing
+  it('waits for the user to finish before reading: a held proposal after the last segment', async () => {
+    const heard: ((body: unknown) => void)[] = []
+    await setup()
+    await press()
+    enter('問題')
+    transcription = () => new Promise((resolve) => heard.push(resolve))
+    await sound(0.5, 450)
+    await reply({ finish_reason: 'approval_required', text: '伺服器的提案句。' })
+    await sound(0, 1600)
+    expect(heard).toHaveLength(1)
+
+    await sound(0.5, 1000)
+    await act(async () => heard[0]({ text: '' }))
+    await tick()
+    expect(browser.spoken()).toEqual([])
+
+    await sound(0, 1600)
+    expect(heard).toHaveLength(2)
+    expect(browser.spoken()).toEqual([])
+    await act(async () => heard[1]({ text: '' }))
+    await tick()
+    readOut()
+    expect(browser.spoken()).toEqual(toSpeechSegments(en.approvals.chatProposed))
+  })
+
+  // [F1224-525]
+  it('waits for the user to finish before reading: dropped when listening stops', async () => {
+    await setup()
+    await press()
+    enter('問題')
+    await sound(0.5, 450)
+    await reply({ text: '舊回答' })
+    await press(en.voice.stop)
+    expect(browser.spoken()).toEqual([])
+
+    browser.level = 0
+    await press()
+    await say('')
+    expect(transcriptions().length).toBeGreaterThan(0)
+    expect(browser.spoken()).toEqual([])
+  })
 })

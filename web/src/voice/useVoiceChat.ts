@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { createSpeaker } from './speaker'
 import { isEcho } from './speechText'
@@ -78,18 +78,39 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
   }
 
   // [F1224-514] a proposal is read in our own words, never the server's
+  const speakAnswer = useCallback(
+    (text: string, proposal: boolean) => {
+      void speaker.speak(proposal ? t('approvals.chatProposed') : text, zh ? 'zh-TW' : 'en-US').then((result) => {
+        if (result === 'done') setNotice(null)
+        else if (result === 'failed') setNotice('speakFailed')
+        else if (result === 'noVoice' && !saidNoVoice.current) {
+          saidNoVoice.current = true
+          setNotice('noVoice')
+        }
+      })
+    },
+    [speaker, t, zh],
+  )
+
+  // [F1224-525] an answer that arrived while the user was still speaking
+  const heldRef = useRef<{ text: string; proposal: boolean } | null>(null)
   const read = (text: string, proposal: boolean) => {
     // [F1224-515] only answers that arrive while voice mode is on
     if (!capture.listening) return
-    void speaker.speak(proposal ? t('approvals.chatProposed') : text, zh ? 'zh-TW' : 'en-US').then((result) => {
-      if (result === 'done') setNotice(null)
-      else if (result === 'failed') setNotice('speakFailed')
-      else if (result === 'noVoice' && !saidNoVoice.current) {
-        saidNoVoice.current = true
-        setNotice('noVoice')
-      }
-    })
+    // reading now would get into the recording, and the louder threshold would cut it off
+    if (capture.hearing) heldRef.current = { text, proposal }
+    else speakAnswer(text, proposal)
   }
+  // [F1224-525] Read once nothing was said after all. Dropped when the next question
+  // is on its way or listening has stopped, even if hearing ended in the same redraw.
+  useEffect(() => {
+    const held = heldRef.current
+    if (running || !capture.listening) heldRef.current = null
+    else if (!capture.hearing && held !== null) {
+      heldRef.current = null
+      speakAnswer(held.text, held.proposal)
+    }
+  }, [running, capture.listening, capture.hearing, speakAnswer])
 
   // [F1224-519] "say it again" only makes sense while the microphone is still on
   let error: 'permissionDenied' | 'failed' | 'micOff' | null = capture.error
