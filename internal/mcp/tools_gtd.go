@@ -14,6 +14,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
@@ -2538,7 +2539,7 @@ func renderUpcomingBuckets(groups gtd.UpcomingGroups) string {
 			if t.DueDate.Valid {
 				due = " [due: " + t.DueDate.Time.UTC().Format("2006-01-02") + "]"
 			}
-			sb = append(sb, fmt.Sprintf("- [%s] %s%s\n", t.Status, neutralizeBoundaryMarkers(t.Title), due)...)
+			sb = append(sb, fmt.Sprintf("- [%s] %s%s\n", t.Status, safetext.NeutralizeBoundaryMarkers(t.Title), due)...)
 		}
 		return append(sb, '\n')
 	}

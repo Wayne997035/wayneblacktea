@@ -147,7 +147,7 @@ const (
 	maxContextProjects = 10
 )
 
-// storedDataNotice is the single in-payload statement that everything
+// safetext.StoredDataNotice is the single in-payload statement that everything
 // get_today_context returns is stored data rather than instructions. It is
 // shared with the wayneblacktea://session/handoff/latest resource
 // (resources.go handoffResource.StoredDataNotice) — both readers of
@@ -174,10 +174,6 @@ const (
 // fenced text lives at the read-only resource
 // wayneblacktea://session/handoff/latest instead, which fences
 // intent/context_summary and uses this notice for its own unfenced fields.
-const storedDataNotice = safetext.StoredDataNotice
-
-// clipMarker aliases safetext.ClipMarker, the single-rune truncation marker.
-const clipMarker = safetext.ClipMarker
 
 // clipRunes delegates to safetext.ClipRunes (clip.go), the one implementation.
 func clipRunes(s string, maxRunes int) string {
@@ -608,7 +604,7 @@ func (r *todayContextRaw) toolError() *mcp.CallToolResult {
 // toContext projects the raw store results into the slim wire payload.
 func (r *todayContextRaw) toContext() todayContext {
 	return todayContext{
-		StoredDataNotice:     storedDataNotice,
+		StoredDataNotice:     safetext.StoredDataNotice,
 		Goals:                slimGoals(r.goals),
 		GoalsTotal:           len(r.goals),
 		Projects:             slimProjects(r.projects),

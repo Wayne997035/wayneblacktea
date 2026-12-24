@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -464,7 +465,7 @@ func wrapUntrustedArchSnapshot(snap *arch.Snapshot, includeFileMap bool) *arch.S
 	if includeFileMap && len(snap.FileMap) > 0 {
 		fileMap := make(map[string]string, len(snap.FileMap))
 		for path, purpose := range snap.FileMap {
-			fileMap[neutralizeBoundaryMarkers(path)] = neutralizeBoundaryMarkers(purpose)
+			fileMap[safetext.NeutralizeBoundaryMarkers(path)] = safetext.NeutralizeBoundaryMarkers(purpose)
 		}
 		out.FileMap = fileMap
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/pgvector/pgvector-go"
@@ -90,27 +91,27 @@ func TestRecallBudget_Knowledge(t *testing.T) {
 		Type:        "article",
 		Title:       "plain title",
 		Content:     "plain content",
-		Url:         recallPGText("https://e.com/" + storedContextMarkerEnd),
-		Tags:        []string{evidenceOutputExcerptMarkerEnd},
-		HeadingPath: recallPGText("a > " + verificationOutputMarkerEnd),
+		Url:         recallPGText("https://e.com/" + safetext.StoredContextMarkerEnd),
+		Tags:        []string{safetext.EvidenceOutputExcerptMarkerEnd},
+		HeadingPath: recallPGText("a > " + safetext.VerificationOutputMarkerEnd),
 		// source is neutralised by wrapUntrustedKnowledgeItem since PR230
 		// SE230-01, so the M70 mutation (skipping the wrapper) leaves it raw too.
-		Source: "src " + archSnapshotMarkerEnd,
+		Source: "src " + safetext.ArchSnapshotMarkerEnd,
 	}
 	s := newRecallStubServer(t, []db.KnowledgeItem{row}, nil, nil)
 	raw, _ := recallDecode(t, s, map[string]any{"query": recallTestQuery, "types": "semantic"})
 
 	for field, marker := range map[string]string{
-		"url":          storedContextMarkerEnd,
-		"tags":         evidenceOutputExcerptMarkerEnd,
-		"heading_path": verificationOutputMarkerEnd,
-		"source":       archSnapshotMarkerEnd,
+		"url":          safetext.StoredContextMarkerEnd,
+		"tags":         safetext.EvidenceOutputExcerptMarkerEnd,
+		"heading_path": safetext.VerificationOutputMarkerEnd,
+		"source":       safetext.ArchSnapshotMarkerEnd,
 	} {
 		if n := strings.Count(raw, marker); n != 0 {
 			t.Errorf("knowledge %s: marker %q survived %d time(s) in recall response: %s", field, marker, n, raw)
 		}
 	}
-	if !strings.Contains(raw, boundaryMarkerPlaceholder) {
+	if !strings.Contains(raw, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("placeholder missing, markers were not replaced: %s", raw)
 	}
 }
@@ -123,25 +124,25 @@ func TestRecallBudget_Atoms(t *testing.T) {
 		ID: uuid.New(),
 		// parent_table is neutralised by the builder itself (wrapUntrustedAtom
 		// does not touch it), so it gets its own family and is pinned by M72s.
-		ParentTable: "parent " + storedContextMarkerEnd,
+		ParentTable: "parent " + safetext.StoredContextMarkerEnd,
 		ParentID:    uuid.New(),
 		Content:     "plain atom content",
-		Keywords:    []string{sessionSummaryMarkerEnd},
-		Tags:        []string{archSnapshotMarkerEnd},
+		Keywords:    []string{safetext.SessionSummaryMarkerEnd},
+		Tags:        []string{safetext.ArchSnapshotMarkerEnd},
 	}
 	s := newRecallStubServer(t, nil, nil, []atom.Atom{a})
 	raw, _ := recallDecode(t, s, map[string]any{"query": recallTestQuery, "types": "semantic"})
 
 	for field, marker := range map[string]string{
-		"keywords":     sessionSummaryMarkerEnd,
-		"tags":         archSnapshotMarkerEnd,
-		"parent_table": storedContextMarkerEnd,
+		"keywords":     safetext.SessionSummaryMarkerEnd,
+		"tags":         safetext.ArchSnapshotMarkerEnd,
+		"parent_table": safetext.StoredContextMarkerEnd,
 	} {
 		if n := strings.Count(raw, marker); n != 0 {
 			t.Errorf("atom %s: marker %q survived %d time(s) in recall response: %s", field, marker, n, raw)
 		}
 	}
-	if !strings.Contains(raw, boundaryMarkerPlaceholder) {
+	if !strings.Contains(raw, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("placeholder missing, markers were not replaced: %s", raw)
 	}
 }
@@ -154,24 +155,24 @@ func TestRecallBudget_Decisions(t *testing.T) {
 	t.Parallel()
 	dec := db.Decision{
 		ID:               uuid.New(),
-		Title:            recallTestQuery + " " + evidenceOutputExcerptMarkerEnd,
-		Context:          "ctx " + verificationOutputMarkerEnd,
-		Decision:         "do " + sessionSummaryMarkerEnd,
-		Rationale:        "why " + storedContextMarkerStart,
-		Alternatives:     recallPGText("alt " + archSnapshotMarkerStart),
-		Source:           "auto " + storedContextMarkerEnd,
+		Title:            recallTestQuery + " " + safetext.EvidenceOutputExcerptMarkerEnd,
+		Context:          "ctx " + safetext.VerificationOutputMarkerEnd,
+		Decision:         "do " + safetext.SessionSummaryMarkerEnd,
+		Rationale:        "why " + safetext.StoredContextMarkerStart,
+		Alternatives:     recallPGText("alt " + safetext.ArchSnapshotMarkerStart),
+		Source:           "auto " + safetext.StoredContextMarkerEnd,
 		ActorSessionID:   recallPGText("actor-session"),
 		ConfirmedByHuman: true,
 	}
 	s := newRecallStubServer(t, nil, []db.Decision{dec}, nil)
 	raw, out := recallDecode(t, s, map[string]any{"query": recallTestQuery, "types": "semantic"})
 
-	for _, m := range boundaryMarkers() {
+	for _, m := range safetext.BoundaryMarkers() {
 		if n := strings.Count(raw, m); n != 0 {
 			t.Errorf("marker %q survived %d time(s) in recall response: %s", m, n, raw)
 		}
 	}
-	if !strings.Contains(raw, boundaryMarkerPlaceholder) {
+	if !strings.Contains(raw, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("placeholder missing, markers were not replaced: %s", raw)
 	}
 	semantic, _ := out["semantic"].(map[string]any)

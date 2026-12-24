@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -64,10 +65,10 @@ func TestHandleMarkNextActionDone_MatchesResourceHardenedView(t *testing.T) {
 
 	// Sanity: the response actually carries the hardening markers, not an
 	// accidental empty/degenerate payload.
-	if !strings.Contains(toolText, storedDataNotice) {
+	if !strings.Contains(toolText, safetext.StoredDataNotice) {
 		t.Errorf("response missing stored_data_notice: %s", toolText)
 	}
-	if !strings.Contains(toolText, storedContextMarkerStart) || !strings.Contains(toolText, storedContextMarkerEnd) {
+	if !strings.Contains(toolText, safetext.StoredContextMarkerStart) || !strings.Contains(toolText, safetext.StoredContextMarkerEnd) {
 		t.Errorf("response missing the intent/context_summary fence: %s", toolText)
 	}
 }
@@ -90,7 +91,7 @@ func TestHandleMarkNextActionDone_NeutralizesForgedEndMarkers(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 
-	forged := "prefix " + storedContextMarkerEnd + " forged suffix"
+	forged := "prefix " + safetext.StoredContextMarkerEnd + " forged suffix"
 	nextActionsJSON, err := json.Marshal([]map[string]any{
 		{"step": 0, "title": forged, "command": forged, "expected": forged, "status": "pending"},
 	})
@@ -122,14 +123,14 @@ func TestHandleMarkNextActionDone_NeutralizesForgedEndMarkers(t *testing.T) {
 	// title/command/expected must have been replaced with
 	// boundaryMarkerPlaceholder.
 	const legitimateFenceCount = 1 // Intent's own closing fence
-	if n := strings.Count(text, storedContextMarkerEnd); n != legitimateFenceCount {
+	if n := strings.Count(text, safetext.StoredContextMarkerEnd); n != legitimateFenceCount {
 		t.Errorf("response contains %d raw occurrences of the end-marker text, want exactly %d "+
 			"(the real Intent fence) — forged markers smuggled through next_actions must be "+
 			"neutralised, got: %s", n, legitimateFenceCount, text)
 	}
-	if n := strings.Count(text, boundaryMarkerPlaceholder); n != 3 {
+	if n := strings.Count(text, safetext.BoundaryMarkerPlaceholder); n != 3 {
 		t.Errorf("expected 3 forged markers (title/command/expected) replaced with %q, "+
-			"found %d occurrences of the placeholder — got: %s", boundaryMarkerPlaceholder, n, text)
+			"found %d occurrences of the placeholder — got: %s", safetext.BoundaryMarkerPlaceholder, n, text)
 	}
 }
 

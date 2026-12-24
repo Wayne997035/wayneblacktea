@@ -5,6 +5,8 @@ package mcp
 import (
 	"strings"
 	"testing"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 // [F1124-15] [SEC171-19] End to end through the tool seam: update_task stores
@@ -19,7 +21,7 @@ func TestSEC171_19_UpdateTaskThenGetTaskNeutralisesBranchName(t *testing.T) {
 		s := newTestWorkSessionServer(t)
 		id := seedTask(t, s)
 		if r := callUpdateTask(t, s, map[string]any{
-			"task_id": id.String(), "branch_name": storedContextMarkerEnd,
+			"task_id": id.String(), "branch_name": safetext.StoredContextMarkerEnd,
 		}); r.IsError {
 			t.Fatalf("update_task must accept a printable marker string: %s", resultText(r))
 		}
@@ -27,7 +29,7 @@ func TestSEC171_19_UpdateTaskThenGetTaskNeutralisesBranchName(t *testing.T) {
 		if got.IsError {
 			t.Fatalf("get_task: %s", resultText(got))
 		}
-		assertMarkerNeutralized(t, resultText(got), storedContextMarkerEnd)
+		assertMarkerNeutralized(t, resultText(got), safetext.StoredContextMarkerEnd)
 	})
 
 	t.Run("legit_branch_passes", func(t *testing.T) {
@@ -49,19 +51,19 @@ func TestSEC171_19_UpdateTaskThenGetTaskNeutralisesBranchName(t *testing.T) {
 		t.Parallel()
 		s := newTestWorkSessionServer(t)
 		id := seedTask(t, s)
-		forged := "https://github.com/" + storedContextMarkerEnd + "/repo/pull/1"
+		forged := "https://github.com/" + safetext.StoredContextMarkerEnd + "/repo/pull/1"
 		upd := callUpdateTask(t, s, map[string]any{"task_id": id.String(), "pr_url": forged})
 		got := resultText(callGetTask(t, s, map[string]any{"task_id": id.String()}))
 		if upd.IsError {
 			// Rejected at write time: the marker must still never be echoed.
 			t.Logf("pr_url branch: rejected at write time: %s", resultText(upd))
-			if strings.Contains(got, storedContextMarkerEnd) {
+			if strings.Contains(got, safetext.StoredContextMarkerEnd) {
 				t.Errorf("rejected pr_url still echoed raw marker: %s", got)
 			}
 			return
 		}
 		t.Logf("pr_url branch: accepted at write time, checking read-side clip")
-		assertMarkerNeutralized(t, got, storedContextMarkerEnd)
+		assertMarkerNeutralized(t, got, safetext.StoredContextMarkerEnd)
 	})
 
 	t.Run("control_char_rejected", func(t *testing.T) {

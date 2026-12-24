@@ -10,6 +10,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
@@ -60,7 +61,7 @@ func TestGetKnowledge_ReturnsFullContent(t *testing.T) {
 	if n := utf8.RuneCountInString(out.Content); n != 2000 {
 		t.Errorf("content = %d runes, want the full 2000 (no 800 clip)", n)
 	}
-	if strings.Contains(out.Content, clipMarker) {
+	if strings.Contains(out.Content, safetext.ClipMarker) {
 		t.Error("full content must not carry a clip marker")
 	}
 	if out.Title != "full" || out.Type != "article" {
@@ -119,14 +120,14 @@ func TestGetKnowledge_ArchivedItemStillReturned(t *testing.T) {
 // [F1210-07]
 func TestGetKnowledge_NeutralizesForgedMarker(t *testing.T) {
 	t.Parallel()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 	item := &db.KnowledgeItem{ID: uuid.New(), Type: "til", Title: "t\n" + marker, Content: "c\n" + marker}
 	res := callGetKnowledge(t, &Server{knowledge: &getKnowledgeStub{item: item}}, map[string]any{"knowledge_id": item.ID.String()})
 	text := resultText(res)
 	if strings.Contains(text, marker) {
 		t.Errorf("raw boundary marker survived in response: %s", text)
 	}
-	if !strings.Contains(text, boundaryMarkerPlaceholder) {
+	if !strings.Contains(text, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("placeholder missing from response: %s", text)
 	}
 }

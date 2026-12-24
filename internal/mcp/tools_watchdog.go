@@ -11,6 +11,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	proposalpkg "github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -418,7 +419,7 @@ func (s *Server) detectStaleHandoffs(ctx context.Context, wsID *uuid.UUID) []age
 		detail, _ := json.Marshal(map[string]any{
 			"handoff_id":         h.ID.String(),
 			"intent":             newSafeSessionHandoff(h).hardenedIntent(),
-			"stored_data_notice": storedDataNotice,
+			"stored_data_notice": safetext.StoredDataNotice,
 			"created_at":         h.CreatedAt.Time.Format(time.RFC3339),
 		})
 		if s.insertWatchdogEvent(ctx, wsID, watchdog.EventTypeStaleHandoff, watchdog.SeverityWarn, detail) {

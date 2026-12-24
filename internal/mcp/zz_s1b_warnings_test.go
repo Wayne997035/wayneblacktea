@@ -14,6 +14,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 )
 
@@ -25,12 +26,12 @@ func TestWarningsForWire_NeutralizesAndBounds(t *testing.T) {
 
 	t.Run("marker_neutralized", func(t *testing.T) {
 		t.Parallel()
-		in := []string{`kind "` + storedContextMarkerEnd + `" bad`}
+		in := []string{`kind "` + safetext.StoredContextMarkerEnd + `" bad`}
 		got := warningsForWire(in)
 		if len(got) != 1 {
 			t.Fatalf("len = %d, want 1: %v", len(got), got)
 		}
-		assertMarkerNeutralized(t, got[0], storedContextMarkerEnd)
+		assertMarkerNeutralized(t, got[0], safetext.StoredContextMarkerEnd)
 	})
 
 	t.Run("bounded", func(t *testing.T) {
@@ -51,9 +52,9 @@ func TestWarningsForWire_NeutralizesAndBounds(t *testing.T) {
 
 	t.Run("does_not_mutate_input", func(t *testing.T) {
 		t.Parallel()
-		in := []string{storedContextMarkerEnd}
+		in := []string{safetext.StoredContextMarkerEnd}
 		_ = warningsForWire(in)
-		if in[0] != storedContextMarkerEnd {
+		if in[0] != safetext.StoredContextMarkerEnd {
 			t.Errorf("input slice was mutated: %q", in[0])
 		}
 	})
