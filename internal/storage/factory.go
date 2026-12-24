@@ -30,6 +30,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
@@ -262,6 +263,11 @@ func (p *postgresServerStores) Persona() runtime.PersonaStore {
 
 // PresenceSession implements ServerStores. [F1224-395]
 func (p *postgresServerStores) PresenceSession() presencestore.Store { return p.presenceSessionStore }
+
+// AttentionMute implements ServerStores. [F1224-451]
+func (p *postgresServerStores) AttentionMute() today.MuteStore {
+	return today.NewPGMuteStore(p.pool, p.workspaceID)
+}
 
 // prunerOrNil narrows s to decay.PrunerStore via a checked type assertion,
 // returning nil instead of panicking when the underlying store doesn't
@@ -554,6 +560,11 @@ func (s *sqliteServerStores) Persona() runtime.PersonaStore {
 
 // PresenceSession implements ServerStores. [F1224-395]
 func (s *sqliteServerStores) PresenceSession() presencestore.Store { return s.presenceSessionStore }
+
+// AttentionMute implements ServerStores. [F1224-451]
+func (s *sqliteServerStores) AttentionMute() today.MuteStore {
+	return wbtsqlite.NewAttentionMuteStore(s.db, s.workspaceID)
+}
 
 // KnowledgePruner / LearningPruner: see the postgresServerStores doc comment
 // above — same assertion, SQLite-backed. *wbtsqlite.KnowledgeStore and

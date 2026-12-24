@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
@@ -273,6 +274,54 @@ func TestAttentionMuteStore_PruneKeepsForever(t *testing.T) {
 			"at-cutoff 2026-11-24T06:00:00Z 2026-12-24T06:00:02Z",
 			"forever forever 2026-12-24T06:00:01Z")
 		muteWant(t, c, "just-after 2026-11-24T07:00:00Z 2026-12-24T06:00:01Z")
+	})
+}
+
+// muteAssertServerStores writes through one bundle and reads through a second
+// one, as after a restart, then checks which workspace the row landed in.
+func muteAssertServerStores(t *testing.T, cfg storage.FactoryConfig, direct func(ws *uuid.UUID) today.MuteStore) {
+	t.Helper()
+	ws, other := uuid.New(), uuid.New()
+	t.Setenv("WORKSPACE_ID", ws.String())
+	open := func() storage.ServerStores {
+		stores, err := storage.NewServerStores(context.Background(), cfg)
+		if err != nil {
+			t.Fatalf("NewServerStores: %v", err)
+		}
+		return stores
+	}
+	first := open()
+	mutePut(t, first.AttentionMute(), "all", nil, muteBase)
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	second := open()
+	t.Cleanup(func() {
+		if err := second.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	const kept = "all forever 2026-12-24T06:00:00Z"
+	muteWant(t, second.AttentionMute(), kept)
+	muteWant(t, direct(&ws), kept)
+	muteWant(t, direct(&other))
+}
+
+// [F1224-451] Both ServerStores bundles hand out a mute store of their own
+// backend and workspace.
+func TestServerStores_AttentionMute(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "w.db")
+		db := muteOpenSQLite(t, path)
+		muteAssertServerStores(t, storage.FactoryConfig{Backend: storage.BackendSQLite, SQLitePath: path},
+			func(ws *uuid.UUID) today.MuteStore { return wbtsqlite.NewAttentionMuteStore(db, ws) })
+	})
+	t.Run("postgres", func(t *testing.T) {
+		b := mutePGBackend(t)
+		muteAssertServerStores(t, storage.FactoryConfig{
+			Backend: storage.BackendPostgres, PostgresDSN: pgPool.Config().ConnString(),
+		}, b.store)
 	})
 }
 
