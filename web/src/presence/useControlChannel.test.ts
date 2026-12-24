@@ -7,7 +7,7 @@ vi.mock('../lib/api', async () => ({
   ...(await vi.importActual<typeof import('../lib/api')>('../lib/api')),
   apiFetch: vi.fn(),
 }))
-import { apiFetch } from '../lib/api'
+import { ApiError, apiFetch } from '../lib/api'
 
 const ctor = FakeWebSocket as unknown as WebSocketCtor
 const KEY = 'wbt.presence.session'
@@ -100,6 +100,85 @@ describe('useControlChannel', () => {
       expect(checks()).toBe(asked)
       unmount()
     }
+  })
+
+  // [F1224-411]
+  it('backs off then degrades', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem(KEY, STORED)
+    vi.mocked(apiFetch).mockRejectedValue(new ApiError(503, '503'))
+    const first = await mount()
+    expect(first.result.current.status).toBe('reconnecting')
+    let count = 1
+    for (const delay of [1000, 2000, 4000, 8000, 16000]) {
+      await tick(delay - 1)
+      expect(posts()).toHaveLength(count)
+      await tick(1)
+      expect(posts()).toHaveLength(++count)
+    }
+    expect(first.result.current.status).toBe('degraded')
+    await tick(120_000)
+    expect(posts()).toHaveLength(6)
+    first.unmount()
+
+    // a socket that closes before it opens is a failed attempt too
+    FakeWebSocket.reset()
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockResolvedValue({ id: STORED, resumed: true })
+    const second = await mount()
+    for (const delay of [1000, 2000, 4000, 8000, 16000]) {
+      act(() => lastSocket().serverClose())
+      await tick(delay)
+    }
+    expect(second.result.current.status).toBe('reconnecting')
+    act(() => lastSocket().serverClose())
+    expect(second.result.current.status).toBe('degraded')
+    await tick(120_000)
+    expect(FakeWebSocket.instances).toHaveLength(6)
+    second.unmount()
+
+    // unmounting while waiting opens nothing more
+    FakeWebSocket.reset()
+    const third = await mount()
+    act(() => lastSocket().serverClose())
+    third.unmount()
+    await tick(120_000)
+    expect(FakeWebSocket.instances).toHaveLength(1)
+
+    // a 401 stops at once
+    FakeWebSocket.reset()
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockRejectedValue(new ApiError(401, '401'))
+    const fourth = await mount()
+    expect(fourth.result.current.status).toBe('degraded')
+    await tick(120_000)
+    expect(posts()).toHaveLength(1)
+  })
+
+  // [F1224-411]
+  it('resets the attempts only after a stable connection', async () => {
+    vi.useFakeTimers()
+    vi.mocked(apiFetch).mockResolvedValue({ id: STORED, resumed: true })
+    const { result } = await mount()
+    // closed 1 ms short of stable, over and over: the waits keep growing
+    for (const delay of [1000, 2000, 4000]) {
+      act(() => lastSocket().open())
+      await tick(9999)
+      act(() => lastSocket().serverClose())
+      const count = posts().length
+      await tick(delay - 1)
+      expect(posts()).toHaveLength(count)
+      await tick(1)
+      expect(posts()).toHaveLength(count + 1)
+    }
+    // held for 10 s: the next wait is 1 s again
+    act(() => lastSocket().open())
+    await tick(10_000)
+    act(() => lastSocket().serverClose())
+    const count = posts().length
+    await tick(1000)
+    expect(posts()).toHaveLength(count + 1)
+    expect(result.current.status).toBe('reconnecting')
   })
 
   // [F1224-284]

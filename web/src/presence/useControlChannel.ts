@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { apiFetch } from '../lib/api'
+import { ApiError, apiFetch } from '../lib/api'
 import type { AnswerVersion, ClientFrame, SessionRequest, SessionResponse } from '../types/presence'
 import { readSessionPointer } from './sessionPointer'
 
@@ -38,6 +38,12 @@ interface ControlChannel {
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? ''
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set(['presence.state', 'runtime.step', 'runtime.result'])
+
+// [F1224-411] waits before reconnect attempts 1..5, and how long a line must
+// stay open before the count starts over (else a line that is closed right after
+// opening would be retried every second for ever).
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000]
+const STABLE_AFTER_MS = 10_000
 
 /** A v4 UUID from getRandomValues: randomUUID exists only in secure contexts. */
 function newClientId(): string {
@@ -93,6 +99,8 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
     let lastSeq = 0
     let ws: WebSocket | null = null
     let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let stableTimer: ReturnType<typeof setTimeout> | undefined
+    let attempts = 0
     // [F1224-413] read once per mount; reconnects use this memory copy only
     const resumeId = readSessionPointer()
 
@@ -100,9 +108,14 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
       if (!disposed) setStatus('degraded')
     }
 
+    // [F1224-411] one attempt = POST plus socket; either one failing uses one up
     const reconnect = () => {
+      if (attempts >= RETRY_DELAYS_MS.length) {
+        degrade()
+        return
+      }
       setStatus('reconnecting')
-      retryTimer = setTimeout(connect, 1000)
+      retryTimer = setTimeout(connect, RETRY_DELAYS_MS[attempts++])
     }
 
     const openSocket = (id: string) => {
@@ -111,7 +124,11 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
       ws = new Ctor(`${url}?client_id=${CLIENT_ID}`)
       socketRef.current = ws
       ws.onopen = () => {
-        if (!disposed) setStatus('open')
+        if (disposed) return
+        setStatus('open')
+        stableTimer = setTimeout(() => {
+          attempts = 0
+        }, STABLE_AFTER_MS)
       }
       ws.onmessage = (ev: MessageEvent) => {
         if (disposed) return
@@ -124,6 +141,7 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
       // [F1224-410] the close reason decides between stopping and reconnecting
       ws.onclose = (ev: CloseEvent) => {
         if (disposed) return
+        clearTimeout(stableTimer)
         if (ev.reason === 'session revoked') {
           degrade()
           // [F1224-284] Ask once: a 401 makes apiFetch show the login page.
@@ -138,7 +156,7 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
       }
     }
 
-    function connect() {
+    function connect(initial = false) {
       const body: SessionRequest = { client_id: CLIENT_ID }
       if (resumeId !== null) {
         body.resume_id = resumeId
@@ -148,14 +166,21 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
         .then(({ id }) => {
           if (!disposed) openSocket(id)
         })
-        .catch(degrade)
+        .catch((err: unknown) => {
+          if (disposed) return
+          // 401: apiFetch has already shown the login page. A first load with
+          // nothing to resume keeps failing fast.
+          if ((err instanceof ApiError && err.status === 401) || (initial && resumeId === null)) degrade()
+          else reconnect()
+        })
     }
 
-    connect()
+    connect(true)
 
     return () => {
       disposed = true
       clearTimeout(retryTimer)
+      clearTimeout(stableTimer)
       socketRef.current = null
       ws?.close()
     }
