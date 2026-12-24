@@ -26,3 +26,18 @@ export interface RuntimeResultPayload {
   /** This result answers an `answer.retry`. */
   retry: boolean
 }
+
+// Reconnect and resume (GTD:357b8a7d). The server side is internal/presence.
+
+/** Body of `POST /api/presence/sessions`. No `resume_id` asks for a new conversation. */
+export interface SessionRequest {
+  client_id: string
+  resume_id?: string
+  last_seq?: number
+}
+
+export interface SessionResponse {
+  id: string
+  /** Absent on a server without resume support, which means false. */
+  resumed?: boolean
+}

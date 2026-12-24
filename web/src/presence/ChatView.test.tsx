@@ -10,7 +10,10 @@ import { FakeWebSocket } from './fakeWebSocket'
 import en from '../i18n/en.json'
 import zhTW from '../i18n/zh-TW.json'
 
-vi.mock('../lib/api', () => ({ apiFetch: vi.fn() }))
+vi.mock('../lib/api', async () => ({
+  ...(await vi.importActual<typeof import('../lib/api')>('../lib/api')),
+  apiFetch: vi.fn(),
+}))
 import { apiFetch } from '../lib/api'
 
 const ctor = FakeWebSocket as unknown as WebSocketCtor
@@ -137,7 +140,7 @@ describe('ChatView', () => {
     const ws = await setup()
     type('hi')
     expect(sendBtn()).toBeEnabled()
-    act(() => ws.serverClose())
+    act(() => ws.serverClose(1008, 'session revoked'))
     expect(screen.getByRole('alert')).toHaveTextContent(en.presence.degraded)
     expect(sendBtn()).toBeDisabled()
     expect(visual()).toBe('OFFLINE')
@@ -508,7 +511,7 @@ describe('ChatView re-answer', () => {
     const ws = await setup()
     ask(ws, 'q1', { text: 'A1' })
     fireEvent.click(retryBtns()[0])
-    act(() => ws.serverClose())
+    act(() => ws.serverClose(1008, 'session revoked'))
     expect(screen.queryByText(copy.asking)).toBeNull()
     expect(retryBtns()[0]).toBeDisabled()
     expect(bubble(0).getByText('A1')).toBeInTheDocument()
@@ -611,7 +614,7 @@ describe('ChatView approvals', () => {
     expect(visual()).toBe('WAITING_APPROVAL')
     frame(ws, 'runtime.result', { status: 'failed', error_code: 'model_error' })
     expect(visual()).toBe('ERROR')
-    act(() => ws.serverClose())
+    act(() => ws.serverClose(1008, 'session revoked'))
     expect(visual()).toBe('OFFLINE')
   })
 

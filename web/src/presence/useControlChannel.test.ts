@@ -3,18 +3,44 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { buildControlUrl, useControlChannel, type ServerFrame, type WebSocketCtor } from './useControlChannel'
 import { FakeWebSocket } from './fakeWebSocket'
 
-vi.mock('../lib/api', () => ({ apiFetch: vi.fn() }))
+vi.mock('../lib/api', async () => ({
+  ...(await vi.importActual<typeof import('../lib/api')>('../lib/api')),
+  apiFetch: vi.fn(),
+}))
 import { apiFetch } from '../lib/api'
 
 const ctor = FakeWebSocket as unknown as WebSocketCtor
+const KEY = 'wbt.presence.session'
+const STORED = '11111111-2222-4333-8444-555555555555'
+
+/** Runs the fake clock forward and lets the pending promises settle. */
+const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+type Body = { client_id: string; resume_id?: string; last_seq?: number }
+/** Bodies of the session POSTs, in order. */
+const posts = (): Body[] =>
+  vi
+    .mocked(apiFetch)
+    .mock.calls.filter(([path]) => path === '/api/presence/sessions')
+    .map(([, init]) => JSON.parse(String(init?.body)) as Body)
+const checks = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/sessions').length
+const lastSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
+
+async function mount(onFrame: (f: ServerFrame) => void = () => {}) {
+  const hook = renderHook(() => useControlChannel({ onFrame, webSocketCtor: ctor }))
+  await tick()
+  return hook
+}
 
 beforeEach(() => {
+  localStorage.clear()
   FakeWebSocket.reset()
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockResolvedValue({ id: 'sess-1' })
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -34,25 +60,50 @@ describe('useControlChannel', () => {
     expect(frames.map((f) => f.seq)).toEqual([1, 2, 3])
   })
 
-  // [F1209-33]
-  it('goes degraded on unexpected close and does not reconnect', async () => {
-    const { result } = renderHook(() => useControlChannel({ onFrame: () => {}, webSocketCtor: ctor }))
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
-    act(() => FakeWebSocket.instances[0].open())
-    expect(result.current.status).toBe('open')
-    act(() => FakeWebSocket.instances[0].serverClose())
-    expect(result.current.status).toBe('degraded')
-    expect(result.current.send('hi')).toBe(false)
-    await new Promise((r) => setTimeout(r, 30))
-    expect(FakeWebSocket.instances).toHaveLength(1)
-    // one call to create the presence session, one sign-in check after the close
-    expect(apiFetch).toHaveBeenCalledTimes(2)
+  // [F1224-410]
+  it('reconnects by close reason', async () => {
+    vi.useFakeTimers()
+    for (const reason of ['session expired', '', 'session check failed']) {
+      FakeWebSocket.reset()
+      vi.mocked(apiFetch).mockClear()
+      localStorage.setItem(KEY, STORED)
+      vi.mocked(apiFetch).mockResolvedValue({ id: STORED, resumed: true })
+      const { result, unmount } = await mount()
+      act(() => lastSocket().open())
+      // far past 24 hours of an open line: the close is still retried
+      await tick(25 * 60 * 60 * 1000)
+      act(() => lastSocket().serverClose(1006, reason))
+      expect(result.current.status).toBe('reconnecting')
+      await tick(999)
+      expect(posts()).toHaveLength(1)
+      await tick(1)
+      expect(posts()).toHaveLength(2)
+      expect(posts()[1].resume_id).toBe(STORED)
+      expect(FakeWebSocket.instances).toHaveLength(2)
+      expect(checks()).toBe(0)
+      unmount()
+    }
+    for (const [reason, asked] of [
+      ['session revoked', 1],
+      ['unsupported', 0],
+    ] as const) {
+      FakeWebSocket.reset()
+      vi.mocked(apiFetch).mockClear()
+      const { result, unmount } = await mount()
+      act(() => lastSocket().open())
+      act(() => lastSocket().serverClose(1008, reason))
+      expect(result.current.status).toBe('degraded')
+      expect(result.current.send('hi')).toBe(false)
+      await tick(60_000)
+      expect(posts()).toHaveLength(1)
+      expect(FakeWebSocket.instances).toHaveLength(1)
+      expect(checks()).toBe(asked)
+      unmount()
+    }
   })
 
   // [F1224-284]
   it('checks the session once after an unexpected close', async () => {
-    const checks = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/sessions').length
-
     const open = renderHook(() => useControlChannel({ onFrame: () => {}, webSocketCtor: ctor }))
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
     const ws = FakeWebSocket.instances[0]
@@ -60,7 +111,7 @@ describe('useControlChannel', () => {
     vi.mocked(apiFetch).mockRejectedValueOnce(new Error('503: down'))
     act(() => {
       ws.onerror?.()
-      ws.serverClose()
+      ws.serverClose(1008, 'session revoked')
     })
     expect(checks()).toBe(1)
     expect(open.result.current.status).toBe('degraded')
@@ -73,7 +124,7 @@ describe('useControlChannel', () => {
     const second = FakeWebSocket.instances[0]
     act(() => second.open())
     closed.unmount()
-    second.serverClose()
+    second.serverClose(1008, 'session revoked')
     expect(checks()).toBe(0)
   })
 
@@ -155,7 +206,7 @@ describe('useControlChannel', () => {
       { type: 'answer.retry', payload: { turn_id: 't1' } },
       { type: 'answer.select', payload: { turn_id: 't1', version: 1 } },
     ])
-    act(() => ws.serverClose())
+    act(() => ws.serverClose(1008, 'session revoked'))
     expect(result.current.retry('t1')).toBe(false)
     expect(result.current.select('t1', 2)).toBe(false)
     expect(ws.sent).toHaveLength(2)

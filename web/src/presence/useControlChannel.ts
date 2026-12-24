@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch } from '../lib/api'
-import type { AnswerVersion, ClientFrame } from '../types/presence'
+import type { AnswerVersion, ClientFrame, SessionRequest, SessionResponse } from '../types/presence'
+import { readSessionPointer } from './sessionPointer'
 
-// [F1209-33] Control-channel client for /presence: creates a session over HTTP,
-// then opens the same-origin WebSocket. No auto-reconnect (that is slice 8c).
+// [F1209-33] Control-channel client for /presence: creates (or resumes) a session
+// over HTTP, then opens the same-origin WebSocket. A line that drops is
+// reconnected on its own, resuming the same conversation.
 
-export type ChannelStatus = 'connecting' | 'open' | 'degraded'
+export type ChannelStatus = 'connecting' | 'reconnecting' | 'open' | 'degraded'
 
 export type ServerFrameType = 'presence.state' | 'runtime.step' | 'runtime.result'
 
@@ -36,6 +38,18 @@ interface ControlChannel {
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? ''
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set(['presence.state', 'runtime.step', 'runtime.result'])
+
+/** A v4 UUID from getRandomValues: randomUUID exists only in secure contexts. */
+function newClientId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
+}
+
+/** One per page load, in memory only: lets the server recognise this tab's own stale socket. */
+const CLIENT_ID = newClientId()
 
 /**
  * ws/wss URL for the control channel. A non-empty `base` (an absolute URL) supplies
@@ -78,40 +92,70 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
     let disposed = false
     let lastSeq = 0
     let ws: WebSocket | null = null
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    // [F1224-413] read once per mount; reconnects use this memory copy only
+    const resumeId = readSessionPointer()
 
     const degrade = () => {
       if (!disposed) setStatus('degraded')
     }
 
-    apiFetch<{ id: string }>('/api/presence/sessions', { method: 'POST' })
-      .then(({ id }) => {
+    const reconnect = () => {
+      setStatus('reconnecting')
+      retryTimer = setTimeout(connect, 1000)
+    }
+
+    const openSocket = (id: string) => {
+      const Ctor: WebSocketCtor = ctorRef.current ?? WebSocket
+      const url = buildControlUrl(API_BASE, window.location.origin, window.location.protocol, id)
+      ws = new Ctor(`${url}?client_id=${CLIENT_ID}`)
+      socketRef.current = ws
+      ws.onopen = () => {
+        if (!disposed) setStatus('open')
+      }
+      ws.onmessage = (ev: MessageEvent) => {
         if (disposed) return
-        const Ctor: WebSocketCtor = ctorRef.current ?? WebSocket
-        ws = new Ctor(buildControlUrl(API_BASE, window.location.origin, window.location.protocol, id))
-        socketRef.current = ws
-        ws.onopen = () => {
-          if (!disposed) setStatus('open')
-        }
-        ws.onmessage = (ev: MessageEvent) => {
-          if (disposed) return
-          const frame = parseFrame(ev.data)
-          if (frame === null || frame.seq <= lastSeq) return
-          lastSeq = frame.seq
-          onFrameRef.current(frame)
-        }
-        // [F1224-284] The server closes the socket when a sign-in is revoked. Ask
-        // once: a 401 makes apiFetch show the login page, anything else is
-        // ignored. Only onclose asks, so an error followed by a close asks once.
-        ws.onclose = () => {
+        const frame = parseFrame(ev.data)
+        if (frame === null || frame.seq <= lastSeq) return
+        lastSeq = frame.seq
+        onFrameRef.current(frame)
+      }
+      // No onerror: the browser always follows an error with a close, which decides.
+      // [F1224-410] the close reason decides between stopping and reconnecting
+      ws.onclose = (ev: CloseEvent) => {
+        if (disposed) return
+        if (ev.reason === 'session revoked') {
           degrade()
-          if (!disposed) apiFetch('/api/sessions').catch(() => {})
+          // [F1224-284] Ask once: a 401 makes apiFetch show the login page.
+          apiFetch('/api/sessions').catch(() => {})
+          return
         }
-        ws.onerror = degrade
-      })
-      .catch(degrade)
+        if (ev.reason === 'unsupported') {
+          degrade()
+          return
+        }
+        reconnect()
+      }
+    }
+
+    function connect() {
+      const body: SessionRequest = { client_id: CLIENT_ID }
+      if (resumeId !== null) {
+        body.resume_id = resumeId
+        body.last_seq = lastSeq
+      }
+      apiFetch<SessionResponse>('/api/presence/sessions', { method: 'POST', body: JSON.stringify(body) })
+        .then(({ id }) => {
+          if (!disposed) openSocket(id)
+        })
+        .catch(degrade)
+    }
+
+    connect()
 
     return () => {
       disposed = true
+      clearTimeout(retryTimer)
       socketRef.current = null
       ws?.close()
     }
