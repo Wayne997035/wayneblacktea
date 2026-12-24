@@ -20,7 +20,7 @@ export interface ServerFrame {
 export type WebSocketCtor = new (url: string) => WebSocket
 
 /** Why the transcript on screen no longer belongs to the session. */
-export type ResetCause = 'not_restored' | 'taken_over'
+export type ResetCause = 'not_restored' | 'taken_over' | 'requested'
 
 interface UseControlChannelOptions {
   onFrame: (frame: ServerFrame) => void
@@ -40,6 +40,8 @@ interface ControlChannel {
   retry: (turnId: string) => boolean
   /** [F1224-362] Tells the server which version of a turn is on screen. Same return as send. */
   select: (turnId: string, version: AnswerVersion) => boolean
+  /** [F1224-417] Drops this conversation and opens a new one. Same return as send. */
+  startNew: () => boolean
 }
 
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? ''
@@ -107,6 +109,7 @@ export function useControlChannel({
 }: UseControlChannelOptions): ControlChannel {
   const [status, setStatus] = useState<ChannelStatus>('connecting')
   const socketRef = useRef<WebSocket | null>(null)
+  const startNewRef = useRef<() => boolean>(() => false)
   const onFrameRef = useRef(onFrame)
   const onResetRef = useRef(onReset)
   const onDisconnectRef = useRef(onDisconnect)
@@ -244,6 +247,27 @@ export function useControlChannel({
         })
     }
 
+    // [F1224-417]
+    startNewRef.current = () => {
+      const old = ws
+      if (disposed || old === null || old.readyState !== 1) return false
+      const frame: ClientFrame = { type: 'user.new_conversation' }
+      old.send(JSON.stringify(frame))
+      // Detached before closing: a late frame or close from it must change nothing.
+      old.onopen = null
+      old.onmessage = null
+      old.onclose = null
+      old.close()
+      clearTimeout(stableTimer)
+      removeSessionPointerIf(currentId)
+      resumeId = null
+      currentId = null
+      setStatus('connecting')
+      onResetRef.current?.('requested')
+      connect()
+      return true
+    }
+
     connect(true)
 
     return () => {
@@ -273,5 +297,7 @@ export function useControlChannel({
     [post],
   )
 
-  return { status, send, retry, select }
+  const startNew = useCallback(() => startNewRef.current(), [])
+
+  return { status, send, retry, select, startNew }
 }

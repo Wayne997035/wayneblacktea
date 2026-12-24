@@ -665,6 +665,7 @@
     "transcript": "Conversation",
     "you": "You",
     "assistant": "Assistant",
+    "newConversation": "New conversation",
     "summaryTitle": "Summary of the earlier conversation",
     "summaryProposal": "This turn proposed creating a task.",
     "recentRuns": "Recent runs",

@@ -125,7 +125,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   // [F1224-416] A first visit and an empty screen are told nothing about a takeover.
   const onReset = useCallback(
     (cause: ResetCause) => {
-      if (cause === 'not_restored' || hasContentRef.current) setRestoreFailed(true)
+      // [F1224-417] asking for a new conversation is not a failure to restore one
+      if (cause === 'requested') setRestoreFailed(false)
+      else if (cause === 'not_restored' || hasContentRef.current) setRestoreFailed(true)
       clearTranscript()
     },
     [clearTranscript],
@@ -207,7 +209,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     if (status === 'failed') setFailed(true)
   }, [refreshToday, refreshApprovals, patchTurn, clearTranscript])
 
-  const { status, send, retry, select } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
+  const { status, send, retry, select, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
 
   // [F1224-361] the ref, not the redrawn button, is what stops a second click
   const askAgain = (turnId: string) => {
@@ -283,6 +285,16 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         <h1 className="text-xl font-semibold">{t('presence.title')}</h1>
         <div className="flex items-center justify-end gap-3 flex-wrap">
           <TodayMeta />
+          {/* [F1224-417] */}
+          <button
+            type="button"
+            onClick={() => startNew()}
+            disabled={status !== 'open'}
+            className="rounded-md px-3 min-h-11 text-sm disabled:opacity-50"
+            style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+          >
+            {t('presence.newConversation')}
+          </button>
           <CoreState state={coreState} />
         </div>
       </div>

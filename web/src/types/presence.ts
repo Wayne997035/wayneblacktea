@@ -6,6 +6,7 @@
 export type AnswerVersion = 1 | 2
 
 export type ClientFrame =
+  | { type: 'user.new_conversation' }
   | { type: 'user.text'; payload: { text: string } }
   | { type: 'answer.retry'; payload: { turn_id: string } }
   | { type: 'answer.select'; payload: { turn_id: string; version: AnswerVersion } }
