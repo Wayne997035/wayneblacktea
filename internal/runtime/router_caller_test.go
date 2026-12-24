@@ -3,9 +3,13 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
@@ -13,6 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
@@ -1033,5 +1039,182 @@ func TestRouterModelCaller_RecordsEveryProviderCall(t *testing.T) {
 	bare := newCallerOver(t, &toolGen{name: provGroq, log: log, fn: answers("x")})
 	if _, err := bare.Generate(context.Background(), simpleReq("hi")); err != nil {
 		t.Errorf("nil recorder: %v", err)
+	}
+}
+
+// --- the stronger model [F1224-354] ------------------------------------
+
+// strongServer is an Anthropic endpoint that always answers with respBody and
+// keeps the request bodies.
+type strongServer struct {
+	mu     sync.Mutex
+	bodies []map[string]any
+}
+
+func (s *strongServer) requests() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any(nil), s.bodies...)
+}
+
+// strongCaller is a caller over the real Claude client of the strong model,
+// pointed at an httptest server.
+func strongCaller(t *testing.T, respBody string, opts RouterCallerOptions) (*RouterModelCaller, *strongServer) {
+	t.Helper()
+	rec := &strongServer{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		rec.mu.Lock()
+		rec.bodies = append(rec.bodies, body)
+		rec.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, respBody)
+	}))
+	t.Cleanup(srv.Close)
+	client := anthropic.NewClient(option.WithAPIKey("test-key"), option.WithBaseURL(srv.URL))
+	router, err := llm.NewRouter(llm.RouterConfig{
+		Candidates: []llm.GenerateClient{llm.NewClaudeClientWithSDK(&client, llm.StrongClaudeModel)},
+		Healthy:    func(string) bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	return NewRouterModelCaller(router, opts), rec
+}
+
+const (
+	strongText = `{"id":"m","type":"message","role":"assistant","model":"claude-sonnet-5-6",` +
+		`"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn",` +
+		`"usage":{"input_tokens":3000,"output_tokens":1500}}`
+	strongThinkingOnly = `{"id":"m","type":"message","role":"assistant","model":"claude-sonnet-5-6",` +
+		`"content":[{"type":"thinking","thinking":"hm","signature":"s"}],"stop_reason":"max_tokens",` +
+		`"usage":{"input_tokens":3000,"output_tokens":8192}}`
+)
+
+// The request of the strong model carries none of the fields it rejects.
+func TestRouterCaller_StrongRequestShape(t *testing.T) {
+	caller, srv := strongCaller(t, strongText, RouterCallerOptions{MaxTokens: 8192})
+	for _, tools := range [][]llm.ToolDef{probeTools, nil} {
+		req := simpleReq("q")
+		req.Tools = tools
+		if _, err := caller.Generate(context.Background(), req); err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+	}
+	bodies := srv.requests()
+	if len(bodies) != 2 {
+		t.Fatalf("requests = %d, want 2", len(bodies))
+	}
+	for _, body := range bodies {
+		if body["model"] != "claude-sonnet-5-6" || body["max_tokens"] != float64(8192) {
+			t.Errorf("model=%v max_tokens=%v", body["model"], body["max_tokens"])
+		}
+		for _, field := range []string{"thinking", "temperature", "top_p", "top_k", "tool_choice", "output_config"} {
+			if v, ok := body[field]; ok {
+				t.Errorf("request has %s = %v", field, v)
+			}
+		}
+	}
+}
+
+// With SingleAttempt the first failure ends Generate, in either phase.
+func TestRouterCaller_SingleAttempt(t *testing.T) {
+	for name, tools := range map[string][]llm.ToolDef{"with tools": probeTools, "without tools": nil} {
+		t.Run(name, func(t *testing.T) {
+			log := &callLog{}
+			gq, cl, _ := toolTrio(log)
+			fail := fails(retryable(provClaude, "http_5xx"))
+			cl.fn, gq.fn = fail, fail
+			router, err := llm.NewRouter(llm.RouterConfig{
+				Candidates: []llm.GenerateClient{gq, cl}, Healthy: func(string) bool { return true },
+			})
+			if err != nil {
+				t.Fatalf("NewRouter: %v", err)
+			}
+			req := simpleReq("q")
+			req.Tools = tools
+			resp, err := NewRouterModelCaller(router, RouterCallerOptions{SingleAttempt: true}).
+				Generate(context.Background(), req)
+			if err == nil || resp.Provider == "" {
+				t.Fatalf("resp=%+v err=%v, want the failure and its provider", resp, err)
+			}
+			if n := len(gq.requests()) + len(cl.requests()); n != 1 {
+				t.Errorf("provider calls = %d (%s), want 1", n, log.names())
+			}
+		})
+	}
+}
+
+// ToolAttemptTimeout replaces the 10s default of the with-tools phase: a reply
+// slower than the default still arrives, from one call that offered tools.
+func TestRouterCaller_ToolAttemptTimeoutOption(t *testing.T) {
+	shortenToolTimeout(t) // the default is now 50ms, shorter than the reply
+	log := &callLog{}
+	_, cl, _ := toolTrio(log)
+	cl.fn = func(ctx context.Context, _ int, _ llm.GenerateRequest) (llm.GenerateResult, error) {
+		select {
+		case <-ctx.Done():
+			return llm.GenerateResult{}, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+			return okResult("slow", "m"), nil
+		}
+	}
+	router, err := llm.NewRouter(llm.RouterConfig{
+		Candidates: []llm.GenerateClient{cl}, Healthy: func(string) bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	caller := NewRouterModelCaller(router, RouterCallerOptions{
+		ToolAttemptTimeout: 5 * time.Second, SingleAttempt: true,
+	})
+	resp, err := caller.Generate(context.Background(), toolReq())
+	if err != nil || resp.Output != "slow" {
+		t.Fatalf("resp=%+v err=%v, want the slow answer", resp, err)
+	}
+	reqs := cl.requests()
+	if len(reqs) != 1 || len(reqs[0].Tools) == 0 {
+		t.Errorf("calls = %d, want one with tools", len(reqs))
+	}
+}
+
+// A reply that is all thinking is a model error with its usage recorded, not an
+// empty answer. [F1224-355]
+func TestRouterCaller_ThinkingOnlyIsModelError(t *testing.T) {
+	ledger := &fakeRecorder{}
+	caller, _ := strongCaller(t, strongThinkingOnly, RouterCallerOptions{
+		MaxTokens: 8192, SingleAttempt: true, CostRecorder: ledger,
+	})
+	run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()},
+		LoopOptions{ContextAssembler: newFakeAssembler(t)})
+	if err == nil || run.Status != StatusFailed || run.ErrorCode != "model_error" || run.FinalOutput != "" {
+		t.Fatalf("run = %+v err = %v, want failed model_error", run, err)
+	}
+	if len(ledger.rows) != 1 || ledger.rows[0].OutputTokens != 8192 || ledger.rows[0].InputTokens != 3000 {
+		t.Errorf("ledger = %+v, want the spent tokens", ledger.rows)
+	}
+}
+
+// A re-answer is booked under its own caller; other calls keep the old one.
+// [F1224-356]
+func TestRouterCaller_ReanswerLedger(t *testing.T) {
+	for name, tc := range map[string]struct{ option, want string }{
+		"re-answer":    {"runtime.reanswer", "runtime.reanswer"},
+		"conversation": {"", "runtime.conversation"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ledger := &fakeRecorder{}
+			caller, _ := strongCaller(t, strongText, RouterCallerOptions{CostRecorder: ledger, LedgerCaller: tc.option})
+			resp, err := caller.Generate(context.Background(), simpleReq("q"))
+			if err != nil || resp.CostMicroUSD != 21000 {
+				t.Fatalf("resp=%+v err=%v", resp, err)
+			}
+			if len(ledger.rows) != 1 || ledger.rows[0].Caller != tc.want || ledger.rows[0].Model != "claude-sonnet-5-6" {
+				t.Errorf("ledger = %+v, want caller %s", ledger.rows, tc.want)
+			}
+		})
 	}
 }

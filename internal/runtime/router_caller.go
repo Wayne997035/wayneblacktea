@@ -83,6 +83,15 @@ type RouterCallerOptions struct {
 	WorkspaceID *uuid.UUID
 	// Now is the clock the system prompt's dates come from. nil means time.Now.
 	Now func() time.Time
+	// ToolAttemptTimeout bounds each call of the with-tools phase. <= 0 means
+	// 10s. [F1224-354]
+	ToolAttemptTimeout time.Duration
+	// SingleAttempt ends Generate at the first failed call, so one paid model is
+	// never asked a second time. [F1224-354]
+	SingleAttempt bool
+	// LedgerCaller is the caller written on the ledger rows. "" means
+	// "runtime.conversation". [F1224-356]
+	LedgerCaller string
 }
 
 // RouterModelCaller is the production ModelCaller: it asks an llm.Router for a
@@ -95,6 +104,10 @@ type RouterModelCaller struct {
 	recorder    aicost.Recorder
 	workspaceID *uuid.UUID
 	now         func() time.Time
+
+	toolTimeout   time.Duration // zero means toolAttemptTimeout
+	singleAttempt bool
+	ledgerCaller  string
 }
 
 var _ ModelCaller = (*RouterModelCaller)(nil)
@@ -109,8 +122,13 @@ func NewRouterModelCaller(router *llm.Router, opts RouterCallerOptions) *RouterM
 	if now == nil {
 		now = time.Now
 	}
+	ledgerCaller := opts.LedgerCaller
+	if ledgerCaller == "" {
+		ledgerCaller = costLedgerCaller
+	}
 	return &RouterModelCaller{
 		router: router, maxTokens: mt, recorder: opts.CostRecorder, workspaceID: opts.WorkspaceID, now: now,
+		toolTimeout: opts.ToolAttemptTimeout, singleAttempt: opts.SingleAttempt, ledgerCaller: ledgerCaller,
 	}
 }
 
@@ -172,7 +190,7 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 		lastErr = fmt.Errorf("runtime: provider %s: %w", client.Name(), err)
 		failed = failedResponse(client)
 		var retry *llm.Retryable
-		if ctx.Err() != nil || !errors.As(err, &retry) {
+		if c.singleAttempt || ctx.Err() != nil || !errors.As(err, &retry) {
 			return failed, lastErr
 		}
 		tried[client.Name()] = struct{}{}
@@ -211,14 +229,18 @@ func (c *RouterModelCaller) generateWithTools(
 		if serr != nil { // no candidate left: the caller goes on without tools
 			return resp, false, err
 		}
-		actx, cancel := context.WithTimeout(ctx, toolAttemptTimeout)
+		timeout := toolAttemptTimeout
+		if c.toolTimeout > 0 {
+			timeout = c.toolTimeout
+		}
+		actx, cancel := context.WithTimeout(ctx, timeout)
 		res, cerr := c.call(actx, client, gen)
 		cancel()
 		if cerr == nil {
 			return mapResult(res, true), true, nil
 		}
 		resp, err = failedResponse(client), fmt.Errorf("runtime: provider %s: %w", client.Name(), cerr)
-		if ctx.Err() != nil {
+		if c.singleAttempt || ctx.Err() != nil {
 			return resp, true, err
 		}
 		exclude[client.Name()] = struct{}{}
@@ -254,7 +276,7 @@ func (c *RouterModelCaller) recordCost(ctx context.Context, client llm.GenerateC
 		model = client.Name()
 	}
 	c.recorder.Record(ctx, c.workspaceID, aicost.RecordParams{
-		Caller:       costLedgerCaller,
+		Caller:       c.ledgerCaller,
 		Model:        model,
 		InputTokens:  int64(max(res.Usage.InputTokens, 0)),
 		OutputTokens: int64(max(res.Usage.OutputTokens, 0)),

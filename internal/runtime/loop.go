@@ -70,7 +70,20 @@ const (
 )
 
 // ErrorCode values stored in Run.ErrorCode.
-const errorCodeModel = "model_error"
+const (
+	errorCodeModel   = "model_error"
+	errorCodeRefused = "model_refused" // [F1224-355]
+)
+
+// modelErrorCode is the Run.ErrorCode of a failed model call: a refusal has its
+// own, everything else is a model error. [F1224-355]
+func modelErrorCode(err error) string {
+	var provErr *llm.Retryable
+	if errors.As(err, &provErr) && provErr.Reason == llm.ReasonRefusal {
+		return errorCodeRefused
+	}
+	return errorCodeModel
+}
 
 // LoopOptions carries optional loop behaviour.
 type LoopOptions struct {
@@ -586,7 +599,7 @@ func runTurns(
 		if err != nil {
 			status, reason, modelErr, ferr := classifyGenerateFailure(origCtx, runCtx, callErr, err, seq, callDeadline)
 			if modelErr {
-				run.ErrorCode = errorCodeModel
+				run.ErrorCode = modelErrorCode(err)
 			}
 			finish(status, reason)
 			return run, ferr
