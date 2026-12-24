@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -618,12 +619,9 @@ const (
 // (tools_decision.go) copy-not-mutate contract. nil in, nil out.
 //
 // Checklist is deliberately NOT touched here: it is raw JSON bytes ([]byte)
-// encoding a []gtd.ChecklistItem, each of which carries its own free-text
-// Title/FileRef/Notes — neutralising those requires unmarshal-walk-remarshal,
-// not a plain clipSafe(string) call, and is out of this template's scope
-// (Phase A dispatch note: flagged to Lead as a distinct implementation
-// pattern, not silently skipped). Assignee is left as-is: gtd.NormalizeActor
-// is a whitelist, not free text.
+// encoding a []gtd.ChecklistItem, so it needs a JSON walk rather than a
+// clipSafe(string) call; get_task does that in checklistForResponse. Assignee
+// is left as-is: gtd.NormalizeActor is a whitelist, not free text.
 //
 // [SEC171-19] BranchName/PRUrl are now clipped. A prior version of this
 // comment claimed validator.ValidateBranchName/githubPRURLRe shape-constrain
@@ -1239,6 +1237,25 @@ func (s *Server) handleListTasks(ctx context.Context, args ListTasksArgs) (*mcp.
 	})
 }
 
+// taskDetail is get_task's response. Checklist shadows db.Task.Checklist, whose
+// []byte type would be encoded as base64. [F1224-221]
+type taskDetail struct {
+	db.Task
+	Checklist json.RawMessage `json:"checklist"`
+}
+
+// checklistForResponse turns the stored checklist column into the JSON array
+// get_task returns, with every string neutralised and bounded by
+// gtd.ChecklistMaxText (no field accepts more on write). Anything that is not
+// a JSON array, including empty bytes and null, becomes []. [F1224-221]
+func checklistForResponse(raw []byte) json.RawMessage {
+	var items []any
+	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
+		return json.RawMessage("[]")
+	}
+	return neutralizeJSONBlob(raw, gtd.ChecklistMaxText)
+}
+
 // handleGetTask returns a single task by UUID. Status-agnostic — retrieves
 // pending, in_progress, completed, and cancelled tasks alike.
 func (s *Server) handleGetTask(ctx context.Context, args GetTaskArgs) (*mcp.CallToolResult, error) {
@@ -1249,7 +1266,8 @@ func (s *Server) handleGetTask(ctx context.Context, args GetTaskArgs) (*mcp.Call
 	if err != nil {
 		return storeErrorResult("loading task", err), nil
 	}
-	return jsonText(wrapUntrustedTask(task))
+	safe := wrapUntrustedTask(task)
+	return jsonText(taskDetail{Task: *safe, Checklist: checklistForResponse(safe.Checklist)})
 }
 
 // allowedTransitions maps each source status to the set of valid target statuses.

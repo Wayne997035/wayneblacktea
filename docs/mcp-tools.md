@@ -535,6 +535,8 @@ Returns a single task by UUID. Status-agnostic — retrieves pending, in_progres
 
 `task_id` (UUID, or an 8+ char unique prefix of one) required.
 
+`checklist` is a JSON array of item objects (`id`, `title`, `done`, `created_at` and the optional item fields); a task with no items, or a stored value that is not an array, gives `[]`.
+
 ### `set_task_status`
 
 Transitions a task to a new status, including reopen (completed/cancelled → pending/in_progress). Same-to-same status is an idempotent no-op. Allowed transitions: pending↔in_progress, pending→completed/cancelled, in_progress→completed/cancelled, completed/cancelled→pending/in_progress/completed/cancelled. IMPORTANT: this tool MUST NOT call `record_outcome` or `evaluate_outcome` — outcome recording stays exclusively in those tools. Reopen→re-complete records no outcome.
