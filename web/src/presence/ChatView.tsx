@@ -15,6 +15,8 @@ import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } fro
 import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
 import type { ResetCause, ServerFrame, WebSocketCtor } from './useControlChannel'
+import { useVoiceChat, type VoiceChat } from '../voice/useVoiceChat'
+import { VoiceBar, VoiceButton } from '../voice/VoiceControls'
 
 // [F1209-34] Presence chat page. TASTE-DEFERRED: layout/colors use existing theme vars.
 // The transcript lives in component state. A reload or a dropped line resumes the
@@ -109,6 +111,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const stoppedRef = useRef<(number | string)[]>([])
   const hasContentRef = useRef(false)
   const runningRef = useRef(false)
+  // [F1224-514] onFrame and onReset are declared before the voice hook
+  const voiceRef = useRef<Pick<VoiceChat, 'read' | 'hush'> | null>(null)
   const refreshToday = useRefreshToday()
   const refreshApprovals = useRefreshApprovals()
   const { data: approvals } = useApprovals()
@@ -144,6 +148,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       if (cause === 'requested') setRestoreFailed(false)
       else if (cause === 'not_restored' || hasContentRef.current) setRestoreFailed(true)
       clearTranscript()
+      // [F1224-515] whatever was being read belongs to the old conversation
+      voiceRef.current?.hush()
     },
     [clearTranscript],
   )
@@ -208,6 +214,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       pendingRef.current = null
       setRunning(false)
       setStep(null)
+    }
+    // [F1224-514] one place for first answers and re-answers
+    if (status === 'completed') {
+      voiceRef.current?.read(asString(payload.text), payload.finish_reason === 'approval_required')
     }
     // [F1224-362] [F1224-363] a re-answer changes its own bubble and never adds one
     if (retried) {
@@ -316,6 +326,14 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     if (canSend && sendText(draft)) setDraft('')
   }
 
+  // [F1224-510]
+  // [F1224-513] speech that could not be sent is added to the draft, never over it
+  const keepText = (text: string) => setDraft((prev) => (prev.trim() === '' ? text : `${prev}\n${text}`))
+  const voice = useVoiceChat({ channelOpen: status === 'open', running, sendText, keepText })
+  useEffect(() => {
+    voiceRef.current = voice
+  })
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
@@ -337,10 +355,21 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
             ? 'RECONNECTING'
             : awaitingApproval
             ? 'WAITING_APPROVAL'
-            : serverState
+            : // [F1224-518] only this last step knows about voice
+              running
+              ? serverState
+              : voice.speaking
+                ? 'SPEAKING'
+                : voice.track !== null && serverState === 'READY'
+                  ? 'LISTENING'
+                  : serverState
 
   return (
-    <div className="flex flex-col gap-4 max-w-3xl" style={{ color: 'var(--color-text-primary)' }}>
+    // [F1224-511] room under the page, so the floating bar covers no button at the bottom
+    <div
+      className="flex flex-col gap-4 max-w-3xl"
+      style={{ color: 'var(--color-text-primary)', ...(voice.listening ? { paddingBottom: 128 } : {}) }}
+    >
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">{t('presence.title')}</h1>
         <div className="flex items-center justify-end gap-3 flex-wrap">
@@ -465,6 +494,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           className="flex-1 rounded-md px-3 py-2 text-sm"
           style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
         />
+        <VoiceButton voice={voice} channelOpen={status === 'open'} />
         <ComposerAction
           canSend={canSend}
           onSend={submit}
@@ -472,6 +502,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           onStop={stop}
         />
       </div>
+      <VoiceBar voice={voice} />
       <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
         {t('presence.reloadHint')}
       </p>

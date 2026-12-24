@@ -904,6 +904,10 @@
     "stop": "Stop listening",
     "listening": "Microphone is on",
     "permissionDenied": "The microphone is blocked. Allow it in your browser settings and try again.",
-    "failed": "That did not come through. Please say it again."
+    "failed": "That did not come through. Please say it again.",
+    "noVoice": "This device has no voice for this language. Replies are shown as text only.",
+    "speakFailed": "This reply could not be read aloud. Please read it instead.",
+    "hearing": "Hearing you…",
+    "micOff": "The microphone is off. Press the button to try again."
   }
 }

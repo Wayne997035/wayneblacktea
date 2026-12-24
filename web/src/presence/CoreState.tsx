@@ -20,12 +20,14 @@ export type VisualState =
 
 type RenderedVisual = VisualState | 'UNKNOWN'
 
-// The single presence-state -> visual table. LISTENING / OBSERVING are VisualState
-// members owned by later slices and deliberately NOT keys here; anything outside
-// the table renders UNKNOWN, never READY.
+// The single presence-state -> visual table. OBSERVING is a VisualState member
+// owned by a later slice and deliberately NOT a key here; anything outside the
+// table renders UNKNOWN, never READY. [F1224-518] LISTENING is set by the chat
+// page while the microphone is open, not sent by the server.
 // eslint-disable-next-line react-refresh/only-export-components -- dispatch F1209-35 requires the single table to be exported from CoreState.tsx; it is a constant, not a component, so HMR impact is dev-only.
 export const presenceStateToVisual: Record<string, VisualState> = {
   READY: 'READY',
+  LISTENING: 'LISTENING',
   REASONING: 'REASONING',
   ACTING: 'ACTING',
   VERIFYING: 'VERIFYING',
