@@ -591,7 +591,7 @@ func (s stubWatchdogSession) HandoffsSince(context.Context, time.Time, int) ([]d
 // targeted (recallEpisodic, tools_procedural.go), and reachable by any
 // caller of analyze_agent_behavior. It now goes through
 // safeSessionHandoff.hardenedIntent(), so a forged closing marker in Intent
-// must come back replaced with boundaryMarkerPlaceholder, wrapped in exactly
+// must come back replaced with safetext.BoundaryMarkerPlaceholder, wrapped in exactly
 // one real STORED CONTEXT fence.
 func TestDetectStaleHandoffs_NeutralizesForgedMarkers(t *testing.T) {
 	t.Parallel()
@@ -637,7 +637,7 @@ func TestDetectStaleHandoffs_NeutralizesForgedMarkers(t *testing.T) {
 		t.Fatalf("finding detail is not valid JSON: %v — got: %s", err, detail)
 	}
 	if got, _ := decoded["stored_data_notice"].(string); got != safetext.StoredDataNotice {
-		t.Errorf("finding detail stored_data_notice = %q, want the real storedDataNotice text", got)
+		t.Errorf("finding detail stored_data_notice = %q, want the real safetext.StoredDataNotice text", got)
 	}
 }
 

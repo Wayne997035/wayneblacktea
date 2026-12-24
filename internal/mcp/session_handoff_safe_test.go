@@ -88,7 +88,7 @@ func TestSafeSessionHandoff_MarshalJSON_ProducesHardenedView(t *testing.T) {
 // accessors return the unmodified underlying text (they exist specifically
 // for internal, non-serializing comparisons — recallEpisodic's substring
 // match — where hardening would corrupt the comparison itself, e.g. a
-// forged-marker payload replaced with boundaryMarkerPlaceholder would no
+// forged-marker payload replaced with safetext.BoundaryMarkerPlaceholder would no
 // longer contain the original query substring).
 func TestSafeSessionHandoff_RawAccessors_ReturnUnhardenedText(t *testing.T) {
 	t.Parallel()
@@ -157,14 +157,14 @@ func TestSafeSessionHandoff_HardenedIntent_MatchesFullViewIntentField(t *testing
 }
 
 // TestSafeSessionHandoff_NeutralizesForgedStoredDataNotice pins round-4 PR
-// #158 security review m-3-2: storedDataNotice used to be absent from
-// boundaryMarkers() (boundary_markers.go), so a forged copy of the exact
+// #158 security review m-3-2: safetext.StoredDataNotice used to be absent from
+// safetext.BoundaryMarkers() (boundary_markers.go), so a forged copy of the exact
 // notice sentence planted in a next_actions field (title/command/expected —
 // which only go through clipSafe, not a per-field fence) survived verbatim
 // alongside the real notice. A reader had no way to tell the forged copy
-// from the authoritative one. Fixed by registering storedDataNotice in
-// boundaryMarkers(); this pins that the forged copy is now replaced with
-// boundaryMarkerPlaceholder, leaving exactly one real occurrence.
+// from the authoritative one. Fixed by registering safetext.StoredDataNotice in
+// safetext.BoundaryMarkers(); this pins that the forged copy is now replaced with
+// safetext.BoundaryMarkerPlaceholder, leaving exactly one real occurrence.
 func TestSafeSessionHandoff_NeutralizesForgedStoredDataNotice(t *testing.T) {
 	t.Parallel()
 	nextActions, err := json.Marshal([]map[string]any{

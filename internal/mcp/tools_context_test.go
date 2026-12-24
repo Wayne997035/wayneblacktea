@@ -790,7 +790,7 @@ func TestHandleGetTodayContext_NoStoredFreeTextForHandoff(t *testing.T) {
 
 // TestHandleGetTodayContext_NeutralisesMarkersInRowFields covers the fields
 // that are neutralised but deliberately NOT individually fenced (see
-// storedDataNotice): a forged marker in any of them must not survive, because
+// safetext.StoredDataNotice): a forged marker in any of them must not survive, because
 // it could otherwise fake a closing boundary for the fenced handoff fields
 // rendered in the same response.
 func TestHandleGetTodayContext_NeutralisesMarkersInRowFields(t *testing.T) {
@@ -1126,7 +1126,7 @@ func TestHandleGetTodayContext_RepoNameCapped(t *testing.T) {
 	}
 
 	n := utf8.RuneCountInString(parsed.PendingHandoff.RepoName)
-	want := handoffResourceRepoNameMaxRunes + 1 // cap + clipMarker
+	want := handoffResourceRepoNameMaxRunes + 1 // cap + safetext.ClipMarker
 	if n != want {
 		t.Errorf("repo_name = %d runes, want %d (cap + clip marker) — the 200,000-rune PoC payload "+
 			"must be capped, not returned verbatim", n, want)

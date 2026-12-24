@@ -6,7 +6,7 @@ The MCP server (`wbt mcp` stdio, or the HTTP transport at `/mcp`) connects Claud
 
 ## Tool-list visibility (progressive disclosure)
 
-`tools/list` advertises only a 17-tool **core set** (17 456 serialized bytes, ~5 300 tokens,
+`tools/list` advertises only a 17-tool **core set** (18 124 serialized bytes, ~5 500 tokens,
 budgeted by `TestCoreToolSet_SerializedBytesWithinBudget`); the other 75 tools are revealed
 on demand by `expand_tools`.
 

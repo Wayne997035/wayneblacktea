@@ -320,7 +320,7 @@ func (s *Server) handleResourceDashboardUpcoming(
 // toResourceUpcomingItems converts a db.Task slice to resource-friendly items.
 // Title goes through clipSafe (bound + boundary-marker-neutralise) — U13 —
 // the same treatment get_upcoming_work's renderUpcomingBuckets (tools_gtd.go)
-// already applies to the identical underlying data via neutralizeBoundaryMarkers;
+// already applies to the identical underlying data via safetext.NeutralizeBoundaryMarkers;
 // this resource reads the exact same stored, attacker-influenced field.
 //
 // [F160-03] Guarantees a non-nil return, same contract as wrapUntrustedGoals

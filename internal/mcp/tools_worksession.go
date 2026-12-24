@@ -963,7 +963,7 @@ type workSessionTrace struct {
 // array (LLM-controlled free text, redacted/capped but not otherwise
 // sanitised) cannot be mistaken for
 // instructions when this trace is read back into an LLM context. One instance
-// of the package-wide fence pattern registered in boundary_markers.go.
+// of the fence pattern registered in internal/safetext/boundary_markers.go.
 const (
 	evidenceOutputExcerptBoundaryStart = safetext.EvidenceOutputExcerptMarkerStart + "\n"
 	evidenceOutputExcerptBoundaryEnd   = "\n" + safetext.EvidenceOutputExcerptMarkerEnd
@@ -1003,7 +1003,7 @@ const (
 
 // The neutralisation these fields rely on — replacing ANY marker text in the
 // package-wide set, not just the pair belonging to the field being processed —
-// lives in boundary_markers.go as neutralizeBoundaryMarkers. It is shared
+// is safetext.NeutralizeBoundaryMarkers. It is shared
 // because get_work_session_trace renders session and evidence together in one
 // response: a payload placed in, say, verification_output_excerpt that forges
 // a SESSION SUMMARY or EVIDENCE OUTPUT marker would otherwise survive and
@@ -1013,7 +1013,7 @@ const (
 
 // wrapUntrustedOutputExcerpts returns a copy of items with each evidence
 // row's free-text fields neutralised against forged boundary markers (see
-// neutralizeBoundaryMarkers):
+// safetext.NeutralizeBoundaryMarkers):
 //   - OutputExcerpt (multi-line, the strongest injection surface) is
 //     neutralised AND wrapped in the untrusted-content boundary markers
 //     above, same as before.
@@ -1052,7 +1052,7 @@ func wrapUntrustedOutputExcerpts(items []worksession.Evidence) []worksession.Evi
 }
 
 // wrapUntrustedVerificationOutputExcerpt returns a copy of sess with
-// VerificationOutputExcerpt neutralised (see neutralizeBoundaryMarkers)
+// VerificationOutputExcerpt neutralised (see safetext.NeutralizeBoundaryMarkers)
 // and wrapped in the VERIFICATION OUTPUT boundary markers above — the
 // session-level sibling of wrapUntrustedOutputExcerpts. The original sess is
 // left untouched (matches wrapUntrustedOutputExcerpts' copy-not-mutate
@@ -1070,7 +1070,7 @@ func wrapUntrustedVerificationOutputExcerpt(sess *worksession.Session) *worksess
 }
 
 // wrapUntrustedFinalSummary returns a copy of sess with FinalSummary
-// neutralised (see neutralizeBoundaryMarkers) and wrapped in the
+// neutralised (see safetext.NeutralizeBoundaryMarkers) and wrapped in the
 // SESSION SUMMARY boundary markers above — the finish_work-summary sibling
 // of wrapUntrustedVerificationOutputExcerpt. finish_work's summary argument
 // is LLM-controlled free text (up to 5000 bytes) with no CheckControlChars
@@ -1095,7 +1095,7 @@ func wrapUntrustedFinalSummary(sess *worksession.Session) *worksession.Session {
 // neutralizeSessionMetadataFields returns a copy of sess with every
 // remaining free-text Session string field — Title, Goal, RepoName,
 // VerificationCommand, BranchName — neutralised against forged boundary
-// markers (see neutralizeBoundaryMarkers) but intentionally NOT
+// markers (see safetext.NeutralizeBoundaryMarkers) but intentionally NOT
 // wrapped in a boundary fence, unlike FinalSummary / VerificationOutputExcerpt
 // / evidence.OutputExcerpt above.
 //

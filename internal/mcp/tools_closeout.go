@@ -23,7 +23,7 @@ type closeoutReport struct {
 	// HandoffSummaryNotice is set alongside HandoffSummary (never on its
 	// own) — round-4 PR #158 security review s-3-1: mark_next_action_done,
 	// the handoff resource, and recall's episodic branch all carry
-	// storedDataNotice in the same payload as their fenced handoff text,
+	// safetext.StoredDataNotice in the same payload as their fenced handoff text,
 	// but closeout_session_check and analyze_agent_behavior's stale_handoff
 	// detection (tools_watchdog.go) used to carry only the fence with no
 	// notice — the same stored data got two different treatments depending

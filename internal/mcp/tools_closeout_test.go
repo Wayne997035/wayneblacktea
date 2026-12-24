@@ -345,7 +345,7 @@ func TestCloseoutSessionCheck_NoHandoff(t *testing.T) {
 // length but does NOT neutralise forged boundary-marker text (plain
 // printable ASCII, nothing sanitize.Notes rejects). It now goes through
 // safeSessionHandoff.hardenedIntent(), so a forged closing marker in Intent
-// must come back replaced with boundaryMarkerPlaceholder, wrapped in exactly
+// must come back replaced with safetext.BoundaryMarkerPlaceholder, wrapped in exactly
 // one real STORED CONTEXT fence — not the raw marker text.
 func TestCloseoutSessionCheck_HandoffSummaryNeutralizesForgedMarkers(t *testing.T) {
 	t.Parallel()
@@ -376,7 +376,7 @@ func TestCloseoutSessionCheck_HandoffSummaryNeutralizesForgedMarkers(t *testing.
 	// recall, and now analyze_agent_behavior's stale_handoff finding) carry
 	// alongside their fenced handoff text — not just the fence on its own.
 	if report.HandoffSummaryNotice != safetext.StoredDataNotice {
-		t.Errorf("HandoffSummaryNotice = %q, want the real storedDataNotice text", report.HandoffSummaryNotice)
+		t.Errorf("HandoffSummaryNotice = %q, want the real safetext.StoredDataNotice text", report.HandoffSummaryNotice)
 	}
 }
 

@@ -121,7 +121,7 @@ func TestHandleMarkNextActionDone_NeutralizesForgedEndMarkers(t *testing.T) {
 	// closing fence clipAndFenceStoredContext wraps around Intent
 	// (buildHardenedHandoffView). Every occurrence smuggled in through
 	// title/command/expected must have been replaced with
-	// boundaryMarkerPlaceholder.
+	// safetext.BoundaryMarkerPlaceholder.
 	const legitimateFenceCount = 1 // Intent's own closing fence
 	if n := strings.Count(text, safetext.StoredContextMarkerEnd); n != legitimateFenceCount {
 		t.Errorf("response contains %d raw occurrences of the end-marker text, want exactly %d "+

@@ -1703,7 +1703,7 @@ func TestNeutralizeBoundaryMarkers(t *testing.T) {
 		{
 			// Security round3 F1: verification_output_excerpt is wrapped in a
 			// DIFFERENT fence label ("VERIFICATION OUTPUT") than evidence's
-			// "EVIDENCE OUTPUT", but neutralizeBoundaryMarkers must
+			// "EVIDENCE OUTPUT", but safetext.NeutralizeBoundaryMarkers must
 			// strip BOTH marker pairs from every field it processes — since
 			// session and evidence render in the same trace response, a
 			// forged EVIDENCE marker planted inside verification_output_excerpt
@@ -1720,7 +1720,7 @@ func TestNeutralizeBoundaryMarkers(t *testing.T) {
 		},
 		{
 			// Security round4: session summary is the newest fence label —
-			// neutralizeBoundaryMarkers' target set must include it
+			// safetext.NeutralizeBoundaryMarkers' target set must include it
 			// too, for the same cross-field reason evidence/verification
 			// markers are both neutralised regardless of which field they
 			// appear in (see the test case above).
@@ -1738,7 +1738,7 @@ func TestNeutralizeBoundaryMarkers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := safetext.NeutralizeBoundaryMarkers(tt.input)
 			if got != tt.want {
-				t.Errorf("neutralizeBoundaryMarkers(%q) = %q, want %q", tt.input, got, tt.want)
+				t.Errorf("safetext.NeutralizeBoundaryMarkers(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}

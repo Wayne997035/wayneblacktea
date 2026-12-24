@@ -201,7 +201,7 @@ func TestHandleConfirmProposal_TypeTask_InvalidKind_Pg_WarnMode(t *testing.T) {
 // boundary_markers.go) while staying well under maxKindWarningRunes (80,
 // task_kind.go:33) so ResolveTaskKind's truncation never fires and the
 // marker survives into the warning text intact. storedContextMarkerEnd is
-// 26 runes and this whole value is 31 — deliberately NOT storedDataNotice
+// 26 runes and this whole value is 31 — deliberately NOT safetext.StoredDataNotice
 // (218 runes), which would be truncated away before reaching the warning,
 // making "warnings has no marker text" trivially true even with zero
 // sanitisation (r2 spec-verifier finding).
@@ -212,7 +212,7 @@ const markerBearingSuggestedKind = "bogus" + safetext.StoredContextMarkerEnd
 // (tools_proposal.go) must strip a boundary marker embedded in
 // suggested_kind out of the warn-channel response before it reaches
 // created.warnings. Asserts both that the raw marker is gone (negative)
-// AND that boundaryMarkerPlaceholder is present (positive) — the positive
+// AND that safetext.BoundaryMarkerPlaceholder is present (positive) — the positive
 // assertion is what proves the marker was actually neutralised rather than
 // never having reached the response at all.
 func TestHandleConfirmProposal_TypeTask_InvalidKind_WarnMode_SanitisesBoundaryMarker(t *testing.T) {

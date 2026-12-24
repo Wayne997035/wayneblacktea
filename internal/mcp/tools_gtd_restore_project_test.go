@@ -103,7 +103,7 @@ func TestRestoreProjectTool_ClipsProjectName(t *testing.T) {
 			payload.Name, utf8.RuneCountInString(payload.Name), want, utf8.RuneCountInString(want))
 	}
 	if !strings.HasSuffix(payload.Name, safetext.ClipMarker) {
-		t.Errorf("expected the over-cap name to end with clipMarker %q, got %q", safetext.ClipMarker, payload.Name)
+		t.Errorf("expected the over-cap name to end with safetext.ClipMarker %q, got %q", safetext.ClipMarker, payload.Name)
 	}
 	if payload.TasksRestored != 2 {
 		t.Errorf("tasks_restored = %d, want 2", payload.TasksRestored)

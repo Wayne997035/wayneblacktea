@@ -197,12 +197,12 @@ func TestListProjects_DescriptionTruncatedFlag(t *testing.T) {
 		if !p.DescriptionTruncated {
 			t.Error("description_truncated = false for a 1,000-rune description against a 500-rune list cap")
 		}
-		// +1: clipRunes (tools_context.go) appends a single-rune clipMarker
+		// +1: clipRunes (tools_context.go) appends a single-rune safetext.ClipMarker
 		// ("…") when it truncates, so a clipped field's rune count is
 		// maxRunes+1, not maxRunes — same convention every other
 		// clipSafe'd field in this codebase follows.
 		if runes := utf8.RuneCountInString(p.Description); runes > listDescriptionMaxRunes+1 {
-			t.Errorf("description is %d runes, want at most %d (%d cap + clipMarker)", runes, listDescriptionMaxRunes+1, listDescriptionMaxRunes)
+			t.Errorf("description is %d runes, want at most %d (%d cap + safetext.ClipMarker)", runes, listDescriptionMaxRunes+1, listDescriptionMaxRunes)
 		}
 	}
 	if !found {
@@ -518,9 +518,9 @@ func TestListGoals_DescriptionTruncatedFlag(t *testing.T) {
 			t.Error("description_truncated = false for a 1,000-rune description against a 500-rune list cap")
 		}
 		// +1: see TestListProjects_DescriptionTruncatedFlag's comment above —
-		// clipRunes appends a single-rune clipMarker on truncation.
+		// clipRunes appends a single-rune safetext.ClipMarker on truncation.
 		if runes := utf8.RuneCountInString(g.Description); runes > listDescriptionMaxRunes+1 {
-			t.Errorf("description is %d runes, want at most %d (%d cap + clipMarker)", runes, listDescriptionMaxRunes+1, listDescriptionMaxRunes)
+			t.Errorf("description is %d runes, want at most %d (%d cap + safetext.ClipMarker)", runes, listDescriptionMaxRunes+1, listDescriptionMaxRunes)
 		}
 	}
 	if !found {

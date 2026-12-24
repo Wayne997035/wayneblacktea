@@ -203,7 +203,7 @@ func TestF170_12_ReconcileTrackedSessionCannotSpendUntrackedToken(t *testing.T) 
 }
 
 // TestF170_12_NeutralizeBoundaryMarkersStillGuardsHeadRef pins that the third
-// defence in this handler — neutralizeBoundaryMarkers on PRHeadRef in
+// defence in this handler — safetext.NeutralizeBoundaryMarkers on PRHeadRef in
 // reconcileMatchesOut/reconcileAmbiguousOut — is STILL THERE after the
 // session binding landed.
 //
@@ -236,7 +236,7 @@ func TestF170_12_NeutralizeBoundaryMarkersStillGuardsHeadRef(t *testing.T) {
 	}
 	if strings.Contains(body, safetext.StoredContextMarkerEnd) {
 		t.Errorf("forged boundary marker survived in the reconcile preview response — "+
-			"neutralizeBoundaryMarkers was removed from reconcileMatchesOut/reconcileAmbiguousOut:\n%s",
+			"safetext.NeutralizeBoundaryMarkers was removed from reconcileMatchesOut/reconcileAmbiguousOut:\n%s",
 			body)
 	}
 }

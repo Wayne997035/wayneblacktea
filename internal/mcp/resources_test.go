@@ -321,7 +321,7 @@ func TestF160_03_DashboardUpcomingEmptyGroupsWireShapeIsEmptyArray(t *testing.T)
 // toResourceUpcomingItems copied Task.Title into the resource item verbatim,
 // so a forged marker in a task title due today reached the client
 // unneutralised. get_upcoming_work (tools_gtd.go's renderUpcomingBuckets)
-// already neutralises the identical field via neutralizeBoundaryMarkers —
+// already neutralises the identical field via safetext.NeutralizeBoundaryMarkers —
 // the positive control this test's own doc comment on toResourceUpcomingItems
 // cites; this resource now applies the equivalent clipSafe treatment.
 func TestResourceDashboardUpcoming_NeutralizesForgedMarker(t *testing.T) {
@@ -865,7 +865,7 @@ func TestResourceHandoffLatest_SummaryReadTimeCapEnforced(t *testing.T) {
 //
 // MUTATION (manually verified, not shipped as code): reverting
 // handoffResourceIntentMaxRunes to a literal 2000 makes this test fail —
-// the 2339-char intent comes back missing its tail and carrying clipMarker.
+// the 2339-char intent comes back missing its tail and carrying safetext.ClipMarker.
 func TestResourceHandoffLatest_IntentNeverTruncatesLegitValue(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
@@ -1005,7 +1005,7 @@ func TestResourceHandoffLatest_RepoNameCapEnforced(t *testing.T) {
 	parseResourceJSON(t, contents, &got)
 
 	n := utf8.RuneCountInString(got.RepoName)
-	want := handoffResourceRepoNameMaxRunes + 1 // cap + clipMarker
+	want := handoffResourceRepoNameMaxRunes + 1 // cap + safetext.ClipMarker
 	if n != want {
 		t.Errorf("repo_name = %d runes, want %d (cap + clip marker) — the 200,000-rune PoC payload "+
 			"must be capped, not returned verbatim", n, want)
@@ -1019,7 +1019,7 @@ func TestResourceHandoffLatest_RepoNameCapEnforced(t *testing.T) {
 // review): repo_name and next_actions.* are neutralised but not individually
 // fenced, so the payload must carry stored_data_notice as the compensating
 // control — mirrors get_today_context's contract (tools_context.go
-// storedDataNotice doc comment).
+// safetext.StoredDataNotice doc comment).
 func TestResourceHandoffLatest_StoredDataNotice(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
@@ -1261,7 +1261,7 @@ func TestResourceHandoffLatest_NextActionsByteCapCJKWorstCase(t *testing.T) {
 //
 // MUTATION (manually verified, not shipped as code): reverting
 // handoffResourceNextActionFieldMaxRunes to a literal 200 makes this test
-// fail — all three fields come back short and carrying clipMarker.
+// fail — all three fields come back short and carrying safetext.ClipMarker.
 func TestResourceHandoffLatest_NextActionFieldNeverTruncatesLegitValue(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)

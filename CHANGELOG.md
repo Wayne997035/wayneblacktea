@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP integer arguments with a fraction or outside the integer range are now refused with an error instead of being truncated.
 - `POST /api/projects` and `PATCH /api/projects/:id` answer 400 `goal not found` when `goal_id` names no goal. The MCP project tools refuse the same way.
 - `GET /api/proposals` without `type` returns every type; it used to return concepts only.
-- `list_tasks` full rows no longer carry `checklist`; read it with `get_task`.
+- `list_tasks` full rows no longer carry `checklist`; read it with `get_task`, which now returns it as a JSON array instead of a base64 string.
 
 ### Added — wbt-2.0 close-out
 
@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed — wbt-2.0 close-out
 
-- Background classification of MCP activity is capped at 50 calls per UTC day.
+- Background classification is capped at 50 calls per UTC day for MCP activity, and separately at 50 for `POST /api/activity`.
 - The default Groq model has a price, so its spend shows up in the AI cost report.
 - `openai-compatible` API keys are not sent to another origin when the provider redirects.
 - URL redaction covers URLs without a host, spaces after a quote, split schemes and every DSN password spelling.

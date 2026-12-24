@@ -429,7 +429,7 @@ func slimPulledForward(tasks []db.Task) []pulledForwardTask {
 }
 
 type todayContext struct {
-	// StoredDataNotice is always storedDataNotice. It leads the payload so a
+	// StoredDataNotice is always safetext.StoredDataNotice. It leads the payload so a
 	// reader meets it before any stored text.
 	StoredDataNotice string        `json:"stored_data_notice"`
 	Goals            []goalSummary `json:"goals"`
@@ -814,7 +814,7 @@ type repoListItem struct {
 // The flag compares OUTPUT to INPUT rather than measuring the input's rune
 // count against maxRunes. That rune-count check under-reported: a short
 // field carrying a forged boundary marker is rewritten by clipSafe (via
-// neutralizeBoundaryMarkers) even though it was never over the cap, so the
+// safetext.NeutralizeBoundaryMarkers) even though it was never over the cap, so the
 // caller's copy stopped being byte-identical to what is stored while the
 // flag still read false — breaking the "false means you have the whole
 // value" contract this flag exists for. Comparing output to input is a

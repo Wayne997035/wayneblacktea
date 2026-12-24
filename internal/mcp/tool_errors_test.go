@@ -647,7 +647,7 @@ func TestStoreErrorText_TagNoiseChainIsBounded(t *testing.T) {
 
 	if n, want := utf8.RuneCountInString(got), tagNoiseDetailMaxRunes+utf8.RuneCountInString(safetext.ClipMarker); n > want {
 		t.Errorf("storeErrorText returned %d runes for a caller-controlled huge input, "+
-			"want <= %d (tagNoiseDetailMaxRunes + clipMarker)", n, want)
+			"want <= %d (tagNoiseDetailMaxRunes + safetext.ClipMarker)", n, want)
 	}
 }
 
@@ -672,7 +672,7 @@ func TestWithTagNoiseDetail_ChainIsBounded(t *testing.T) {
 	appended := strings.TrimPrefix(got, prefix+"\n")
 	if n, want := utf8.RuneCountInString(appended), tagNoiseDetailMaxRunes+utf8.RuneCountInString(safetext.ClipMarker); n > want {
 		t.Errorf("withTagNoiseDetail appended %d runes for a caller-controlled huge input, "+
-			"want <= %d (tagNoiseDetailMaxRunes + clipMarker)", n, want)
+			"want <= %d (tagNoiseDetailMaxRunes + safetext.ClipMarker)", n, want)
 	}
 }
 

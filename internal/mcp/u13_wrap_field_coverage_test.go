@@ -845,7 +845,7 @@ func TestF160_06_WrapUntrustedFunctionsProtectEveryStringField(t *testing.T) {
 				}
 				if strings.Contains(raw, marker) {
 					t.Errorf("%s.%s: forged boundary marker survived unneutralised into the wrapped "+
-						"output. Either route this field through clipSafe/neutralizeBoundaryMarkers in "+
+						"output. Either route this field through clipSafe/safetext.NeutralizeBoundaryMarkers in "+
 						"the wrap function, or — if it is genuinely never caller-authored free text — "+
 						"add a named exemption with a reason.\n  output: %s", c.typeName, field, raw)
 				}

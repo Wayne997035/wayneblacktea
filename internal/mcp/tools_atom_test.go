@@ -388,7 +388,7 @@ func TestClipSafeSlice_NilInYieldsNilOut(t *testing.T) {
 // a rune boundary (delegates to clipSafe per-element, tools_context.go:200),
 // matching the pre-merge clipSafeSlice's own behaviour-freeze contract —
 // F981-04. "héllo" (5 runes) exceeds maxRunes=3 so clipSafe truncates to its
-// first 3 runes and appends clipMarker (U+2026, tools_context.go:166); "x"
+// first 3 runes and appends safetext.ClipMarker (U+2026, tools_context.go:166); "x"
 // (1 rune) is under the cap and passes through unchanged — this is clipSafe's
 // documented contract, not something this merge changes.
 func TestClipSafeSlice_RuneSafeClip(t *testing.T) {

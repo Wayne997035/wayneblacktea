@@ -115,7 +115,7 @@ type reconcileMCPAmbiguous struct {
 // marker text on its own. PRHeadRef is only screened for control characters
 // there (reconcileMCPHasControlChars) — no newlines, but the marker text
 // itself is single-line, so a caller-supplied head_ref could still smuggle
-// it verbatim. neutralizeBoundaryMarkers here matches the same defence-in-
+// it verbatim. safetext.NeutralizeBoundaryMarkers here matches the same defence-in-
 // depth judgement neutralizeSessionMetadataFields (tools_worksession.go)
 // already applies to its own single-line-enforced fields.
 //

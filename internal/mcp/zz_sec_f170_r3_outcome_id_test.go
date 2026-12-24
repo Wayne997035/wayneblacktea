@@ -116,7 +116,7 @@ func TestF170SECR301_OutcomeIDIsBoundedServerSide(t *testing.T) {
 
 	got := store.lastUpdateFromOutcomeParams.OutcomeID
 
-	// The bound is cap + clipMarker, not cap: clipRunes appends clipMarker when
+	// The bound is cap + safetext.ClipMarker, not cap: clipRunes appends safetext.ClipMarker when
 	// it truncates. Deriving it from the helpers rather than hardcoding 201
 	// keeps this correct if the marker's width ever changes.
 	limit := skillOutcomeIDMaxRunes + utf8.RuneCountInString(safetext.ClipMarker)

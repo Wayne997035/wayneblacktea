@@ -478,7 +478,7 @@ func TestWrapUntrustedArchSnapshot_LegitSHAAndSlugByteForByte(t *testing.T) {
 // designedByteBudget justification (R5 update: maxLastCommitSHAReadRunes
 // grew from 128 to 512 runes, M-R9): two clipped fields (maxSlugLen=128
 // runes + maxLastCommitSHAReadRunes=512 runes, worst case 3 bytes/rune for
-// BMP CJK + 1 clipMarker rune) bound at roughly
+// BMP CJK + 1 safetext.ClipMarker rune) bound at roughly
 // (128*3+3)+(512*3+3)=1926 bytes; this fixture's short ASCII Summary plus
 // its fence adds well under 200 more; JSON structure (field names, quoting,
 // the two other snapshot fields) adds a few hundred more. 3000 bytes no

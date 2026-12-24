@@ -740,7 +740,7 @@ func TestClipRepoListField_OverCapReportsTruncatedTrue(t *testing.T) {
 		t.Errorf("clipRepoListField(%d-rune string, %d): truncated = false, want true",
 			utf8.RuneCountInString(s), repoListShortFieldMaxRunes)
 	}
-	if want := repoListShortFieldMaxRunes + 1; utf8.RuneCountInString(got) != want { // +1 for clipMarker
+	if want := repoListShortFieldMaxRunes + 1; utf8.RuneCountInString(got) != want { // +1 for safetext.ClipMarker
 		t.Errorf("clipRepoListField over cap: got %d runes, want %d (cap + clip marker)",
 			utf8.RuneCountInString(got), want)
 	}
@@ -751,8 +751,8 @@ func TestClipRepoListField_OverCapReportsTruncatedTrue(t *testing.T) {
 // far under the 120-rune cap, so
 // the OLD implementation — which compared utf8.RuneCountInString(s) against
 // maxRunes — reported false for it. But clipSafe still rewrites the forged
-// storedContextMarkerEnd substring inside it into boundaryMarkerPlaceholder
-// via neutralizeBoundaryMarkers, so the value the caller receives is not
+// storedContextMarkerEnd substring inside it into safetext.BoundaryMarkerPlaceholder
+// via safetext.NeutralizeBoundaryMarkers, so the value the caller receives is not
 // byte-identical to what is stored either way. Under-reporting that as
 // "false" told the caller it held the exact stored value when it did not;
 // [F0902-53] chooses to over-report instead.

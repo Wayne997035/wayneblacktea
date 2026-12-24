@@ -159,7 +159,7 @@ func (s *Server) handleMarkNextActionDone(ctx context.Context, req mcp.CallToolR
 // resources.go is out of scope for this change (PR #158 round-2 security
 // review dispatch); every constant and helper called below (clipSafe,
 // clipAndFenceStoredContext, appendNextActionsWithinByteBudget,
-// storedDataNotice, handoffResource*MaxRunes/Bytes) is the existing one that
+// safetext.StoredDataNotice, handoffResource*MaxRunes/Bytes) is the existing one that
 // file already defines, not a newly chosen number.
 //
 // handleMarkNextActionDone is the only caller. Its caller supplies only

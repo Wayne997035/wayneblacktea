@@ -21,13 +21,13 @@ func TestBoundaryMarkers_RegistryIsWellFormed(t *testing.T) {
 	markers := safetext.BoundaryMarkers()
 
 	// Five pairs (evidence, verification, session summary, stored context,
-	// project arch) plus storedDataNotice as a single unpaired entry (round-4
-	// PR #158 security review m-3-2 — boundaryMarkers' doc comment explains
+	// project arch) plus safetext.StoredDataNotice as a single unpaired entry (round-4
+	// PR #158 security review m-3-2 — safetext.BoundaryMarkers' doc comment explains
 	// why the notice itself must be neutralised, not just the fence pairs). A
 	// new fenced field or notice string must land here too.
 	const wantMarkers = 11
 	if len(markers) != wantMarkers {
-		t.Errorf("boundaryMarkers() has %d entries, want %d — a fenced field was added "+
+		t.Errorf("safetext.BoundaryMarkers() has %d entries, want %d — a fenced field was added "+
 			"without registering its markers, so forged copies of them survive",
 			len(markers), wantMarkers)
 	}
@@ -35,11 +35,11 @@ func TestBoundaryMarkers_RegistryIsWellFormed(t *testing.T) {
 	seen := make(map[string]bool, len(markers))
 	for _, m := range markers {
 		if m == "" {
-			t.Error("boundaryMarkers() contains an empty string — it would match everywhere")
+			t.Error("safetext.BoundaryMarkers() contains an empty string — it would match everywhere")
 			continue
 		}
 		if seen[m] {
-			t.Errorf("boundaryMarkers() lists %q twice", m)
+			t.Errorf("safetext.BoundaryMarkers() lists %q twice", m)
 		}
 		seen[m] = true
 	}
@@ -133,7 +133,7 @@ func TestNeutralizeBoundaryMarkers_EdgeCases(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := safetext.NeutralizeBoundaryMarkers(tc.input); got != tc.want {
-				t.Errorf("neutralizeBoundaryMarkers(%q) = %q, want %q", tc.input, got, tc.want)
+				t.Errorf("safetext.NeutralizeBoundaryMarkers(%q) = %q, want %q", tc.input, got, tc.want)
 			}
 		})
 	}

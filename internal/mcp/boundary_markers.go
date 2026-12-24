@@ -88,7 +88,7 @@ func fenceArchSummary(s string) string {
 	return archSnapshotBoundaryStart + neutralized + archSnapshotBoundaryEnd
 }
 
-// neutralizePtr is neutralizeBoundaryMarkers over an optional string pointer;
+// neutralizePtr is safetext.NeutralizeBoundaryMarkers over an optional string pointer;
 // nil becomes "". Moved here from resources.go (U13) so every stored-data
 // reader added under Phase B has a single
 // shared home for this helper instead of each file growing its own
@@ -216,7 +216,7 @@ func neutralizeJSONBlob(raw []byte, maxRunes int) []byte {
 // (tools_worksession.go) — copy the map, transform key AND value, never drop
 // an entry — so the two do not become two different answers to one problem.
 // It differs from that function in ONE respect, on purpose: clipSafe (bounded
-// + neutralised) rather than bare neutralizeBoundaryMarkers. Provenance
+// + neutralised) rather than bare safetext.NeutralizeBoundaryMarkers. Provenance
 // values are short by construction, which is why clipping would have bought
 // nothing there; a metrics_json key is unbounded caller input, and this
 // function's own value path has always been bounded, so leaving the key

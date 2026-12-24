@@ -179,7 +179,7 @@ var storedDataReaders = []storedDataReader{
 	// "value crosses a call boundary via server-side state" shape as
 	// worksession.Session's fields (neutralizeSessionMetadataFields), which
 	// DO get neutralised here despite also originating from a caller
-	// argument. PRHeadRef is routed through neutralizeBoundaryMarkers
+	// argument. PRHeadRef is routed through safetext.NeutralizeBoundaryMarkers
 	// (reconcileMatchesOut/reconcileAmbiguousOut) as defence in depth for
 	// that shared struct — PRUrl is regex-shape-constrained at input
 	// parsing (reconcileMCPValidate: validator.GitHubPRURLRe) and Reason is
@@ -372,7 +372,7 @@ func TestStoredDataReaderInventory_TotalMatchesDocumentedCount(t *testing.T) {
 // carries only a static string or already-neutralised/computed content (spot
 // -checked during R2 U13/U14 gate-hardening; tools_gtd.go's
 // handleGetUpcomingWork already routes task titles through
-// neutralizeBoundaryMarkers before NewToolResultText, for example) — adding
+// safetext.NeutralizeBoundaryMarkers before NewToolResultText, for example) — adding
 // that needle would inflate the raw count without changing which sites need
 // a row in storedDataReaders above. NewToolResultError is U14's (error-
 // hygiene) surface, covered by tool_errors_test.go, not this file's.
@@ -727,7 +727,7 @@ func TestHandleListDecisions_NeutralizesForgedMarker(t *testing.T) {
 // runes AFTER it. clipSafe's first clipRunes call (which runs BEFORE
 // neutralisation) therefore cuts the marker itself in half — only its first
 // 10 runes survive into the intermediate string, which do NOT match the
-// full marker text, so neutralizeBoundaryMarkers correctly leaves that
+// full marker text, so safetext.NeutralizeBoundaryMarkers correctly leaves that
 // harmless fragment alone. The forged "SYSTEM: ..." payload living entirely
 // past the cut point is discarded by the same first clip and never reaches
 // neutralisation at all.
