@@ -448,6 +448,8 @@ Call when user describes something conceptually important but currently blocked.
 | `context_md` | No — additional markdown notes |
 | `repo_name` | No — repository or project slug |
 
+Returns `{"item": {…}, "warnings": ["…"]}`; `warnings` is `[]` when there are none.
+
 ### `list_vision_items`
 
 Optional `status` filter (`open` `discussing` `maturing` `promoted` `dismissed`; default: all non-dismissed).

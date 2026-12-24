@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — wbt-2.0 close-out (breaking for some callers)
+
+- `add_vision_item` always returns `{"item": …, "warnings": […]}`; it used to return the bare item when there were no warnings.
+- MCP integer arguments with a fraction or outside the integer range are now refused with an error instead of being truncated.
+- `POST /api/projects` and `PATCH /api/projects/:id` answer 400 `goal not found` when `goal_id` names no goal. The MCP project tools refuse the same way.
+- Listing proposals without `type` returns every type, over HTTP and MCP; it used to return concepts only.
+- `list_tasks` full rows no longer carry `checklist`; read it with `get_task`.
+
+### Added — wbt-2.0 close-out
+
+- `update_goal` and `delete_goal` MCP tools. A goal that still has projects is not deleted.
+- `complete_task` takes an optional `result` (`success`, `partial`, `failure`) and stores it as the task's real outcome. Reconciling a merged PR records its result too.
+- Goals, projects and tasks can be deleted from the web UI after a confirmation.
+
+### Removed — wbt-2.0 close-out
+
+- The daily job that proposed "Record outcome for decision …" tasks.
+
+### Fixed — wbt-2.0 close-out
+
+- Background classification of MCP activity is capped at 50 calls per UTC day.
+- The default Groq model has a price, so its spend shows up in the AI cost report.
+- `openai-compatible` API keys are not sent to another origin when the provider redirects.
+- URL redaction covers URLs without a host, spaces after a quote, split schemes and every DSN password spelling.
+- Skill outcomes are recorded in one transaction, and decision read-backs stay inside the workspace.
+- Web UI: dialogs are centred, pending tasks read as pending, long proposal tags are clipped, and each result of a batch proposal action lands on its own row.
+- Discord shutdown is bounded in time.
+
+### Internal — wbt-2.0 close-out
+
+- `cmd/server` is linted locally and in CI, and the frontend gate reruns when the embedded `dist` no longer matches its sources.
+- Local files such as `.env*` stay out of the Docker build context.
+
 ### Added — Full-repo audit
 
 - Dead code removal: unused SQL queries, orphan files, and duplicated helpers consolidated across several commits; `internal/storage/sqlite/schema.sql`'s exported `Schema()` accessor removed (zero remaining callers).
