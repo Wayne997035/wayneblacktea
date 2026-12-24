@@ -19,8 +19,15 @@ export interface ServerFrame {
 
 export type WebSocketCtor = new (url: string) => WebSocket
 
+/** Why the transcript on screen no longer belongs to the session. */
+export type ResetCause = 'not_restored' | 'taken_over'
+
 interface UseControlChannelOptions {
   onFrame: (frame: ServerFrame) => void
+  /** [F1224-416] The server is now on another conversation. */
+  onReset?: (cause: ResetCause) => void
+  /** [F1224-416] A socket closed under us: nothing in flight will finish. */
+  onDisconnect?: () => void
   /** Injectable for tests; defaults to the global WebSocket. */
   webSocketCtor?: WebSocketCtor
 }
@@ -92,14 +99,23 @@ function parseFrame(data: unknown): ServerFrame | null {
   return { type: obj.type as ServerFrameType, seq: obj.seq, payload }
 }
 
-export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelOptions): ControlChannel {
+export function useControlChannel({
+  onFrame,
+  onReset,
+  onDisconnect,
+  webSocketCtor,
+}: UseControlChannelOptions): ControlChannel {
   const [status, setStatus] = useState<ChannelStatus>('connecting')
   const socketRef = useRef<WebSocket | null>(null)
   const onFrameRef = useRef(onFrame)
+  const onResetRef = useRef(onReset)
+  const onDisconnectRef = useRef(onDisconnect)
   const ctorRef = useRef(webSocketCtor)
 
   useEffect(() => {
     onFrameRef.current = onFrame
+    onResetRef.current = onReset
+    onDisconnectRef.current = onDisconnect
     ctorRef.current = webSocketCtor
   })
 
@@ -117,6 +133,8 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
     /** The session whose id has been stored, once per conversation. */
     let storedId: string | null = null
     let conflicts = 0
+    /** Set once the 409s ran out, until the new conversation has arrived. */
+    let takingOver = false
 
     const degrade = () => {
       if (!disposed) setStatus('degraded')
@@ -162,6 +180,7 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
       ws.onclose = (ev: CloseEvent) => {
         if (disposed) return
         clearTimeout(stableTimer)
+        onDisconnectRef.current?.()
         if (ev.reason === 'session revoked') {
           degrade()
           // [F1224-284] Ask once: a 401 makes apiFetch show the login page.
@@ -195,6 +214,11 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
             resumeId = null
             // [F1224-414] unless another tab has stored its own id meanwhile
             removeSessionPointerIf(sent)
+            onResetRef.current?.('not_restored')
+          }
+          if (takingOver) {
+            takingOver = false
+            onResetRef.current?.('taken_over')
           }
           openSocket(id)
         })
@@ -205,6 +229,7 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
           if (err instanceof ApiError && err.status === 409 && sent !== undefined) {
             if (++conflicts >= CONFLICT_LIMIT) {
               resumeId = null
+              takingOver = true
               conflicts = 0
             }
             setStatus('reconnecting')
