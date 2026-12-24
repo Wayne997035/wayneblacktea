@@ -202,7 +202,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 				"Supports pagination via limit and offset. "+
 				"Set summary=false to receive full task objects instead of compact summaries "+
 				// [F1210-05]
-				"(description/context clipped to 500 runes, flagged description_truncated/context_truncated; "+
+				"(description/context clipped to 500 runes, flagged description_truncated/context_truncated; no checklist; "+
 				"full text: expand_tools gtd, get_task; NEVER update_task with clipped text). "+
 				"Response also carries a truncated_by_budget flag, independent of has_more: "+
 				"true means this page stopped early due to response size — re-call with a "+
@@ -1108,6 +1108,10 @@ type taskListRow struct {
 	db.Task
 	DescriptionTruncated bool `json:"description_truncated,omitempty"`
 	ContextTruncated     bool `json:"context_truncated,omitempty"`
+	// Checklist shadows db.Task.Checklist and is never assigned: encoding/json
+	// takes the shallower field and omitempty drops the nil pointer, so list
+	// rows carry no checklist key. get_task returns it in full. [F1224-102]
+	Checklist *struct{} `json:"checklist,omitempty"`
 }
 
 // clipTaskListRow clips an already-wrapUntrustedTask'd task's description and
