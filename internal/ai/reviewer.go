@@ -105,9 +105,12 @@ func NewConceptReviewerFromLLM(client llm.JSONClient) *ConceptReviewer {
 
 // ReviewConcepts sends a batch of concepts to the configured provider and
 // returns status recommendations. Batches are capped at reviewerMaxConceptBatch
-// (50) to stay within token limits. On any error the function logs a warn and
-// returns an empty slice — callers must not rely on a non-nil return for
-// partial results.
+// (50) to stay within token limits.
+//
+// A nil result means no review happened: every provider failed or the reply was
+// unusable (logged as a warn, except when there are no providers), and also
+// when concepts is empty. A non-nil empty slice means the review happened and
+// there is nothing to change.
 func (r *ConceptReviewer) ReviewConcepts(ctx context.Context, concepts []ReviewInput) []ReviewResult {
 	if len(concepts) == 0 {
 		return nil
