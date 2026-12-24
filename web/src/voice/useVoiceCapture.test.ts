@@ -39,6 +39,7 @@ class FakeRecorder {
   state: RecordingState = 'inactive'
   ondataavailable: ((event: { data: Blob }) => void) | null = null
   onstop: (() => void) | null = null
+  onerror: (() => void) | null = null
   readonly id: number
   readonly options: MediaRecorderOptions
 
@@ -262,13 +263,13 @@ describe('useVoiceCapture', () => {
   })
 
   // [F1224-470]
-  it('permission denied', async () => {
+  it.each(['NotAllowedError', 'SecurityError'])('permission denied: %s', async (refusal) => {
     const voice = await setup()
     const asked = holdPermission(voice.getUserMedia)
 
     await voice.start()
     expect(voice.result.current.listening).toBe(true)
-    await act(async () => asked[0].deny('NotAllowedError'))
+    await act(async () => asked[0].deny(refusal))
     expect(voice.result.current).toMatchObject({
       listening: false,
       track: null,
@@ -597,6 +598,24 @@ describe('useVoiceCapture', () => {
     expect(voice.streams[0].track.stop).toHaveBeenCalled()
     expect(voice.result.current).toMatchObject({ listening: false, track: null, error: 'failed' })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // [F1224-469] a broken recorder must not leave the lamp on while words are lost
+  it('stops everything when the recorder fails', async () => {
+    const voice = await setup()
+    await voice.start()
+    await speak(1000)
+    act(() => recorders[0].onerror?.())
+    await quiet(1600)
+    expect(voice.streams[0].track.stop).toHaveBeenCalled()
+    expect(voice.result.current).toMatchObject({ listening: false, track: null, error: 'failed' })
+    expect(transcribe).not.toHaveBeenCalled()
+
+    // a late error from a recorder of that round leaves the next round alone
+    await voice.start()
+    act(() => recorders[0].onerror?.())
+    expect(voice.streams[1].track.stop).not.toHaveBeenCalled()
+    expect(voice.result.current).toMatchObject({ listening: true, error: null })
   })
 
   // [F1224-469]

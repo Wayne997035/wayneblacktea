@@ -134,6 +134,10 @@ function listen(stream: MediaStream, browser: VoiceBrowser, events: RoundEvents)
       const recorder = new Recorder(stream, { mimeType, audioBitsPerSecond: AUDIO_BITS_PER_SECOND })
       const chunks: Blob[] = []
       recorder.ondataavailable = (event) => chunks.push(event.data)
+      // [F1224-469] better to stop and say so than to lose what is being said
+      recorder.onerror = () => {
+        if (!over) events.fail()
+      }
       recorder.start()
       current = { recorder, chunks, openedAt: performance.now() }
     }
