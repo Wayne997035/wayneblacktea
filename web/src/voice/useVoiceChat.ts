@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { createSpeaker } from './speaker'
 import { useVoiceCapture } from './useVoiceCapture'
@@ -9,10 +9,12 @@ interface UseVoiceChatOptions {
   sendText: (text: string) => boolean
   /** Keeps what could not be sent. */
   keepText: (text: string) => void
+  /** An answer is being waited for. */
+  running: boolean
 }
 
 // Voice on the chat page: voice mode is simply "capture is listening".
-export function useVoiceChat({ channelOpen, sendText, keepText }: UseVoiceChatOptions) {
+export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVoiceChatOptions) {
   const { t, i18n } = useTranslation()
   const zh = i18n.language.startsWith('zh')
   // one speaker per visit to the page
@@ -29,10 +31,25 @@ export function useVoiceChat({ channelOpen, sendText, keepText }: UseVoiceChatOp
     onSpeechStart: () => {},
   })
 
+  // [F1224-515] The next question, typed, spoken or asked again, ends the reading.
+  // Capture ending by itself does not.
+  useEffect(() => {
+    if (running) speaker.stop()
+  }, [running, speaker])
+  // [F1224-515] leaving the page
+  useEffect(() => () => speaker.stop(), [speaker])
+  // [F1224-515] closing it: a browser may go on reading after the page is gone
+  useEffect(() => {
+    window.addEventListener('pagehide', speaker.stop)
+    return () => window.removeEventListener('pagehide', speaker.stop)
+  }, [speaker])
+
   // [F1224-510]
   const toggle = () => {
-    if (capture.listening) capture.stop()
-    else {
+    if (capture.listening) {
+      capture.stop()
+      speaker.stop()
+    } else {
       // [F1224-514] first, and inside the press: some browsers only unlock sound then
       speaker.prime()
       capture.start()
@@ -41,6 +58,8 @@ export function useVoiceChat({ channelOpen, sendText, keepText }: UseVoiceChatOp
 
   // [F1224-514] a proposal is read in our own words, never the server's
   const read = (text: string, proposal: boolean) => {
+    // [F1224-515] only answers that arrive while voice mode is on
+    if (!capture.listening) return
     void speaker.speak(proposal ? t('approvals.chatProposed') : text, zh ? 'zh-TW' : 'en-US')
   }
 
@@ -51,6 +70,7 @@ export function useVoiceChat({ channelOpen, sendText, keepText }: UseVoiceChatOp
     error: capture.error,
     toggle,
     read,
+    hush: speaker.stop,
   }
 }
 

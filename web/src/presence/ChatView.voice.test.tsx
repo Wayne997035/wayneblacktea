@@ -22,6 +22,8 @@ import { apiFetch } from '../lib/api'
 const ctor = FakeWebSocket as unknown as WebSocketCtor
 const emptyBlock = { items: [], total: 0, truncated: false }
 
+const THREE = '第一句。第二句。第三句。'
+
 let browser: FakeVoiceBrowser
 /** What GET /api/voice answers. */
 let voiceEnabled: () => Promise<unknown>
@@ -379,5 +381,67 @@ describe('ChatView voice', () => {
     await press()
     expect(browser.asked).toHaveLength(1)
     expect(browser.asked[0].map((u) => u.volume)).toEqual([0])
+  })
+
+  // [F1224-515]
+  it('silent when off', async () => {
+    await setup()
+    await exchange()
+    expect(browser.spoken()).toEqual([])
+
+    await press()
+    await press(en.voice.stop)
+    await exchange()
+    expect(browser.spoken()).toEqual([])
+
+    await press()
+    await exchange()
+    expect(browser.spoken()).toEqual(['A1'])
+  })
+
+  // [F1224-515]
+  it('ends speech when the user moves on', async () => {
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    const cases: [string, (unmount: () => void) => void][] = [
+      ['stop listening', () => click(en.voice.stop)],
+      ['next question', () => enter('下一句')],
+      ['ask again', () => click(en.presence.reanswer.button)],
+      ['new conversation', () => click(en.presence.newConversation)],
+      ['unmount', (unmount) => unmount()],
+      ['pagehide', () => act(() => void window.dispatchEvent(new Event('pagehide')))],
+    ]
+    for (const [name, moveOn] of cases) {
+      browser.uttered = []
+      FakeWebSocket.reset()
+      seq = 0
+      localStorage.clear()
+      const view = await setup()
+      await press()
+      await exchange({ text: THREE })
+      expect(browser.spoken(), name).toEqual(['第一句。'])
+
+      const cancels = browser.cancels
+      moveOn(view.unmount)
+      await tick()
+      expect(browser.cancels, name).toBeGreaterThan(cancels)
+      act(() => browser.finishSpeech())
+      expect(browser.spoken(), name).toEqual(['第一句。'])
+      view.unmount()
+    }
+  })
+
+  // [F1224-515]
+  it('keeps speaking when listening ends by itself', async () => {
+    await setup()
+    await press()
+    await exchange({ text: THREE })
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    Reflect.deleteProperty(document, 'visibilityState')
+    await tick()
+    expect(lamps()).toHaveLength(0)
+
+    act(() => browser.finishSpeech())
+    expect(browser.spoken()).toEqual(['第一句。', '第二句。'])
   })
 })

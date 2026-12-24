@@ -99,7 +99,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const hasContentRef = useRef(false)
   const runningRef = useRef(false)
   // [F1224-514] onFrame and onReset are declared before the voice hook
-  const voiceRef = useRef<Pick<VoiceChat, 'read'> | null>(null)
+  const voiceRef = useRef<Pick<VoiceChat, 'read' | 'hush'> | null>(null)
   const refreshToday = useRefreshToday()
   const refreshApprovals = useRefreshApprovals()
   const { data: approvals } = useApprovals()
@@ -134,6 +134,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       if (cause === 'requested') setRestoreFailed(false)
       else if (cause === 'not_restored' || hasContentRef.current) setRestoreFailed(true)
       clearTranscript()
+      // [F1224-515] whatever was being read belongs to the old conversation
+      voiceRef.current?.hush()
     },
     [clearTranscript],
   )
@@ -273,7 +275,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   // [F1224-510]
   // [F1224-513] speech that could not be sent is added to the draft, never over it
   const keepText = (text: string) => setDraft((prev) => (prev.trim() === '' ? text : `${prev}\n${text}`))
-  const voice = useVoiceChat({ channelOpen: status === 'open', sendText, keepText })
+  const voice = useVoiceChat({ channelOpen: status === 'open', running, sendText, keepText })
   useEffect(() => {
     voiceRef.current = voice
   })
