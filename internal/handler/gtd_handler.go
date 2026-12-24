@@ -522,19 +522,23 @@ func (h *GTDHandler) UpdateProject(c echo.Context) error {
 		RepoName:    req.RepoName,
 	})
 	if err != nil {
-		if errors.Is(err, gtd.ErrNotFound) {
-			return c.JSON(http.StatusNotFound, errResp("project not found"))
-		}
-		if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
-			return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
-		}
-		if errors.Is(err, gtd.ErrInvalidRepoName) {
-			return c.JSON(http.StatusBadRequest, errResp(err.Error()))
-		}
-		c.Logger().Errorf("UpdateProject: %v", err)
-		return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
+		return updateProjectError(c, err)
 	}
 	return c.JSON(http.StatusOK, project)
+}
+
+// updateProjectError maps a store error of UpdateProject to its response.
+func updateProjectError(c echo.Context, err error) error {
+	switch {
+	case errors.Is(err, gtd.ErrNotFound):
+		return c.JSON(http.StatusNotFound, errResp("project not found"))
+	case errors.Is(err, gtd.ErrGoalNotFound): // [F1224-156]
+		return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
+	case errors.Is(err, gtd.ErrInvalidRepoName):
+		return c.JSON(http.StatusBadRequest, errResp(err.Error()))
+	}
+	c.Logger().Errorf("UpdateProject: %v", err)
+	return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
 }
 
 type updateTaskRequest struct {

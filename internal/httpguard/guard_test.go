@@ -507,6 +507,9 @@ func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 // [F221-10] testBasicAuth is the Authorization value the redirect tests carry.
 const testBasicAuth = "Basic x"
 
+// testDestPath is where the redirect tests land.
+const testDestPath = "/dest"
+
 // [F221-10] redirectAuthFlow sends a request carrying `Authorization: Basic x`
 // to srvA, which answers 307 to dest(srvB.URL, srvA.URL); it returns the
 // Authorization value the redirect target saw.
@@ -519,13 +522,13 @@ func redirectAuthFlow(t *testing.T, client *http.Client, sameServer bool) string
 	defer srvB.Close()
 	var srvAURL string
 	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/dest" {
+		if r.URL.Path == testDestPath {
 			seen = r.Header.Get("Authorization")
 			return
 		}
 		target := srvB.URL
 		if sameServer {
-			target = srvAURL + "/dest"
+			target = srvAURL + testDestPath
 		}
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 	}))
@@ -595,13 +598,13 @@ func TestStripAuthOnCrossOrigin_RelativeKeepsCrossPortDrops(t *testing.T) {
 			other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { record(r) }))
 			defer other.Close()
 			first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/dest" {
+				if r.URL.Path == testDestPath {
 					record(r)
 					return
 				}
-				location := "/dest"
+				location := testDestPath
 				if tc.crossPort {
-					location = other.URL + "/dest"
+					location = other.URL + testDestPath
 				}
 				w.Header().Set("Location", location)
 				w.WriteHeader(http.StatusTemporaryRedirect)

@@ -1441,6 +1441,52 @@ var (
 	sqliteTaskRestoreInsertQ    = sqliteRestoreInsertSQL("tasks", "task", sqliteTaskRestoreColumns)
 )
 
+// restorableProjectGroup finds the newest deletion group of a project that is
+// still inside the restore window, and the name the project had.
+func (s *GTDStore) restorableProjectGroup(
+	ctx context.Context, tx *sql.Tx, id uuid.UUID,
+) (deletionID, payloadName string, err error) {
+	// [SEC-PR191-01] deleted_at >= retentionCutoff enforces the 30-day
+	// restore window at the lookup itself, not just via the scheduled
+	// pruner (which doesn't run on every process — stdio transport wires
+	// none at all).
+	retentionCutoff := time.Now().UTC().Add(-gtd.DeletionTombstoneRetention).Format(sqliteTimestampLayout)
+	row := tx.QueryRowContext(
+		ctx,
+		`SELECT deletion_id, json_extract(payload,'$.name')
+		   FROM deletion_tombstones
+		  WHERE entity_kind = 'project' AND project_id = ?1
+		    AND (?2 IS NULL OR workspace_id = ?2)
+		    AND deleted_at >= ?3
+		  ORDER BY deleted_at DESC
+		  LIMIT 1`,
+		id.String(), s.db.workspaceArg(), retentionCutoff,
+	)
+	if err := row.Scan(&deletionID, &payloadName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", gtd.ErrNotFound
+		}
+		return "", "", errWrap("RestoreProject find group", err)
+	}
+	return deletionID, payloadName, nil
+}
+
+// clearMissingRestoredGoal drops a restored project's goal_id when that goal is
+// gone: the tombstone may name a goal deleted since. [F1224-157]
+func (s *GTDStore) clearMissingRestoredGoal(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE projects SET goal_id = NULL
+		  WHERE id = ?1 AND goal_id IS NOT NULL
+		    AND NOT EXISTS (SELECT 1 FROM goals g
+		                     WHERE g.id = projects.goal_id AND (?2 IS NULL OR g.workspace_id = ?2))`,
+		id.String(), s.db.workspaceArg(),
+	); err != nil {
+		return errWrap("RestoreProject clear missing goal", err)
+	}
+	return nil
+}
+
 // RestoreProject is the SQLite twin of gtd.Store.RestoreProject — see that
 // method's doc comment for the full design rationale (design 4, decisions
 // 3cc5350f/17a1086b, F191-11). The tombstone group is found by its most
@@ -1458,28 +1504,9 @@ func (s *GTDStore) RestoreProject(ctx context.Context, id uuid.UUID, actor strin
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// [SEC-PR191-01] deleted_at >= retentionCutoff enforces the 30-day
-	// restore window at the lookup itself, not just via the scheduled
-	// pruner (which doesn't run on every process — stdio transport wires
-	// none at all).
-	retentionCutoff := time.Now().UTC().Add(-gtd.DeletionTombstoneRetention).Format(sqliteTimestampLayout)
-	var deletionID, payloadName string
-	row := tx.QueryRowContext(
-		ctx,
-		`SELECT deletion_id, json_extract(payload,'$.name')
-		   FROM deletion_tombstones
-		  WHERE entity_kind = 'project' AND project_id = ?1
-		    AND (?2 IS NULL OR workspace_id = ?2)
-		    AND deleted_at >= ?3
-		  ORDER BY deleted_at DESC
-		  LIMIT 1`,
-		id.String(), s.db.workspaceArg(), retentionCutoff,
-	)
-	if err := row.Scan(&deletionID, &payloadName); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, 0, gtd.ErrNotFound
-		}
-		return nil, 0, errWrap("RestoreProject find group", err)
+	deletionID, payloadName, err := s.restorableProjectGroup(ctx, tx, id)
+	if err != nil {
+		return nil, 0, err
 	}
 
 	// Precheck: an id or name collision is rejected before anything is
@@ -1509,16 +1536,8 @@ func (s *GTDStore) RestoreProject(ctx context.Context, id uuid.UUID, actor strin
 	if err := clearInvalidRestoredRepoNameSQLite(ctx, tx, id); err != nil {
 		return nil, 0, err
 	}
-	// [F1224-157] The tombstone may name a goal deleted since.
-	if _, err := tx.ExecContext(
-		ctx,
-		`UPDATE projects SET goal_id = NULL
-		  WHERE id = ?1 AND goal_id IS NOT NULL
-		    AND NOT EXISTS (SELECT 1 FROM goals g
-		                     WHERE g.id = projects.goal_id AND (?2 IS NULL OR g.workspace_id = ?2))`,
-		id.String(), s.db.workspaceArg(),
-	); err != nil {
-		return nil, 0, errWrap("RestoreProject clear missing goal", err)
+	if err := s.clearMissingRestoredGoal(ctx, tx, id); err != nil {
+		return nil, 0, err
 	}
 
 	//nolint:unqueryvet // sqliteTaskRestoreInsertQ: same rationale as
