@@ -63,7 +63,9 @@ func TestDeleteProjectOrchestration_PGConcurrentMoveInRefused(t *testing.T) {
 		DeleteProjectAdapter: gtd.NewPGDeleteProjectAdapterForTest(store, target.ID),
 		move: func(ctx context.Context) error {
 			moved = true
-			_, err := store.UpdateTask(ctx, mover.ID, gtd.UpdateTaskParams{Project: &gtd.ProjectRef{ID: &target.ID}})
+			// A writer that takes no project lock: the store's own writers
+			// now wait for the delete. [F1224-176]
+			_, err := pool.Exec(ctx, `UPDATE tasks SET project_id=$1 WHERE id=$2`, target.ID, mover.ID)
 			return err
 		},
 	}
@@ -333,7 +335,14 @@ func TestDeleteProjectOrchestration_PGForeignTaskInAndOut(t *testing.T) {
 	movedIn, movedOut := false, false
 	w := &wrapDeleteAdapter{
 		DeleteProjectAdapter: gtd.NewPGDeleteProjectAdapterForTest(store, target),
-		beforeSnapshot:       func() { movedIn = true; moveTask(t, store, f, target) },
+		// The move in takes no project lock; the store's writers now wait for
+		// the delete. [F1224-176]
+		beforeSnapshot: func() {
+			movedIn = true
+			if _, err := pool.Exec(ctx, `UPDATE tasks SET project_id=$1 WHERE id=$2`, target, f); err != nil {
+				t.Fatalf("move task %s in: %v", f, err)
+			}
+		},
 		afterLastTaskCleanup: func() { movedOut = true; moveTask(t, store, f, other) },
 	}
 	n, err := gtd.DeleteProjectOrchestration(ctx, target, testerActor, time.Now().UTC(), preview, w)
@@ -408,7 +417,8 @@ func TestDeleteProjectOrchestration_PGRepeatableReadDefaultPinned(t *testing.T) 
 		DeleteProjectAdapter: gtd.NewPGDeleteProjectAdapterForTest(store, target),
 		move: func(ctx context.Context) error {
 			moved = true
-			_, err := store.UpdateTask(ctx, mover, gtd.UpdateTaskParams{Project: &gtd.ProjectRef{ID: &target}})
+			// Takes no project lock, unlike the store's writers. [F1224-176]
+			_, err := rrPool.Exec(ctx, `UPDATE tasks SET project_id=$1 WHERE id=$2`, target, mover)
 			return err
 		},
 	}

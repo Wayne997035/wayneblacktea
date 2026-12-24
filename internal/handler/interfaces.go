@@ -72,6 +72,13 @@ type gtdStore interface {
 	// passes it through to the checklist methods so they can enforce workspace
 	// isolation without relying on the request (IDOR protection).
 	WorkspaceID() pgtype.UUID
+	// The DELETE endpoints [F1224-170]. There is deliberately no DeleteProject
+	// here: HTTP may only delete a project that has no tasks, which is
+	// DeleteProjectExpecting with the digest of the empty set.
+	GetTaskByID(ctx context.Context, id uuid.UUID) (*db.Task, error)
+	DeleteGoal(ctx context.Context, id uuid.UUID, actor string) error
+	DeleteProjectExpecting(ctx context.Context, id uuid.UUID, actor, expectedTaskSet string) (int, error)
+	DeleteTask(ctx context.Context, id uuid.UUID, actor string) error
 }
 
 // workspaceStore covers the subset of workspace.Store used by the basic

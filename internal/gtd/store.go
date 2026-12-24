@@ -752,10 +752,17 @@ func (s *Store) CreateTask(ctx context.Context, p CreateTaskParams) (*db.Task, e
 	if area == "" {
 		area = "unsorted"
 	}
+	// [F1224-175][F1224-177] The project check is part of the INSERT, and
+	// FOR SHARE makes it wait out a concurrent delete_project (which locks the
+	// project row FOR UPDATE) and then re-read the row.
 	const q = `INSERT INTO tasks
 		(project_id, title, description, status, priority, assignee, due_date, importance, context, kind,
 		 branch_name, pr_url, commit_shas, workspace_id, vision_item_id, area)
-		VALUES ($1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10, $11, '{}', $12, $13, $14)
+		SELECT $1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10, $11, '{}', $12, $13, $14
+		WHERE $1::uuid IS NULL OR EXISTS (
+			SELECT 1 FROM projects
+			WHERE id = $1::uuid AND ($12::uuid IS NULL OR workspace_id = $12::uuid)
+			FOR SHARE)
 		RETURNING id, project_id, title, description, status, priority, assignee,
 		          due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
 		          branch_name, pr_url, commit_shas, vision_item_id, area`
@@ -773,6 +780,9 @@ func (s *Store) CreateTask(ctx context.Context, p CreateTaskParams) (*db.Task, e
 	if !rows.Next() {
 		if rErr := rows.Err(); rErr != nil {
 			return nil, fmt.Errorf("iterating create task (title_len=%d): %w", len(p.Title), rErr) // [F1213-41]
+		}
+		if p.ProjectID != nil {
+			return nil, ErrProjectNotFound // [F1224-175] deleted since the check above
 		}
 		return nil, fmt.Errorf("creating task (title_len=%d): no row returned", len(p.Title)) // [F1213-41]
 	}
@@ -1552,6 +1562,10 @@ func (s *Store) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskParams
 		    updated_at  = NOW()
 		WHERE id = $13
 		  AND ($14::uuid IS NULL OR workspace_id = $14)
+		  AND (NOT $16::boolean OR $17::uuid IS NULL OR EXISTS (
+		      SELECT 1 FROM projects
+		      WHERE id = $17::uuid AND ($14::uuid IS NULL OR workspace_id = $14::uuid)
+		      FOR SHARE)) -- [F1224-176][F1224-177] same guard as CreateTask
 		RETURNING id, project_id, title, description, status, priority, assignee,
 		          due_date, artifact, created_at, updated_at, workspace_id, importance, context, checklist, kind,
 		          branch_name, pr_url, commit_shas, area, completed_at` // [R1-J2]
@@ -1571,7 +1585,16 @@ func (s *Store) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskParams
 		if rErr := rows.Err(); rErr != nil {
 			return nil, fmt.Errorf("iterating update result for task %s: %w", id, rErr)
 		}
-		return nil, ErrNotFound
+		if p.Project == nil || p.Project.ID == nil {
+			return nil, ErrNotFound
+		}
+		// [F1224-176] 0 rows is either the task or the target project gone.
+		// Close first so a tx-backed store has its connection back.
+		rows.Close()
+		if _, err := s.getTaskByID(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, ErrProjectNotFound
 	}
 	var t db.Task
 	if err := rows.Scan(
@@ -2018,7 +2041,24 @@ func (a *pgDeleteProjectAdapter) WorkspacePrecheck(ctx context.Context) (bool, e
 	).Scan(&exists); err != nil {
 		return false, fmt.Errorf("%w", err)
 	}
-	return exists, nil
+	if !exists {
+		return false, nil
+	}
+	// [F1224-175][F1224-176] The task writers check the project FOR SHARE in
+	// the statement that writes, so this lock makes them wait for the delete.
+	// No row means another delete removed the project while this one waited:
+	// still true, so that LockTaskRows' set comparison refuses as before.
+	var locked uuid.UUID
+	err := a.tx.QueryRow(
+		ctx,
+		`SELECT id FROM projects
+		  WHERE id = $1 AND ($2::uuid IS NULL OR workspace_id = $2)
+		    FOR UPDATE`, a.id, a.s.workspaceID,
+	).Scan(&locked)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("%w", err)
+	}
+	return true, nil
 }
 
 // LockTaskRows locks the project's task rows (ORDER BY id before FOR UPDATE)

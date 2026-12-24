@@ -177,6 +177,7 @@ func run() error {
 	api.POST("/tasks", handlers.gtd.CreateTask, mutationRL)
 	api.PATCH("/tasks/:id", handlers.gtd.UpdateTask, mutationRL)
 	api.PATCH("/tasks/:id/complete", handlers.gtd.CompleteTask, mutationRL)
+	registerGTDDeleteRoutes(api, handlers.gtd, mutationRL)
 
 	// reconcile handler wiring (sprint feature/gtd-enforce-server-side GTD-fix 9/12)
 	// Closes the "PR merged but task still pending" gap: Claude posts a list of
@@ -376,6 +377,14 @@ const mcpRateLimit = 120
 // full server.
 func newMCPRateLimiter() echo.MiddlewareFunc {
 	return echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(mcpRateLimit))
+}
+
+// registerGTDDeleteRoutes adds the hard-delete endpoints to the authenticated
+// group. [F1224-174]
+func registerGTDDeleteRoutes(api *echo.Group, h *handler.GTDHandler, mutationRL echo.MiddlewareFunc) {
+	api.DELETE("/goals/:id", h.DeleteGoal, mutationRL)
+	api.DELETE("/projects/:id", h.DeleteProject, mutationRL)
+	api.DELETE("/tasks/:id", h.DeleteTask, mutationRL)
 }
 
 func validateAPIKey(apiKey string) error {
