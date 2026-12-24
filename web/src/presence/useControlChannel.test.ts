@@ -216,6 +216,94 @@ describe('useControlChannel', () => {
     unmount()
   })
 
+  const OTHER = '99999999-2222-4333-8444-555555555555'
+  const emit = (type: string, seq: number, payload: Record<string, unknown> = {}) =>
+    act(() => lastSocket().emit({ type, seq, payload }))
+  /** Holds the line until it counts as stable, drops it and runs to the retry. */
+  async function dropAndRetry() {
+    await tick(10_000)
+    act(() => lastSocket().serverClose())
+    await tick(1000)
+    act(() => lastSocket().open())
+  }
+
+  // [F1224-413]
+  it('stores id only after an accepted run', async () => {
+    vi.useFakeTimers()
+    vi.mocked(apiFetch).mockResolvedValue({ id: STORED })
+    await mount()
+    act(() => lastSocket().open())
+    emit('presence.state', 1, { state: 'READY' })
+    emit('runtime.step', 2, { turn: 1 })
+    emit('runtime.result', 3, { status: 'rejected', error_code: 'busy' })
+    expect(localStorage.getItem(KEY)).toBeNull()
+    await dropAndRetry()
+    expect(posts()[1]).not.toHaveProperty('resume_id')
+    expect(posts()[1]).not.toHaveProperty('last_seq')
+    emit('runtime.result', 4, { status: 'completed' })
+    expect(localStorage.getItem(KEY)).toBe(STORED)
+  })
+
+  // [F1224-413]
+  it('keeps the stored id across failed first attempts', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem(KEY, STORED)
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(503, '503'))
+    await mount()
+    vi.mocked(apiFetch).mockResolvedValue({ id: STORED, resumed: true })
+    await tick(1000)
+    expect(posts().map((b) => b.resume_id)).toEqual([STORED, STORED])
+    // the socket never opening does not drop it either
+    act(() => lastSocket().serverClose())
+    await tick(2000)
+    expect(posts()[2].resume_id).toBe(STORED)
+    expect(posts()[2].last_seq).toBe(0)
+  })
+
+  // [F1224-413]
+  it('reconnects with its own id', async () => {
+    vi.useFakeTimers()
+    vi.mocked(apiFetch).mockResolvedValue({ id: STORED })
+    await mount()
+    act(() => lastSocket().open())
+    emit('runtime.result', 7, { status: 'failed' })
+    localStorage.setItem(KEY, OTHER)
+    await dropAndRetry()
+    const [first, second] = posts()
+    expect(second.resume_id).toBe(STORED)
+    expect(second.last_seq).toBe(7)
+    expect(second.client_id).toBe(first.client_id)
+    expect(first.client_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(lastSocket().url).toContain(`/sessions/${STORED}/control?client_id=${first.client_id}`)
+  })
+
+  // [F1224-413]
+  it('resets seq on a new session', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem(KEY, STORED)
+    vi.mocked(apiFetch).mockResolvedValue({ id: STORED, resumed: true })
+    const frames: ServerFrame[] = []
+    const { result } = await mount((f) => frames.push(f))
+    act(() => lastSocket().open())
+    emit('presence.state', 5)
+    // the same session resumed: its sequence goes on
+    await dropAndRetry()
+    emit('presence.state', 5)
+    emit('presence.state', 6)
+    expect(frames.map((f) => f.seq)).toEqual([5, 6])
+    // another session starts again from 1
+    vi.mocked(apiFetch).mockResolvedValue({ id: OTHER, resumed: false })
+    await dropAndRetry()
+    emit('presence.state', 1)
+    expect(frames.map((f) => f.seq)).toEqual([5, 6, 1])
+    act(() => {
+      expect(result.current.send('hi')).toBe(true)
+    })
+    // the id that could not be resumed is forgotten
+    await dropAndRetry()
+    expect(posts()[posts().length - 1]).not.toHaveProperty('resume_id')
+  })
+
   // [F1224-284]
   it('checks the session once after an unexpected close', async () => {
     const open = renderHook(() => useControlChannel({ onFrame: () => {}, webSocketCtor: ctor }))

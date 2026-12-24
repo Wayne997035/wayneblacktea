@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, apiFetch } from '../lib/api'
 import type { AnswerVersion, ClientFrame, SessionRequest, SessionResponse } from '../types/presence'
-import { readSessionPointer } from './sessionPointer'
+import { readSessionPointer, writeSessionPointer } from './sessionPointer'
 
 // [F1209-33] Control-channel client for /presence: creates (or resumes) a session
 // over HTTP, then opens the same-origin WebSocket. A line that drops is
@@ -107,6 +107,10 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
     let attempts = 0
     // [F1224-413] read once per mount; reconnects use this memory copy only
     let resumeId = readSessionPointer()
+    /** The session of the last successful POST; `lastSeq` counts its frames. */
+    let currentId: string | null = null
+    /** The session whose id has been stored, once per conversation. */
+    let storedId: string | null = null
     let conflicts = 0
 
     const degrade = () => {
@@ -140,6 +144,12 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
         const frame = parseFrame(ev.data)
         if (frame === null || frame.seq <= lastSeq) return
         lastSeq = frame.seq
+        // [F1224-413] worth resuming only once a run has been accepted
+        if (frame.type === 'runtime.result' && frame.payload.status !== 'rejected' && storedId !== currentId) {
+          storedId = currentId
+          resumeId = currentId
+          if (currentId !== null) writeSessionPointer(currentId)
+        }
         onFrameRef.current(frame)
       }
       // No onerror: the browser always follows an error with a close, which decides.
@@ -169,9 +179,14 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
       }
       const sent = body.resume_id
       apiFetch<SessionResponse>('/api/presence/sessions', { method: 'POST', body: JSON.stringify(body) })
-        .then(({ id }) => {
+        .then(({ id, resumed }) => {
           if (disposed) return
           conflicts = 0
+          // [F1224-413] another session numbers its frames from the start again
+          if (id !== currentId) lastSeq = 0
+          currentId = id
+          if (resumed === true) resumeId = id
+          else if (sent !== undefined) resumeId = null
           openSocket(id)
         })
         .catch((err: unknown) => {
