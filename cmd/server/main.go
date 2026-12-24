@@ -154,6 +154,9 @@ func run() error {
 	// control channel, behind the api group's auth. A nil runner makes each
 	// message answer runtime_unavailable instead of failing to start.
 	hub := registerPresence(api, newRunnerStarter(runner), allowedOrigins, apiKey, stores.WebSession(), presenceTiming{})
+	// [F1224-357] Re-answering with the stronger model; nil without
+	// CLAUDE_API_KEY. Handed over here, before e.Start, as it must be.
+	hub.SetRetryStarter(newReanswerStarter(stores, gateway))
 	// Unauthenticated, minimal LLM status for an external uptime monitor.
 	// MUST be registered on the root `e`, never on `api` (GTD decision 39604c84).
 	registerLLMStatusRoute(e, handlers.llmHealth)
