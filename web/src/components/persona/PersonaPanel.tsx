@@ -9,6 +9,7 @@ const reveal = (element: HTMLElement | null) => element?.scrollIntoView({ block:
 
 // [F1224-494] The assistant style settings behind a row that starts closed.
 // Nothing is remembered across visits and nothing is read while closed.
+// [F1224-496] Takes no props and touches nothing of the conversation around it.
 export function PersonaPanel() {
   const { t } = useTranslation()
   const contentId = useId()
