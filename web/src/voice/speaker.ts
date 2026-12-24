@@ -10,6 +10,8 @@ export type SpeakResult = 'done' | 'stopped' | 'noVoice' | 'failed'
 export interface Speaker {
   speak: (text: string, lang: SpeechLang) => Promise<SpeakResult>
   stop: () => void
+  /** Something is being read, or will be once the browser has its voices. [F1224-529] */
+  busy: () => boolean
   /** Call inside a user gesture, before the first answer exists. */
   prime: () => void
   /** Everything still being read, or read until 2 s before `since` (epoch ms). */
@@ -148,5 +150,5 @@ export function createSpeaker(synth: SpeechSynthesis | undefined): Speaker {
     }
   }
 
-  return { speak, stop, prime, recentText, subscribe }
+  return { speak, stop, busy: () => current !== null, prime, recentText, subscribe }
 }

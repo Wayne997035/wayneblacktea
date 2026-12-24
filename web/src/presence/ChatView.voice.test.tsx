@@ -693,6 +693,23 @@ describe('ChatView voice', () => {
     expect(interrupts()).toHaveLength(0)
   })
 
+  // [F1224-529] Silent so far, but it would start by itself while the user speaks.
+  it('barge-in while speaking: an answer still waiting for its voice is not read', async () => {
+    const voices = browser.voices
+    browser.voices = []
+    await setup()
+    await press()
+    await exchange({ text: THREE })
+    expect(browser.spoken()).toEqual([])
+
+    await sound(0.5, 450)
+    expect(screen.getByText(en.voice.hearing)).toBeInTheDocument()
+    act(() => browser.loadVoices(voices))
+    expect(browser.spoken()).toEqual([])
+    expect(screen.getByText(THREE)).toBeInTheDocument()
+    expect(interrupts()).toHaveLength(0)
+  })
+
   // [F1224-525]
   it('waits for the user to finish before reading', async () => {
     let heard: (body: unknown) => void = () => {}

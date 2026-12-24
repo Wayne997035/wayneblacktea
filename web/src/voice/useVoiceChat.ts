@@ -42,10 +42,11 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
       // [F1224-513] still waiting for an answer: the words are not thrown away
       if (!sendText(text)) keepText(text)
     },
-    // [F1224-520] quiet the moment the user starts. Only while reading: stop() would
-    // also cancel the utterance that unlocks sound. The run in flight is left alone.
+    // [F1224-520] quiet the moment the user starts, [F1224-529] also when the answer
+    // is not heard yet. Not otherwise: stop() would also cancel the utterance that
+    // unlocks sound. The run in flight is left alone.
     onSpeechStart: () => {
-      if (speaking) speaker.stop()
+      if (speaker.busy()) speaker.stop()
     },
     threshold: speaking ? SPEAKING_THRESHOLD : undefined,
   })

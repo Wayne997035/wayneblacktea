@@ -47,6 +47,8 @@ export interface FakeVoiceBrowser {
   asked: FakeSpokenUtterance[][]
   tracks: FakeMicTrack[]
   voices: SpeechSynthesisVoice[]
+  /** The list of voices has finished loading: fills it and tells the page. */
+  loadVoices: (voices: SpeechSynthesisVoice[]) => void
   uttered: FakeSpokenUtterance[]
   cancels: number
   /** Texts read aloud; the silent unlocking utterance is left out. */
@@ -69,6 +71,7 @@ function install(target: object, name: string, value: unknown): () => void {
 
 export function installFakeVoiceBrowser(): FakeVoiceBrowser {
   const held: (() => void)[] = []
+  const voiceListeners = new Set<() => void>()
   const last = () => fake.uttered[fake.uttered.length - 1]
   const fake: FakeVoiceBrowser = {
     level: 0,
@@ -77,6 +80,10 @@ export function installFakeVoiceBrowser(): FakeVoiceBrowser {
     asked: [],
     tracks: [],
     voices: [fakeVoice('zh-TW'), fakeVoice('en-US')],
+    loadVoices: (voices) => {
+      fake.voices = voices
+      voiceListeners.forEach((listener) => listener())
+    },
     uttered: [],
     cancels: 0,
     spoken: () => fake.uttered.filter((u) => u.volume !== 0).map((u) => u.text),
@@ -137,8 +144,8 @@ export function installFakeVoiceBrowser(): FakeVoiceBrowser {
     cancel: () => {
       fake.cancels++
     },
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (_type: 'voiceschanged', listener: () => void) => voiceListeners.add(listener),
+    removeEventListener: (_type: 'voiceschanged', listener: () => void) => voiceListeners.delete(listener),
   }
 
   const restores = [
