@@ -1,12 +1,24 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"net/http"
+	"net/url"
+	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
@@ -98,6 +110,170 @@ func TestAttentionRoutes_WritesAreRateLimited(t *testing.T) {
 		if rec.Code != step.status || limited != step.calls {
 			t.Errorf("%s = %d limiter calls = %d, want %d and %d",
 				step.method, rec.Code, limited, step.status, step.calls)
+		}
+	}
+}
+
+// attentionNotice reads the notice of GET /api/today, nil when the key is absent.
+func attentionNotice(t *testing.T, e *echo.Echo) *today.Notice {
+	t.Helper()
+	rec := personaRequest(e, http.MethodGet, "/api/today", "", map[string]string{"X-API-Key": approvalKey})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/today = %d %s", rec.Code, rec.Body)
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	raw, ok := body["notice"]
+	if !ok {
+		return nil
+	}
+	n := &today.Notice{}
+	if err := json.Unmarshal(raw, n); err != nil {
+		t.Fatalf("decode notice %s: %v", raw, err)
+	}
+	return n
+}
+
+// [F1224-483] On the real stores a dismissed reminder is gone at once and comes
+// back when reopened; the service get_progress keeps never gets one.
+func TestAttentionWiring_AckHidesNotice(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) storage.ServerStores{
+		"sqlite": wiringStores, "postgres": postgresWiringStores,
+	} {
+		t.Run(name, func(t *testing.T) {
+			stores := open(t)
+			due := time.Now().Add(-3 * 24 * time.Hour)
+			if _, err := stores.GTD().CreateTask(context.Background(),
+				gtd.CreateTaskParams{Title: "renew the domain", DueDate: &due}); err != nil {
+				t.Fatalf("CreateTask: %v", err)
+			}
+			app := attentionApp(t, stores, passThrough)
+			key := map[string]string{"X-API-Key": approvalKey}
+
+			n := attentionNotice(t, app.e)
+			if n == nil || n.Kind != "due" || n.When != "overdue" {
+				t.Fatalf("notice = %+v, want an overdue task", n)
+			}
+			ack := `{"key":"` + n.Key + `","mode":"ack"}`
+			codes := make([]int, 2)
+			var wg sync.WaitGroup
+			for i := range codes {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					codes[i] = personaRequest(app.e, http.MethodPost, mutesPath, ack, key).Code
+				}()
+			}
+			wg.Wait()
+			if codes[0] != http.StatusNoContent || codes[1] != http.StatusNoContent {
+				t.Errorf("concurrent ack = %v, want 204 twice", codes)
+			}
+			list := personaRequest(app.e, http.MethodGet, mutesPath, "", key)
+			if got := strings.Count(list.Body.String(), `"key"`); got != 1 {
+				t.Errorf("mutes = %s, want one", list.Body)
+			}
+			if got := attentionNotice(t, app.e); got != nil {
+				t.Errorf("notice after ack = %+v, want none", got)
+			}
+			rec := personaRequest(app.e, http.MethodDelete, mutesPath+"/"+url.QueryEscape(n.Key), "", key)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("DELETE = %d %s", rec.Code, rec.Body)
+			}
+			if got := attentionNotice(t, app.e); got == nil || got.Key != n.Key {
+				t.Errorf("notice after reopening = %+v, want %s", got, n.Key)
+			}
+			if got := app.svc.Build(context.Background(), time.Now()).Notice; got != nil {
+				t.Errorf("the service passed to wireNotices has notice %+v, want none", got)
+			}
+		})
+	}
+}
+
+const (
+	attentionSetupCall = "progress.SetSetupSource("
+	attentionTodayCall = "registerTodayRoutes(e, api, handler.NewTodayHandler(wireNotices(progress, stores)))"
+	attentionMuteCall  = "registerAttentionRoutes(api, " +
+		"handler.NewAttentionHandler(stores.AttentionMute(), nil), mutationRL)"
+)
+
+// checkAttentionWiring reports what is wrong with how func run of src mounts the
+// reminder: both statements once, verbatim, after the setup source is set (the
+// copy would miss it) and before the server starts.
+func checkAttentionWiring(src string) ([]string, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "main.go", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	var top []string
+	if fn := findFuncDecl(file, "run"); fn != nil {
+		for _, stmt := range fn.Body.List {
+			var b strings.Builder
+			if err := printer.Fprint(&b, fset, ast.Node(stmt)); err != nil {
+				return nil, err
+			}
+			top = append(top, b.String())
+		}
+	}
+	index := func(prefix string) int {
+		return slices.IndexFunc(top, func(s string) bool { return strings.HasPrefix(s, prefix) })
+	}
+	setup, start := index(attentionSetupCall), index("if err := e.Start(")
+	if setup < 0 || start < 0 {
+		return []string{"run does not set the setup source or start the server"}, nil
+	}
+	var problems []string
+	for _, want := range []string{attentionTodayCall, attentionMuteCall} {
+		at := slices.Index(top, want)
+		switch {
+		case at < 0 || slices.Index(top[at+1:], want) >= 0:
+			problems = append(problems, "run must have exactly once: "+want)
+		case at < setup || at > start:
+			problems = append(problems, "must be between SetSetupSource and e.Start: "+want)
+		}
+	}
+	return problems, nil
+}
+
+// [F1224-483] run() serves the reminder and the mute routes.
+func TestAttentionWiring_RunMounts(t *testing.T) {
+	raw, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatalf("read main.go: %v", err)
+	}
+	src := string(raw)
+	problems, err := checkAttentionWiring(src)
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("problems = %v err = %v", problems, err)
+	}
+
+	// The whole setup line, to move it.
+	from := strings.Index(src, attentionSetupCall)
+	setupLine := src[from : from+strings.Index(src[from:], "\n")+1]
+	edit := func(call, old, repl string) string {
+		return strings.Replace(src, call, strings.Replace(call, old, repl, 1), 1)
+	}
+	moved := strings.Replace(src, setupLine, "", 1)
+	for name, bad := range map[string]string{
+		"service not wired": edit(attentionTodayCall, "wireNotices(progress, stores)", "progress"),
+		"no mute routes":    strings.Replace(src, attentionMuteCall, "", 1),
+		"on the root":       edit(attentionMuteCall, "(api,", `(e.Group("/api"),`),
+		"no limiter":        edit(attentionMuteCall, "mutationRL)", "nil)"),
+		"setup source late": strings.Replace(moved, attentionTodayCall, attentionTodayCall+"\n\t"+setupLine, 1),
+	} {
+		if bad == src || bad == moved {
+			t.Fatalf("%s: replacement did not apply -- test is stale", name)
+		}
+		got, err := checkAttentionWiring(bad)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(got) == 0 {
+			t.Errorf("%s: not reported", name)
+		} else {
+			t.Logf("%s: reported %v", name, got)
 		}
 	}
 }

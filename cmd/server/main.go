@@ -172,7 +172,8 @@ func run() error {
 	registerVoiceRoutes(api, newVoiceTranscriber(os.Getenv("GROQ_API_KEY")))
 
 	api.GET("/context/today", handlers.ctx.GetTodayContext)
-	registerTodayRoutes(e, api, handler.NewTodayHandler(progress))
+	registerTodayRoutes(e, api, handler.NewTodayHandler(wireNotices(progress, stores)))
+	registerAttentionRoutes(api, handler.NewAttentionHandler(stores.AttentionMute(), nil), mutationRL)
 
 	api.GET("/goals", handlers.gtd.ListGoals)
 	api.POST("/goals", handlers.gtd.CreateGoal, mutationRL)

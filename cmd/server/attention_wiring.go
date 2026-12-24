@@ -16,7 +16,12 @@ func registerAttentionRoutes(api *echo.Group, h *handler.AttentionHandler, mutat
 	api.DELETE("/attention/mutes/:key", h.Delete, mutationRL)
 }
 
-// wireNotices returns the service GET /api/today reads.
-func wireNotices(svc *today.Service, _ storage.ServerStores) *today.Service {
-	return svc
+// wireNotices returns a copy of svc with the reminder sources set, for
+// GET /api/today. svc itself is left alone: get_progress keeps it, does not
+// print a notice and has two seconds for everything. [F1224-483]
+func wireNotices(svc *today.Service, stores storage.ServerStores) *today.Service {
+	noticed := *svc
+	// Not stores.GTD(): its interface has no LatestActionAt.
+	noticed.SetNoticeSources(stores.AttentionMute(), buildActivityStore(stores))
+	return &noticed
 }
