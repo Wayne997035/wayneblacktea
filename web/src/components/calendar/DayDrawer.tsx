@@ -161,7 +161,7 @@ export function DayDrawer({ day, events, kindFilter, onClose }: DayDrawerProps) 
         ref={drawerRef}
         role="dialog"
         aria-modal="true"
-        aria-label={day ? `Events on ${fmtFullDate(day)}` : 'Day details'}
+        aria-label={day ? t('calendar.drawer.label', { date: fmtFullDate(day) }) : t('calendar.drawer.fallbackLabel')}
         className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-md overflow-y-auto transition-transform"
         style={{
           background: 'var(--color-bg-card)',
@@ -191,7 +191,7 @@ export function DayDrawer({ day, events, kindFilter, onClose }: DayDrawerProps) 
                 ref={closeBtnRef}
                 type="button"
                 onClick={onClose}
-                aria-label="Close day details"
+                aria-label={t('calendar.drawer.close')}
                 className="p-2 rounded hover:bg-[var(--color-bg-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)]"
                 style={{ color: 'var(--color-text-primary)' }}
               >
@@ -228,7 +228,7 @@ export function DayDrawer({ day, events, kindFilter, onClose }: DayDrawerProps) 
                             style={{ background: 'var(--color-bg-base)' }}
                             role={isClickable ? 'button' : undefined}
                             tabIndex={isClickable ? 0 : undefined}
-                            aria-label={isClickable ? `Go to ${ev.title}` : undefined}
+                            aria-label={isClickable ? t('calendar.drawer.goTo', { title: ev.title }) : undefined}
                             onClick={() => {
                               if (deepLink) {
                                 onClose()

@@ -113,7 +113,7 @@ export function ProjectDetailPage() {
               <button
                 type="button"
                 onClick={() => setEditModalOpen(true)}
-                aria-label="Edit project"
+                aria-label={t('projects.card.edit')}
                 className="flex items-center justify-center w-8 h-8 rounded-md transition-colors flex-shrink-0"
                 style={{ color: 'var(--color-text-muted)', background: 'transparent', border: '1px solid var(--color-border)', cursor: 'pointer' }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
@@ -160,7 +160,7 @@ export function ProjectDetailPage() {
                 <>
                   {pendingTasks.length > 0 && (
                     <ul
-                      aria-label="Project open tasks"
+                      aria-label={t('project.openTasksLabel')}
                       className="rounded-lg overflow-hidden"
                       style={{ border: '1px solid var(--color-border)' }}
                     >
@@ -192,7 +192,7 @@ export function ProjectDetailPage() {
                         </span>
                       </div>
                       <ul
-                        aria-label="Project completed tasks"
+                        aria-label={t('project.completedTasksLabel')}
                         className="rounded-lg overflow-hidden"
                         style={{ border: '1px solid var(--color-border)' }}
                       >

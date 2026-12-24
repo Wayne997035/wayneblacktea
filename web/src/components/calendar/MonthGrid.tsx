@@ -60,7 +60,7 @@ export function MonthGrid({ anchor, events, kindFilter, onDayClick }: MonthGridP
   }, [i18n.language])
 
   return (
-    <div className="w-full" role="grid" aria-label="Month grid">
+    <div className="w-full" role="grid" aria-label={t('calendar.monthGridLabel')}>
       <div className="grid grid-cols-7 gap-px mb-1">
         {weekdays.map((w) => (
           <div

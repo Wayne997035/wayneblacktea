@@ -60,7 +60,13 @@
     "proposals": "Proposals",
     "candidates": "Completion candidates",
     "vision": "Vision",
-    "presence": "Presence"
+    "presence": "Presence",
+    "openMenu": "Open navigation menu",
+    "closeMenu": "Close navigation menu",
+    "drawer": "Navigation",
+    "main": "Main navigation",
+    "home": "wayneblacktea — home",
+    "soon": "SOON"
   },
   "dashboard": {
     "greeting": {
@@ -91,7 +97,10 @@
       "title": "AI COST (30d)",
       "total": "Total",
       "period": "Last 30 days",
-      "empty": "No AI usage recorded in the last 30 days"
+      "empty": "No AI usage recorded in the last 30 days",
+      "tokens": "{{input}} in · {{output}} out",
+      "modelCost": "{{model}} cost: {{cost}}",
+      "totalCost": "Total AI cost: {{cost}}"
     },
     "noHandoff": "No pending handoff",
     "noNextTask": "No pending tasks",
@@ -111,7 +120,24 @@
       "moreItems": "+ {{count}} more",
       "upcomingTasks": "Upcoming Tasks"
     },
-    "lastRefreshed": "Last refreshed {{time}}"
+    "lastRefreshed": "Last refreshed {{time}}",
+    "a11y": {
+      "dueReviews": "Due reviews: {{count}} concepts due",
+      "weeklyProgress": "Weekly progress: {{completed}} of {{total}} tasks completed",
+      "handoffNote": "Session handoff note",
+      "nextActions": "Next actions",
+      "nextTask": "Next task: {{title}}",
+      "nextTaskWithPriority": "Next task: {{title}}, priority {{priority}}",
+      "pendingProposals": "Pending proposals: {{count}} awaiting review",
+      "pendingProposalsCount": "{{count}} pending proposals",
+      "seeAllDecisions": "See all decisions",
+      "recentKnowledge": "Recent knowledge items"
+    },
+    "automationFeed": "MCP Automation Feed",
+    "stale": {
+      "label": "Dashboard data may be stale — reconcile needed",
+      "badge": "Stale — reconcile needed"
+    }
   },
   "gtd": {
     "title": "GTD",
@@ -147,7 +173,13 @@
     "projectsTablistLabel": "Project status filter",
     "deleteTask": "Delete task",
     "deleteTaskConfirm": "Delete the task \"{{title}}\"? This cannot be undone on the web.",
-    "taskDeletedToast": "Task deleted"
+    "taskDeletedToast": "Task deleted",
+    "importanceLabel": "Importance {{level}} of 3",
+    "taskList": "Task list",
+    "recentDecisionsLabel": "Recent decisions in this project",
+    "completeTask": "Complete: {{title}}",
+    "completeFailed": "Could not complete task. Try again.",
+    "addOptions": "Add options"
   },
   "project": {
     "back": "Back",
@@ -158,7 +190,9 @@
     "completedCount": "{{count}} done",
     "completedAt": "Completed {{date}}",
     "decisionsSection": "DECISIONS",
-    "noDecisions": "No decisions recorded"
+    "noDecisions": "No decisions recorded",
+    "openTasksLabel": "Project open tasks",
+    "completedTasksLabel": "Project completed tasks"
   },
   "workspace": {
     "title": "Workspace",
@@ -193,8 +227,10 @@
       "openHandoff": "open",
       "resolvedHandoff": "resolved",
       "monthSection": "{{month}}",
-      "rationaleLabel": "Rationale"
-    }
+      "rationaleLabel": "Rationale",
+      "earlier": "Earlier"
+    },
+    "openRepo": "Open repo {{name}}"
   },
   "decisions": {
     "title": "Decisions",
@@ -267,7 +303,13 @@
     "tomorrow": "Tomorrow",
     "yesterday": "Yesterday",
     "justNow": "just now",
-    "delete": "Delete"
+    "delete": "Delete",
+    "close": "Close",
+    "dismiss": "Dismiss",
+    "notifications": "Notifications",
+    "statusValue": "Status: {{status}}",
+    "priorityValue": "Priority {{level}}",
+    "themeToggle": "切換深色/淺色模式 / Toggle theme"
   },
   "goals": {
     "modal": {
@@ -304,7 +346,9 @@
     },
     "card": {
       "daysLeft": "{{days}}d left",
-      "daysOverdue": "{{days}}d overdue"
+      "daysOverdue": "{{days}}d overdue",
+      "edit": "Edit goal",
+      "progress": "Progress: {{completed}} of {{total}} tasks"
     }
   },
   "projects": {
@@ -345,7 +389,9 @@
       "deletedToast": "Project deleted"
     },
     "card": {
-      "updated": "Updated {{time}}"
+      "updated": "Updated {{time}}",
+      "edit": "Edit project",
+      "taskCount": "{{count}} tasks"
     }
   },
   "error": {
@@ -380,7 +426,18 @@
       "batchAcceptDesc": "All selected proposals will be accepted and created.",
       "batchRejectDesc": "All selected proposals will be permanently rejected.",
       "batchAcceptConfirm": "Accept all",
-      "batchRejectConfirm": "Reject all"
+      "batchRejectConfirm": "Reject all",
+      "selectOne": "Select proposal: {{title}}",
+      "fromArticles": "{{count}} from articles",
+      "agentProposed": "{{count}} agent-proposed",
+      "statusTabs": "Proposal status tabs",
+      "selectAllAria": "Select all proposals",
+      "selectAll": "Select all",
+      "allConcepts": "All concepts",
+      "allAgentProposed": "All agent-proposed",
+      "selectedCount": "{{count}} selected",
+      "rejectCount": "Reject {{count}}",
+      "acceptCount": "Accept {{count}}"
     },
     "form": {
       "type": "Type",
@@ -398,7 +455,23 @@
       "addedToLearning": "Added",
       "addToLearningAria": "Add to learning: {{title}}",
       "rateError": "Failed to save your rating. Try again.",
-      "addToLearningError": "Failed to add. Try again."
+      "addToLearningError": "Failed to add. Try again.",
+      "rateAria": "Rate this item",
+      "learningValue": "Learning value: {{value}} out of 5",
+      "rateStar": "Rate {{star}} out of 5",
+      "openLink": "Open link for {{title}}"
+    },
+    "types": {
+      "article": "Article",
+      "til": "TIL",
+      "bookmark": "Bookmark",
+      "note": "Note",
+      "agent": "Agent"
+    },
+    "source": {
+      "label": "Source: {{label}}",
+      "labelWithTitle": "Source: {{label}} — {{title}}",
+      "open": "Click to open source"
     }
   },
   "reviews": {
@@ -482,7 +555,8 @@
       "decision": "Decision",
       "task": "Task",
       "project": "Project"
-    }
+    },
+    "close": "Close search"
   },
   "learningHistory": {
     "title": "Learning History",
@@ -499,7 +573,12 @@
     "conceptNextReview": "Next: {{date}}",
     "conceptDaysLearning": "Learning {{days}} days",
     "noItems": "No learning history yet",
-    "streakDays": "{{days}}d"
+    "streakDays": "{{days}}d",
+    "heatmapLess": "Less",
+    "heatmapMore": "More",
+    "heatmapDay_one": "{{date}}: {{count}} review",
+    "heatmapDay_other": "{{date}}: {{count}} reviews",
+    "statusFilterLabel": "Learning status filter"
   },
   "calendar": {
     "controls": {
@@ -509,7 +588,12 @@
       "viewYear": "Year",
       "repoFilter": "Repo",
       "allRepos": "All repos",
-      "clearFilter": "Clear"
+      "clearFilter": "Clear",
+      "jumpToDate": "Jump to date",
+      "viewToggle": "View toggle",
+      "toggleKind": "Toggle {{label}}",
+      "filterByRepo": "Filter events by repo",
+      "clearRepoFilter": "Clear repo filter"
     },
     "errors": {
       "loadFailed": "Failed to load timeline"
@@ -538,7 +622,14 @@
     "moreEvents_one": "+{{count}} more",
     "moreEvents_other": "+{{count}} more",
     "chipAriaLabel": "{{kind}}: {{title}}",
-    "moreButtonAriaLabel": "Show {{count}} more events on this day"
+    "moreButtonAriaLabel": "Show {{count}} more events on this day",
+    "drawer": {
+      "label": "Events on {{date}}",
+      "fallbackLabel": "Day details",
+      "close": "Close day details",
+      "goTo": "Go to {{title}}"
+    },
+    "monthGridLabel": "Month grid"
   },
   "proposals": {
     "allCaughtUp": "All caught up",
@@ -609,7 +700,9 @@
       "whyPlaceholder": "What is currently preventing this from being actionable?",
       "create": "Create",
       "creating": "Creating…"
-    }
+    },
+    "createFailed": "Failed to create vision item",
+    "updateFailed": "Failed to update vision item"
   },
   "candidates": {
     "title": "Completion Candidates",

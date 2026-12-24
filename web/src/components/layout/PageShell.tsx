@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { Sidebar } from './Sidebar'
 import { Header } from './Header'
 import { GlobalSearch } from '../GlobalSearch/GlobalSearch'
@@ -16,6 +17,7 @@ function isEditableTarget(el: Element | null): boolean {
 }
 
 export function PageShell() {
+  const { t } = useTranslation()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const { searchOpen, closeSearch, toggleSearch } = useUiStore()
 
@@ -85,7 +87,7 @@ export function PageShell() {
           className="fixed left-0 bottom-0 z-50 lg:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="Navigation"
+          aria-label={t('nav.drawer')}
           style={{
             top: 'var(--spacing-header)',
             width: '240px',

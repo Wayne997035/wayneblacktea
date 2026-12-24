@@ -36,7 +36,7 @@ export function NavItem({ icon: Icon, labelKey, to, phase = 1, collapsed = false
                 background: 'var(--color-status-on-hold-bg)', // [F0925-25]
               }}
             >
-              SOON
+              {t('nav.soon')}
             </span>
             <Lock size={12} aria-hidden="true" style={{ color: 'var(--color-text-muted)' }} />
           </>

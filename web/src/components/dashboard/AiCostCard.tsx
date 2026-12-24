@@ -21,6 +21,7 @@ interface ModelRowProps {
 }
 
 function ModelRow({ row }: ModelRowProps) {
+  const { t } = useTranslation()
   return (
     <div
       className="flex items-center justify-between py-2"
@@ -35,13 +36,13 @@ function ModelRow({ row }: ModelRowProps) {
           {row.model}
         </span>
         <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>
-          {formatTokens(row.input_tokens)} in · {formatTokens(row.output_tokens)} out
+          {t('dashboard.aiCost.tokens', { input: formatTokens(row.input_tokens), output: formatTokens(row.output_tokens) })}
         </span>
       </div>
       <span
         className="text-body-sm font-mono shrink-0"
         style={{ color: 'var(--color-accent-blue)' }}
-        aria-label={`${row.model} cost: ${formatCost(row.total_cost_usd)}`}
+        aria-label={t('dashboard.aiCost.modelCost', { model: row.model, cost: formatCost(row.total_cost_usd) })}
       >
         {formatCost(row.total_cost_usd)}
       </span>
@@ -133,7 +134,7 @@ export function AiCostCard() {
             <span
               className="text-body-sm font-mono font-semibold"
               style={{ color: 'var(--color-accent-blue)' }}
-              aria-label={`Total AI cost: ${formatCost(total)}`}
+              aria-label={t('dashboard.aiCost.totalCost', { cost: formatCost(total) })}
             >
               {formatCost(total)}
             </span>

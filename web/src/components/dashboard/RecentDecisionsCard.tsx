@@ -70,7 +70,7 @@ export function RecentDecisionsCard({ onSeeAll }: RecentDecisionsCardProps) {
         {decisions.length > 0 && (
           <button
             type="button"
-            aria-label="See all decisions"
+            aria-label={t('dashboard.a11y.seeAllDecisions')}
             className="text-caption rounded px-2 py-1 transition-colors"
             style={{ color: 'var(--color-accent-blue)', background: 'transparent', border: 'none', cursor: 'pointer' }}
             onClick={onSeeAll}

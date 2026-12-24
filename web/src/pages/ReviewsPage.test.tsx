@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { ReviewsPage } from './ReviewsPage'
 import type { LearningSuggestion } from '../types/api'
 
@@ -78,5 +79,22 @@ describe('ReviewsPage — AI suggestions add flow', () => {
     // [F0925-24] Chinese literal replaced by i18n; en.json's translated value asserted here.
     expect(screen.queryByText('Added')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: `Add to learning: ${suggestion.title}` })).not.toBeDisabled()
+  })
+
+  // [F1224-341]
+  it('labels the suggestion kinds in Chinese in zh-TW', async () => {
+    await i18next.changeLanguage('zh-TW')
+    useLearningSuggestionsMock.mockReturnValue({
+      data: { knowledge_items: [suggestion], decisions: [{ ...suggestion, id: 'd1' }] },
+      isLoading: false,
+      isError: false,
+    })
+    render(<ReviewsPage />)
+
+    expect(await screen.findByText(i18next.t('search.type.knowledge'))).toBeInTheDocument()
+    expect(screen.getByText(i18next.t('search.type.decision'))).toBeInTheDocument()
+    expect(screen.queryByText('Knowledge')).toBeNull()
+    expect(screen.queryByText('Decision')).toBeNull()
+    await i18next.changeLanguage('en')
   })
 })

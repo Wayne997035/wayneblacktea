@@ -60,7 +60,13 @@
     "proposals": "提案",
     "candidates": "完成候選",
     "vision": "願景",
-    "presence": "對話"
+    "presence": "對話",
+    "openMenu": "開啟導覽選單",
+    "closeMenu": "關閉導覽選單",
+    "drawer": "導覽",
+    "main": "主要導覽",
+    "home": "wayneblacktea — 首頁",
+    "soon": "即將推出"
   },
   "dashboard": {
     "greeting": {
@@ -92,7 +98,10 @@
       "title": "AI 費用（30天）",
       "total": "總計",
       "period": "30天",
-      "empty": "過去 30 天沒有 AI 使用記錄"
+      "empty": "過去 30 天沒有 AI 使用記錄",
+      "tokens": "輸入 {{input}} · 輸出 {{output}}",
+      "modelCost": "{{model}} 費用：{{cost}}",
+      "totalCost": "AI 總費用：{{cost}}"
     },
     "noHandoff": "沒有待辦的交接事項",
     "noNextTask": "沒有待辦任務",
@@ -111,7 +120,24 @@
       "moreItems": "+ {{count}} 筆",
       "upcomingTasks": "即將到來的任務"
     },
-    "lastRefreshed": "上次更新 {{time}}"
+    "lastRefreshed": "上次更新 {{time}}",
+    "a11y": {
+      "dueReviews": "待複習：{{count}} 個概念到期",
+      "weeklyProgress": "本週進度：{{total}} 個任務完成 {{completed}} 個",
+      "handoffNote": "工作交接筆記",
+      "nextActions": "下一步行動",
+      "nextTask": "下個任務：{{title}}",
+      "nextTaskWithPriority": "下個任務：{{title}}，優先度 {{priority}}",
+      "pendingProposals": "待確認提案：{{count}} 筆待審",
+      "pendingProposalsCount": "{{count}} 筆待確認提案",
+      "seeAllDecisions": "查看全部決策",
+      "recentKnowledge": "最近的知識項目"
+    },
+    "automationFeed": "MCP 自動化動態",
+    "stale": {
+      "label": "儀表板資料可能過期，需要對帳",
+      "badge": "資料過期，需要對帳"
+    }
   },
   "gtd": {
     "title": "GTD",
@@ -147,7 +173,13 @@
     "projectsTablistLabel": "專案狀態篩選",
     "deleteTask": "刪除任務",
     "deleteTaskConfirm": "確定要刪除任務「{{title}}」?無法在網頁上復原。",
-    "taskDeletedToast": "任務已刪除"
+    "taskDeletedToast": "任務已刪除",
+    "importanceLabel": "重要性 {{level}}（共 3 級）",
+    "taskList": "任務清單",
+    "recentDecisionsLabel": "此專案的最近決策",
+    "completeTask": "完成：{{title}}",
+    "completeFailed": "無法完成任務，請再試一次。",
+    "addOptions": "新增選項"
   },
   "project": {
     "back": "返回",
@@ -158,7 +190,9 @@
     "completedCount": "{{count}} 筆",
     "completedAt": "完成於 {{date}}",
     "decisionsSection": "決策",
-    "noDecisions": "尚無決策紀錄"
+    "noDecisions": "尚無決策紀錄",
+    "openTasksLabel": "專案未完成任務",
+    "completedTasksLabel": "專案已完成任務"
   },
   "workspace": {
     "title": "工作區",
@@ -193,8 +227,10 @@
       "openHandoff": "未完成",
       "resolvedHandoff": "已完成",
       "monthSection": "{{month}}",
-      "rationaleLabel": "理由"
-    }
+      "rationaleLabel": "理由",
+      "earlier": "更早"
+    },
+    "openRepo": "開啟 repo {{name}}"
   },
   "decisions": {
     "title": "決策紀錄",
@@ -267,7 +303,13 @@
     "tomorrow": "明天",
     "yesterday": "昨天",
     "justNow": "剛剛",
-    "delete": "刪除"
+    "delete": "刪除",
+    "close": "關閉",
+    "dismiss": "關閉通知",
+    "notifications": "通知",
+    "statusValue": "狀態：{{status}}",
+    "priorityValue": "優先度 {{level}}",
+    "themeToggle": "切換深色/淺色模式"
   },
   "goals": {
     "modal": {
@@ -304,7 +346,9 @@
     },
     "card": {
       "daysLeft": "剩 {{days}} 天",
-      "daysOverdue": "逾期 {{days}} 天"
+      "daysOverdue": "逾期 {{days}} 天",
+      "edit": "編輯目標",
+      "progress": "進度：{{total}} 個任務完成 {{completed}} 個"
     }
   },
   "projects": {
@@ -345,7 +389,9 @@
       "deletedToast": "專案已刪除"
     },
     "card": {
-      "updated": "更新於 {{time}}"
+      "updated": "更新於 {{time}}",
+      "edit": "編輯專案",
+      "taskCount": "{{count}} 個任務"
     }
   },
   "error": {
@@ -380,7 +426,18 @@
       "batchAcceptDesc": "選取的提案會全部接受並建立資料。",
       "batchRejectDesc": "選取的提案會全部拒絕,無法復原。",
       "batchAcceptConfirm": "全部接受",
-      "batchRejectConfirm": "全部拒絕"
+      "batchRejectConfirm": "全部拒絕",
+      "selectOne": "選取提案：{{title}}",
+      "fromArticles": "{{count}} 筆來自文章",
+      "agentProposed": "{{count}} 筆代理提案",
+      "statusTabs": "提案狀態分頁",
+      "selectAllAria": "選取全部提案",
+      "selectAll": "全選",
+      "allConcepts": "所有概念",
+      "allAgentProposed": "所有代理提案",
+      "selectedCount": "已選 {{count}} 筆",
+      "rejectCount": "拒絕 {{count}} 筆",
+      "acceptCount": "接受 {{count}} 筆"
     },
     "form": {
       "type": "類型",
@@ -398,7 +455,23 @@
       "addedToLearning": "已加入",
       "addToLearningAria": "加入學習：{{title}}",
       "rateError": "儲存評分失敗，請重試。",
-      "addToLearningError": "加入失敗，請重試。"
+      "addToLearningError": "加入失敗，請重試。",
+      "rateAria": "為此項目評分",
+      "learningValue": "學習價值：{{value}} 分（滿分 5 分）",
+      "rateStar": "評 {{star}} 分（滿分 5 分）",
+      "openLink": "開啟連結：{{title}}"
+    },
+    "types": {
+      "article": "文章",
+      "til": "今日所學",
+      "bookmark": "書籤",
+      "note": "筆記",
+      "agent": "代理"
+    },
+    "source": {
+      "label": "來源：{{label}}",
+      "labelWithTitle": "來源：{{label}} — {{title}}",
+      "open": "點擊開啟來源"
     }
   },
   "reviews": {
@@ -482,7 +555,8 @@
       "decision": "決策",
       "task": "任務",
       "project": "專案"
-    }
+    },
+    "close": "關閉搜尋"
   },
   "learningHistory": {
     "title": "學習歷史",
@@ -499,7 +573,12 @@
     "conceptNextReview": "下次：{{date}}",
     "conceptDaysLearning": "學習 {{days}} 天",
     "noItems": "尚無學習紀錄",
-    "streakDays": "{{days}} 天"
+    "streakDays": "{{days}} 天",
+    "heatmapLess": "少",
+    "heatmapMore": "多",
+    "heatmapDay_one": "{{date}}：{{count}} 次複習",
+    "heatmapDay_other": "{{date}}：{{count}} 次複習",
+    "statusFilterLabel": "學習狀態篩選"
   },
   "calendar": {
     "controls": {
@@ -509,7 +588,12 @@
       "viewYear": "年",
       "repoFilter": "Repo",
       "allRepos": "所有 Repo",
-      "clearFilter": "清除"
+      "clearFilter": "清除",
+      "jumpToDate": "跳至日期",
+      "viewToggle": "切換檢視",
+      "toggleKind": "切換顯示{{label}}",
+      "filterByRepo": "依 repo 篩選事件",
+      "clearRepoFilter": "清除 repo 篩選"
     },
     "errors": {
       "loadFailed": "載入時間軸失敗"
@@ -536,7 +620,14 @@
     },
     "moreEvents_other": "再 {{count}} 個",
     "chipAriaLabel": "{{kind}}：{{title}}",
-    "moreButtonAriaLabel": "顯示這天剩下的 {{count}} 個事件"
+    "moreButtonAriaLabel": "顯示這天剩下的 {{count}} 個事件",
+    "drawer": {
+      "label": "{{date}} 的事件",
+      "fallbackLabel": "當日詳情",
+      "close": "關閉當日詳情",
+      "goTo": "前往 {{title}}"
+    },
+    "monthGridLabel": "月曆"
   },
   "proposals": {
     "allCaughtUp": "無待處理提案",
@@ -607,7 +698,9 @@
       "whyPlaceholder": "目前是什麼讓它還不能開始做?",
       "create": "建立",
       "creating": "建立中…"
-    }
+    },
+    "createFailed": "無法建立願景項目",
+    "updateFailed": "無法更新願景項目"
   },
   "candidates": {
     "title": "完工候選清單",

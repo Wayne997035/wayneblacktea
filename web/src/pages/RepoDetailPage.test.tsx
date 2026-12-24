@@ -185,3 +185,29 @@ describe('RepoDetailPage', () => {
     expect(screen.getByText('No handoffs yet')).toBeInTheDocument()
   })
 })
+
+// [F1224-342]
+describe('RepoDetailPage task due date west of Taipei', () => {
+  beforeEach(() => {
+    apiFetchMock.mockReset()
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    expect(new Date('2026-12-24T00:00:00Z').getTimezoneOffset()).toBe(480)
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  // [F1224-342]
+  it.each([
+    ['2026-12-24T00:00:00Z', 'Dec 24, 2026'],
+    ['2026-12-24T17:00:00Z', 'Dec 25, 2026'],
+  ])('shows %s as %s', async (due, shown) => {
+    apiFetchMock.mockResolvedValueOnce({
+      ...baseOverview,
+      pending_tasks: [{ id: 'p1', title: 'Dated task', status: 'pending', priority: 3, due_date: due }],
+    })
+    renderPage('r1')
+    expect(await screen.findByText(shown)).toBeInTheDocument()
+  })
+})

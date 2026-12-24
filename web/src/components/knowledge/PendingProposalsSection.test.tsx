@@ -281,6 +281,18 @@ describe('PendingProposalsSection wording', () => {
     await waitFor(() => expect(toasts()).toEqual([{ type: 'success', message: toast }]))
   })
 
+  // [F1224-341]
+  it('toolbar and source summary are Chinese in zh-TW', async () => {
+    await i18next.changeLanguage('zh-TW')
+    serve(five)
+    renderSection()
+    await screen.findByRole('article', { name: 'task 1' })
+    expect(screen.getByRole('tablist', { name: '提案狀態分頁' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '選取全部提案' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '所有概念' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '所有代理提案' })).toBeInTheDocument()
+  })
+
   // [F1224-335]
   it.each([
     ['en', 'Accept 5', 'Accept 5 proposals?', 'All selected proposals will be accepted and created.', 'Accept all'],
@@ -293,8 +305,10 @@ describe('PendingProposalsSection wording', () => {
     renderSection()
     const user = userEvent.setup()
     await screen.findByRole('article', { name: 'task 1' })
-    await user.click(screen.getByRole('checkbox', { name: 'Select all proposals' }))
-    await user.click(screen.getByRole('button', { name: barButton }))
+    // [F1224-341] The toolbar is translated, so its names come from the locale files.
+    const barKey = barButton === 'Accept 5' ? 'knowledge.proposals.acceptCount' : 'knowledge.proposals.rejectCount'
+    await user.click(screen.getByRole('checkbox', { name: i18next.t('knowledge.proposals.selectAllAria') }))
+    await user.click(screen.getByRole('button', { name: i18next.t(barKey, { count: 5 }) }))
 
     const dialog = document.querySelector('dialog[open]') as HTMLElement
     expect(dialog.querySelector('h3')?.textContent).toBe(title)

@@ -1,4 +1,5 @@
 import { LayoutDashboard, ListTodo, FolderGit2, BookMarked, Library, GraduationCap, History, Calendar, ClipboardList, Eye, Sparkles, MessageSquare } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { NavItem } from './NavItem'
 
 interface SidebarProps {
@@ -22,6 +23,7 @@ const navItems = [
 ]
 
 export function Sidebar({ collapsed = false, onNavigate }: SidebarProps) {
+  const { t } = useTranslation()
   return (
     <nav
       className="flex flex-col py-4 gap-1 h-full"
@@ -31,7 +33,7 @@ export function Sidebar({ collapsed = false, onNavigate }: SidebarProps) {
         width: collapsed ? '56px' : '240px',
         overflowX: 'hidden',
       }}
-      aria-label="Main navigation"
+      aria-label={t('nav.main')}
     >
       {navItems.map((item) => (
         <NavItem

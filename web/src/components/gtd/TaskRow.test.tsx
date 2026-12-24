@@ -3,7 +3,8 @@
 // rejection) instead of a hand-rolled `startsWith('https://')` guard, so it
 // gets the same XSS hardening as KnowledgeCard.tsx's link.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render as rtlRender, screen, act, waitFor } from '@testing-library/react'
+import { render as rtlRender, renderHook, screen, act, waitFor } from '@testing-library/react'
+import { useCompleteTask } from '../../hooks/useTasks'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import i18next from 'i18next'
@@ -259,5 +260,60 @@ describe('TaskRow delete', () => {
     await user.click(button())
 
     await waitFor(() => expect(toasts()).toEqual([{ type: 'error', message: 'Could not delete. Try again.' }]))
+  })
+})
+
+// [F1224-341] The failure toast of completing a task follows the language.
+describe('useCompleteTask failure toast', () => {
+  afterEach(async () => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    await i18next.changeLanguage('en')
+  })
+
+  // [F1224-341]
+  it.each([
+    ['en', 'Could not complete task. Try again.'],
+    ['zh-TW', '無法完成任務，請再試一次。'],
+  ])('is shown in %s', async (lng, message) => {
+    await i18next.changeLanguage(lng)
+    useToastStore.setState({ toasts: [] })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{}', { status: 500 }))))
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const { result } = renderHook(() => useCompleteTask(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+
+    await act(async () => {
+      await result.current.mutateAsync('t1').catch(() => {})
+    })
+
+    expect(useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([message])
+  })
+})
+
+// [F1224-342]
+describe('TaskRow due date west of Taipei', () => {
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    expect(new Date('2026-12-24T00:00:00Z').getTimezoneOffset()).toBe(480)
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  // [F1224-342]
+  it.each([
+    ['2026-12-24T00:00:00Z', 'Dec 24'],
+    ['2026-12-24T17:00:00Z', 'Dec 25'],
+  ])('shows %s as %s', (due, shown) => {
+    render(
+      <ul>
+        <TaskRow task={makeTask({ due_date: due })} expanded={false} onToggle={() => {}} />
+      </ul>,
+    )
+    expect(screen.getByText(shown)).toBeInTheDocument()
   })
 })

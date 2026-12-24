@@ -128,7 +128,7 @@ describe('GlobalSearch', () => {
   it('calls onClose when X button is clicked', () => {
     const onClose = vi.fn()
     renderSearch(true, onClose)
-    const closeBtn = screen.getByRole('button', { name: 'Close search' })
+    const closeBtn = screen.getByRole('button', { name: 'search.close' })
     fireEvent.click(closeBtn)
     expect(onClose).toHaveBeenCalledTimes(1)
   })

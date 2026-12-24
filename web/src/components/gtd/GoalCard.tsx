@@ -28,7 +28,7 @@ function getDaysLeft(dueDateStr: string): { label: string; color: string } {
 }
 
 export function GoalCard({ goal, completedTasks, totalTasks, onEdit }: GoalCardProps) {
-  useTranslation() // [F1224-163] re-render the due label on language change
+  const { t } = useTranslation() // [F1224-163] re-render the due label on language change
   const pct = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0
   const daysLeft = goal.due_date ? getDaysLeft(goal.due_date) : null
 
@@ -55,7 +55,7 @@ export function GoalCard({ goal, completedTasks, totalTasks, onEdit }: GoalCardP
           <button
             type="button"
             onClick={() => onEdit(goal)}
-            aria-label="Edit goal"
+            aria-label={t('goals.card.edit')}
             className="flex items-center justify-center w-7 h-7 rounded-md flex-shrink-0 transition-colors"
             style={{ color: 'var(--color-text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
@@ -83,7 +83,7 @@ export function GoalCard({ goal, completedTasks, totalTasks, onEdit }: GoalCardP
       <div
         className="h-1.5 rounded-full mb-2"
         style={{ background: 'var(--color-border)', overflow: 'hidden' }}
-        aria-label={`Progress: ${completedTasks} of ${totalTasks} tasks`}
+        aria-label={t('goals.card.progress', { completed: completedTasks, total: totalTasks })}
       >
         <div
           className="h-full rounded-full"

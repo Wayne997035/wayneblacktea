@@ -105,7 +105,7 @@ export function CalendarPage() {
               border: '1px solid var(--color-border)',
               color: 'var(--color-text-primary)',
             }}
-            aria-label="Filter events by repo"
+            aria-label={t('calendar.controls.filterByRepo')}
           >
             <option value="">{t('calendar.controls.allRepos')}</option>
             {repoNames.map((name) => (
@@ -125,7 +125,7 @@ export function CalendarPage() {
                 cursor: 'pointer',
               }}
               onClick={() => setRepoFilter(null)}
-              aria-label="Clear repo filter"
+              aria-label={t('calendar.controls.clearRepoFilter')}
             >
               {t('calendar.controls.clearFilter')}
             </button>

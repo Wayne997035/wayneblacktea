@@ -62,7 +62,7 @@ export function RepoCard({ repo }: RepoCardProps) {
     <article
       role="link"
       tabIndex={0}
-      aria-label={`Open repo ${repo.name}`}
+      aria-label={t('workspace.openRepo', { name: repo.name })}
       onClick={handleCardClick}
       onKeyDown={handleKeyDown}
       className="rounded-lg p-4 transition-colors cursor-pointer focus:outline-none focus:ring-2"
@@ -83,7 +83,7 @@ export function RepoCard({ repo }: RepoCardProps) {
         <span
           className="w-2 h-2 rounded-full shrink-0 mt-1.5"
           style={{ background: repo.status === 'active' ? 'var(--color-success)' : 'var(--color-text-muted)' }}
-          aria-label={`Status: ${repo.status}`}
+          aria-label={t('common.statusValue', { status: repo.status })}
         />
       </div>
 

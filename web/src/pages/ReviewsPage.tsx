@@ -62,7 +62,7 @@ function SuggestionItem({ suggestion, kind, onAdd, isPending }: SuggestionItemPr
           fontSize: '0.7rem',
         }}
       >
-        {kind === 'knowledge' ? 'Knowledge' : 'Decision'}
+        {t(kind === 'knowledge' ? 'search.type.knowledge' : 'search.type.decision')}
       </span>
       <span
         className="text-body-sm flex-1 min-w-0 truncate"

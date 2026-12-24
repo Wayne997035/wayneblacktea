@@ -12,6 +12,8 @@ import { useToastStore } from '../../stores/toastStore'
 import { safeHref } from '../../lib/safeHref'
 // [F1224-324] shared with the calendar
 import { isPastDue } from '../../utils/dueDate'
+// [F1224-342]
+import { formatDueDate } from '../../utils/dateFormat'
 import type { Task, Project, ProjectStatus } from '../../types/api'
 
 interface TaskRowProps {
@@ -27,10 +29,6 @@ interface TaskRowProps {
    * produce invalid `<li>`-inside-`<li>` markup).
    */
   footer?: React.ReactNode
-}
-
-function formatDueDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
 }
 
 // [F1224-161] A pending task has its own label; it is not "on hold".
@@ -96,7 +94,7 @@ function RecentDecisions({ projectId, isExpanded }: RecentDecisionsProps) {
       )}
 
       {!isLoading && !isError && recent.length > 0 && (
-        <ul aria-label="Recent decisions in this project" className="space-y-1.5">
+        <ul aria-label={t('gtd.recentDecisionsLabel')} className="space-y-1.5">
           {recent.map((d) => (
             <li key={d.id} className="flex gap-2 items-baseline">
               <span
@@ -172,7 +170,7 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
             type="checkbox"
             checked={isCompleted}
             onChange={() => onComplete?.(task.id)}
-            aria-label={`Complete: ${task.title.slice(0, 200)}`}
+            aria-label={t('gtd.completeTask', { title: task.title.slice(0, 200) })}
             className="sr-only"
           />
           <span
@@ -218,7 +216,7 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
               className="text-caption"
               style={{ color: isPastDue(task.due_date) ? 'var(--color-error)' : 'var(--color-text-muted)' }}
             >
-              {formatDueDate(task.due_date)}
+              {formatDueDate(task.due_date, { relative: false })}
             </span>
           )}
           <StatusBadge status={toDisplayStatus(task.status)} size="sm" />

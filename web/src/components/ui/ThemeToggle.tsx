@@ -1,7 +1,9 @@
 import { Moon, Sun } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { useThemeStore } from '../../stores/themeStore'
 
 export function ThemeToggle() {
+  const { t } = useTranslation()
   const { theme, toggle } = useThemeStore()
   const isDark = theme === 'dark'
 
@@ -9,7 +11,7 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={toggle}
-      aria-label="切換深色/淺色模式 / Toggle theme"
+      aria-label={t('common.themeToggle')}
       aria-pressed={isDark}
       className="flex items-center justify-center w-11 h-11 rounded-md transition-colors"
       style={{ color: isDark ? 'var(--color-text-muted)' : 'var(--color-warning)' }}
