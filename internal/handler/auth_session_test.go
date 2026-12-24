@@ -188,8 +188,9 @@ func TestSessionHandlers_ListAndRevoke(t *testing.T) {
 		strings.TrimSpace(rec.Body.String()) != "[]" {
 		t.Fatalf("empty list = %d %q, want 200 []", rec.Code, rec.Body.String())
 	}
-	seedSession(t, a.store, sessionTestKey, a.now.Add(-websession.TTL-time.Hour))
 	phone, laptop := a.login(t), a.login(t)
+	// Seeded after the logins: a login drops its key's expired rows.
+	seedSession(t, a.store, sessionTestKey, a.now.Add(-websession.TTL-time.Hour))
 	phoneID, laptopID := a.idOf(t, phone), a.idOf(t, laptop)
 	// Only the live rows; current marks the caller's cookie, never a key caller.
 	for _, row := range a.list(t, laptop, nil) {

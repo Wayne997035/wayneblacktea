@@ -300,11 +300,12 @@ func TestWebSession_OtherFingerprintInvisibleAndKept(t *testing.T) {
 func TestWebSession_ExpiryBoundary(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		now := testNow()
+		sess, live := create(t, b.store, "fp", now.Add(-websession.TTL+time.Second))
+		// Created second: a Create drops the rows already expired at its time.
 		_, expired := create(t, b.store, "fp", now.Add(-websession.TTL-time.Millisecond))
 		if _, ok := lookup(t, b.store, expired, "fp", now); ok {
 			t.Fatal("expired 1ms ago but still accepted")
 		}
-		sess, live := create(t, b.store, "fp", now.Add(-websession.TTL+time.Second))
 		if _, ok := lookup(t, b.store, live, "fp", now); !ok {
 			t.Fatal("expires in 1s but refused")
 		}
