@@ -36,8 +36,14 @@ export function VoiceButton({ voice, channelOpen }: VoiceButtonProps) {
 // would leave the screen. No left/right: it keeps the column's left edge.
 export function VoiceBar({ voice }: { voice: VoiceChat }) {
   const { t } = useTranslation()
-  const { listening, track, error, notice } = voice
-  if (!listening) return null
+  const { listening, hearing, track, error, notice } = voice
+  const errorLine = error !== null && (
+    <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>
+      {t(`voice.${error}`)}
+    </p>
+  )
+  // [F1224-519] not listening: only the reason, in place under the composer
+  if (!listening) return errorLine || null
   return (
     <div
       className="flex flex-wrap items-center gap-3 rounded-md px-3 py-2 empty:hidden"
@@ -50,11 +56,13 @@ export function VoiceBar({ voice }: { voice: VoiceChat }) {
       }}
     >
       <MicIndicator track={track} />
-      {error !== null && (
-        <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>
-          {t(`voice.${error}`)}
+      {/* [F1224-519] no role: read out by a screen reader, the microphone would hear it */}
+      {hearing && (
+        <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+          {t('voice.hearing')}
         </p>
       )}
+      {errorLine}
       {/* [F1224-516] */}
       {notice !== null && (
         <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>

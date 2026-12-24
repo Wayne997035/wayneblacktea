@@ -588,4 +588,53 @@ describe('ChatView voice', () => {
     frame('presence.state', { state: 'READY' })
     expect(visual()).toBe('CONNECTING')
   })
+
+  // [F1224-519]
+  it('says what went wrong and starts again', async () => {
+    const lines = [en.voice.permissionDenied, en.voice.micOff, en.voice.failed]
+    for (const [name, line] of [
+      ['NotAllowedError', en.voice.permissionDenied],
+      ['NotFoundError', en.voice.micOff],
+    ]) {
+      FakeWebSocket.reset()
+      const view = await setup()
+      browser.permission = name
+      await press()
+      expect(screen.getByRole('alert'), name).toHaveTextContent(line)
+      expect(lamps()).toHaveLength(0)
+      expect(mic()).toBeEnabled()
+
+      browser.permission = 'allow'
+      await press()
+      expect(lamps()).toHaveLength(1)
+      expect(screen.queryByText(line)).toBeNull()
+      view.unmount()
+    }
+
+    FakeWebSocket.reset()
+    await setup()
+    await press()
+    transcription = () => Promise.reject(new Error('502'))
+    await utter()
+    expect(screen.getByRole('alert')).toHaveTextContent(en.voice.failed)
+    await press(en.voice.stop)
+    for (const line of lines) expect(screen.queryByText(line)).toBeNull()
+  })
+
+  // [F1224-519]
+  it('shows that a voice was heard', async () => {
+    let heard: (body: unknown) => void = () => {}
+    await setup()
+    await press()
+    transcription = () => new Promise((resolve) => (heard = resolve))
+    expect(screen.queryByText(en.voice.hearing)).toBeNull()
+
+    await sound(0.5, 450)
+    expect(screen.getByText(en.voice.hearing)).not.toHaveAttribute('role')
+    await sound(0, 1600)
+    await tick(5000)
+    expect(screen.getByText(en.voice.hearing)).toBeInTheDocument()
+    await act(async () => heard({ text: '' }))
+    expect(screen.queryByText(en.voice.hearing)).toBeNull()
+  })
 })

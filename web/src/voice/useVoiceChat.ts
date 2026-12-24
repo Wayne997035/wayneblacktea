@@ -29,6 +29,8 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
   const saidNoVoice = useRef(false)
   const [speaking, setSpeaking] = useState(false)
   useEffect(() => speaker.subscribe(setSpeaking), [speaker])
+  // [F1224-519] the last press was "stop": nothing asks the user to try again
+  const [stoppedByUser, setStoppedByUser] = useState(false)
 
   const capture = useVoiceCapture({
     lang: zh ? 'zh' : 'en',
@@ -60,6 +62,7 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
   // [F1224-510]
   const toggle = () => {
     setNotice(null)
+    setStoppedByUser(capture.listening)
     if (capture.listening) {
       capture.stop()
       speaker.stop()
@@ -84,11 +87,17 @@ export function useVoiceChat({ channelOpen, running, sendText, keepText }: UseVo
     })
   }
 
+  // [F1224-519] "say it again" only makes sense while the microphone is still on
+  let error: 'permissionDenied' | 'failed' | 'micOff' | null = capture.error
+  if (stoppedByUser) error = null
+  else if (error === 'failed' && !capture.listening) error = 'micOff'
+
   return {
     available: capture.available,
     listening: capture.listening,
     track: capture.track,
-    error: capture.error,
+    hearing: capture.hearing,
+    error,
     notice,
     speaking,
     toggle,
