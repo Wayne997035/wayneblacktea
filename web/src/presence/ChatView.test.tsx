@@ -284,6 +284,272 @@ describe('ChatView', () => {
   })
 })
 
+// GTD:9b43a8fd: ask the stronger model again (contract: types/presence.ts).
+describe('ChatView re-answer', () => {
+  const HAIKU = 'claude-haiku-5-5'
+  const SONNET = 'claude-sonnet-5-6'
+  const copy = en.presence.reanswer
+
+  const reply = (ws: FakeWebSocket, over: Record<string, unknown>) =>
+    frame(ws, 'runtime.result', {
+      status: 'completed',
+      finish_reason: 'stop',
+      turn_id: 't1',
+      version: 1,
+      model: HAIKU,
+      can_reanswer: true,
+      retry: false,
+      ...over,
+    })
+
+  const reanswer = (ws: FakeWebSocket, over: Record<string, unknown>) =>
+    reply(ws, { version: 2, model: SONNET, can_reanswer: false, retry: true, ...over })
+
+  const rejected = (ws: FakeWebSocket, code: string, turn = 't1') =>
+    reanswer(ws, { status: 'rejected', error_code: code, turn_id: turn, version: 0, model: '' })
+
+  function ask(ws: FakeWebSocket, question: string, over: Record<string, unknown>) {
+    type(question)
+    fireEvent.click(sendBtn())
+    reply(ws, over)
+  }
+
+  const bubbles = () => Array.from(screen.getByRole('log').querySelectorAll<HTMLElement>('[data-role="assistant"]'))
+  const bubble = (i: number) => within(bubbles()[i])
+  const retryBtns = () => screen.queryAllByRole('button', { name: copy.button })
+  const sent = (ws: FakeWebSocket) => ws.sent.map((s) => JSON.parse(s))
+  const sentOf = (ws: FakeWebSocket, kind: string) => sent(ws).filter((f) => f.type === kind)
+
+  // [F1224-361]
+  it('sends one retry and locks while running', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1', turn_id: 't1' })
+    ask(ws, 'q2', { text: 'B1', turn_id: 't2' })
+    type('next')
+    const button = retryBtns()[0]
+    // both clicks land before React can redraw the button as disabled
+    act(() => {
+      button.click()
+      button.click()
+    })
+    fireEvent.click(button)
+    expect(sentOf(ws, 'answer.retry')).toEqual([{ type: 'answer.retry', payload: { turn_id: 't1' } }])
+    for (const other of retryBtns()) expect(other).toBeDisabled()
+    expect(sendBtn()).toBeDisabled()
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    expect(sentOf(ws, 'user.text')).toHaveLength(2)
+    expect(bubble(0).getByRole('status')).toHaveTextContent(copy.asking)
+    expect(bubble(0).getByText('A1')).toBeInTheDocument()
+  })
+
+  // [F1224-362]
+  it('swaps versions in place', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1' })
+    fireEvent.click(retryBtns()[0])
+    reanswer(ws, { text: 'A2' })
+    expect(bubbles()).toHaveLength(1)
+    expect(bubble(0).getByText('A2')).toBeInTheDocument()
+    expect(bubble(0).getByText('2 / 2')).toBeInTheDocument()
+    expect(screen.queryByText('A1')).toBeNull()
+    expect(screen.queryByText(copy.asking)).toBeNull()
+    expect(retryBtns()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: copy.previous }))
+    expect(bubbles()).toHaveLength(1)
+    expect(bubble(0).getByText('A1')).toBeInTheDocument()
+    expect(bubble(0).getByText('1 / 2')).toBeInTheDocument()
+    expect(retryBtns()).toHaveLength(0)
+    expect(sentOf(ws, 'answer.select')).toEqual([{ type: 'answer.select', payload: { turn_id: 't1', version: 1 } }])
+  })
+
+  // [F1224-362]
+  it('replaces the first turn in place and leaves the second alone, both ways', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1', turn_id: 't1' })
+    ask(ws, 'q2', { text: 'B1', turn_id: 't2' })
+    fireEvent.click(retryBtns()[0])
+    reanswer(ws, { text: 'A2', turn_id: 't1' })
+
+    const unchanged = () => {
+      expect(bubbles()).toHaveLength(2)
+      expect(bubble(1).getByText('B1')).toBeInTheDocument()
+      expect(bubble(1).getByText('Haiku')).toBeInTheDocument()
+      expect(bubble(1).queryByText('2 / 2')).toBeNull()
+    }
+    expect(bubble(0).getByText('A2')).toBeInTheDocument()
+    expect(bubble(0).getByText('Sonnet')).toBeInTheDocument()
+    unchanged()
+
+    fireEvent.click(bubble(0).getByRole('button', { name: copy.previous }))
+    expect(sentOf(ws, 'answer.select')[0]).toEqual({
+      type: 'answer.select',
+      payload: { turn_id: 't1', version: 1 },
+    })
+    expect(bubble(0).getByText('A1')).toBeInTheDocument()
+    expect(bubble(0).getByText('Haiku')).toBeInTheDocument()
+    unchanged()
+
+    fireEvent.click(bubble(0).getByRole('button', { name: copy.next }))
+    expect(sentOf(ws, 'answer.select')[1]).toEqual({
+      type: 'answer.select',
+      payload: { turn_id: 't1', version: 2 },
+    })
+    expect(sentOf(ws, 'answer.select')).toHaveLength(2)
+    expect(bubble(0).getByText('A2')).toBeInTheDocument()
+    expect(bubble(0).getByText('Sonnet')).toBeInTheDocument()
+    unchanged()
+  })
+
+  // [F1224-363]
+  it.each([
+    ['model_refused', 'failed', copy.refused],
+    ['model_error', 'failed', copy.failed],
+    ['runtime_error', 'failed', copy.failed],
+    ['reanswer_unavailable', 'rejected', copy.unavailable],
+  ])('keeps the answer when a retry fails with %s', async (code, status, line) => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1' })
+    fireEvent.click(retryBtns()[0])
+    reanswer(ws, { status, error_code: code, text: 'sk-SECRET raw boom', version: 0, model: '' })
+    expect(bubbles()).toHaveLength(1)
+    expect(bubble(0).getByText('A1')).toBeInTheDocument()
+    expect(bubble(0).getByText('Haiku')).toBeInTheDocument()
+    expect(bubble(0).getByRole('status')).toHaveTextContent(line)
+    expect(screen.queryByText(copy.asking)).toBeNull()
+    expect(document.body.textContent).not.toContain('sk-SECRET')
+    expect(retryBtns()[0]).toBeEnabled()
+    // asking again clears the line
+    fireEvent.click(retryBtns()[0])
+    expect(screen.queryByText(line)).toBeNull()
+    expect(sentOf(ws, 'answer.retry')).toHaveLength(2)
+  })
+
+  // [F1224-363]
+  it('shows the localized line for a proposing retry', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1' })
+    fireEvent.click(retryBtns()[0])
+    reanswer(ws, { finish_reason: 'approval_required', text: 'Proposed creating the task "x".' })
+    expect(bubbles()).toHaveLength(1)
+    expect(bubble(0).getByText(en.approvals.chatProposed)).toBeInTheDocument()
+    expect(bubble(0).getByText('Sonnet')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('Proposed creating')
+    fireEvent.click(screen.getByRole('button', { name: copy.previous }))
+    expect(bubble(0).getByText('A1')).toBeInTheDocument()
+    expect(retryBtns()).toHaveLength(0)
+  })
+
+  // [F1224-361]
+  it('keeps the lock only for a busy rejection', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1' })
+    type('q2')
+    fireEvent.click(sendBtn())
+    frame(ws, 'runtime.step', { turn: 3 })
+    type('q3')
+    rejected(ws, 'busy')
+    expect(sendBtn()).toBeDisabled()
+    expect(retryBtns()[0]).toBeDisabled()
+    expect(screen.getByText('Working… step 3')).toBeInTheDocument()
+    expect(bubble(0).getByRole('status')).toHaveTextContent(copy.busy)
+    reply(ws, { text: 'B1', turn_id: 't2' })
+    expect(sendBtn()).toBeEnabled()
+
+    // idle: a retry of our own rejected as busy drops the line but keeps the lock
+    fireEvent.click(retryBtns()[0])
+    rejected(ws, 'busy')
+    expect(screen.queryByText(copy.asking)).toBeNull()
+    expect(sendBtn()).toBeDisabled()
+  })
+
+  // [F1224-361]
+  it('unlocks after a retry rejected for any other reason', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1' })
+    fireEvent.click(retryBtns()[0])
+    type('q2')
+    expect(sendBtn()).toBeDisabled()
+    rejected(ws, 'reanswer_unavailable')
+    expect(screen.queryByText(copy.asking)).toBeNull()
+    expect(sendBtn()).toBeEnabled()
+    expect(retryBtns()[0]).toBeEnabled()
+    expect(bubbles()).toHaveLength(1)
+  })
+
+  // [F1224-363]
+  it('hides retry up to a proposal', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1', turn_id: 't1' })
+    ask(ws, 'q2', { text: 'B1', turn_id: 't2' })
+    expect(retryBtns()).toHaveLength(2)
+    ask(ws, 'q3', { finish_reason: 'approval_required', text: 'x', turn_id: 't3', can_reanswer: false })
+    expect(retryBtns()).toHaveLength(0)
+    expect(bubble(2).getByText('Haiku')).toBeInTheDocument()
+    ask(ws, 'q4', { text: 'D1', turn_id: 't4' })
+    expect(retryBtns()).toHaveLength(1)
+    expect(bubble(3).getByRole('button', { name: copy.button })).toBeEnabled()
+  })
+
+  // [F1224-363] a re-answer that proposes counts too, whichever version is on screen
+  it('hides retry up to a turn whose second answer proposed', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1', turn_id: 't1' })
+    ask(ws, 'q2', { text: 'B1', turn_id: 't2' })
+    ask(ws, 'q3', { text: 'C1', turn_id: 't3' })
+    fireEvent.click(retryBtns()[1])
+    reanswer(ws, { turn_id: 't2', finish_reason: 'approval_required', text: 'x' })
+    fireEvent.click(screen.getByRole('button', { name: copy.previous }))
+    expect(retryBtns()).toHaveLength(1)
+    expect(bubble(2).getByRole('button', { name: copy.button })).toBeInTheDocument()
+  })
+
+  // [F1224-361]
+  it('drops the running line and disables retry when the channel closes', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1' })
+    fireEvent.click(retryBtns()[0])
+    act(() => ws.serverClose())
+    expect(screen.queryByText(copy.asking)).toBeNull()
+    expect(retryBtns()[0]).toBeDisabled()
+    expect(bubble(0).getByText('A1')).toBeInTheDocument()
+  })
+
+  // [F1224-361] a closed socket that has not reported yet: nothing was sent
+  it('releases the lock when the retry cannot be sent', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1' })
+    ws.readyState = 3
+    fireEvent.click(retryBtns()[0])
+    expect(screen.queryByText(copy.asking)).toBeNull()
+    expect(retryBtns()[0]).toBeEnabled()
+    ws.readyState = 1
+    fireEvent.click(retryBtns()[0])
+    expect(sentOf(ws, 'answer.retry')).toHaveLength(1)
+  })
+
+  // [F1224-360]
+  it('names the model on every reply and offers no button without permission', async () => {
+    const ws = await setup()
+    ask(ws, 'q1', { text: 'A1', turn_id: 't1', can_reanswer: false })
+    ask(ws, 'q2', { text: 'B1', turn_id: 't2', can_reanswer: false, model: 'openai/gpt-oss-120b' })
+    expect(bubble(0).getByText('Haiku')).toBeInTheDocument()
+    expect(bubble(1).getByText('gpt-oss-120b')).toBeInTheDocument()
+    expect(retryBtns()).toHaveLength(0)
+  })
+
+  // [F1224-360] an old server sends none of the new fields
+  it('shows a reply without the new fields as before', async () => {
+    const ws = await setup()
+    type('hi')
+    fireEvent.click(sendBtn())
+    frame(ws, 'runtime.result', { status: 'completed', text: 'plain', finish_reason: 'stop' })
+    expect(bubbles()).toHaveLength(1)
+    expect(bubble(0).getByText('plain')).toBeInTheDocument()
+    expect(bubble(0).queryByRole('button')).toBeNull()
+    expect(bubbles()[0].textContent).toBe(`${en.presence.assistant}: plain`)
+  })
+})
+
 const LONG = `${'long line <script> & '.repeat(120)}\nlast line`
 
 const card = (over: Partial<ApprovalView> = {}): ApprovalView => ({

@@ -139,4 +139,25 @@ describe('useControlChannel', () => {
     })
     expect(JSON.parse(ws.sent[0])).toEqual({ type: 'user.text', payload: { text: 'hello' } })
   })
+
+  // [F1224-361] [F1224-362]
+  it('sends answer.retry and answer.select, and neither once the channel is closed', async () => {
+    const { result } = renderHook(() => useControlChannel({ onFrame: () => {}, webSocketCtor: ctor }))
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+    const ws = FakeWebSocket.instances[0]
+    expect(result.current.retry('t1')).toBe(false)
+    act(() => ws.open())
+    act(() => {
+      expect(result.current.retry('t1')).toBe(true)
+      expect(result.current.select('t1', 1)).toBe(true)
+    })
+    expect(ws.sent.map((s) => JSON.parse(s))).toEqual([
+      { type: 'answer.retry', payload: { turn_id: 't1' } },
+      { type: 'answer.select', payload: { turn_id: 't1', version: 1 } },
+    ])
+    act(() => ws.serverClose())
+    expect(result.current.retry('t1')).toBe(false)
+    expect(result.current.select('t1', 2)).toBe(false)
+    expect(ws.sent).toHaveLength(2)
+  })
 })

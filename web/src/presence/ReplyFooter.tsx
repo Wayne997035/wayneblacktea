@@ -1,0 +1,90 @@
+import { useTranslation } from 'react-i18next'
+import type { AnswerVersion } from '../types/presence'
+
+// Line under a reply (GTD:9b43a8fd): which model answered, the re-answer button,
+// the version switch, and what happened to the last re-answer. The model id is a
+// server string and is only ever rendered as a React text node.
+
+export type ReanswerNotice = 'refused' | 'failed' | 'unavailable' | 'busy'
+
+interface ReplyFooterProps {
+  /** Model id of the answer on screen; "" when the server did not say. */
+  model: string
+  offerRetry: boolean
+  retryDisabled: boolean
+  asking: boolean
+  selected: AnswerVersion
+  total: number
+  notice: ReanswerNotice | null
+  onRetry: () => void
+  onSelect: (version: AnswerVersion) => void
+}
+
+// [F1224-360] Plain returns: these are product names, not translatable copy.
+function modelName(model: string): string {
+  if (model.startsWith('claude-haiku')) return 'Haiku'
+  if (model.startsWith('claude-sonnet')) return 'Sonnet'
+  return model.slice(model.lastIndexOf('/') + 1)
+}
+
+const mutedStyle = { color: 'var(--color-text-muted)' }
+const buttonStyle = { color: 'var(--color-accent-blue)', border: '1px solid var(--color-border)' }
+const buttonClass = 'rounded-md px-3 min-h-11 min-w-11 disabled:opacity-50'
+
+export function ReplyFooter(props: ReplyFooterProps) {
+  const { model, offerRetry, retryDisabled, asking, selected, total, notice, onRetry, onSelect } = props
+  const { t } = useTranslation()
+
+  // [F1224-360] nothing to say (an old server): the bubble looks as before
+  if (model === '' && !offerRetry && !asking && total < 2 && notice === null) return null
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs whitespace-normal">
+      {model !== '' && <span style={mutedStyle}>{modelName(model)}</span>}
+      {offerRetry && (
+        <button type="button" onClick={onRetry} disabled={retryDisabled} className={buttonClass} style={buttonStyle}>
+          {t('presence.reanswer.button')}
+        </button>
+      )}
+      {/* [F1224-362] */}
+      {total > 1 && (
+        <span className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label={t('presence.reanswer.previous')}
+            onClick={() => onSelect(1)}
+            disabled={selected === 1}
+            className={buttonClass}
+            style={buttonStyle}
+          >
+            ‹
+          </button>
+          <span>
+            {selected} / {total}
+          </span>
+          <button
+            type="button"
+            aria-label={t('presence.reanswer.next')}
+            onClick={() => onSelect(2)}
+            disabled={selected === 2}
+            className={buttonClass}
+            style={buttonStyle}
+          >
+            ›
+          </button>
+        </span>
+      )}
+      {asking && (
+        <p role="status" style={mutedStyle}>
+          {t('presence.reanswer.asking')}
+        </p>
+      )}
+      {/* [F1224-363] local copy only, never the server's error text */}
+      {notice !== null && (
+        <p role="status" style={{ color: 'var(--color-error)' }}>
+          {t(`presence.reanswer.${notice}`)}
+        </p>
+      )}
+    </div>
+  )
+}

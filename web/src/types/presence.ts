@@ -1,0 +1,28 @@
+// Control-channel message shapes for asking the stronger model again
+// (GTD:9b43a8fd). The server side of the same contract is
+// internal/presence/protocol.go.
+
+/** A turn keeps at most two answers: the first one and one re-answer. */
+export type AnswerVersion = 1 | 2
+
+export type ClientFrame =
+  | { type: 'user.text'; payload: { text: string } }
+  | { type: 'answer.retry'; payload: { turn_id: string } }
+  | { type: 'answer.select'; payload: { turn_id: string; version: AnswerVersion } }
+
+export interface RuntimeResultPayload {
+  status: string
+  text?: string
+  error_code?: string
+  finish_reason?: string
+  run_id?: string
+  /** "" when an ordinary message failed or was rejected; a re-answer always echoes it. */
+  turn_id: string
+  /** 1 or 2 on success, otherwise 0. */
+  version: number
+  /** "" when the run failed. */
+  model: string
+  can_reanswer: boolean
+  /** This result answers an `answer.retry`. */
+  retry: boolean
+}

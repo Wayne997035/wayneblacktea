@@ -755,6 +755,16 @@
     "transcript": "Conversation",
     "you": "You",
     "assistant": "Assistant",
+    "reanswer": {
+      "button": "Ask the stronger model",
+      "asking": "Asking again…",
+      "refused": "The model declined to answer.",
+      "failed": "Could not get a new answer. The original is kept.",
+      "unavailable": "This reply cannot be asked again.",
+      "busy": "Another answer is still running. Try again when it finishes.",
+      "previous": "Previous answer",
+      "next": "Next answer"
+    },
     "error": {
       "busy": "A reply is still in progress. Please wait.",
       "invalid_text": "That message could not be sent. Check its length and try again.",
