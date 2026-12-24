@@ -242,6 +242,8 @@ Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The full conve
 | `answer.select` | `{"turn_id": "...", "version": 1}` | the version (1 or 2) later turns read; no reply, unknown ids and versions are ignored |
 | `user.new_conversation` | none | deletes this session's stored summary and stops further writes; no reply, close the socket afterwards |
 
+`runtime.step` carries `turn` (counted from 1), `finish_reason` and, only on a step where a tool timed out, `alert: true`.
+
 `runtime.result` carries `status`, `text`, `finish_reason`, `error_code`, `run_id` and:
 
 | Field | Value |

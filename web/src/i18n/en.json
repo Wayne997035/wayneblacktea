@@ -799,6 +799,7 @@
     "resumeFailed": "The earlier conversation could not be restored (it may be older than 30 days or cleared elsewhere). A new one has started.",
     "connecting": "Connecting…",
     "stepLine": "Working… step {{turn}}",
+    "toolTimeout": "A tool timed out, so this reply may be incomplete.",
     "transcript": "Conversation",
     "you": "You",
     "assistant": "Assistant",

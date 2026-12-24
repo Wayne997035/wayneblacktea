@@ -17,7 +17,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/risk"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
@@ -672,4 +675,121 @@ func TestSession_Retry_BlockedByProposal(t *testing.T) {
 			t.Fatalf("strong calls = %d, want 1", strong.calls())
 		}
 	})
+}
+
+// turnsRun is a completed run of two turns that called recs.
+func turnsRun(recs ...runtime.CapabilityRecord) runtime.Run {
+	r := completedRun("a", 2)
+	r.Capabilities = recs
+	return r
+}
+
+func record(turn int, code string) runtime.CapabilityRecord {
+	return runtime.CapabilityRecord{Turn: turn, Outcome: capability.Outcome{ErrorCode: code}}
+}
+
+// wantAlerts checks which runtime.step payloads carry the alert key at all: a
+// step without a timeout has no key, not a false one.
+func wantAlerts(t *testing.T, frames []rframe, want ...bool) {
+	t.Helper()
+	var steps []rframe
+	for _, f := range frames {
+		if f.Type == frameStep {
+			steps = append(steps, f)
+		}
+	}
+	if len(steps) != len(want) {
+		t.Fatalf("steps = %d, want %d: %+v", len(steps), len(want), frames)
+	}
+	for i, f := range steps {
+		v, ok := f.Payload["alert"]
+		if ok != want[i] || (ok && v != true) {
+			t.Errorf("step %d = %s, want alert present %v", i+1, f.raw, want[i])
+		}
+	}
+}
+
+func TestPresenceSession_StepAlertsOnCapabilityTimeout(t *testing.T) { // [F1224-490]
+	for _, c := range []struct {
+		name string
+		run  runtime.Run
+		want []bool
+	}{
+		{"timeout in the first turn", turnsRun(record(1, "timeout")), []bool{true, false}},
+		{"success then timeout in one turn", turnsRun(record(2, ""), record(2, "timeout")), []bool{false, true}},
+		{"ordinary failure", turnsRun(record(1, "execution_error")), []bool{false, false}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := newEnv(t, Config{Starter: &recorder{fn: func(int, []runtime.ChatMessage) (runtime.Run, error) {
+				return c.run, nil
+			}}})
+			conn, _ := env.mustConnect()
+			sendText(t, conn, "q")
+			wantAlerts(t, readRun(t, conn), c.want...)
+		})
+	}
+	t.Run("re-answer", func(t *testing.T) {
+		strong := &recorder{fn: func(int, []runtime.ChatMessage) (runtime.Run, error) {
+			return turnsRun(record(1, "timeout")), nil
+		}}
+		env := newEnv(t, Config{Starter: &recorder{fn: echoAnswers}, Retry: strong})
+		conn, _ := env.mustConnect()
+		turnID := ask(t, conn, "q").str("turn_id")
+		sendRetry(t, conn, turnID)
+		wantAlerts(t, readRun(t, conn), true, false)
+	})
+}
+
+// slowRead is a read that never answers within its own time budget.
+type slowRead struct{}
+
+func (slowRead) Spec() capability.Spec {
+	return capability.Spec{
+		Name: "slow_read", Version: "1", EffectClass: policy.EffectRead, RiskTier: risk.T1,
+		Timeout: 10 * time.Millisecond,
+	}
+}
+
+func (slowRead) Execute(ctx context.Context, _ capability.Request) (capability.Result, error) {
+	<-ctx.Done()
+	return capability.Result{}, ctx.Err()
+}
+
+// discardActions is an audit store that accepts everything.
+type discardActions struct{ capability.ActionStore }
+
+func (discardActions) Create(context.Context, capability.Action) error { return nil }
+
+func (discardActions) Finish(context.Context, uuid.UUID, capability.Status, string, time.Time) error {
+	return nil
+}
+
+// The code comes from the real gateway, so renaming it on either side fails
+// here. [F1224-492]
+func TestPresenceSession_StepAlertMatchesGatewayTimeout(t *testing.T) {
+	reg, err := capability.NewRegistry(capability.Registration{
+		Capability: slowRead{},
+		Normalize:  func(raw json.RawMessage) (json.RawMessage, error) { return raw, nil },
+	})
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	gw, err := capability.NewGateway(reg, discardActions{})
+	if err != nil {
+		t.Fatalf("gateway: %v", err)
+	}
+	out := gw.Invoke(context.Background(), capability.Invocation{
+		RunID: uuid.New(), Principal: policy.Principal{Kind: policy.KindHuman, ID: "web"},
+		Name: "slow_read", Args: json.RawMessage(`{}`),
+	})
+	if out.Status != capability.StatusFailed {
+		t.Fatalf("outcome = %+v, want a failed run of the capability", out)
+	}
+
+	env := newEnv(t, Config{Starter: &recorder{fn: func(int, []runtime.ChatMessage) (runtime.Run, error) {
+		return turnsRun(runtime.CapabilityRecord{Turn: 1, Outcome: out}), nil
+	}}})
+	conn, _ := env.mustConnect()
+	sendText(t, conn, "q")
+	wantAlerts(t, readRun(t, conn), true, false)
 }
