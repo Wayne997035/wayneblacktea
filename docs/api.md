@@ -54,6 +54,8 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/runtime/actions` | Session cookie | — | Writes proposed in conversation, waiting for or decided by the user |
 | POST | `/api/runtime/actions/:id/approve` | Session cookie | 30/s | Approve one proposed write and run it |
 | POST | `/api/runtime/actions/:id/reject` | Session cookie | 30/s | Reject one proposed write |
+| POST | `/api/presence/sessions` | Session cookie or X-API-Key | — | Start a chat session |
+| GET | `/api/presence/sessions/:id/control` | Session cookie or X-API-Key | — | WebSocket of that session |
 | GET/POST | `/mcp` | X-API-Key | — | HTTP MCP transport (streamable HTTP) |
 
 ---
@@ -216,6 +218,28 @@ All three endpoints need a browser login session. A request carrying only `X-API
 | 409 | `target_changed` | what would run is no longer what was shown; nothing ran |
 | 410 | `approval_expired` | older than 24 hours; nothing ran |
 | 503 | `approval_unavailable` | could not be processed; read the list again |
+
+### Chat: re-answering with the stronger model
+
+Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The conversation and its versions live in memory and end with the connection.
+
+| Client frame | Payload | Effect |
+|--------------|---------|--------|
+| `user.text` | `{"text": "..."}` | ask a question |
+| `answer.retry` | `{"turn_id": "..."}` | answer that turn again with Claude Sonnet 5.6, from the history before it |
+| `answer.select` | `{"turn_id": "...", "version": 1}` | the version (1 or 2) later turns read; no reply, unknown ids and versions are ignored |
+
+`runtime.result` carries `status`, `text`, `finish_reason`, `error_code`, `run_id` and:
+
+| Field | Value |
+|-------|-------|
+| `turn_id` | the completed turn; `""` for a `user.text` that failed or was refused; the requested id for every outcome of `answer.retry` |
+| `version` | 1 or 2 on success, else 0 |
+| `model` | the model that answered; `""` on failure |
+| `can_reanswer` | true only on a version 1 that can be answered again |
+| `retry` | true when the result answers `answer.retry` |
+
+Re-answering needs `CLAUDE_API_KEY`; `LLM_FALLBACK_PROVIDERS` does not affect it, and each press is a paid request. A turn can be re-answered once, only among the newest 20, and not when it or a later turn proposed a write. A failed attempt keeps the first answer and can be repeated. `error_code` adds `reanswer_unavailable` (no stronger model, unknown or old turn, two versions already, or a proposal) and `model_refused`; `busy` applies while another answer is running.
 
 ---
 
