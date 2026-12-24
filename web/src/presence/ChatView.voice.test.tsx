@@ -9,6 +9,7 @@ import { ChatView } from './ChatView'
 import type { WebSocketCtor } from './useControlChannel'
 import { FakeWebSocket } from './fakeWebSocket'
 import { installFakeVoiceBrowser, type FakeVoiceBrowser } from '../voice/fakeVoiceBrowser'
+import { toSpeechSegments } from '../voice/speechText'
 import en from '../i18n/en.json'
 import zhTW from '../i18n/zh-TW.json'
 
@@ -26,6 +27,8 @@ let browser: FakeVoiceBrowser
 let voiceEnabled: () => Promise<unknown>
 /** What POST /api/voice/transcriptions answers. */
 let transcription: () => Promise<unknown>
+/** What GET /api/runtime/actions lists. */
+let actions: unknown[]
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
 const lastSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
@@ -92,6 +95,21 @@ function enter(text: string) {
   fireEvent.keyDown(textbox(), { key: 'Enter' })
 }
 
+/** Lets every queued segment be read to its end. */
+function readOut() {
+  let count: number
+  do {
+    count = browser.uttered.length
+    act(() => browser.finishSpeech())
+  } while (browser.uttered.length > count)
+}
+
+/** Sends a question and lets its answer arrive. */
+async function exchange(over: Record<string, unknown> = {}) {
+  enter('問題')
+  await reply(over)
+}
+
 let seq = 0
 function frame(type: string, payload: Record<string, unknown>) {
   act(() => lastSocket().emit({ type, seq: ++seq, payload }))
@@ -117,13 +135,14 @@ beforeEach(() => {
   browser = installFakeVoiceBrowser()
   voiceEnabled = () => Promise.resolve({ enabled: true })
   transcription = () => Promise.resolve({ text: '' })
+  actions = []
   seq = 0
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation((path: string) => {
     if (path === '/api/voice') return voiceEnabled()
     if (path.startsWith('/api/voice/transcriptions')) return transcription()
     if (path === '/api/presence/sessions') return Promise.resolve({ id: 'sess-1' })
-    if (path === '/api/runtime/actions') return Promise.resolve({ actions: [] })
+    if (path === '/api/runtime/actions') return Promise.resolve({ actions })
     if (path === '/api/today')
       return Promise.resolve({
         generated_at: '2026-12-24T06:00:00Z',
@@ -288,5 +307,77 @@ describe('ChatView voice', () => {
     await reply()
     expect(screen.getByText('A1')).toBeInTheDocument()
     expect(textbox().value).toBe('再加一件\n還有這個')
+  })
+
+  // [F1224-514]
+  it('speaks results', async () => {
+    await setup()
+    await press()
+
+    await exchange({ text: '這是**粗體**重點。' })
+    expect(browser.spoken()).toEqual(['這是粗體重點。'])
+    readOut()
+
+    // asked again: the second version is read, switching between them is silent
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.button }))
+    await reply({ retry: true, version: 2, text: '第二版。' })
+    expect(browser.spoken()).toEqual(['這是粗體重點。', '第二版。'])
+    readOut()
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.previous }))
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.next }))
+
+    await exchange({ status: 'failed', error_code: 'model_error', text: '哨兵' })
+    await exchange({ status: 'rejected', error_code: 'busy', text: '哨兵' })
+    expect(browser.spoken()).toEqual(['這是粗體重點。', '第二版。'])
+
+    actions = [
+      {
+        id: 'a1',
+        capability: 'create_task',
+        args: { title: '買牛奶' },
+        target_hash: 'h',
+        state: 'awaiting',
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+      },
+    ]
+    await exchange({ finish_reason: 'approval_required', text: '伺服器的提案句。' })
+    readOut()
+    expect(browser.spoken().slice(2)).toEqual(toSpeechSegments(en.approvals.chatProposed))
+    expect(screen.getByRole('button', { name: en.approvals.approve })).toBeInTheDocument()
+
+    const before = sent().length
+    await say('同意')
+    expect(sent().slice(before)).toEqual([{ type: 'user.text', payload: { text: '同意' } }])
+    expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => path.endsWith('/approve'))).toHaveLength(0)
+  })
+
+  // [F1224-514]
+  it('follows the interface language', async () => {
+    for (const [ui, lang, speech] of [
+      ['en', 'en', 'en-US'],
+      ['zh-TW', 'zh', 'zh-TW'],
+    ]) {
+      await act(() => i18next.changeLanguage(ui))
+      FakeWebSocket.reset()
+      vi.mocked(apiFetch).mockClear()
+      const view = renderChat()
+      await tick()
+      act(() => lastSocket().open())
+      await press((ui === 'en' ? en : zhTW).voice.start)
+      await say('問題')
+      expect(transcriptions()[0][0]).toBe(`/api/voice/transcriptions?lang=${lang}`)
+      await reply()
+      const last = browser.uttered[browser.uttered.length - 1]
+      expect([last.text, last.lang, last.voice?.lang]).toEqual(['A1', speech, speech])
+      view.unmount()
+    }
+  })
+
+  // [F1224-514]
+  it('primes speech inside the press', async () => {
+    await setup()
+    await press()
+    expect(browser.asked).toHaveLength(1)
+    expect(browser.asked[0].map((u) => u.volume)).toEqual([0])
   })
 })

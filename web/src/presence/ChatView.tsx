@@ -13,7 +13,7 @@ import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } fro
 import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
 import type { ResetCause, ServerFrame, WebSocketCtor } from './useControlChannel'
-import { useVoiceChat } from '../voice/useVoiceChat'
+import { useVoiceChat, type VoiceChat } from '../voice/useVoiceChat'
 import { VoiceBar, VoiceButton } from '../voice/VoiceControls'
 
 // [F1209-34] Presence chat page. TASTE-DEFERRED: layout/colors use existing theme vars.
@@ -98,6 +98,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const pendingRef = useRef<number | null>(null)
   const hasContentRef = useRef(false)
   const runningRef = useRef(false)
+  // [F1224-514] onFrame and onReset are declared before the voice hook
+  const voiceRef = useRef<Pick<VoiceChat, 'read'> | null>(null)
   const refreshToday = useRefreshToday()
   const refreshApprovals = useRefreshApprovals()
   const { data: approvals } = useApprovals()
@@ -182,6 +184,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       pendingRef.current = null
       setRunning(false)
       setStep(null)
+    }
+    // [F1224-514] one place for first answers and re-answers
+    if (status === 'completed') {
+      voiceRef.current?.read(asString(payload.text), payload.finish_reason === 'approval_required')
     }
     // [F1224-362] [F1224-363] a re-answer changes its own bubble and never adds one
     if (retried) {
@@ -268,6 +274,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   // [F1224-513] speech that could not be sent is added to the draft, never over it
   const keepText = (text: string) => setDraft((prev) => (prev.trim() === '' ? text : `${prev}\n${text}`))
   const voice = useVoiceChat({ channelOpen: status === 'open', sendText, keepText })
+  useEffect(() => {
+    voiceRef.current = voice
+  })
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { createSpeaker } from './speaker'
 import { useVoiceCapture } from './useVoiceCapture'
 
 interface UseVoiceChatOptions {
@@ -11,8 +13,10 @@ interface UseVoiceChatOptions {
 
 // Voice on the chat page: voice mode is simply "capture is listening".
 export function useVoiceChat({ channelOpen, sendText, keepText }: UseVoiceChatOptions) {
-  const { i18n } = useTranslation()
+  const { t, i18n } = useTranslation()
   const zh = i18n.language.startsWith('zh')
+  // one speaker per visit to the page
+  const [speaker] = useState(() => createSpeaker(window.speechSynthesis))
 
   const capture = useVoiceCapture({
     lang: zh ? 'zh' : 'en',
@@ -28,7 +32,16 @@ export function useVoiceChat({ channelOpen, sendText, keepText }: UseVoiceChatOp
   // [F1224-510]
   const toggle = () => {
     if (capture.listening) capture.stop()
-    else capture.start()
+    else {
+      // [F1224-514] first, and inside the press: some browsers only unlock sound then
+      speaker.prime()
+      capture.start()
+    }
+  }
+
+  // [F1224-514] a proposal is read in our own words, never the server's
+  const read = (text: string, proposal: boolean) => {
+    void speaker.speak(proposal ? t('approvals.chatProposed') : text, zh ? 'zh-TW' : 'en-US')
   }
 
   return {
@@ -37,6 +50,7 @@ export function useVoiceChat({ channelOpen, sendText, keepText }: UseVoiceChatOp
     track: capture.track,
     error: capture.error,
     toggle,
+    read,
   }
 }
 
