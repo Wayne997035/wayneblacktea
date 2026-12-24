@@ -138,6 +138,17 @@ jobs:
         working-directory: build
         run: task test-server
 
+      # [F1224-208] The lint job has no web/dist, so cmd/server is linted here.
+      - name: Install golangci-lint v2
+        run: |
+          # [F0925-28] install.sh pinned to the v2.11.4 tag commit
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/8f3b0c7ed018e57905fbd873c697e0b1ede605a5/install.sh \
+            | sh -s -- -b $(go env GOPATH)/bin v2.11.4
+
+      - name: Lint cmd/server (needs web/dist)
+        working-directory: build
+        run: task lint-server
+
   # [F0925-26] Runs on every push/PR unconditionally, not just when go.mod /
   # go.sum changed — an upstream advisory on an already-committed dependency
   # needs to surface even when this diff doesn't touch dependency files.
