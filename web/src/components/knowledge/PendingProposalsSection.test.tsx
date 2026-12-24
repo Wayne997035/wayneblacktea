@@ -1,0 +1,156 @@
+// [F1224-164] A batch result updates each row with its own outcome.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { PendingProposalsSection } from './PendingProposalsSection'
+import { useToastStore } from '../../stores/toastStore'
+
+const TITLES = ['alpha', 'beta', 'gamma']
+
+const pending = TITLES.map((title, i) => ({
+  id: `p${i + 1}`,
+  type: 'concept',
+  status: 'pending',
+  payload: { title, content: 'body', tags: [] },
+  proposed_by: null,
+  created_at: '2026-01-01T00:00:00Z',
+  resolved_at: null,
+}))
+
+let batchResponse: unknown = {}
+const batchBodies: unknown[] = []
+
+beforeEach(() => {
+  batchBodies.length = 0
+  useToastStore.setState({ toasts: [] })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/api/proposals/confirm-batch')) {
+        batchBodies.push(JSON.parse(String(init.body)))
+        return Promise.resolve(new Response(JSON.stringify(batchResponse), { status: 200 }))
+      }
+      // The list keeps every row, so a card stays on screen after the refetch.
+      return Promise.resolve(new Response(JSON.stringify(pending), { status: 200 }))
+    }),
+  )
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+async function runBatch(action: 'accept' | 'reject', response: unknown) {
+  batchResponse = response
+  const user = userEvent.setup()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <PendingProposalsSection />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  for (const title of TITLES) {
+    await user.click(await screen.findByRole('checkbox', { name: `Select proposal: ${title}` }))
+  }
+  const verb = action === 'accept' ? 'Accept' : 'Reject'
+  const button = screen.getByRole('button', { name: `${verb} 3` })
+  await user.click(button)
+  // The sticky bar is gone or recounted once the response has been applied.
+  await waitFor(() => expect(screen.queryByRole('button', { name: `${verb} 3` })).toBeNull())
+  expect(batchBodies).toEqual([{ ids: ['p1', 'p2', 'p3'], action }])
+}
+
+const card = (title: string) => within(screen.getByRole('article', { name: title }))
+const checkbox = (title: string) =>
+  screen.queryByRole('checkbox', { name: `Select proposal: ${title}` })
+const toasts = () => useToastStore.getState().toasts.map(({ type, message }) => ({ type, message }))
+
+const partial = {
+  results: [
+    { id: 'p1', ok: true },
+    { id: 'p2', ok: false, error: 'vague' },
+    { id: 'p3', ok: true },
+  ],
+}
+
+describe('PendingProposalsSection batch results', () => {
+  // [F1224-164]
+  it('partial batch accept', async () => {
+    await runBatch('accept', partial)
+
+    expect(card('alpha').getByText('Accepted')).toBeInTheDocument()
+    expect(card('gamma').getByText('Accepted')).toBeInTheDocument()
+    expect(card('beta').queryByText('Accepted')).toBeNull()
+    expect(checkbox('beta')).toBeChecked()
+    expect(toasts()).toEqual([
+      { type: 'success', message: '2 proposals accepted' },
+      { type: 'error', message: '1 proposals failed: vague' },
+    ])
+  })
+
+  // [F1224-164]
+  it('partial batch reject', async () => {
+    await runBatch('reject', partial)
+
+    expect(card('alpha').getByText('Rejected')).toBeInTheDocument()
+    expect(card('gamma').getByText('Rejected')).toBeInTheDocument()
+    expect(card('beta').queryByText('Rejected')).toBeNull()
+    expect(checkbox('beta')).toBeChecked()
+    expect(toasts()).toEqual([
+      { type: 'info', message: '2 proposals rejected' },
+      { type: 'error', message: '1 proposals failed: vague' },
+    ])
+  })
+
+  // [F1224-164]
+  it('all rows fail', async () => {
+    batchResponse = { results: ['p1', 'p2', 'p3'].map((id) => ({ id, ok: false })) }
+    const user = userEvent.setup()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <PendingProposalsSection />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    for (const title of TITLES) {
+      await user.click(await screen.findByRole('checkbox', { name: `Select proposal: ${title}` }))
+    }
+    await user.click(screen.getByRole('button', { name: 'Accept 3' }))
+
+    await waitFor(() => expect(toasts().length).toBeGreaterThan(0))
+    expect(toasts()).toEqual([{ type: 'error', message: '3 proposals failed: An error occurred' }])
+    for (const title of TITLES) expect(checkbox(title)).toBeChecked()
+  })
+
+  // [F1224-164]
+  it('skipped row', async () => {
+    await runBatch('accept', {
+      results: [
+        { id: 'p1', ok: true },
+        { id: 'p2', ok: false, skipped: true },
+        { id: 'p3', ok: true },
+      ],
+    })
+
+    expect(card('beta').queryByText('Accepted')).toBeNull()
+    expect(checkbox('beta')).not.toBeChecked()
+    expect(toasts()).toEqual([{ type: 'success', message: '2 proposals accepted' }])
+  })
+
+  // [F1224-164]
+  it('missing results', async () => {
+    await runBatch('accept', {})
+
+    for (const title of TITLES) {
+      expect(card(title).queryByText('Accepted')).toBeNull()
+      expect(checkbox(title)).not.toBeChecked()
+    }
+    expect(toasts()).toEqual([])
+  })
+})

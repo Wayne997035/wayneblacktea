@@ -308,7 +308,8 @@
       "expand": "Expand proposals section",
       "collapse": "Collapse proposals section",
       "batchAcceptedToast": "{{count}} proposals accepted",
-      "batchRejectedToast": "{{count}} proposals rejected"
+      "batchRejectedToast": "{{count}} proposals rejected",
+      "batchFailedToast": "{{count}} proposals failed: {{error}}"
     },
     "form": {
       "type": "Type",
