@@ -32,6 +32,19 @@ func NewApprovalStore(d *DB, now func() time.Time) *ApprovalStore {
 func (s *ApprovalStore) Create(
 	ctx context.Context, b policy.ApprovalBinding, expiresAt time.Time,
 ) (policy.ApprovalToken, error) {
+	return s.create(ctx, s.db.SqlConn(), b, expiresAt)
+}
+
+// sqlExecer is what Create and Consume write through: the pool, or the caller's
+// transaction. SQLite has one connection, so a caller holding a transaction
+// MUST pass it or the statement waits forever. [F1224-298]
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func (s *ApprovalStore) create(
+	ctx context.Context, x sqlExecer, b policy.ApprovalBinding, expiresAt time.Time,
+) (policy.ApprovalToken, error) {
 	tok, err := policy.NewApprovalToken(b, expiresAt, s.now())
 	if err != nil {
 		return policy.ApprovalToken{}, errWrap("ApprovalStore.Create", err)
@@ -39,7 +52,7 @@ func (s *ApprovalStore) Create(
 	const q = `INSERT INTO action_approvals (
     id, capability, capability_version, target_hash, principal_kind, principal_id, expires_at, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-	err = s.db.ExecContext(ctx, q,
+	_, err = x.ExecContext(ctx, q,
 		tok.ID.String(), tok.Capability, tok.CapabilityVersion, tok.TargetHash,
 		tok.PrincipalKind, tok.PrincipalID, rtTime(tok.ExpiresAt), rtTime(tok.CreatedAt),
 	)
@@ -82,6 +95,10 @@ FROM action_approvals WHERE id = ?`
 // are fixed-width TEXT, so comparison equals time order.
 // [F1224-41] [F1224-42] [F1224-43] [F1224-44] [F1224-45] [F1224-46]
 func (s *ApprovalStore) Consume(ctx context.Context, id uuid.UUID, b policy.ApprovalBinding) error {
+	return s.consume(ctx, s.db.SqlConn(), id, b)
+}
+
+func (s *ApprovalStore) consume(ctx context.Context, x sqlExecer, id uuid.UUID, b policy.ApprovalBinding) error {
 	if !b.Valid() {
 		return policy.ErrApprovalRejected
 	}
@@ -95,7 +112,7 @@ WHERE id = ?
   AND consumed_at IS NULL
   AND expires_at > ?`
 	now := rtTime(s.now())
-	res, err := s.db.SqlConn().ExecContext(ctx, q,
+	res, err := x.ExecContext(ctx, q,
 		now, id.String(), b.Capability, b.CapabilityVersion, b.TargetHash,
 		b.PrincipalKind, b.PrincipalID, now,
 	)
