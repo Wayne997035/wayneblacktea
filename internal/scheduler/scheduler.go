@@ -189,6 +189,28 @@ const (
 	pendingProposalsPruneKeepReviewTasks = "AND NOT (type = 'task' AND COALESCE(proposed_by, '') = 'scheduler:decision_outcome_review')"
 )
 
+// pendingProposalsPruneDeleteSQL is the scheduled prune's DELETE. The manual
+// `pending-proposals-prune` target in build/Taskfile.yml carries a literal copy;
+// TestPendingProposalsPruneDelete_MatchesTaskfile fails when the two differ
+// beyond layout. [F1224-108]
+//
+// Both interval literals are code constants — parameter binding is
+// unnecessary and would also confuse pg's planner about the predicate.
+// The OR keeps it a single statement so we don't pay round-trip latency
+// twice. resolved_at is NULL on still-pending rows, so the first arm
+// can never match a pending row even if the WHERE were re-ordered.
+// F197-L1: the first arm excludes 'scheduler:decision_outcome_review'
+// proposals — see pendingProposalsResolvedRetention's doc comment above
+// for why those must survive this DELETE indefinitely. F198-R1-01:
+// proposed_by is COALESCEd to the empty string because it is nullable and a NOT(...)
+// wrapped around a plain equality is NULL (not true) when proposed_by IS
+// NULL, which would make the whole first arm never match a NULL-proposed_by
+// row — permanently exempting it from this DELETE instead of just this one.
+const pendingProposalsPruneDeleteSQL = `DELETE FROM pending_proposals
+WHERE (status IN ('accepted', 'rejected') AND resolved_at < NOW() - INTERVAL '` + pendingProposalsResolvedRetention + `'
+       ` + pendingProposalsPruneKeepReviewTasks + `)
+   OR (status = 'pending' AND created_at < NOW() - INTERVAL '` + pendingProposalsPendingDecisionRetention + `' AND type = 'decision')`
+
 // pendingProposalsResolvedRetentionDuration / *DecisionRetentionDuration /
 // *TaskRetentionDuration are time.Duration equivalents of the 3 PG
 // interval-literal constants above, used by the SQLite adapter path (SQLite
@@ -1216,23 +1238,7 @@ WHERE status = 'pending' AND type = 'task'
 		pendingProposalsPruneBetweenSteps(ctx)
 	}
 
-	// Both interval literals are code constants — parameter binding is
-	// unnecessary and would also confuse pg's planner about the predicate.
-	// The OR keeps it a single statement so we don't pay round-trip latency
-	// twice. resolved_at is NULL on still-pending rows, so the first arm
-	// can never match a pending row even if the WHERE were re-ordered.
-	// F197-L1: the first arm excludes 'scheduler:decision_outcome_review'
-	// proposals — see pendingProposalsResolvedRetention's doc comment above
-	// for why those must survive this DELETE indefinitely. F198-R1-01:
-	// COALESCE(proposed_by, '') because proposed_by is nullable and a NOT(...)
-	// wrapped around a plain equality is NULL (not true) when proposed_by IS
-	// NULL, which would make the whole first arm never match a NULL-proposed_by
-	// row — permanently exempting it from this DELETE instead of just this one.
-	const q = `DELETE FROM pending_proposals
-WHERE (status IN ('accepted', 'rejected') AND resolved_at < NOW() - INTERVAL '` + pendingProposalsResolvedRetention + `'
-       ` + pendingProposalsPruneKeepReviewTasks + `)
-   OR (status = 'pending' AND created_at < NOW() - INTERVAL '` + pendingProposalsPendingDecisionRetention + `' AND type = 'decision')`
-	tag, err := s.disciplinePool.Exec(ctx, q)
+	tag, err := s.disciplinePool.Exec(ctx, pendingProposalsPruneDeleteSQL)
 	if err != nil {
 		// Partial-success telemetry: if mark succeeded with rows-affected
 		// but the ctx deadline tripped DURING the DELETE, the table is in
