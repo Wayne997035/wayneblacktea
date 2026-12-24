@@ -953,3 +953,64 @@ func TestDeleteProject_PGWithTxStoreRefused(t *testing.T) {
 		t.Errorf("control DeleteProject on the plain store = (%d, %v), want (1, nil)", n, err)
 	}
 }
+
+// [F1224-120] delete_task has the same refusal as delete_project: a Store built
+// with WithTx cannot begin the READ COMMITTED transaction, so DeleteTask returns
+// an error and writes nothing. The outer transaction is committed, not rolled
+// back, so that anything the refused call wrote would be visible here.
+func TestDeleteTask_PGWithTxStoreRefused(t *testing.T) {
+	pool := openTestPgPool(t)
+	ws := uuid.New()
+	store := newPgGTDStore(pool, &ws)
+	ctx := context.Background()
+
+	target := mustProjectID(t, store, "f1224-120-withtx-target-"+ws.String())
+	taskID := mustTaskID(t, store, target, "kept")
+	control := mustProjectID(t, store, "f1224-120-withtx-control-"+ws.String())
+	controlTaskID := mustTaskID(t, store, control, "control-task")
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	delErr := store.WithTx(tx).DeleteTask(ctx, taskID, testerActor)
+	if delErr == nil {
+		t.Fatal("DeleteTask on a WithTx store succeeded, want an error")
+	}
+	for _, want := range []string{"cannot begin a READ COMMITTED transaction", "delete_task"} {
+		if !strings.Contains(delErr.Error(), want) {
+			t.Errorf("err = %v, want it to contain %q", delErr, want)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+
+	const taskTombs = `SELECT count(*) FROM deletion_tombstones WHERE entity_kind = 'task' AND entity_id = $1`
+	if _, err := store.GetTaskByID(ctx, taskID); err != nil {
+		t.Errorf("task gone after a refused delete: %v", err)
+	}
+	var tombstones int
+	if err := pool.QueryRow(ctx, taskTombs, taskID).Scan(&tombstones); err != nil {
+		t.Fatalf("count tombstones: %v", err)
+	}
+	if tombstones != 0 {
+		t.Errorf("%d tombstone rows written by a refused delete, want 0", tombstones)
+	}
+
+	// Positive control: the plain store deletes another task and the same
+	// tombstone query sees it.
+	if err := store.DeleteTask(ctx, controlTaskID, testerActor); err != nil {
+		t.Fatalf("control DeleteTask on the plain store: %v", err)
+	}
+	if _, err := store.GetTaskByID(ctx, controlTaskID); !errors.Is(err, gtd.ErrNotFound) {
+		t.Errorf("control task after delete: err = %v, want ErrNotFound", err)
+	}
+	if err := pool.QueryRow(ctx, taskTombs, controlTaskID).Scan(&tombstones); err != nil {
+		t.Fatalf("count control tombstones: %v", err)
+	}
+	if tombstones != 1 {
+		t.Errorf("control task has %d tombstone rows, want 1", tombstones)
+	}
+}
