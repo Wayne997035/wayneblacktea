@@ -288,20 +288,32 @@ func TestAttentionWiring_JobFailureReachesToday(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			stores := open(t)
 			ctx := context.Background()
-			rename := func(from, to string) {
+			// Each statement is written out at its call; both backends accept both.
+			must := func(err error) {
 				t.Helper()
-				query := "ALTER TABLE " + from + " RENAME TO " + to
-				var err error
-				if pool := stores.PgxPool(); pool != nil {
-					_, err = pool.Exec(ctx, query)
-				} else {
-					_, err = stores.SqliteDB().SqlConn().ExecContext(ctx, query)
-				}
 				if err != nil {
-					t.Fatalf("%s: %v", query, err)
+					t.Fatalf("rename pending_proposals: %v", err)
 				}
 			}
-			rename("pending_proposals", "pending_proposals_gone")
+			move := func(restore bool) {
+				t.Helper()
+				pool := stores.PgxPool()
+				var err error
+				switch {
+				case pool != nil && restore:
+					_, err = pool.Exec(ctx, `ALTER TABLE pending_proposals_gone RENAME TO pending_proposals`)
+				case pool != nil:
+					_, err = pool.Exec(ctx, `ALTER TABLE pending_proposals RENAME TO pending_proposals_gone`)
+				case restore:
+					_, err = stores.SqliteDB().SqlConn().ExecContext(ctx,
+						`ALTER TABLE pending_proposals_gone RENAME TO pending_proposals`)
+				default:
+					_, err = stores.SqliteDB().SqlConn().ExecContext(ctx,
+						`ALTER TABLE pending_proposals RENAME TO pending_proposals_gone`)
+				}
+				must(err)
+			}
+			move(false)
 			// runPrunerJob waits for the condition; here it is the record.
 			runPrunerJob(t, stores, job, func() bool {
 				at, err := buildActivityStore(stores).LatestActionAt(ctx, today.JobFailedAction+job)
@@ -310,7 +322,7 @@ func TestAttentionWiring_JobFailureReachesToday(t *testing.T) {
 				}
 				return at != nil
 			})
-			rename("pending_proposals_gone", "pending_proposals")
+			move(true)
 
 			// Built only now: the first page opened after a restart.
 			n := attentionNotice(t, attentionApp(t, stores, passThrough).e)
