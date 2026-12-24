@@ -9,8 +9,9 @@ TTL-prune jobs tagged `PrunerSpec{...}` below run through one shared registry â€
 instead of one bespoke method per table; each row's retention/schedule values
 now live in that table's `PrunerSpec` literal under `cmd/server`: in
 `storePrunerSpecs` (`scheduler_jobs.go`), or in `wireScheduler`,
-`pgPrunerSpecs` and `registerWebSessionPruner` (all `main.go`) for
-`discipline_event_m8`, the Postgres-only jobs and `web_session`. References below name the function rather than a line
+`pgPrunerSpecs`, `registerWebSessionPruner` and `registerApprovalPruners` (all
+`main.go`) for `discipline_event_m8`, the Postgres-only jobs, `web_session` and
+the two approval tables. References below name the function rather than a line
 number, because line numbers drift with every edit to those files.
 
 | Table | TTL | Enforcement |
@@ -35,7 +36,8 @@ number, because line numbers drift with every edit to those files.
 | `deletion_tombstones` | 30 days, the window in which `restore_project` can undo a delete (`PrunerSpec{Name:"deletion_tombstones"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-deletion_tombstones-prune` at 04:50 Asia/Taipei |
 | `project_status_snapshots`[^4] | 180 days (`PrunerSpec{Name:"project_status_snapshot"}` in `storePrunerSpecs`) | `scheduler.runPrune`, job `daily-project_status_snapshot-prune` at 04:40 Asia/Taipei |
 | `runtime_runs` + `runtime_turns` + `trace_spans` + `runtime_actions`[^5] | 30 days by `started_at` (`PrunerSpec{Name:"runtime_run"}` in `pgPrunerSpecs`) | `scheduler.runPrune`, job `daily-runtime_run-prune` at 04:55 Asia/Taipei |
-| `action_approvals`[^6] | 30 days by `expires_at` (`PrunerSpec{Name:"action_approval"}` in `pgPrunerSpecs`) | `scheduler.runPrune`, job `daily-action_approval-prune` at 05:05 Asia/Taipei |
+| `action_approvals`[^6] | 30 days by `expires_at`, both backends (`PrunerSpec{Name:"action_approval"}` in `pgPrunerSpecs`; `PrunerSpec{Name:"action_approval_sqlite"}` in `registerApprovalPruners`) | `scheduler.runPrune`, job `daily-action_approval-prune` at 05:05 (Postgres) or `daily-action_approval_sqlite-prune` at 05:20 (SQLite) Asia/Taipei |
+| `action_approval_requests` | 30 days by `created_at`, decided or not, both backends; the rows hold the text the user was shown (`PrunerSpec{Name:"action_approval_request"}` in `registerApprovalPruners`) | `scheduler.runPrune`, job `daily-action_approval_request-prune` at 05:15 Asia/Taipei |
 | `web_sessions` | rows expire 30 days after last use and are deleted 24 hours after expiry, both backends (`PrunerSpec{Name:"web_session"}` in `registerWebSessionPruner`) | `scheduler.runPrune`, job `daily-web_session-prune` at 05:10 Asia/Taipei |
 
 Decisions are intentionally excluded from decay pruning.
@@ -45,4 +47,4 @@ Decisions are intentionally excluded from decay pruning.
 [^3]: `session.Store.PruneOlderThan` (`internal/session/store.go`) only deletes rows where `resolved_at IS NOT NULL` and `resolved_at` is older than the cutoff. Open handoffs (`resolved_at IS NULL`) are never deleted regardless of age â€” they are the "what to continue" signal the next session reads.
 [^4]: The `project_status_snapshots` prune job is **Postgres-only**: there is no SQLite implementation of `snapshot.StoreIface`, so the pruner is only wired when a Postgres snapshot store is configured.
 [^5]: The `runtime_run` prune job is **Postgres-only**: `pgPrunerSpecs` is only registered when a Postgres pool is configured. One run deletes `trace_spans` first (rows whose `started_at` is older than the cutoff, plus every span of a run that is about to be deleted), then `runtime_actions` rows whose `started_at` is older than the cutoff, then `runtime_runs` and `runtime_turns` rows whose `started_at` is older than the cutoff (`Store.PruneOlderThan` in `internal/runtime/store.go`; the `runtime_turns.started_at` index keeps it from scanning the whole table). If the `trace_spans` delete fails, nothing else is deleted; if the `runtime_actions` delete fails, no run or turn is deleted. The SQLite store implements the same `PruneOlderThan`, but no SQLite job is registered. On Postgres the run, turn and span tables are written by the conversation Runner once a provider key is set; `runtime_actions` is written by the Capability Gateway, which the conversation calls when the model asks for a capability.
-[^6]: The `action_approval` prune job is **Postgres-only**: `pgPrunerSpecs` is only registered when a Postgres pool is configured. The SQLite `ApprovalStore` implements the same `PruneOlderThan`, but no SQLite job is registered. The 30 days count from `expires_at`, not from creation or use.
+[^6]: Each backend registers its own job: `pgPrunerSpecs` is only registered when a Postgres pool is configured, and `registerApprovalPruners` adds the SQLite one only for a SQLite database. The 30 days count from `expires_at`, not from creation or use.
