@@ -331,6 +331,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const keepText = (text: string) => setDraft((prev) => (prev.trim() === '' ? text : `${prev}\n${text}`))
   // [F1224-521] Speaking during a run stops it, then sends the question it was on
   // together with the new words. A re-answer has no question waiting.
+  // [F1224-522] Only transcribed words that are not our own echo get here: noise stops nothing.
   // [F1224-526] A run that cannot be stopped keeps the lock: false, nothing sent.
   const sendHeard = (text: string): boolean => {
     if (!runningRef.current) return sendText(text)
