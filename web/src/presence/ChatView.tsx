@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
 import { TodayMeta, TodayPanel } from './TodayPanel'
 import { ApprovalCards } from './ApprovalCards'
+import { ReplyFooter } from './ReplyFooter'
+import type { ReanswerNotice } from './ReplyFooter'
+import type { AnswerVersion, RuntimeResultPayload } from '../types/presence'
 import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } from '../hooks/useApprovals'
 import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
@@ -17,12 +20,42 @@ const MAX_TEXT_RUNES = 4000
 // Codes with a dedicated sentence; everything else uses presence.error.generic.
 const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set(['busy', 'invalid_text', 'model_error', 'runtime_unavailable'])
 
-type Entry =
-  | { id: number; role: 'user'; text: string }
-  | { id: number; role: 'assistant'; text: string }
-  | { id: number; role: 'error'; code: string }
-  // [F1224-323] A run that ended in a proposal: our own sentence, never the server's.
-  | { id: number; role: 'proposal' }
+interface Answer {
+  text: string
+  /** [F1224-323] A run that ended in a proposal: our own sentence, never the server's. */
+  proposal: boolean
+  model: string
+}
+
+// [F1224-362] One reply bubble per turn; asking again adds a version to it.
+interface Turn {
+  id: number
+  role: 'assistant'
+  /** "" when the server does not name turns: no re-answer then. */
+  turnId: string
+  canReanswer: boolean
+  versions: Answer[]
+  selected: AnswerVersion
+  notice: ReanswerNotice | null
+}
+
+type Entry = { id: number; role: 'user'; text: string } | { id: number; role: 'error'; code: string } | Turn
+
+type ResultPayload = Partial<Record<keyof RuntimeResultPayload, unknown>>
+
+const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+function toAnswer(payload: ResultPayload): Answer {
+  const proposal = payload.finish_reason === 'approval_required'
+  return { text: proposal ? '' : asString(payload.text), proposal, model: asString(payload.model) }
+}
+
+// [F1224-363]
+function noticeFor(code: unknown): ReanswerNotice {
+  if (code === 'model_refused') return 'refused'
+  if (code === 'reanswer_unavailable') return 'unavailable'
+  return code === 'busy' ? 'busy' : 'failed'
+}
 
 interface ChatViewProps {
   /** Injectable for tests; defaults to the global WebSocket. */
@@ -41,12 +74,20 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const [step, setStep] = useState<number | null>(null)
   const [serverState, setServerState] = useState('PREPARING')
   const [failed, setFailed] = useState(false)
+  // [F1224-361] the turn being asked again, if any
+  const [askingTurn, setAskingTurn] = useState<string | null>(null)
   const nextId = useRef(1)
   const runningRef = useRef(false)
   const refreshToday = useRefreshToday()
   const refreshApprovals = useRefreshApprovals()
   const { data: approvals } = useApprovals()
   const now = useApprovalClock(approvals)
+
+  const patchTurn = useCallback((turnId: string, patch: (turn: Turn) => Partial<Turn>) => {
+    setEntries((prev) =>
+      prev.map((e) => (e.role === 'assistant' && e.turnId === turnId ? { ...e, ...patch(e) } : e)),
+    )
+  }, [])
 
   const onFrame = useCallback((frame: ServerFrame) => {
     if (frame.type === 'presence.state') {
@@ -63,25 +104,73 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     refreshToday()
     // [F1224-323] and may have proposed a write
     void refreshApprovals()
-    runningRef.current = false
-    setRunning(false)
-    setStep(null)
-    const { status, text, error_code: code, finish_reason: finishReason } = frame.payload
-    const id = nextId.current++
-    if (status === 'completed' && finishReason === 'approval_required') {
-      setEntries((prev) => [...prev, { id, role: 'proposal' }])
+    const payload = frame.payload as ResultPayload
+    const { status, error_code: code } = payload
+    const turnId = asString(payload.turn_id)
+    const retried = payload.retry === true
+    if (retried) setAskingTurn((prev) => (prev === turnId ? null : prev))
+    // [F1224-361] a busy rejection means another run still holds the lock
+    if (!(retried && status === 'rejected' && code === 'busy')) {
+      runningRef.current = false
+      setRunning(false)
+      setStep(null)
+    }
+    // [F1224-362] [F1224-363] a re-answer changes its own bubble and never adds one
+    if (retried) {
+      if (status === 'completed') {
+        patchTurn(turnId, (turn) => ({ versions: [turn.versions[0], toAnswer(payload)], selected: 2 }))
+        return
+      }
+      patchTurn(turnId, () => ({ notice: noticeFor(code) }))
+      if (status === 'failed') setFailed(true)
       return
     }
+    const id = nextId.current++
     if (status === 'completed') {
-      setEntries((prev) => [...prev, { id, role: 'assistant', text: typeof text === 'string' ? text : '' }])
+      const turn: Turn = {
+        id,
+        role: 'assistant',
+        turnId,
+        canReanswer: payload.can_reanswer === true,
+        versions: [toAnswer(payload)],
+        selected: 1,
+        notice: null,
+      }
+      setEntries((prev) => [...prev, turn])
       return
     }
     // failed / cancelled / rejected / anything else: localized line only, never payload text.
     setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '' }])
     if (status === 'failed') setFailed(true)
-  }, [refreshToday, refreshApprovals])
+  }, [refreshToday, refreshApprovals, patchTurn])
 
-  const { status, send } = useControlChannel({ onFrame, webSocketCtor })
+  const { status, send, retry, select } = useControlChannel({ onFrame, webSocketCtor })
+
+  // [F1224-361] the ref, not the redrawn button, is what stops a second click
+  const askAgain = (turnId: string) => {
+    if (runningRef.current || status !== 'open') return
+    runningRef.current = true
+    setRunning(true)
+    if (!retry(turnId)) {
+      runningRef.current = false
+      setRunning(false)
+      return
+    }
+    setAskingTurn(turnId)
+    patchTurn(turnId, () => ({ notice: null }))
+  }
+
+  // [F1224-362] the next question follows the version on screen
+  const showVersion = (turnId: string, version: AnswerVersion) => {
+    select(turnId, version)
+    patchTurn(turnId, () => ({ selected: version }))
+  }
+
+  // [F1224-363] no re-answer at or before a turn that proposed a write
+  const lastProposal = entries.reduce(
+    (last, e, i) => (e.role === 'assistant' && e.versions.some((v) => v.proposal) ? i : last),
+    -1,
+  )
 
   const runeCount = Array.from(draft).length
   const canSend = status === 'open' && !running && draft.trim() !== '' && runeCount <= MAX_TEXT_RUNES
@@ -149,15 +238,19 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         className="flex flex-col gap-3 min-h-64 rounded-md p-4"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
-        {entries.map((entry) =>
-          entry.role === 'error' ? (
-            <p key={entry.id} className="text-sm" style={{ color: 'var(--color-error)' }}>
-              {t(errorKey(entry.code))}
-            </p>
-          ) : (
+        {entries.map((entry, index) => {
+          if (entry.role === 'error') {
+            return (
+              <p key={entry.id} className="text-sm" style={{ color: 'var(--color-error)' }}>
+                {t(errorKey(entry.code))}
+              </p>
+            )
+          }
+          const answer = entry.role === 'assistant' ? entry.versions[entry.selected - 1] : null
+          return (
             <div
               key={entry.id}
-              data-role={entry.role === 'proposal' ? 'assistant' : entry.role}
+              data-role={entry.role}
               className={`max-w-[80%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap break-words ${entry.role === 'user' ? 'self-end' : 'self-start'}`}
               style={{
                 background: entry.role === 'user' ? 'var(--color-bg-hover)' : 'var(--color-bg-input)',
@@ -165,10 +258,25 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
               }}
             >
               <span className="sr-only">{entry.role === 'user' ? t('presence.you') : t('presence.assistant')}: </span>
-              {entry.role === 'proposal' ? t('approvals.chatProposed') : entry.text}
+              {entry.role === 'user' ? entry.text : answer?.proposal ? t('approvals.chatProposed') : answer?.text}
+              {entry.role === 'assistant' && (
+                <ReplyFooter
+                  model={answer?.model ?? ''}
+                  offerRetry={
+                    entry.canReanswer && entry.turnId !== '' && entry.versions.length === 1 && index > lastProposal
+                  }
+                  retryDisabled={running || status !== 'open'}
+                  asking={status === 'open' && askingTurn === entry.turnId}
+                  selected={entry.selected}
+                  total={entry.versions.length}
+                  notice={entry.notice}
+                  onRetry={() => askAgain(entry.turnId)}
+                  onSelect={(version) => showVersion(entry.turnId, version)}
+                />
+              )}
             </div>
-          ),
-        )}
+          )
+        })}
         {running && step !== null && (
           <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
             {t('presence.stepLine', { turn: step })}
