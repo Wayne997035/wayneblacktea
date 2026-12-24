@@ -86,6 +86,7 @@ const transcriptions = () =>
   vi.mocked(apiFetch).mock.calls.filter(([path]) => path.startsWith('/api/voice/transcriptions'))
 
 const sent = () => lastSocket().sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
+const interrupts = () => sent().filter((f) => f.type === 'user.interrupt')
 const bubbles = () =>
   Array.from(document.querySelectorAll('[data-role="user"]'), (el) => el.textContent?.replace(`${en.presence.you}: `, ''))
 
@@ -297,6 +298,7 @@ describe('ChatView voice', () => {
   it('keeps speech heard during a run', async () => {
     await setup()
     enter('今天進度')
+    lastSocket().readyState = 3 // [F1224-526] line gone, no close event yet: the run cannot be stopped
     expect(mic()).toBeEnabled()
     await press()
     expect(lamps()).toHaveLength(1)
@@ -636,5 +638,363 @@ describe('ChatView voice', () => {
     expect(screen.getByText(en.voice.hearing)).toBeInTheDocument()
     await act(async () => heard({ text: '' }))
     expect(screen.queryByText(en.voice.hearing)).toBeNull()
+  })
+
+  // [F1224-520]
+  it('barge-in while speaking', async () => {
+    await setup()
+    await press()
+    await exchange({ text: THREE })
+    expect(browser.spoken()).toEqual(['第一句。'])
+    const cancels = browser.cancels
+    transcription = () => Promise.resolve({ text: '等一下' })
+
+    // quiet as soon as the voice counts as speech, long before the segment ends
+    await sound(0.5, 450)
+    expect(browser.cancels).toBeGreaterThan(cancels)
+    act(() => browser.finishSpeech())
+    expect(browser.spoken()).toEqual(['第一句。'])
+    expect(transcriptions()).toHaveLength(0)
+    expect(screen.getByText(THREE)).toBeInTheDocument()
+    expect(screen.queryByText(en.presence.stopped)).toBeNull()
+
+    await sound(0.5, 500)
+    await sound(0, 1600)
+    expect(sent().slice(1)).toEqual([{ type: 'user.text', payload: { text: '等一下' } }])
+    expect(interrupts()).toHaveLength(0)
+  })
+
+  // [F1224-520] the louder voice needed while reading still applies
+  it('barge-in while speaking: a quieter sound lets the reading go on', async () => {
+    await setup()
+    await press()
+    await exchange({ text: THREE })
+    const cancels = browser.cancels
+
+    await utter((DEFAULT_THRESHOLD + SPEAKING_THRESHOLD) / 2)
+    expect(browser.cancels).toBe(cancels)
+    act(() => browser.finishSpeech())
+    expect(browser.spoken()).toEqual(['第一句。', '第二句。'])
+    expect(interrupts()).toHaveLength(0)
+  })
+
+  // [F1224-520] cancelling here would also cancel the unlocking utterance
+  it('barge-in while speaking: nothing is cancelled when nothing is read', async () => {
+    await setup()
+    browser.permission = 'hold'
+    await press()
+    await act(async () => browser.allow())
+    await tick()
+    const cancels = browser.cancels
+
+    await sound(0.5, 450)
+    expect(screen.getByText(en.voice.hearing)).toBeInTheDocument()
+    expect(browser.cancels).toBe(cancels)
+    expect(interrupts()).toHaveLength(0)
+  })
+
+  // [F1224-525]
+  it('waits for the user to finish before reading', async () => {
+    let heard: (body: unknown) => void = () => {}
+    await setup()
+    await press()
+    enter('問題')
+    transcription = () => new Promise((resolve) => (heard = resolve))
+    await sound(0.5, 450)
+    await reply({ text: '舊回答' })
+    expect(screen.getByText('舊回答')).toBeInTheDocument()
+    expect(browser.spoken()).toEqual([])
+
+    // a raised threshold would cut the segment here and send it off
+    await sound((DEFAULT_THRESHOLD + SPEAKING_THRESHOLD) / 2, 2000)
+    expect(transcriptions()).toHaveLength(0)
+    await sound(0, 1600)
+    expect(transcriptions()).toHaveLength(1)
+
+    await act(async () => heard({ text: '換一題' }))
+    await tick()
+    expect(sent().slice(1)).toEqual([{ type: 'user.text', payload: { text: '換一題' } }])
+    expect(interrupts()).toHaveLength(0)
+    expect(browser.spoken()).toEqual([])
+
+    await reply({ text: '新回答' })
+    readOut()
+    await tick()
+    await say('')
+    expect(browser.spoken()).toEqual(['新回答'])
+  })
+
+  // [F1224-525] two segments: read only after the last one has come to nothing
+  it('waits for the user to finish before reading: a held proposal after the last segment', async () => {
+    const heard: ((body: unknown) => void)[] = []
+    await setup()
+    await press()
+    enter('問題')
+    transcription = () => new Promise((resolve) => heard.push(resolve))
+    await sound(0.5, 450)
+    await reply({ finish_reason: 'approval_required', text: '伺服器的提案句。' })
+    await sound(0, 1600)
+    expect(heard).toHaveLength(1)
+
+    await sound(0.5, 1000)
+    await act(async () => heard[0]({ text: '' }))
+    await tick()
+    expect(browser.spoken()).toEqual([])
+
+    await sound(0, 1600)
+    expect(heard).toHaveLength(2)
+    expect(browser.spoken()).toEqual([])
+    await act(async () => heard[1]({ text: '' }))
+    await tick()
+    readOut()
+    expect(browser.spoken()).toEqual(toSpeechSegments(en.approvals.chatProposed))
+  })
+
+  // [F1224-525]
+  it('waits for the user to finish before reading: dropped when listening stops', async () => {
+    await setup()
+    await press()
+    enter('問題')
+    await sound(0.5, 450)
+    await reply({ text: '舊回答' })
+    await press(en.voice.stop)
+    expect(browser.spoken()).toEqual([])
+
+    browser.level = 0
+    await press()
+    await say('')
+    expect(transcriptions().length).toBeGreaterThan(0)
+    expect(browser.spoken()).toEqual([])
+  })
+
+  // [F1224-521]
+  it('barge-in while thinking', async () => {
+    let heard: (body: unknown) => void = () => {}
+    await setup()
+    await press()
+    enter('今天進度')
+    transcription = () => new Promise((resolve) => (heard = resolve))
+    await utter()
+    expect(interrupts()).toHaveLength(0)
+    expect(screen.getByRole('button', { name: en.presence.stop })).toBeInTheDocument()
+
+    await act(async () => heard({ text: '還有明天的' }))
+    await tick()
+    expect(sent().map((f) => f.type)).toEqual(['user.text', 'user.interrupt', 'user.text'])
+    expect(sent()[2]).toEqual({ type: 'user.text', payload: { text: '今天進度\n還有明天的' } })
+    expect(bubbles()).toEqual(['今天進度', '今天進度\n還有明天的'])
+    expect(screen.getByText(en.presence.stopped).previousElementSibling?.textContent).toBe(
+      `${en.presence.you}: 今天進度`,
+    )
+    expect(textbox().value).toBe('')
+
+    // sent before the server heard about the stop
+    await reply({ text: '舊回答' })
+    expect(screen.queryByText('舊回答')).toBeNull()
+    frame('runtime.interrupted', { outcome: 'cancelled', proposal: false })
+    await reply({ text: '新回答' })
+    expect(screen.getByText('新回答')).toBeInTheDocument()
+    expect(browser.spoken()).toEqual(['新回答'])
+  })
+
+  // [F1224-521]
+  it('barge-in while thinking: a second time keeps all three lines', async () => {
+    await setup()
+    await press()
+    enter('今天進度')
+    await say('還有明天的')
+    await say('後天也是')
+    expect(sent()[sent().length - 1]).toEqual({
+      type: 'user.text',
+      payload: { text: '今天進度\n還有明天的\n後天也是' },
+    })
+    expect(interrupts()).toHaveLength(2)
+  })
+
+  // [F1224-521]
+  it('barge-in while thinking: during a re-answer only the new words go', async () => {
+    await setup()
+    await press()
+    await exchange()
+    readOut()
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.button }))
+    await say('換個問法')
+    expect(sent().slice(1)).toEqual([
+      { type: 'answer.retry', payload: { turn_id: 't1' } },
+      { type: 'user.interrupt' },
+      { type: 'user.text', payload: { text: '換個問法' } },
+    ])
+    expect(screen.getByText('A1')).toBeInTheDocument()
+    expect(screen.queryByText(en.presence.stopped)).toBeNull()
+  })
+
+  // [F1224-521]
+  it('barge-in while thinking: too long to join, only the new words go', async () => {
+    await setup()
+    await press()
+    enter('長'.repeat(3999))
+    await say('還有明天的')
+    expect(sent()[sent().length - 1]).toEqual({ type: 'user.text', payload: { text: '還有明天的' } })
+    expect(interrupts()).toHaveLength(1)
+  })
+
+  // [F1224-522] a cough must not cancel an answer that was long in coming
+  it('noise keeps the run', async () => {
+    const cases: [string, () => Promise<void>][] = [
+      [
+        'a short sound',
+        async () => {
+          await sound(0.5, 200)
+          await sound(0, 1600)
+          expect(transcriptions()).toHaveLength(0)
+        },
+      ],
+      [
+        'no words heard',
+        async () => {
+          await say('')
+          expect(transcriptions()).toHaveLength(1)
+        },
+      ],
+      [
+        'transcription failed',
+        async () => {
+          transcription = () => Promise.reject(new Error('502'))
+          await utter()
+          expect(screen.getByRole('alert')).toHaveTextContent(en.voice.failed)
+        },
+      ],
+      [
+        'echo',
+        async () => {
+          await say('第一句。')
+          expect(transcriptions()).toHaveLength(1)
+        },
+      ],
+    ]
+    for (const [name, noise] of cases) {
+      FakeWebSocket.reset()
+      seq = 0
+      localStorage.clear()
+      vi.mocked(apiFetch).mockClear()
+      browser.uttered = []
+      const view = await setup()
+      await press()
+      // the echo needs an earlier answer that is still being read
+      if (name === 'echo') await exchange({ text: THREE })
+      enter('下一句')
+      const before = sent().length
+      await noise()
+
+      expect(interrupts(), name).toHaveLength(0)
+      expect(screen.getByRole('button', { name: en.presence.stop }), name).toBeInTheDocument()
+      expect(sent(), name).toHaveLength(before)
+      expect(textbox().value, name).toBe('')
+
+      await reply({ text: '等到了' })
+      expect(screen.getByText('等到了'), name).toBeInTheDocument()
+      expect(browser.spoken()[browser.spoken().length - 1], name).toBe('等到了')
+      view.unmount()
+    }
+  })
+
+  const stopButton = () => screen.queryByRole('button', { name: en.presence.stop })
+  const sendButton = () => screen.queryByRole('button', { name: en.presence.send })
+  const clickStop = (detail?: number) =>
+    fireEvent.click(screen.getByRole('button', { name: en.presence.stop }), detail ? { detail } : {})
+
+  async function readingAloud() {
+    const view = await setup()
+    await press()
+    await exchange({ text: THREE })
+    expect(browser.spoken()).toEqual(['第一句。'])
+    return view
+  }
+
+  function expectQuiet(cancels: number) {
+    expect(browser.cancels).toBeGreaterThan(cancels)
+    act(() => browser.finishSpeech())
+    expect(browser.spoken()).toEqual(['第一句。'])
+    expect(interrupts()).toHaveLength(0)
+  }
+
+  // [F1224-523] while reading, stop only ends the sound: the server would drop the turn
+  it('stop button', async () => {
+    await readingAloud()
+    expect(textbox().value).toBe('')
+    expect(sendButton()).toBeNull()
+    const cancels = browser.cancels
+
+    clickStop(1)
+    await tick()
+    expectQuiet(cancels)
+    expect(screen.getByText(THREE)).toBeInTheDocument()
+    expect(screen.queryByText(en.presence.stopped)).toBeNull()
+    expect(stopButton()).toBeNull()
+    expect(sendButton()).toBeInTheDocument()
+    expect(textbox()).not.toHaveFocus()
+  })
+
+  // [F1224-523]
+  it('stop button: the keyboard gets the focus back in the input', async () => {
+    await readingAloud()
+    const cancels = browser.cancels
+    clickStop()
+    await tick()
+    expectQuiet(cancels)
+    expect(textbox()).toHaveFocus()
+  })
+
+  // [F1224-523]
+  it('stop button: turns back into send when the reading ends', async () => {
+    await readingAloud()
+    expect(stopButton()).toBeInTheDocument()
+    readOut()
+    await tick()
+    expect(stopButton()).toBeNull()
+    expect(sendButton()).toBeInTheDocument()
+  })
+
+  // [F1224-523]
+  it('stop button: stays while reading after listening ended by itself', async () => {
+    await readingAloud()
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    Reflect.deleteProperty(document, 'visibilityState')
+    await tick()
+    expect(lamps()).toHaveLength(0)
+
+    const cancels = browser.cancels
+    clickStop(1)
+    await tick()
+    expectQuiet(cancels)
+  })
+
+  // [F1224-523] positive control for the zero interrupts above
+  it('stop button: during a run it stops the run', async () => {
+    await setup()
+    await press()
+    enter('問題')
+    clickStop(1)
+    await tick()
+    expect(interrupts()).toHaveLength(1)
+  })
+
+  // [F1224-524]
+  it('offers send instead of stop once something is typed', async () => {
+    await readingAloud()
+    type('好')
+    expect(stopButton()).toBeNull()
+    expect(sendButton()).toBeEnabled()
+    type('')
+    expect(stopButton()).toBeInTheDocument()
+    expect(sendButton()).toBeNull()
+
+    type('好')
+    const cancels = browser.cancels
+    fireEvent.click(screen.getByRole('button', { name: en.presence.send }), { detail: 1 })
+    await tick()
+    expect(sent().slice(1)).toEqual([{ type: 'user.text', payload: { text: '好' } }])
+    expectQuiet(cancels)
   })
 })
