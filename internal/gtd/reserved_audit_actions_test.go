@@ -1,6 +1,8 @@
 package gtd_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -11,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 )
 
 // [SEC-PR191-02] A hand-written list of "who writes the reserved audit
@@ -21,12 +26,12 @@ import (
 // definition or one of the six legitimate in-tx audit writes. Anything else
 // is exactly the forgery path SEC-PR191-02 exists to close.
 
-// reservedAuditActionLiterals mirrors gtd.reservedAuditActions' three keys.
+// reservedAuditActionLiterals mirrors gtd.reservedAuditActions' keys.
 // Kept as a literal copy here (not a reference into the unexported map) so
 // this scan's target is stated inline — a future rename inside gtd.go would
 // otherwise silently widen or narrow what this gate looks for without a
 // reviewer seeing a diff in this file too.
-var reservedAuditActionLiterals = []string{"project_deleted", "task_deleted", "project_restored"}
+var reservedAuditActionLiterals = []string{"project_deleted", "task_deleted", "project_restored", "goal_deleted"}
 
 // reservedAuditActionAllowedFiles is the exhaustive, machine-checked list of
 // files (relative to the module root, forward-slash separated) allowed to
@@ -38,16 +43,16 @@ var reservedAuditActionLiterals = []string{"project_deleted", "task_deleted", "p
 // dispatch's own P3 section) and it undercounted by 4 across two rounds of
 // front-review before this test existed.
 var reservedAuditActionAllowedFiles = map[string]int{
-	// gtd.go's reservedAuditActions map: three keys, one literal each.
-	"internal/gtd/gtd.go": 3,
-	// The three in-tx PG audit writes (P2/P3): pgDeleteProjectAdapter.
+	// gtd.go's reservedAuditActions map: four keys, one literal each.
+	"internal/gtd/gtd.go": 4,
+	// The four in-tx PG audit writes (P2/P3): pgDeleteProjectAdapter.
 	// WriteDeletionAuditLog, pgDeleteTaskAdapter.WriteDeletionAuditLog,
-	// Store.RestoreProject.
-	"internal/gtd/store.go": 3,
-	// The three in-tx SQLite audit writes: sqliteDeleteProjectAdapter.
+	// Store.RestoreProject, Store.DeleteGoal.
+	"internal/gtd/store.go": 4,
+	// The four in-tx SQLite audit writes: sqliteDeleteProjectAdapter.
 	// WriteDeletionAuditLog, sqliteDeleteTaskAdapter.WriteDeletionAuditLog,
-	// GTDStore.RestoreProject.
-	"internal/storage/sqlite/gtd.go": 3,
+	// GTDStore.RestoreProject, GTDStore.DeleteGoal.
+	"internal/storage/sqlite/gtd.go": 4,
 }
 
 // moduleRootForReservedActionScan walks up from the current working
@@ -207,4 +212,22 @@ func TestReservedAuditActions_OnlyWrittenByAuditSites(t *testing.T) {
 				"produced no diff — the completeness check cannot catch an unauthorized new writer")
 		}
 	})
+}
+
+// [F1224-158] goal_deleted is written only by DeleteGoal: LogActivity, the
+// path an outside caller reaches, refuses it.
+func TestReservedAuditAction_GoalDeleted(t *testing.T) {
+	if !gtd.IsReservedAuditAction("goal_deleted") {
+		t.Error("goal_deleted is not reserved")
+	}
+	ctx := context.Background()
+	d, err := wbtsqlite.Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	err = wbtsqlite.NewGTDStore(d).LogActivity(ctx, "someone", "goal_deleted", nil, "forged")
+	if !errors.Is(err, gtd.ErrReservedAction) {
+		t.Errorf("LogActivity = %v, want ErrReservedAction", err)
+	}
 }

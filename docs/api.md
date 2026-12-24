@@ -30,6 +30,7 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/knowledge` | Yes | — | List knowledge (`limit`, `offset`) |
 | POST | `/api/knowledge` | Yes | — | Save knowledge item |
 | GET | `/api/knowledge/search` | Yes | — | Full-text + vector search (`q`, `limit`) |
+| GET | `/api/proposals` | Yes | — | List proposals, newest first (`status`=`pending` (default), `accepted`, `rejected`, `all`; `type`; omitting `type` returns all types) |
 | GET | `/api/proposals/pending` | Yes | 10/min | Pending proposals |
 | POST | `/api/proposals/:id/confirm` | Yes | 10/min | Accept or reject proposal |
 | GET | `/api/search` | Yes | 20/min | Cross-domain search (`q`) |
@@ -68,6 +69,8 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 ```
 
 `name` (unique slug), `title`, `area` required. `priority` 1–5.
+
+A `goal_id` that names no goal is refused with 400 `goal not found`, here and on `PATCH /api/projects/:id`.
 
 ### POST /api/tasks
 

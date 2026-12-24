@@ -250,6 +250,12 @@ func (m *mockClassifyGTDStore) ActiveGoals(_ context.Context) ([]db.Goal, error)
 	return nil, errMockNotImpl
 }
 
+func (m *mockClassifyGTDStore) GetGoalByID(context.Context, uuid.UUID) (*db.Goal, error) {
+	return nil, gtd.ErrNotFound
+}
+
+func (m *mockClassifyGTDStore) DeleteGoal(context.Context, uuid.UUID, string) error { return nil }
+
 func (m *mockClassifyGTDStore) CreateGoal(_ context.Context, _ gtd.CreateGoalParams) (*db.Goal, error) {
 	return nil, errMockNotImpl
 }

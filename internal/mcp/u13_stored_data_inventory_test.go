@@ -118,6 +118,10 @@ var storedDataReaders = []storedDataReader{
 	// title so the caller can see what it is about to destroy — caller-
 	// authored free text, so it is clipSafe'd and belongs in this table.
 	{file: "tools_gtd.go", tool: "delete_project", status: readerPass},
+	// update_goal answers with the stored goal (wrapUntrustedGoal) and
+	// delete_goal's preview echoes its stored title (clipSafe'd).
+	{file: "tools_gtd.go", tool: "update_goal", status: readerPass},
+	{file: "tools_gtd.go", tool: "delete_goal", status: readerPass},
 	// tools_gtd_restore.go — [F191-07] restore_project's success response
 	// echoes the restored project's stored name, so like delete_project's
 	// preview above it is clipSafe'd and belongs in this table, not the
@@ -341,7 +345,9 @@ var storedDataSelfDefinitionExclusions = map[string]int{
 //
 // -4 [F1223-63]: confirm_proposal answers from two sites only, the reject
 // response and acceptedResult.
-const wantStoredDataReaderTotal = 93
+//
+// +2: update_goal's success response and delete_goal's preview.
+const wantStoredDataReaderTotal = 95
 
 // TestStoredDataReaderInventory_TotalMatchesDocumentedCount pins
 // storedDataReaders' length against the inventory doc. If someone edits the
@@ -445,7 +451,9 @@ func TestStoredDataReaderInventory_GrepCountMatchesCode(t *testing.T) {
 	// response), accounted for as a storedDataReaders row.
 	// 116 -> 112 [F1223-63]: the four per-backend accept responses are gone;
 	// accepts answer through acceptedResult.
-	const wantTotal = 112
+	// 112 -> 114: update_goal's response and delete_goal's preview, both
+	// storedDataReaders rows.
+	const wantTotal = 114
 	if total != wantTotal {
 		t.Errorf("jsonText(/marshalResource( call-site count in internal/mcp/*.go (excluding _test.go) "+
 			"= %d, want %d — storedDataReaders above needs updating to match the current code before "+

@@ -318,6 +318,7 @@ func TestMutatingTools_ContainsExpectedSet(t *testing.T) {
 	t.Parallel()
 	mustBeMutating := []string{
 		"add_task", "update_task", "complete_task", "delete_task", "set_task_status",
+		"update_goal", "delete_goal",
 		"confirm_plan", "confirm_proposal", "confirm_proposals",
 		"log_decision",
 		"add_knowledge", "add_procedural", "add_vision_item",

@@ -30,7 +30,7 @@ tools can be invoked by name at any time, expanded or not — pinned by
 - **Fail open** — a connection with no client session (stdio before session registration,
   in-process callers) gets the full list, exactly as before the feature.
 - **Kill switch** — `WBT_DISABLE_PROGRESSIVE_DISCLOSURE=1` (also `true`/`yes`/`on`) skips the
-  filter entirely; `tools/list` then returns all 92 tools. `expand_tools` stays registered
+  filter entirely; `tools/list` then returns every tool. `expand_tools` stays registered
   either way.
 
 ---
@@ -64,6 +64,8 @@ Integer arguments must be whole numbers within the 32-bit range. A fractional va
 | `set_task_status` | GTD | W | No | No |
 | `list_goals` | GTD | R | No | No |
 | `create_goal` | GTD | W | No | No |
+| `update_goal` | GTD | W | No | No |
+| `delete_goal` | GTD | W | No | No |
 | `log_activity` | GTD | W | No | No |
 | `log_decision` | Decision | W | No | No |
 | `list_decisions` | Decision | R | No | No |
@@ -318,6 +320,17 @@ Permanently deletes a task. TWO-STEP: first call with only `task_id` returns `{d
 ### `create_goal`
 
 `title` and `area` required. Optional `description`, `due_date` (RFC3339).
+
+### `update_goal`
+
+`goal_id` required. Optional `title` (max 500 characters), `area`, `description` (max 5000), `status`
+(`active`, `completed`, `archived`), `due_date` (RFC3339). Omitted fields are kept; an empty
+`description` or `due_date` clears it.
+
+### `delete_goal`
+
+Hard delete of a goal with no projects. First call with `goal_id` returns a `deletion_token`; call
+again with `confirm=true` and that token within 60s. A goal that still has projects is refused.
 
 ### `log_activity`
 

@@ -415,11 +415,8 @@ func (s *GTDStore) CreateProject(ctx context.Context, p gtd.CreateProjectParams)
 	if priority == 0 {
 		priority = 3
 	}
-	const q = `INSERT INTO projects
-		(id, workspace_id, goal_id, name, title, description, area, priority, repo_name, created_at, updated_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`
 	now := nowRFC3339()
-	_, err := s.db.conn.ExecContext(ctx, q,
+	res, err := s.db.conn.ExecContext(ctx, insertProjectSQL,
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.GoalID),
 		p.Name, p.Title, nullStringIfEmpty(p.Description), area, priority,
 		nullStringIfEmpty(p.RepoName), now)
@@ -429,6 +426,9 @@ func (s *GTDStore) CreateProject(ctx context.Context, p gtd.CreateProjectParams)
 		if isUniqueViolation(err) {
 			return nil, gtd.ErrConflict
 		}
+		return nil, errWrap("CreateProject", err)
+	}
+	if err := projectInserted(res, p); err != nil {
 		return nil, errWrap("CreateProject", err)
 	}
 	// Re-read so callers see all server defaults populated.
@@ -579,11 +579,8 @@ func (s *GTDStore) CreateProjectTx(ctx context.Context, tx *sql.Tx, p gtd.Create
 	if priority == 0 {
 		priority = 3
 	}
-	const q = `INSERT INTO projects
-		(id, workspace_id, goal_id, name, title, description, area, priority, repo_name, created_at, updated_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`
 	now := nowRFC3339()
-	_, err := tx.ExecContext(ctx, q,
+	res, err := tx.ExecContext(ctx, insertProjectSQL,
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.GoalID),
 		p.Name, p.Title, nullStringIfEmpty(p.Description), area, priority,
 		nullStringIfEmpty(p.RepoName), now)
@@ -593,7 +590,34 @@ func (s *GTDStore) CreateProjectTx(ctx context.Context, tx *sql.Tx, p gtd.Create
 		}
 		return uuid.UUID{}, errWrap("CreateProjectTx", err)
 	}
+	if err := projectInserted(res, p); err != nil {
+		return uuid.UUID{}, errWrap("CreateProjectTx", err)
+	}
 	return id, nil
+}
+
+// insertProjectSQL inserts nothing when ?3 names no goal of workspace ?2
+// [F1224-155]; checking inside the INSERT leaves no window for a delete
+// [F1224-154].
+const insertProjectSQL = `INSERT INTO projects
+	(id, workspace_id, goal_id, name, title, description, area, priority, repo_name, created_at, updated_at)
+	SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10
+	WHERE ?3 IS NULL OR EXISTS (
+		SELECT 1 FROM goals WHERE id = ?3 AND (?2 IS NULL OR workspace_id = ?2))`
+
+// projectInserted turns insertProjectSQL's zero-row result into an error.
+func projectInserted(res sql.Result, p gtd.CreateProjectParams) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("creating project %q: rows affected: %w", p.Name, err)
+	}
+	if n > 0 {
+		return nil
+	}
+	if p.GoalID != nil {
+		return gtd.ErrGoalNotFound
+	}
+	return fmt.Errorf("creating project %q: no row inserted", p.Name)
 }
 
 // GetProjectByID returns a single project by UUID, regardless of status.
@@ -1485,6 +1509,17 @@ func (s *GTDStore) RestoreProject(ctx context.Context, id uuid.UUID, actor strin
 	if err := clearInvalidRestoredRepoNameSQLite(ctx, tx, id); err != nil {
 		return nil, 0, err
 	}
+	// [F1224-157] The tombstone may name a goal deleted since.
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE projects SET goal_id = NULL
+		  WHERE id = ?1 AND goal_id IS NOT NULL
+		    AND NOT EXISTS (SELECT 1 FROM goals g
+		                     WHERE g.id = projects.goal_id AND (?2 IS NULL OR g.workspace_id = ?2))`,
+		id.String(), s.db.workspaceArg(),
+	); err != nil {
+		return nil, 0, errWrap("RestoreProject clear missing goal", err)
+	}
 
 	//nolint:unqueryvet // sqliteTaskRestoreInsertQ: same rationale as
 	// sqliteProjectRestoreInsertQ above (built once from
@@ -1681,6 +1716,55 @@ func (s *GTDStore) goalByID(ctx context.Context, id uuid.UUID) (*db.Goal, error)
 		return nil, errWrap("goalByID", err)
 	}
 	return &g, nil
+}
+
+// GetGoalByID returns one goal of this workspace, whatever its status, or
+// gtd.ErrNotFound.
+func (s *GTDStore) GetGoalByID(ctx context.Context, id uuid.UUID) (*db.Goal, error) {
+	return s.goalByID(ctx, id)
+}
+
+// DeleteGoal is the SQLite twin of gtd.Store.DeleteGoal [F1224-153]. The DELETE
+// itself carries the no-project condition [F1224-154]. Every statement runs on
+// tx: the pool holds one connection, so reading through s.db.conn here would
+// block forever.
+func (s *GTDStore) DeleteGoal(ctx context.Context, id uuid.UUID, actor string) error {
+	tx, err := s.db.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return errWrap("DeleteGoal begin", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM goals
+		  WHERE id = ?1 AND (?2 IS NULL OR workspace_id = ?2)
+		    AND NOT EXISTS (SELECT 1 FROM projects WHERE goal_id = ?1)`,
+		id.String(), s.db.workspaceArg())
+	if err != nil {
+		return errWrap("DeleteGoal", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return errWrap("DeleteGoal rows affected", err)
+	}
+	if affected == 0 {
+		var exists bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM goals WHERE id = ?1 AND (?2 IS NULL OR workspace_id = ?2))`,
+			id.String(), s.db.workspaceArg()).Scan(&exists); err != nil {
+			return errWrap("DeleteGoal reread", err)
+		}
+		if exists {
+			return gtd.ErrGoalHasProjects
+		}
+		return gtd.ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO activity_log (id, workspace_id, actor, action, notes) VALUES (?1, ?2, ?3, ?4, ?5)`,
+		uuid.New().String(), s.db.workspaceArg(), actor, "goal_deleted", "goal_id="+id.String()); err != nil {
+		return errWrap("DeleteGoal audit", err)
+	}
+	return errWrap("DeleteGoal commit", tx.Commit())
 }
 
 // UpdateTaskStatus sets the status of a task.
@@ -2314,7 +2398,9 @@ func (s *GTDStore) UpdateProject(ctx context.Context, id uuid.UUID, p gtd.Update
 			SET title = ?2, description = ?3, area = ?4, priority = ?5, status = ?6,
 			    goal_id = ?7, repo_name = ?8, updated_at = ?9
 			WHERE id = ?1
-			  AND (?10 IS NULL OR workspace_id = ?10)`
+			  AND (?10 IS NULL OR workspace_id = ?10)
+			  AND (?7 IS NULL OR goal_id IS ?7 OR EXISTS (
+			      SELECT 1 FROM goals g WHERE g.id = ?7 AND (?10 IS NULL OR g.workspace_id = ?10)))`
 		res, err = s.db.conn.ExecContext(
 			ctx, q,
 			id.String(),
@@ -2332,7 +2418,9 @@ func (s *GTDStore) UpdateProject(ctx context.Context, id uuid.UUID, p gtd.Update
 		const q = `UPDATE projects
 			SET title = ?2, description = ?3, area = ?4, priority = ?5, status = ?6, goal_id = ?7, updated_at = ?8
 			WHERE id = ?1
-			  AND (?9 IS NULL OR workspace_id = ?9)`
+			  AND (?9 IS NULL OR workspace_id = ?9)
+			  AND (?7 IS NULL OR goal_id IS ?7 OR EXISTS (
+			      SELECT 1 FROM goals g WHERE g.id = ?7 AND (?9 IS NULL OR g.workspace_id = ?9)))`
 		res, err = s.db.conn.ExecContext(
 			ctx, q,
 			id.String(),
@@ -2351,7 +2439,15 @@ func (s *GTDStore) UpdateProject(ctx context.Context, id uuid.UUID, p gtd.Update
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
-		return nil, gtd.ErrNotFound
+		// [F1224-155] With a goal in the request and the project still
+		// readable, the goal is what failed.
+		if p.GoalID == nil {
+			return nil, gtd.ErrNotFound
+		}
+		if _, err := s.projectByID(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, gtd.ErrGoalNotFound
 	}
 	return s.projectByID(ctx, id)
 }

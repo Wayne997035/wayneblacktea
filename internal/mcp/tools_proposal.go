@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
@@ -720,6 +721,9 @@ func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 func seamErrorResult(proposalID uuid.UUID, err error) *mcp.CallToolResult {
 	if errors.Is(err, proposal.ErrNotFound) || errors.Is(err, proposal.ErrAlreadyResolved) {
 		return mcp.NewToolResultError("proposal already resolved by concurrent request")
+	}
+	if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156] the proposal stays pending
+		return mcp.NewToolResultError(goalNotFoundMsg)
 	}
 	var opErr *proposal.OpError
 	if errors.As(err, &opErr) {

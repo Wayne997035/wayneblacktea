@@ -93,6 +93,9 @@ type GTDHandler struct {
 	store gtdStore
 }
 
+// errGoalNotFoundText is the response body text for a goal that is not there.
+const errGoalNotFoundText = "goal not found"
+
 // NewGTDHandler creates a GTDHandler.
 func NewGTDHandler(s gtdStore) *GTDHandler {
 	return &GTDHandler{store: s}
@@ -228,6 +231,9 @@ func (h *GTDHandler) CreateProject(c echo.Context) error {
 	if err != nil {
 		if errors.Is(err, gtd.ErrConflict) {
 			return c.JSON(http.StatusConflict, errResp("project name already exists"))
+		}
+		if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+			return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
 		}
 		if errors.Is(err, gtd.ErrInvalidRepoName) {
 			return c.JSON(http.StatusBadRequest, errResp(err.Error()))
@@ -456,7 +462,7 @@ func (h *GTDHandler) UpdateGoal(c echo.Context) error {
 	})
 	if err != nil {
 		if errors.Is(err, gtd.ErrNotFound) {
-			return c.JSON(http.StatusNotFound, errResp("goal not found"))
+			return c.JSON(http.StatusNotFound, errResp(errGoalNotFoundText))
 		}
 		c.Logger().Errorf("UpdateGoal: %v", err)
 		return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
@@ -518,6 +524,9 @@ func (h *GTDHandler) UpdateProject(c echo.Context) error {
 	if err != nil {
 		if errors.Is(err, gtd.ErrNotFound) {
 			return c.JSON(http.StatusNotFound, errResp("project not found"))
+		}
+		if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+			return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
 		}
 		if errors.Is(err, gtd.ErrInvalidRepoName) {
 			return c.JSON(http.StatusBadRequest, errResp(err.Error()))

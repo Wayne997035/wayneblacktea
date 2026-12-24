@@ -132,6 +132,25 @@ type CreateGoalArgs struct {
 	DueDate     string `mcp:"due_date"`
 }
 
+// UpdateGoalArgs — update_goal. [F1224-151] Every field but the id is a
+// pointer: absent keeps the stored value, and an empty string is a real value
+// (it clears description and due_date, and is refused for title and area).
+type UpdateGoalArgs struct {
+	GoalID      uuid.UUID `mcp:"goal_id"`
+	Title       *string   `mcp:"title"`
+	Area        *string   `mcp:"area"`
+	Description *string   `mcp:"description"`
+	Status      *string   `mcp:"status"`
+	DueDate     *string   `mcp:"due_date"`
+}
+
+// DeleteGoalArgs — delete_goal (two-step confirmation flow). [F1224-152]
+type DeleteGoalArgs struct {
+	GoalID        uuid.UUID `mcp:"goal_id"`
+	Confirm       bool      `mcp:"confirm"`
+	DeletionToken string    `mcp:"deletion_token"`
+}
+
 // UpdateTaskArgs — update_task. Status/Title/Description/Priority/
 // Importance/Assignee/DueDate/Context/Kind are plain values: parseUpdateTaskArgs
 // already treats an empty/zero value as "not provided" for these fields
