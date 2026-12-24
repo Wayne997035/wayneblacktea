@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { useCreateGoal, useUpdateGoal } from '../../hooks/useGoals'
+import { useCreateGoal, useDeleteGoal, useUpdateGoal } from '../../hooks/useGoals'
 import { useToastStore } from '../../stores/toastStore'
 import type { Goal, GoalStatus } from '../../types/api'
 import { FormField } from '../ui/FormField'
@@ -47,6 +47,8 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
   const { addToast } = useToastStore()
   const createGoal = useCreateGoal()
   const updateGoal = useUpdateGoal()
+  const deleteGoal = useDeleteGoal()
+  const isDeleting = deleteGoal.isPending
 
   // Initial values derived from entity (Edit) or defaults (Create)
   const initial = useMemo(
@@ -190,6 +192,28 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
     } catch (err) {
       setGlobalError(mapServerError(err))
     }
+  }
+
+  // [F1224-166] Hard delete: always confirmed, and the dialog stays open when refused.
+  async function handleDelete() {
+    if (!entity) return
+    if (!window.confirm(t('goals.modal.deleteConfirm', { title: entity.title }))) return
+    setGlobalError('')
+    try {
+      await deleteGoal.mutateAsync(entity.id)
+      addToast({ type: 'success', message: t('goals.modal.deletedToast') })
+      dialogRef.current?.close()
+    } catch (err) {
+      setGlobalError(mapDeleteError(err))
+    }
+  }
+
+  function mapDeleteError(err: unknown): string {
+    if (err instanceof Error) {
+      if (err.message.startsWith('409')) return t('goals.modal.errors.hasProjects')
+      if (err.message.startsWith('429')) return t('common.errors.rateLimited')
+    }
+    return t('common.errors.deleteFailed')
   }
 
   function handleBackdropClick(e: React.MouseEvent<HTMLDialogElement>) {
@@ -403,14 +427,14 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
             </button>
             <button
               type="submit"
-              disabled={isPending || (isEdit && !isDirty)}
+              disabled={isPending || isDeleting || (isEdit && !isDirty)}
               className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
-                cursor: (isPending || (isEdit && !isDirty)) ? 'not-allowed' : 'pointer',
-                opacity: (isPending || (isEdit && !isDirty)) ? 0.7 : 1,
+                cursor: (isPending || isDeleting || (isEdit && !isDirty)) ? 'not-allowed' : 'pointer',
+                opacity: (isPending || isDeleting || (isEdit && !isDirty)) ? 0.7 : 1,
               }}
             >
               {isPending
@@ -420,6 +444,27 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
                   : t('goals.modal.submitCreate')}
             </button>
           </div>
+
+          {isEdit && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => { void handleDelete() }}
+                disabled={isDeleting || isPending}
+                className="px-3 rounded-md text-body-sm"
+                style={{
+                  minHeight: '44px',
+                  color: 'var(--color-error)',
+                  background: 'transparent',
+                  border: 'none',
+                  cursor: isDeleting || isPending ? 'not-allowed' : 'pointer',
+                  opacity: isDeleting || isPending ? 0.6 : 1,
+                }}
+              >
+                {t('goals.modal.delete')}
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </dialog>

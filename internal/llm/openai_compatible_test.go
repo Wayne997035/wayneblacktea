@@ -385,8 +385,15 @@ func TestOpenAICompatible_SE221_10_RedirectAuth(t *testing.T) {
 		{"https_to_http_downgrade", "https://u:pw@93.184.216.34", "", "http://93.184.216.34/x", basic, ""},
 		{"subdomain", "https://u:pw@gw.test", "", "https://evil.gw.test/x", basic, ""},
 		{"same_origin_keeps_basic", "https://u:pw@93.184.216.34:8443", "", "https://93.184.216.34:8443/other/path", basic, basic},
-		{"api_key_keeps_bearer", "https://u:pw@93.184.216.34:8443", "k", "https://93.184.216.34:9443/x", "Bearer k", "Bearer k"},
-		{"no_userinfo_untouched", "https://93.184.216.34:8443", "", "https://93.184.216.34:9443/x", "Bearer k", "Bearer k"},
+		// [F1224-112] the Bearer key follows same-origin hops only, with or
+		// without userinfo in BASE_URL.
+		{"api_key_port_change", "https://u:pw@93.184.216.34:8443", "k", "https://93.184.216.34:9443/x", "Bearer k", ""},
+		{"no_userinfo_cross_port", "https://93.184.216.34:8443", "", "https://93.184.216.34:9443/x", "Bearer k", ""},
+		{"api_key_https_to_http_downgrade", "https://93.184.216.34", "k", "http://93.184.216.34/x", "Bearer k", ""},
+		{"api_key_subdomain", "https://gw.test", "k", "https://evil.gw.test/x", "Bearer k", ""},
+		{"api_key_http_to_https", "http://93.184.216.34", "k", "https://93.184.216.34/x", "Bearer k", ""},
+		{"api_key_same_origin", "https://93.184.216.34:8443", "k", "https://93.184.216.34:8443/other/path", "Bearer k", "Bearer k"},
+		{"api_key_no_userinfo_port_change", "https://93.184.216.34:8443", "k", "https://93.184.216.34:9443/x", "Bearer k", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: tc.baseURL, Model: "m", APIKey: tc.apiKey})

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
 import { useAutomationFeed } from '../../hooks/useAutomationFeed'
@@ -53,6 +54,7 @@ function FeedRow({ item }: FeedRowProps) {
 }
 
 export function RecentAutomationFeedCard() {
+  const { t } = useTranslation() // [F1224-163] re-render on language change
   const { data, isLoading, isError } = useAutomationFeed(10)
 
   if (isLoading) {
@@ -112,7 +114,7 @@ export function RecentAutomationFeedCard() {
         </span>
         {fetchedAt && (
           <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>
-            Last refreshed {formatRelative(fetchedAt)}
+            {t('dashboard.lastRefreshed', { time: formatRelative(fetchedAt) })}
           </span>
         )}
       </div>

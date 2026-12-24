@@ -11,6 +11,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 )
 
@@ -101,8 +102,8 @@ func TestRestoreProjectTool_ClipsProjectName(t *testing.T) {
 		t.Errorf("name = %q (%d runes), want clipSafe output %q (%d runes)",
 			payload.Name, utf8.RuneCountInString(payload.Name), want, utf8.RuneCountInString(want))
 	}
-	if !strings.HasSuffix(payload.Name, clipMarker) {
-		t.Errorf("expected the over-cap name to end with clipMarker %q, got %q", clipMarker, payload.Name)
+	if !strings.HasSuffix(payload.Name, safetext.ClipMarker) {
+		t.Errorf("expected the over-cap name to end with safetext.ClipMarker %q, got %q", safetext.ClipMarker, payload.Name)
 	}
 	if payload.TasksRestored != 2 {
 		t.Errorf("tasks_restored = %d, want 2", payload.TasksRestored)

@@ -7,16 +7,9 @@ import (
 	"testing"
 )
 
-// TestTimelineAggregator_WiresProjectSource pins that production wiring hands
-// the timeline Aggregator a project source. Without it task events carry no
-// repo_name and the calendar repo filter shows 0 task events (GTD:850ae3c8).
-func TestTimelineAggregator_WiresProjectSource(t *testing.T) {
-	// [F1203-64]
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "main.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse main.go: %v", err)
-	}
+// timelineAggregatorLit returns the only timeline.Aggregator literal in f.
+func timelineAggregatorLit(t *testing.T, f *ast.File) *ast.CompositeLit {
+	t.Helper()
 	var lits []*ast.CompositeLit
 	ast.Inspect(f, func(n ast.Node) bool {
 		cl, ok := n.(*ast.CompositeLit)
@@ -33,7 +26,20 @@ func TestTimelineAggregator_WiresProjectSource(t *testing.T) {
 	if len(lits) != 1 {
 		t.Fatalf("want exactly 1 timeline.Aggregator literal in main.go, got %d", len(lits))
 	}
-	for _, el := range lits[0].Elts {
+	return lits[0]
+}
+
+// TestTimelineAggregator_WiresProjectSource pins that production wiring hands
+// the timeline Aggregator a project source. Without it task events carry no
+// repo_name and the calendar repo filter shows 0 task events (GTD:850ae3c8).
+func TestTimelineAggregator_WiresProjectSource(t *testing.T) {
+	// [F1203-64]
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "main.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse main.go: %v", err)
+	}
+	for _, el := range timelineAggregatorLit(t, f).Elts {
 		kv, ok := el.(*ast.KeyValueExpr)
 		if !ok {
 			continue

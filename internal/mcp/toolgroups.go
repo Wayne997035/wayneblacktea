@@ -77,7 +77,7 @@ type toolGroup struct {
 	Tools []string
 }
 
-// toolGroups partitions all 91 non-expand_tools MCP tools. Order matches the
+// toolGroups partitions all non-expand_tools MCP tools. Order matches the
 // register*Tools call order in MCPServer() so the catalogue reads the same way
 // the server is wired.
 //
@@ -92,10 +92,10 @@ var toolGroups = []toolGroup{
 	{Name: "context", Tools: []string{"get_today_context", "list_active_repos", "sync_repo"}},
 	{Name: "gtd", Tools: []string{
 		"add_task", "begin_task", "complete_task", "create_goal", "create_project",
-		"delete_project", "delete_task", "get_project", "get_task", "get_upcoming_work", "list_goals",
+		"delete_goal", "delete_project", "delete_task", "get_project", "get_task", "get_upcoming_work", "list_goals",
 		"list_projects", "list_tasks", "log_activity", "restore_project", "set_task_status",
 		"task_checklist_add_item", "task_checklist_complete", "task_checklist_toggle",
-		"update_project", "update_project_status", "update_task",
+		"update_goal", "update_project", "update_project_status", "update_task",
 	}},
 	{Name: "decision", Tools: []string{"list_decisions", "log_decision"}},
 	{Name: "session", Tools: []string{"mark_next_action_done", "resolve_handoff", "set_session_handoff"}},

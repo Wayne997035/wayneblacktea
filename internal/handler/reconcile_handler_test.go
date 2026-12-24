@@ -14,6 +14,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -653,6 +654,151 @@ func TestReconcileMergedPRs_DoSGuards(t *testing.T) {
 				t.Errorf("body missing %q: %s", tc.wantSub, rec.Body.String())
 			}
 		})
+	}
+}
+
+// successRows returns the outcome rows of one task.
+func successRows(t *testing.T, s outcome.StoreIface, taskID uuid.UUID) []outcome.Outcome {
+	t.Helper()
+	all, err := s.ListRecentOutcomes(context.Background(), nil, "task", 50)
+	if err != nil {
+		t.Fatalf("ListRecentOutcomes: %v", err)
+	}
+	var out []outcome.Outcome
+	for _, o := range all {
+		if o.EntityID == taskID {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func seedPRTask(t *testing.T, s gtd.StoreIface, prURL string) uuid.UUID {
+	t.Helper()
+	task, err := s.CreateTask(context.Background(), gtd.CreateTaskParams{Title: "pr task " + prURL})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if _, err := s.UpdateTask(context.Background(), task.ID, gtd.UpdateTaskParams{PRUrl: &prURL}); err != nil {
+		t.Fatalf("set pr_url: %v", err)
+	}
+	return task.ID
+}
+
+func prPayload(t *testing.T, urls ...string) []byte {
+	t.Helper()
+	prs := make([]map[string]any, 0, len(urls))
+	for _, u := range urls {
+		prs = append(prs, map[string]any{"url": u, "head_ref": "feature/o", "repo": "owner/repo"})
+	}
+	return mustJSON(t, map[string]any{"merged_prs": prs})
+}
+
+// [F1224-146] HTTP reconcile records one success outcome per task it closes;
+// resending the payload adds nothing.
+func TestReconcileMergedPRs_RecordsSuccessOutcome(t *testing.T) {
+	const (
+		urlA = "https://github.com/owner/repo/pull/601"
+		urlB = "https://github.com/owner/repo/pull/602"
+	)
+	t.Run("once per task, resend is idempotent", func(t *testing.T) {
+		store, candStore, _, d := openMemForReconcileWithMergedPRs(t)
+		outcomes := sqlite.NewOutcomeStore(d)
+		id := seedPRTask(t, store, urlA)
+		h := handler.NewReconcileHandler(store, candStore).WithOutcomeStore(outcomes, nil)
+
+		for call := 1; call <= 2; call++ {
+			rec := runReconcileRequest(t, h, prPayload(t, urlA))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("call %d status = %d: %s", call, rec.Code, rec.Body.String())
+			}
+			rows := successRows(t, outcomes, id)
+			if len(rows) != 1 || rows[0].Result != "success" {
+				t.Fatalf("after call %d rows = %+v, want one success", call, rows)
+			}
+		}
+	})
+
+	t.Run("cancelled before apply gets none", func(t *testing.T) {
+		store, candStore, _, d := openMemForReconcileWithMergedPRs(t)
+		outcomes := sqlite.NewOutcomeStore(d)
+		kept := seedPRTask(t, store, urlA)
+		cancelled := seedPRTask(t, store, urlB)
+		wrapped := &toctouCancelStore{StoreIface: store, t: t, cancelTaskID: cancelled}
+		h := handler.NewReconcileHandler(wrapped, candStore).WithOutcomeStore(outcomes, nil)
+
+		rec := runReconcileRequest(t, h, prPayload(t, urlA, urlB))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+		if rows := successRows(t, outcomes, kept); len(rows) != 1 {
+			t.Errorf("applied task rows = %d, want 1", len(rows))
+		}
+		if rows := successRows(t, outcomes, cancelled); len(rows) != 0 {
+			t.Errorf("cancelled task rows = %d, want 0", len(rows))
+		}
+	})
+}
+
+// cancelOnApplyStore cancels the caller's ctx the moment the batch completion
+// has been applied.
+type cancelOnApplyStore struct {
+	gtd.StoreIface
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnApplyStore) BatchCompleteTasksByPRMatch(
+	ctx context.Context, matches []gtd.Match,
+) (map[uuid.UUID]bool, error) {
+	applied, err := c.StoreIface.BatchCompleteTasksByPRMatch(ctx, matches)
+	c.cancel()
+	return applied, err
+}
+
+// deadlineRecorder records how far away each write ctx's deadline was.
+type deadlineRecorder struct {
+	outcome.StoreIface
+	remaining []time.Duration
+}
+
+func (d *deadlineRecorder) CreateOutcome(
+	ctx context.Context, p outcome.CreateOutcomeParams,
+) (outcome.Outcome, error) {
+	var left time.Duration
+	if dl, ok := ctx.Deadline(); ok {
+		left = time.Until(dl)
+	}
+	d.remaining = append(d.remaining, left)
+	return d.StoreIface.CreateOutcome(ctx, p)
+}
+
+// [F1224-149] the outcome is written even when the HTTP caller goes away.
+func TestReconcileOutcome_CallerCancelled(t *testing.T) {
+	const prURL = "https://github.com/owner/repo/pull/603"
+	store, candStore, _, d := openMemForReconcileWithMergedPRs(t)
+	outcomes := sqlite.NewOutcomeStore(d)
+	id := seedPRTask(t, store, prURL)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	spy := &deadlineRecorder{StoreIface: outcomes}
+	h := handler.NewReconcileHandler(&cancelOnApplyStore{StoreIface: store, cancel: cancel}, candStore).
+		WithOutcomeStore(spy, nil)
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/tasks/reconcile-merged-prs",
+		bytes.NewReader(prPayload(t, prURL)))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	if err := h.Reconcile(echo.New().NewContext(req, rec)); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("caller ctx was not cancelled; the test proves nothing")
+	}
+	if rows := successRows(t, outcomes, id); len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1 (status %d %s)", len(rows), rec.Code, rec.Body.String())
+	}
+	if len(spy.remaining) != 1 || spy.remaining[0] <= 0 || spy.remaining[0] > 10*time.Second {
+		t.Errorf("write ctx deadlines = %v, want one within (0, 10s]", spy.remaining)
 	}
 }
 

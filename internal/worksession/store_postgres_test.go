@@ -1392,13 +1392,9 @@ func TestPgFinishWork_CompletedDeferredOverlap_DeferredWins(t *testing.T) {
 // Evidence is attached via Finish (worksession.FinishParams.Evidence), not a
 // direct AddEvidence call, because that mirrors the only production call
 // path: AddEvidence has exactly two call sites in the whole module and both
-// are internal to Finish (Postgres store.go and the SQLite equivalent),
-// which explicitly resolves and stamps a zero-value WorkspaceID pointer in
-// legacy mode before calling AddEvidence. A direct AddEvidence call that
-// omits WorkspaceID falls through to Postgres's ev.WorkspaceID fallback
-// (nil), which writes SQL NULL instead of uuid.Nil — a pre-existing,
-// out-of-scope edge case for callers that bypass Finish, not exercised by
-// any production code path today.
+// are internal to Finish (Postgres store.go and the SQLite equivalent).
+// Direct AddEvidence calls and pre-existing NULL-workspace rows are covered by
+// the LegacyMode tests below.
 func TestPgStore_GetEvidence_NilWorkspace(t *testing.T) {
 	pool := openTestPgPool(t)
 	store := newPgStore(pool, nil)
@@ -1435,6 +1431,94 @@ func TestPgStore_GetEvidence_NilWorkspace(t *testing.T) {
 	}
 	if got[0].Command == nil || *got[0].Command != cmd {
 		t.Errorf("command mismatch: got %v, want %s", got[0].Command, cmd)
+	}
+}
+
+// insertPgEvidenceRow inserts an evidence row directly; a nil workspaceID
+// stores SQL NULL.
+func insertPgEvidenceRow(t *testing.T, pool *pgxpool.Pool, workspaceID any, sessionID uuid.UUID) {
+	t.Helper()
+	_, err := pool.Exec(context.Background(),
+		`INSERT INTO work_session_evidence (id, workspace_id, session_id, evidence_type, status)
+		 VALUES ($1, $2, $3, 'command', 'passed')`, uuid.New(), workspaceID, sessionID)
+	if err != nil {
+		t.Fatalf("insert evidence row: %v", err)
+	}
+}
+
+// TestPgStore_AddEvidence_LegacyMode_StampsZeroWorkspace: an unconfigured
+// store writes the zero UUID when the caller gives no WorkspaceID, so the row
+// is readable; a caller-supplied WorkspaceID is kept. [F1224-107]
+func TestPgStore_AddEvidence_LegacyMode_StampsZeroWorkspace(t *testing.T) {
+	pool := openTestPgPool(t)
+	store := newPgStore(pool, nil)
+	ctx := context.Background()
+	sessionID := uuid.New()
+
+	got, err := store.AddEvidence(ctx, worksession.Evidence{
+		SessionID: sessionID, EvidenceType: "command", Status: "passed",
+	})
+	if err != nil {
+		t.Fatalf("AddEvidence: %v", err)
+	}
+	if got.WorkspaceID == nil || *got.WorkspaceID != uuid.Nil {
+		t.Errorf("WorkspaceID = %v, want %s", got.WorkspaceID, uuid.Nil)
+	}
+	rows, err := store.GetEvidence(ctx, sessionID)
+	if err != nil {
+		t.Fatalf("GetEvidence: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Errorf("GetEvidence rows = %d, want 1", len(rows))
+	}
+
+	own := uuid.New()
+	kept, err := store.AddEvidence(ctx, worksession.Evidence{
+		WorkspaceID: &own, SessionID: uuid.New(), EvidenceType: "command", Status: "passed",
+	})
+	if err != nil {
+		t.Fatalf("AddEvidence with WorkspaceID: %v", err)
+	}
+	if kept.WorkspaceID == nil || *kept.WorkspaceID != own {
+		t.Errorf("caller WorkspaceID = %v, want %s", kept.WorkspaceID, own)
+	}
+}
+
+// TestPgStore_GetEvidence_LegacyMode_ReadsNullRows: rows written with a NULL
+// workspace_id stay readable by an unconfigured store, and only for the
+// requested session. [F1224-107]
+func TestPgStore_GetEvidence_LegacyMode_ReadsNullRows(t *testing.T) {
+	pool := openTestPgPool(t)
+	store := newPgStore(pool, nil)
+	sessionID, otherSession := uuid.New(), uuid.New()
+	insertPgEvidenceRow(t, pool, nil, sessionID)
+	insertPgEvidenceRow(t, pool, nil, otherSession)
+	insertPgEvidenceRow(t, pool, uuid.Nil, otherSession)
+
+	rows, err := store.GetEvidence(context.Background(), sessionID)
+	if err != nil {
+		t.Fatalf("GetEvidence: %v", err)
+	}
+	if len(rows) != 1 || rows[0].SessionID != sessionID {
+		t.Errorf("GetEvidence rows = %d, want 1 for session %s", len(rows), sessionID)
+	}
+}
+
+// TestPgStore_GetEvidence_ConfiguredWorkspace_HidesNullRows: a configured
+// store never sees NULL-workspace rows. [F1224-107]
+func TestPgStore_GetEvidence_ConfiguredWorkspace_HidesNullRows(t *testing.T) {
+	pool := openTestPgPool(t)
+	wsID := uuid.New()
+	store := newPgStore(pool, &wsID)
+	sessionID := uuid.New()
+	insertPgEvidenceRow(t, pool, nil, sessionID)
+
+	rows, err := store.GetEvidence(context.Background(), sessionID)
+	if err != nil {
+		t.Fatalf("GetEvidence: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Errorf("GetEvidence rows = %d, want 0", len(rows))
 	}
 }
 

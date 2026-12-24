@@ -216,3 +216,36 @@ func TestCostMicroUSD_UnknownModel_NoWarn(t *testing.T) {
 		t.Fatal("control failed: costMicroUSD did not WARN, capture is not working")
 	}
 }
+
+// [F1224-113] the Groq default model has a price, so its spend is recorded.
+// The one-sided rows catch input and output rates written the wrong way round.
+func TestCostMicroUSD_GroqGptOss120b(t *testing.T) {
+	for _, tc := range []struct {
+		in, out, want int64
+	}{
+		{1_000_000, 1_000_000, 1_040_000},
+		{1_000_000, 0, 330_000},
+		{0, 1_000_000, 710_000},
+	} {
+		got, known := CostMicroUSD("openai/gpt-oss-120b", tc.in, tc.out)
+		if got != tc.want || !known {
+			t.Errorf("CostMicroUSD(gpt-oss-120b, %d, %d) = %d, %v; want %d, true", tc.in, tc.out, got, known, tc.want)
+		}
+	}
+}
+
+// [F1224-113] adding a priced model leaves the OpenRouter free tier at zero.
+func TestCostMicroUSD_OpenRouterFreeStaysZero(t *testing.T) {
+	for _, model := range []string{"openrouter/free", "x/y:free"} {
+		if got, known := CostMicroUSD(model, 1000, 1000); got != 0 || !known {
+			t.Errorf("CostMicroUSD(%q) = %d, %v; want 0, true", model, got, known)
+		}
+	}
+}
+
+// [F1224-113] the price is an exact model id, not a family prefix.
+func TestCostMicroUSD_UnlistedGroqModelUnknown(t *testing.T) {
+	if got, known := CostMicroUSD("openai/gpt-oss-20b", 1000, 1000); got != 0 || known {
+		t.Errorf("CostMicroUSD(gpt-oss-20b) = %d, %v; want 0, false", got, known)
+	}
+}

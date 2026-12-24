@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import type { Decision } from '../../types/api'
 
 interface DecisionEntryProps {
@@ -7,7 +8,7 @@ interface DecisionEntryProps {
 }
 
 function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleString(undefined, {
+  return new Date(dateStr).toLocaleString(uiLocale(), {
     year: 'numeric',
     month: 'short',
     day: 'numeric',

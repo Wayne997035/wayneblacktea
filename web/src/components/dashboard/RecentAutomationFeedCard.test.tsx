@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import i18next from 'i18next'
 import { RecentAutomationFeedCard } from './RecentAutomationFeedCard'
 
 vi.mock('../../hooks/useAutomationFeed', () => ({
@@ -79,5 +80,25 @@ describe('RecentAutomationFeedCard', () => {
     render(<RecentAutomationFeedCard />)
     // With no notes, should fall back to action
     expect(screen.getByText('dashboard:reconciled')).toBeInTheDocument()
+  })
+})
+
+// [F1224-163]
+describe('RecentAutomationFeedCard in zh-TW', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en')
+  })
+
+  // [F1224-163]
+  it('localises the last refreshed line', async () => {
+    await i18next.changeLanguage('zh-TW')
+    mockUseAutomationFeed.mockReturnValue({
+      data: { feed: [], fetched_at: new Date(Date.now() - 5 * 60_000).toISOString() },
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useAutomationFeed>)
+    render(<RecentAutomationFeedCard />)
+    expect(screen.getByText('上次更新 5 分鐘前')).toBeInTheDocument()
+    expect(screen.queryByText(/Last refreshed/)).toBeNull()
   })
 })

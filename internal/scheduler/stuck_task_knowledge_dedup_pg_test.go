@@ -3,9 +3,7 @@ package scheduler
 // PG integration coverage for job 2 (stuck_task_detection) and job 4
 // (knowledge_to_skill_candidate) dedup (GTD 80cf80b6, PR #152 2nd-army
 // finding): both jobs previously had no dedup guard at all, so every run
-// re-proposed the same still-qualifying row. Mirrors the dedup test shape
-// already established for job 3 in decision_outcome_review_pg_test.go
-// (TestDecisionOutcomeReview_Dedup_SecondRunCreatesZero).
+// re-proposed the same still-qualifying row.
 
 import (
 	"context"

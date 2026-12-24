@@ -8,19 +8,19 @@ import (
 )
 
 // CognitiveJobsStore is the SQLite-backed implementation of
-// scheduler.CognitiveSQLiteStore — the narrow query surface backing the 4
-// scheduler cognitive jobs (stuck_task_detection, decision_outcome_review,
+// scheduler.CognitiveSQLiteStore — the narrow query surface backing the 3
+// scheduler cognitive jobs (stuck_task_detection,
 // knowledge_to_skill_candidate, proposal_cleanup) whose Postgres
 // implementation is raw SQL against the scheduler's own disciplinePool
 // (internal/scheduler/cognitive_jobs.go). Kept in its own file — separate
-// from GTDStore/DecisionStore/KnowledgeStore/ProposalStore — because these 4
+// from GTDStore/DecisionStore/KnowledgeStore/ProposalStore — because these 3
 // methods are scheduler-local plumbing, NOT part of
 // gtd/decision/knowledge/proposal.StoreIface (each domain's Store interface
 // exposes only that domain's operations). GTD decision G4 (6ea0b014): jobs whose proposals
 // are user-observable get SQLite parity; jobs that only prune
 // disk-growth-only observability tables stay Postgres-only (see
 // internal/scheduler/scheduler.go's pgOnlyJobs capability contract — that's
-// a DIFFERENT, deliberately-not-implemented set from the 4 methods here).
+// a DIFFERENT, deliberately-not-implemented set from the 3 methods here).
 type CognitiveJobsStore struct {
 	db *DB
 }
@@ -81,62 +81,6 @@ func (s *CognitiveJobsStore) StuckTasks(ctx context.Context, olderThan time.Dura
 		out = append(out, t)
 	}
 	return out, errWrap("StuckTasks iter", rows.Err())
-}
-
-// DecisionsPendingOutcomeReview returns decisions created before the
-// olderThan cutoff that have no recorded outcome AND no existing
-// scheduler:decision_outcome_review proposal (dedup — mirrors the Postgres
-// NOT EXISTS guard added by the 2026-07-19 incident fix, see
-// decisionOutcomeReviewDailyCap's doc comment in cognitive_jobs.go). Ordered
-// oldest-first and capped at limit rows so consecutive daily runs drain a
-// backlog forward instead of reprocessing the same head-of-queue rows.
-// pending_proposals.payload is stored as TEXT JSON in SQLite (unlike
-// Postgres's JSONB), so the dedup match uses json_extract instead of the
-// Postgres `->>'source_entity_id'` operator — modernc.org/sqlite ships
-// JSON1 built in.
-//
-// D2 (mirrors the PG twin, pgDecisionsPendingOutcomeReview):
-// [F0930-04] only source='manual' decisions are candidates; [F0930-05] the
-// dedup NOT EXISTS no longer filters on p.status — once a decision has ever
-// been proposed for, it is never proposed again regardless of that
-// proposal's current pending/accepted/rejected status. The (type,
-// proposed_by, json_extract(payload, '$.source_entity_id')) predicate shape
-// is exactly what migration 000085's idx_pending_proposals_type_proposer_source
-// expression index covers.
-func (s *CognitiveJobsStore) DecisionsPendingOutcomeReview(
-	ctx context.Context, olderThan time.Duration, limit int,
-) ([]db.Decision, error) {
-	cutoff := time.Now().UTC().Add(-olderThan).Format(sqliteMillisLayout)
-	const q = `SELECT ` + decisionsSelectCols + ` FROM decisions d
-		WHERE (?1 IS NULL OR d.workspace_id = ?1)
-		  AND d.source = 'manual'
-		  AND d.created_at < ?2
-		  AND NOT EXISTS (
-		      SELECT 1 FROM outcomes o
-		      WHERE o.entity_type = 'decision' AND o.entity_id = d.id
-		  )
-		  AND NOT EXISTS (
-		      SELECT 1 FROM pending_proposals p
-		      WHERE p.type = 'task'
-		        AND p.proposed_by = 'scheduler:decision_outcome_review'
-		        AND json_extract(p.payload, '$.source_entity_id') = d.id
-		  )
-		ORDER BY d.created_at ASC
-		LIMIT ?3`
-	rows, err := s.db.conn.QueryContext(ctx, q, s.db.workspaceArg(), cutoff, limit)
-	if err != nil {
-		return nil, errWrap("DecisionsPendingOutcomeReview", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []db.Decision
-	for rows.Next() {
-		d, serr := scanDecision(rows.Scan)
-		if serr != nil {
-			return nil, errWrap("DecisionsPendingOutcomeReview scan", serr)
-		}
-		out = append(out, d)
-	}
-	return out, errWrap("DecisionsPendingOutcomeReview iter", rows.Err())
 }
 
 // HighRecallKnowledgeItems returns non-archived knowledge items whose

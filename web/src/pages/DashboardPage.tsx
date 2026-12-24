@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../utils/locale'
 import { useContextToday } from '../hooks/useContextToday'
 import { useApiPing } from '../hooks/useApiPing'
 import { useDashboardStats } from '../hooks/useDashboardStats'
@@ -32,7 +33,7 @@ function getGreetingKey(): string {
 }
 
 function formatDate(date: Date): string {
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(uiLocale(), {
     weekday: 'long',
     day: 'numeric',
     month: 'long',

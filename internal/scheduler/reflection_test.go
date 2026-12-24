@@ -84,6 +84,12 @@ func (s *stubGTDStore) ActiveProjectsPage(_ context.Context, _, _ int32) ([]db.P
 	return nil, nil
 }
 
+func (s *stubGTDStore) GetGoalByID(context.Context, uuid.UUID) (*db.Goal, error) {
+	return nil, gtd.ErrNotFound
+}
+
+func (s *stubGTDStore) DeleteGoal(context.Context, uuid.UUID, string) error { return nil }
+
 func (s *stubGTDStore) CreateGoal(_ context.Context, _ gtd.CreateGoalParams) (*db.Goal, error) {
 	return nil, nil
 }

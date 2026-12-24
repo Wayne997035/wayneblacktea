@@ -49,6 +49,10 @@ const listRuneBudget = 8000
 // fields at decisionBodyMaxRunes = 20,000 runes each). truncated is false
 // when the whole input fit in one row (nothing was actually dropped), true
 // when any row after the first was cut.
+//
+// list_tasks summary=false bounds its rows by clipping description/context to
+// listDescriptionMaxRunes (500) and omitting checklist altogether; the other
+// fields rely on the caps wrapUntrustedTask applies. [F1224-102]
 func truncateListByRuneBudget[T any](rows []T, maxRunes int) (kept []T, truncated bool) {
 	kept = make([]T, 0, len(rows))
 	totalRunes := 2 // "[" + "]"

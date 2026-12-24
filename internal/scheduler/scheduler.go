@@ -43,14 +43,14 @@ type PGOnlyJob struct {
 // inconvenient to implement, and SQLite is dev-local single-tenant with no
 // growth concern regardless.
 //
-// Contrast with the 4 cognitive jobs in cognitive_jobs.go
-// (stuck_task_detection, decision_outcome_review, knowledge_to_skill_candidate,
-// proposal_cleanup) AND daily-pending-proposals-prune (this file): all 5
+// Contrast with the 3 cognitive jobs in cognitive_jobs.go
+// (stuck_task_detection, knowledge_to_skill_candidate,
+// proposal_cleanup) AND daily-pending-proposals-prune (this file): all 4
 // produce or prune pending_proposals rows, which ARE user-observable — via
 // proposal.StoreIface on both backends AND via the proposal-review HTTP
 // surface (internal/handler/proposal_handler.go:199 ListPendingProposals,
-// `GET /api/proposals/pending`) — so all 5 DO have SQLite parity (the first
-// 4 via CognitiveSQLiteStore; daily-pending-proposals-prune via
+// `GET /api/proposals/pending`) — so all 4 DO have SQLite parity (the first
+// 3 via CognitiveSQLiteStore; daily-pending-proposals-prune via
 // PendingProposalsPruneStore, below).
 var pgOnlyJobs = []PGOnlyJob{
 	{
@@ -138,13 +138,10 @@ var pendingProposalsGoalFamilyTTLDryRun = false // [F205-18] GTD:c0a6c408 flippe
 //   - 90 days for resolved (accepted / rejected) rows: the user has already
 //     acted on them; we keep ~1 quarter for retrospective audit + then drop.
 //     Exception (F197-L1): rows proposed by 'scheduler:decision_outcome_review'
-//     (cognitive_jobs.go) are retained permanently regardless of resolution —
-//     D2's decision-outcome dedup treats "a proposal row for this decision has
-//     ever existed" as the signal that it was already proposed, so deleting a
-//     resolved row here would let the SAME decision get re-proposed once the
-//     30-day pending→rejected mark plus this 90-day resolved retention have
-//     both elapsed (~120 days total). See runDailyPendingProposalsPrunePG's
-//     DELETE below for the actual exclusion clause.
+//     are retained permanently regardless of resolution. The scheduler job that
+//     produced them has been removed; the existing rows are deliberately kept
+//     forever. See runDailyPendingProposalsPrunePG's DELETE below for the
+//     actual exclusion clause.
 //
 //   - 180 days for pending rows of type='decision': the auto-decision
 //     proposer is opt-out enabled by default and can fill the queue; old
@@ -178,7 +175,8 @@ const (
 
 // pendingProposalsPruneKeepReviewTasks is the clause that keeps
 // 'scheduler:decision_outcome_review' task rows out of the resolved-row DELETE
-// (F197-L1) and is the single source for that exclusion: the manual
+// (F197-L1; the job that produced them has been removed and the existing rows
+// are deliberately kept forever) and is the single source for that exclusion: the manual
 // `pending-proposals-prune` target in build/Taskfile.yml and the SQLite prune in
 // internal/storage/sqlite/proposal.go each carry a literal copy that Go cannot
 // reference, and TestPendingProposalsPruneExclusion_MatchesTaskfileAndSQLite
@@ -188,6 +186,28 @@ const (
 const (
 	pendingProposalsPruneKeepReviewTasks = "AND NOT (type = 'task' AND COALESCE(proposed_by, '') = 'scheduler:decision_outcome_review')"
 )
+
+// pendingProposalsPruneDeleteSQL is the scheduled prune's DELETE. The manual
+// `pending-proposals-prune` target in build/Taskfile.yml carries a literal copy;
+// TestPendingProposalsPruneDelete_MatchesTaskfile fails when the two differ
+// beyond layout. [F1224-108]
+//
+// Both interval literals are code constants — parameter binding is
+// unnecessary and would also confuse pg's planner about the predicate.
+// The OR keeps it a single statement so we don't pay round-trip latency
+// twice. resolved_at is NULL on still-pending rows, so the first arm
+// can never match a pending row even if the WHERE were re-ordered.
+// F197-L1: the first arm excludes 'scheduler:decision_outcome_review'
+// proposals — see pendingProposalsResolvedRetention's doc comment above
+// for why those must survive this DELETE indefinitely. F198-R1-01:
+// proposed_by is COALESCEd to the empty string because it is nullable and a NOT(...)
+// wrapped around a plain equality is NULL (not true) when proposed_by IS
+// NULL, which would make the whole first arm never match a NULL-proposed_by
+// row — permanently exempting it from this DELETE instead of just this one.
+const pendingProposalsPruneDeleteSQL = `DELETE FROM pending_proposals
+WHERE (status IN ('accepted', 'rejected') AND resolved_at < NOW() - INTERVAL '` + pendingProposalsResolvedRetention + `'
+       ` + pendingProposalsPruneKeepReviewTasks + `)
+   OR (status = 'pending' AND created_at < NOW() - INTERVAL '` + pendingProposalsPendingDecisionRetention + `' AND type = 'decision')`
 
 // pendingProposalsResolvedRetentionDuration / *DecisionRetentionDuration /
 // *TaskRetentionDuration are time.Duration equivalents of the 3 PG
@@ -311,8 +331,8 @@ type Scheduler struct {
 	// governanceDeps bundles the behavior governance weekly job dependencies.
 	// Set via WithBehaviorGovernance after New(); nil skips the job.
 	governanceDeps *governanceDeps
-	// cognitiveDeps bundles the 6 Memory-7 cognitive job dependencies.
-	// Set via WithCognitiveDeps after New(); nil skips all 6 cognitive jobs.
+	// cognitiveDeps bundles the 5 Memory-7 cognitive job dependencies.
+	// Set via WithCognitiveDeps after New(); nil skips all 5 cognitive jobs.
 	cognitiveDeps *cognitiveDeps
 	// pendingProposalsPruneSQLite is the SQLite counterpart to disciplinePool
 	// for the daily-pending-proposals-prune job. nil under Postgres
@@ -1216,23 +1236,7 @@ WHERE status = 'pending' AND type = 'task'
 		pendingProposalsPruneBetweenSteps(ctx)
 	}
 
-	// Both interval literals are code constants — parameter binding is
-	// unnecessary and would also confuse pg's planner about the predicate.
-	// The OR keeps it a single statement so we don't pay round-trip latency
-	// twice. resolved_at is NULL on still-pending rows, so the first arm
-	// can never match a pending row even if the WHERE were re-ordered.
-	// F197-L1: the first arm excludes 'scheduler:decision_outcome_review'
-	// proposals — see pendingProposalsResolvedRetention's doc comment above
-	// for why those must survive this DELETE indefinitely. F198-R1-01:
-	// COALESCE(proposed_by, '') because proposed_by is nullable and a NOT(...)
-	// wrapped around a plain equality is NULL (not true) when proposed_by IS
-	// NULL, which would make the whole first arm never match a NULL-proposed_by
-	// row — permanently exempting it from this DELETE instead of just this one.
-	const q = `DELETE FROM pending_proposals
-WHERE (status IN ('accepted', 'rejected') AND resolved_at < NOW() - INTERVAL '` + pendingProposalsResolvedRetention + `'
-       ` + pendingProposalsPruneKeepReviewTasks + `)
-   OR (status = 'pending' AND created_at < NOW() - INTERVAL '` + pendingProposalsPendingDecisionRetention + `' AND type = 'decision')`
-	tag, err := s.disciplinePool.Exec(ctx, q)
+	tag, err := s.disciplinePool.Exec(ctx, pendingProposalsPruneDeleteSQL)
 	if err != nil {
 		// Partial-success telemetry: if mark succeeded with rows-affected
 		// but the ctx deadline tripped DURING the DELETE, the table is in

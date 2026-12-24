@@ -18,6 +18,9 @@ tasks:
       - task: _check-parallel
       - task: build-all
       - task: test-server
+      # [F1224-208] after build-all, not in _check-parallel: frontend-check
+      # removes and re-copies web/dist, which this lint needs.
+      - task: lint-server
     silent: false
 
   check-go:
@@ -126,11 +129,20 @@ tasks:
       - eslint.config.*
     generates:
       - ../cmd/server/web/dist/**
+    # [F1224-203] sources only hashes the inputs; status also compares dist with
+    # the manifest recorded below, and both must hold to skip. So when the dist
+    # contents differ from what last passed here (for example after
+    # build-frontend produced something else), the whole gate runs again.
+    status:
+      - sh ../build/frontend-dist-manifest.sh verify
     cmds:
       - task: _frontend-build
       - npm run lint
       - npm test
       - task: _frontend-copy-dist
+      # Recorded only here, after lint and tests passed; never in
+      # _frontend-copy-dist, which build-frontend also uses without the gate.
+      - sh ../build/frontend-dist-manifest.sh write
     dir: ../web
 
   build-frontend:
@@ -256,6 +268,10 @@ tasks:
       - go build -o bin/wbt-eval ./cmd/wbt-eval/
     dir: ..
 
+  # [F1224-208] Two blind spots: this task (and so check-go / check-go-fast)
+  # does not cover cmd/server, which lint-server lints; and running
+  # golangci-lint from the repo root without --config build/.golangci.yml
+  # silently falls back to the default linter set and reports 0 issues.
   lint:
     desc: "Run golangci-lint"
     deps:
@@ -286,6 +302,22 @@ tasks:
           rc2=$?
         fi
         [ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ]
+    dir: ..
+
+  # [F1224-208] cmd/server embeds web/dist, so it cannot sit in `lint`. A missing
+  # dist fails the precondition instead of skipping the lint.
+  lint-server:
+    desc: "Run golangci-lint on cmd/server — needs cmd/server/web/dist, so run it after the frontend build"
+    deps:
+      - go-cache
+    preconditions:
+      - sh: test -f cmd/server/web/dist/index.html
+        msg: "cmd/server/web/dist is missing — run `task build-frontend` first"
+    cmds:
+      # Two cmds so that either run failing fails the task; the second one
+      # compiles the `//go:build integration` files.
+      - golangci-lint run --config build/.golangci.yml ./cmd/server/...
+      - golangci-lint run --config build/.golangci.yml --build-tags integration ./cmd/server/...
     dir: ..
 
   test:

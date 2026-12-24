@@ -371,7 +371,7 @@ func unwrapSingleOperand(expr ast.Expr) (ast.Expr, bool) {
 // `make([]string, 0, n)`'s first argument. A type carries no runtime value at
 // all, so it cannot carry an error; before this was handled, every slice built
 // with make() came back untraceable and poisoned the messages built from it
-// (allowedTargets, boundaryMarkers).
+// (allowedTargets, safetext.BoundaryMarkers).
 //
 // Deliberately NOT the same set as isTypeConversionCallee, which additionally
 // accepts StarExpr and ParenExpr because it answers a different question (is
@@ -425,7 +425,7 @@ func (a *errProvenanceAnalyzer) classifyIdent(id *ast.Ident, fn *ast.FuncDecl, s
 	// walk has to break the cycle explicitly. Without this the depth limit
 	// breaks it instead, and the depth limit's verdict is provUnknown, which
 	// turned two ordinary accumulator loops (allowedTargets,
-	// neutralizeBoundaryMarkers) into untraceable dead ends that poisoned every
+	// safetext.NeutralizeBoundaryMarkers) into untraceable dead ends that poisoned every
 	// message built from them. Re-entry contributes provStatic: the other
 	// assignments to the same variable decide it.
 	key := traceKey{kind: "local", name: fn.Name.Name + "." + id.Name, idx: int(fn.Pos())}

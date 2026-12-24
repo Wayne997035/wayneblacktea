@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import type { TimelineEvent, TimelineKind } from '../../types/api'
 import { kindColor, kindLabelKey } from './eventStyles'
 import { mondayOf, dateKey } from './dateUtils'
@@ -14,11 +15,11 @@ interface WeekListProps {
 
 function fmtTime(iso: string): string {
   const d = new Date(iso)
-  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+  return d.toLocaleTimeString(uiLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 }
 
 function fmtDate(d: Date): string {
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(uiLocale(), { weekday: 'short', month: 'short', day: 'numeric' })
 }
 
 /**

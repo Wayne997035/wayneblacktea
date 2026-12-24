@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -540,5 +542,31 @@ func TestVisibleToolSet(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// [F1224-159] update_goal and delete_goal are listed only after the gtd group is
+// expanded, and both count as mutating.
+func TestToolGroups_GoalToolsHidden(t *testing.T) {
+	t.Parallel()
+	_, ms := newTestMCPServer(t)
+	ctx := ms.WithContext(context.Background(), newFakeSession("sess-goal-tools"))
+	goalTools := []string{"update_goal", "delete_goal"}
+
+	before := rpcListedTools(t, ms, ctx)
+	for _, name := range goalTools {
+		if slices.Contains(before, name) {
+			t.Errorf("%s is listed before expand_tools", name)
+		}
+		if !discipline.IsMutating(name) {
+			t.Errorf("%s is not in discipline.MutatingTools", name)
+		}
+	}
+	rpcCallToolText(t, ms, ctx, expandToolsName, `{"group":"gtd"}`)
+	after := rpcListedTools(t, ms, ctx)
+	for _, name := range goalTools {
+		if !slices.Contains(after, name) {
+			t.Errorf("%s is missing after expanding gtd", name)
+		}
 	}
 }

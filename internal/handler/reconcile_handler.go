@@ -50,8 +50,10 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )
 
@@ -75,9 +77,21 @@ type ReconcileHandler struct {
 	candidate completioncandidate.Store
 	mergedPRs mergedprs.Store
 	repos     reconcileRepoLister
+	// outcome and workspaceID are set by WithOutcomeStore.
+	outcome     outcome.StoreIface
+	workspaceID *uuid.UUID
 	// resolverOverride replaces the per-call resolver; set only by tests
 	// (export_test.go) whose subject is not repo verification.
 	resolverOverride gtd.RepoResolver
+}
+
+// WithOutcomeStore wires the store that receives a success outcome for every
+// task a reconcile call closes. Nil store records nothing. [F1224-146]
+// [F1224-147]
+func (h *ReconcileHandler) WithOutcomeStore(o outcome.StoreIface, workspaceID *uuid.UUID) *ReconcileHandler {
+	h.outcome = o
+	h.workspaceID = workspaceID
+	return h
 }
 
 // reconcileRepoLister is the one workspace method the repo resolver needs.
@@ -269,6 +283,13 @@ func (h *ReconcileHandler) Reconcile(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
 	}
 	applied := len(appliedIDs)
+
+	// [F1224-146] [F1224-149] The tasks are closed now, so a disconnecting
+	// caller must not lose their outcomes.
+	outcomeCtx, cancel := context.WithTimeout(
+		context.WithoutCancel(c.Request().Context()), outcome.MergedWriteTimeout)
+	outcome.RecordMergedTasks(outcomeCtx, h.outcome, h.workspaceID, appliedIDs)
+	cancel()
 
 	// Audit-log the auto-close into completion_candidates (status=auto_applied).
 	// nil candidate store → graceful skip (activity_log still carries audit).

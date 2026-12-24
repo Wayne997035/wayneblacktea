@@ -238,11 +238,24 @@ func (s *SkillStore) IncrementSuccess(ctx context.Context, id string, workspaceI
 const skillExamplesMaxEntries = skill.SkillExamplesMaxEntries
 
 // UpdateFromOutcome increments the success or failure counter and appends an example entry.
+//
+// The read of examples and the write back run in one transaction: within this
+// process the store's single connection serialises the whole transaction; a
+// write conflict from another process returns an error instead of silently
+// overwriting. While the transaction is open nothing here may use s.db.conn —
+// the single connection is held and the call would block until ctx expires.
+// [F1224-104]
 func (s *SkillStore) UpdateFromOutcome(ctx context.Context, p skill.UpdateFromOutcomeParams, workspaceID *string) (*skill.Skill, error) {
 	wsArg := stringToNullableArg(workspaceID)
 
+	tx, err := s.db.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, errWrap("SkillStore.UpdateFromOutcome begin", err)
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+
 	// Fetch current skill to append to its examples slice.
-	existing, err := s.getByID(ctx, p.SkillID)
+	existing, err := s.getByIDTx(ctx, tx, p.SkillID)
 	if err != nil {
 		return nil, err
 	}
@@ -279,13 +292,16 @@ func (s *SkillStore) UpdateFromOutcome(ctx context.Context, p skill.UpdateFromOu
 	}
 
 	now := nowRFC3339()
-	res, err := s.db.conn.ExecContext(ctx, q, p.SkillID, wsArg, now, newExamplesJSON)
+	res, err := tx.ExecContext(ctx, q, p.SkillID, wsArg, now, newExamplesJSON)
 	if err != nil {
 		return nil, errWrap("SkillStore.UpdateFromOutcome", err)
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
 		return nil, skill.ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errWrap("SkillStore.UpdateFromOutcome commit", err)
 	}
 	return s.getByID(ctx, p.SkillID)
 }
@@ -331,12 +347,23 @@ func (s *SkillStore) ListRelevant(ctx context.Context, workspaceID *string, quer
 	return out, errWrap("SkillStore.ListRelevant iter", rows.Err())
 }
 
-func (s *SkillStore) getByID(ctx context.Context, id string) (*skill.Skill, error) {
-	const q = `SELECT ` + skillSelectCols + ` FROM skills
+// sqliteSkillByIDQuery is shared by getByID and getByIDTx so both apply the
+// same workspace condition. [F1224-104]
+const sqliteSkillByIDQuery = `SELECT ` + skillSelectCols + ` FROM skills
 		WHERE id = ?1
 		  AND (?2 IS NULL OR workspace_id = ?2)
 		LIMIT 1`
-	row := s.db.conn.QueryRowContext(ctx, q, id, s.db.workspaceArg())
+
+func (s *SkillStore) getByID(ctx context.Context, id string) (*skill.Skill, error) {
+	return scanSkillByID(s.db.conn.QueryRowContext(ctx, sqliteSkillByIDQuery, id, s.db.workspaceArg()))
+}
+
+// getByIDTx is getByID read through an open transaction. [F1224-104]
+func (s *SkillStore) getByIDTx(ctx context.Context, tx *sql.Tx, id string) (*skill.Skill, error) {
+	return scanSkillByID(tx.QueryRowContext(ctx, sqliteSkillByIDQuery, id, s.db.workspaceArg()))
+}
+
+func scanSkillByID(row *sql.Row) (*skill.Skill, error) {
 	sk, err := scanSkillRow(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, skill.ErrNotFound

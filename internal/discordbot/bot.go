@@ -191,7 +191,8 @@ func (b *Bot) Start() error {
 	if err := b.session.Open(); err != nil {
 		return fmt.Errorf("open discord session: %w", err)
 	}
-	if b.session.State == nil || b.session.State.User == nil {
+	selfID, ok := selfUserID(b.session)
+	if !ok {
 		slog.Warn("discord bot: session opened but State.User unavailable, skipping slash command registration")
 		return ErrSessionStateUnavailable
 	}
@@ -200,7 +201,7 @@ func (b *Bot) Start() error {
 		scope = "guild:" + b.guildID
 	}
 	for _, cmd := range slashCommands {
-		if _, err := b.session.ApplicationCommandCreate(b.session.State.User.ID, b.guildID, cmd); err != nil {
+		if _, err := b.session.ApplicationCommandCreate(selfID, b.guildID, cmd); err != nil {
 			slog.Warn("register slash command failed", "cmd", cmd.Name, "scope", scope, "err", err)
 		}
 	}
@@ -208,9 +209,37 @@ func (b *Bot) Start() error {
 	return nil
 }
 
-// Stop closes the Discord session gracefully.
+// selfUserID returns a copy of the bot's own user ID, and false until READY has
+// filled it in. It is the only way this package reads that ID: discordgo writes
+// State under State's lock from its own goroutine. [F1224-196]
+func selfUserID(s *discordgo.Session) (string, bool) {
+	if s.State == nil {
+		return "", false
+	}
+	s.State.RLock()
+	defer s.State.RUnlock()
+	if s.State.User == nil {
+		return "", false
+	}
+	return s.State.User.ID, true
+}
+
+// discordStopTimeout caps how long Stop waits for session.Close().
+const discordStopTimeout = 5 * time.Second
+
+// Stop closes the Discord session gracefully, waiting at most
+// discordStopTimeout. session.Close() needs the session lock, which discordgo's
+// Open() holds across an un-deadlined read (including every reconnect), so a
+// direct call could block shutdown forever. After a timeout the closing
+// goroutine is left to end with the process. [F1224-195]
 func (b *Bot) Stop() {
-	_ = b.session.Close()
+	done := make(chan error, 1)
+	go func() { done <- b.session.Close() }()
+	select {
+	case <-done: // the Close error is deliberately ignored
+	case <-time.After(discordStopTimeout):
+		slog.Warn("discord bot: session close timed out, continuing shutdown", "timeout", discordStopTimeout)
+	}
 }
 
 func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -276,17 +305,16 @@ func (b *Bot) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
 	//
 	// None of these three are hypothetical: Session.State is nil whenever
 	// state tracking is disabled, State.User stays nil until READY lands
-	// (the same window bot.go:160 already guards for slash-command
-	// registration), and MessageCreate.Author is nil on message types that
-	// carry no author.
+	// (the same window Start guards for slash-command registration), and
+	// MessageCreate.Author is nil on message types that carry no author.
 	//
 	// Bailing out on an unknown self-identity is the safe direction: the
 	// worst case is that the bot ignores its own message, versus looping on
 	// its own output if it guessed the other way.
-	if m.Author == nil || s.State == nil || s.State.User == nil {
+	if m.Author == nil {
 		return
 	}
-	if m.Author.ID == s.State.User.ID {
+	if selfID, ok := selfUserID(s); !ok || m.Author.ID == selfID {
 		return
 	}
 	// Authz gate: silently drop messages from non-allowlisted users.

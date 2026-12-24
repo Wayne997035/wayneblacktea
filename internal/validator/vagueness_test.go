@@ -601,3 +601,99 @@ func TestHasFileLineRef(t *testing.T) {
 		}
 	}
 }
+
+// phraseBoundaryPad brings a case past the 30-rune short-text rule. It holds no
+// vague marker, no vague phrase and no 略.
+const phraseBoundaryPad = ",這是一段用來補足長度的說明文字,描述告警通知流程的調整內容與影響範圍"
+
+// phraseWarned reports whether warnings holds the vague-phrase warning for phrase.
+func phraseWarned(warnings []string, phrase string) bool {
+	want := `description: contains vague phrase "` + phrase + `"`
+	for _, w := range warnings {
+		if w == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestCheckVagueness_PhraseBoundary_Exempt [F1224-111]: ordinary words that
+// merely contain one of the six boundary-checked phrases are not flagged. The
+// character sets are literals on purpose so deleting an entry fails here.
+func TestCheckVagueness_PhraseBoundary_Exempt(t *testing.T) {
+	t.Parallel()
+
+	texts := []string{
+		"中等等級", "高等等級", "同等等級", "平等等於", "看不見對話框", "意見上面",
+		"was discussed", "has discussed", "oversee audit", "oversee above",
+		"中等等級與高等等級", "看不見對話框也看不見對話紀錄",
+	}
+	for _, r := range "看不意聽遇碰常罕少偏預再會洞遠主成" {
+		texts = append(texts, string(r)+"見對話", string(r)+"見上面")
+	}
+	for _, prev := range "中高初同平" {
+		for _, next := range "級於" {
+			texts = append(texts, string(prev)+"等等"+string(next))
+		}
+	}
+
+	for _, text := range texts {
+		got := CheckVagueness("description", text+phraseBoundaryPad, "general")
+		for _, phrase := range []string{"等等", "見對話", "見上面", "as discussed", "see audit", "see above"} {
+			if phraseWarned(got, phrase) {
+				t.Errorf("CheckVagueness(%q) flagged %q; want exempt", text, phrase)
+			}
+		}
+	}
+}
+
+// TestCheckVagueness_PhraseBoundary_StillFlags [F1224-111]: a real placeholder
+// is still flagged, at the start of the text and mid-sentence.
+func TestCheckVagueness_PhraseBoundary_StillFlags(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct{ text, phrase string }{
+		{"Fix bugs 等等", "等等"},
+		{"見對話", "見對話"},
+		{"請見上面", "見上面"},
+		{"As discussed", "as discussed"},
+		{"see audit", "see audit"},
+		{"see above", "see above"},
+		{"請see above", "see above"},
+		{"Please handle it as discussed", "as discussed"},
+		{"Please fix it, see audit", "see audit"},
+		{"Please fix it, see above", "see above"},
+		{"另外見對話", "見對話"},
+	}
+	for _, tc := range cases {
+		if got := CheckVagueness("description", tc.text, "general"); !phraseWarned(got, tc.phrase) {
+			t.Errorf("CheckVagueness(%q) = %v; want the %q warning", tc.text, got, tc.phrase)
+		}
+	}
+}
+
+// TestCheckVagueness_PhraseBoundary_MixedOccurrences [F1224-111]: one exempt
+// occurrence does not hide a later real one, and 等等 needs both neighbours.
+func TestCheckVagueness_PhraseBoundary_MixedOccurrences(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{"中等等級的問題,其他等等", "中等等待", "他等等級"} {
+		if got := CheckVagueness("description", text, "general"); !phraseWarned(got, "等等") {
+			t.Errorf("CheckVagueness(%q) = %v; want the 等等 warning", text, got)
+		}
+	}
+}
+
+// TestCheckVagueness_PhraseBoundary_Perf [F1224-111]: the per-occurrence scan
+// stays linear on 100 KB of exempt matches. Serial so parallel tests cannot
+// skew the clock.
+func TestCheckVagueness_PhraseBoundary_Perf(t *testing.T) {
+	const limit = time.Second
+	text := strings.Repeat("中等等級", 100*1024/len("中等等級"))
+
+	start := time.Now()
+	CheckVagueness("description", text, "general")
+	if elapsed := time.Since(start); elapsed > limit {
+		t.Errorf("CheckVagueness took %v; want under %v (quadratic scan?)", elapsed, limit)
+	}
+}

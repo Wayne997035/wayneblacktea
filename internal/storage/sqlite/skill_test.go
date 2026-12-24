@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
@@ -325,5 +330,122 @@ func TestF0906_SQLite_UpdateFromOutcome_CapsAt20_FailurePath(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Examples outcome_ids: got %v, want %v", got, want)
+	}
+}
+
+// TestSkillStore_UpdateFromOutcome_ConcurrentKeepsAllExamples: concurrent
+// outcomes on one skill must not overwrite each other's examples entry.
+// [F1224-104]
+func TestSkillStore_UpdateFromOutcome_ConcurrentKeepsAllExamples(t *testing.T) {
+	t.Parallel()
+	db := newSkillTestDB(t)
+	store := wbtsqlite.NewSkillStore(db)
+	ctx := context.Background()
+	sk, err := store.Add(ctx, skill.AddParams{Name: "concurrent-outcomes"})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	const n = 15
+	start := make(chan struct{})
+	errs := make(chan error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := store.UpdateFromOutcome(ctx, skill.UpdateFromOutcomeParams{
+				SkillID:   sk.ID,
+				OutcomeID: fmt.Sprintf("c%02d", i),
+				Success:   true,
+			}, nil)
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("UpdateFromOutcome: %v", err)
+		}
+	}
+
+	got, err := store.Search(ctx, skill.SearchFilter{Query: "concurrent-outcomes"})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Search: %d rows, err = %v", len(got), err)
+	}
+	ids := exampleOutcomeIDs(got[0].Examples)
+	seen := map[string]bool{}
+	for _, id := range ids {
+		seen[id] = true
+	}
+	if len(ids) != n || len(seen) != n {
+		t.Errorf("examples = %d entries, %d distinct, want %d: %v", len(ids), len(seen), n, ids)
+	}
+	if got[0].SuccessCount != n {
+		t.Errorf("SuccessCount = %d, want %d", got[0].SuccessCount, n)
+	}
+}
+
+// TestSkillStore_UpdateFromOutcome_NotFoundReleasesConn: the not-found path
+// must give the store's single connection back. Both calls share one deadline
+// context on purpose: cancelling it would roll a leaked transaction back and
+// hide the leak. [F1224-104]
+func TestSkillStore_UpdateFromOutcome_NotFoundReleasesConn(t *testing.T) {
+	t.Parallel()
+	db := newSkillTestDB(t)
+	store := wbtsqlite.NewSkillStore(db)
+	sk, err := store.Add(context.Background(), skill.AddParams{Name: "release-conn"})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	_, err = store.UpdateFromOutcome(ctx, skill.UpdateFromOutcomeParams{SkillID: "no-such-id", Success: true}, nil)
+	if !errors.Is(err, skill.ErrNotFound) {
+		t.Fatalf("unknown id: err = %v, want ErrNotFound", err)
+	}
+	if _, err := store.UpdateFromOutcome(ctx, skill.UpdateFromOutcomeParams{SkillID: sk.ID, Success: true}, nil); err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+}
+
+// TestSkillStore_UpdateFromOutcome_OtherWorkspaceUntouched: a store configured
+// for one workspace, called with a nil workspaceID argument, must neither find
+// nor modify another workspace's skill. The read inside the transaction is what
+// enforces this. [F1224-104]
+func TestSkillStore_UpdateFromOutcome_OtherWorkspaceUntouched(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "skills-ws.db")
+	wsA, wsB := uuid.NewString(), uuid.NewString()
+	open := func(ws string) *wbtsqlite.SkillStore {
+		db, err := wbtsqlite.OpenTemplated(t, ctx, path, ws)
+		if err != nil {
+			t.Fatalf("open %s: %v", ws, err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		return wbtsqlite.NewSkillStore(db)
+	}
+	storeB := open(wsB)
+	sk, err := storeB.Add(ctx, skill.AddParams{Name: "ws-b-skill", WorkspaceID: &wsB})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	storeA := open(wsA)
+
+	_, err = storeA.UpdateFromOutcome(ctx, skill.UpdateFromOutcomeParams{SkillID: sk.ID, Success: true}, nil)
+	if !errors.Is(err, skill.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+	got, err := storeB.Search(ctx, skill.SearchFilter{Query: "ws-b-skill"})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Search: %d rows, err = %v", len(got), err)
+	}
+	if got[0].SuccessCount != 0 || len(got[0].Examples) != 0 {
+		t.Errorf("row modified: success_count = %d, examples = %d", got[0].SuccessCount, len(got[0].Examples))
 	}
 }

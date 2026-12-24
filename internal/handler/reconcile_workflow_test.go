@@ -33,6 +33,7 @@ var (
 	repoBindingRe = regexp.MustCompile(`--(arg|argjson|slurpfile|rawfile)\s+repo\s+(\S+)`)
 	repoFieldRe   = regexp.MustCompile(`\brepo:\s*([^,}\n]+)`)
 	repoNameRe    = regexp.MustCompile(`REPO_NAME`)
+	repoVarRe     = regexp.MustCompile(`\$repo\b`)
 )
 
 func isIdentByte(b byte) bool {
@@ -100,6 +101,12 @@ func checkReconcileWorkflow(raw []byte) error {
 		strings.TrimSpace(fields[0][1]) != "$repo" {
 		return errors.New("payload must carry exactly one repo field, set to $repo")
 	}
+	// [F1224-207] Any way of rebinding $repo inside jq ("as", destructuring,
+	// function parameters) has to write $repo a second time, so the payload
+	// field must be its only occurrence.
+	if n := len(repoVarRe.FindAllString(run, -1)); n != 1 {
+		return fmt.Errorf("run script must use $repo exactly once (the payload field), found %d", n)
+	}
 	return nil
 }
 
@@ -148,6 +155,9 @@ func TestReconcileWorkflow_CheckVariants(t *testing.T) {
 		{"unset REPO_NAME", scriptStartLine, scriptStartLine + "          unset REPO_NAME\n", true},
 		{"argjson binds repo first", `--arg repo "$REPO_NAME"`, `--argjson repo '"bare"' --arg repo "$REPO_NAME"`, true},
 		{"payload field strips owner", "repo:      $repo", `repo:      ($repo | split("/")[1])`, true},
+		// [F1224-207] rebinding $repo inside jq changes what the repo field sends.
+		{"jq_rebinds_repo_with_as", "'{merged_prs: [{", `'($repo|sub("^[^/]*/";"")) as $repo | {merged_prs: [{`, true},
+		{"jq_rebinds_repo_by_destructuring", "'{merged_prs: [{", `'{x:"bare"} as {x: $repo} | {merged_prs: [{`, true},
 		{"value quoted", repoNameEnvLine, `REPO_NAME: "${{ github.repository }}"`, false},
 		{"no spaces in expression", repoNameEnvLine, "REPO_NAME: ${{github.repository}}", false},
 		{"trailing comment", repoNameEnvLine, repoNameEnvLine + " # owner/repo", false},

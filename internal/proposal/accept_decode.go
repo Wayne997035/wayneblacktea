@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
@@ -53,8 +54,11 @@ type ConceptPayload struct {
 	Tags    []string `json:"tags,omitempty"`
 }
 
-// taskTitleMaxLen mirrors internal/mcp's mcpTaskMaxTitle (middleware_classify.go).
-const taskTitleMaxLen = 500
+// TaskTitleMaxLen is the longest task title, and its unit is the rune: the two auto-capture paths
+// (internal/handler/autolog_handler.go, internal/mcp/middleware_classify.go) truncate to it and the accept
+// side (DecodeTaskParams) rejects above it, so both sides count the same thing.
+// [F1224-122] [F1224-124] This is the only definition.
+const TaskTitleMaxLen = 500
 
 // DecodeGoalParams decodes a type=goal pending_proposals.payload into
 // gtd.CreateGoalParams.
@@ -224,8 +228,9 @@ func DecodeTaskParams(payload []byte, strict bool) (gtd.CreateTaskParams, []stri
 	if tp.Title == "" {
 		return gtd.CreateTaskParams{}, nil, fmt.Errorf("task payload missing title")
 	}
-	if len(tp.Title) > taskTitleMaxLen {
-		return gtd.CreateTaskParams{}, nil, fmt.Errorf("task title exceeds %d characters", taskTitleMaxLen)
+	// [F1224-124] Characters, not bytes: a CJK title the capture paths truncated to the cap must be accepted.
+	if utf8.RuneCountInString(tp.Title) > TaskTitleMaxLen {
+		return gtd.CreateTaskParams{}, nil, fmt.Errorf("task title exceeds %d characters", TaskTitleMaxLen)
 	}
 
 	// ResolveTaskKind surfaces an invalid suggested_kind as a warning instead

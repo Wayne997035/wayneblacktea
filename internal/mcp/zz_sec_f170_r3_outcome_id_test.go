@@ -7,6 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 	"github.com/google/uuid"
 )
@@ -115,10 +116,10 @@ func TestF170SECR301_OutcomeIDIsBoundedServerSide(t *testing.T) {
 
 	got := store.lastUpdateFromOutcomeParams.OutcomeID
 
-	// The bound is cap + clipMarker, not cap: clipRunes appends clipMarker when
+	// The bound is cap + safetext.ClipMarker, not cap: clipRunes appends safetext.ClipMarker when
 	// it truncates. Deriving it from the helpers rather than hardcoding 201
 	// keeps this correct if the marker's width ever changes.
-	limit := skillOutcomeIDMaxRunes + utf8.RuneCountInString(clipMarker)
+	limit := skillOutcomeIDMaxRunes + utf8.RuneCountInString(safetext.ClipMarker)
 	if n := utf8.RuneCountInString(got); n > limit {
 		t.Errorf("outcome_id reached the store at %d runes; cap %d + marker = %d",
 			n, skillOutcomeIDMaxRunes, limit)

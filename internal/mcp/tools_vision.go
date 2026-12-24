@@ -325,6 +325,11 @@ func (s *Server) handlePromoteVisionToTask(ctx context.Context, req mcp.CallTool
 	if errResult != nil {
 		return errResult, nil
 	}
+	// Parsed before the item is read, so a bad value touches no store.
+	priority, errResult := optionalIntArg(args, "priority") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
 
 	// Load vision item to get default title.
 	visionItem, err := s.vision.GetByID(ctx, visionID)
@@ -342,7 +347,6 @@ func (s *Server) handlePromoteVisionToTask(ctx context.Context, req mcp.CallTool
 	}
 
 	// Create GTD task, linking back to the vision item (migration 000050).
-	priority := numberArg(args, "priority")
 	if priority == 0 {
 		priority = 3
 	}

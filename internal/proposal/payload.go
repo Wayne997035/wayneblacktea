@@ -70,8 +70,9 @@ type TaskPayload struct {
 	// stamp so a follow-up run can SQL-dedup against it via
 	// payload->>'source_entity_id' instead of re-scanning application-side.
 	// Currently written by
-	// scheduler.runDecisionOutcomeReview (keyed on decisions.id) to prevent the
-	// daily job from re-proposing the same decision every run. Empty for
+	// scheduler.runStuckTaskDetection (keyed on tasks.id);
+	// scheduler.runKnowledgeToSkillCandidate writes the KnowledgePayload
+	// counterpart (keyed on knowledge_items.id). Empty for
 	// non-scheduler producers (MCP auto-capture, handler autolog).
 	SourceEntityID string `json:"source_entity_id,omitempty"`
 }

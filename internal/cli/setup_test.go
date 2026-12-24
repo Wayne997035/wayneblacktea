@@ -3,7 +3,6 @@ package cli_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/cli"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/occupier"
 )
 
 // buildFakeServer and buildFakeClaude (build-once, package-level) live in
@@ -127,29 +127,13 @@ func TestRunSetup_PortOccupied_Killable(t *testing.T) {
 	if runtime.GOOS == osWindowsName {
 		t.Skip("setup is Unix-only in Phase 2")
 	}
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skipf("python3 not in PATH: %v", err)
-	}
 	setupTestEnv(t)
 	fakeServer := buildFakeServer(t)
 	fakeClaude, _ := buildFakeClaude(t)
 	t.Setenv("CLAUDE_BIN", fakeClaude)
-	port := freeTestPort(t)
-
-	//nolint:gosec // G204: pyBin from exec.LookPath; numeric port validated
-	occ := exec.CommandContext(context.Background(), pyBin, "-m", "http.server", strconv.Itoa(port), "--bind", "127.0.0.1")
-	if err := occ.Start(); err != nil {
-		t.Fatalf("starting occupier: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = occ.Process.Kill()
-		_, _ = occ.Process.Wait()
-		stopRunningServer(t)
-	})
-	if !waitTCPListening(port, 3*time.Second) {
-		t.Fatalf("occupier did not bind port %d", port)
-	}
+	// Registered first, so the occupier's own cleanup runs before it.
+	t.Cleanup(func() { stopRunningServer(t) })
+	port, _ := occupier.Start(t, false)
 
 	if err := cli.RunSetup([]string{
 		"--port", strconv.Itoa(port),
@@ -169,34 +153,12 @@ func TestRunSetup_PortOccupied_Stubborn(t *testing.T) {
 	if runtime.GOOS == osWindowsName {
 		t.Skip("setup is Unix-only in Phase 2")
 	}
-	bashBin, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skipf("bash not in PATH: %v", err)
-	}
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skipf("python3 not in PATH: %v", err)
-	}
 	setupTestEnv(t)
 	fakeServer := buildFakeServer(t)
 	fakeClaude, _ := buildFakeClaude(t)
 	t.Setenv("CLAUDE_BIN", fakeClaude)
-	port := freeTestPort(t)
-	// trap '' TERM → ignore SIGTERM forever; exec python3 → bind port.
-	script := fmt.Sprintf(`trap '' TERM; exec %q -m http.server %d --bind 127.0.0.1`, pyBin, port)
-	//nolint:gosec // G204: bashBin from exec.LookPath, script is test-controlled
-	occ := exec.CommandContext(context.Background(), bashBin, "-c", script)
-	if err := occ.Start(); err != nil {
-		t.Fatalf("starting stubborn occupier: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = occ.Process.Kill()
-		_, _ = occ.Process.Wait()
-		stopRunningServer(t)
-	})
-	if !waitTCPListening(port, 5*time.Second) {
-		t.Fatalf("stubborn occupier did not bind port %d", port)
-	}
+	t.Cleanup(func() { stopRunningServer(t) })
+	port, _ := occupier.Start(t, true)
 
 	if err := cli.RunSetup([]string{
 		"--port", strconv.Itoa(port),
@@ -351,23 +313,6 @@ func waitTCPHealth(port int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if cli.HealthOK(port) {
-			return true
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return false
-}
-
-// waitTCPListening polls a raw TCP connection attempt.
-func waitTCPListening(port int, timeout time.Duration) bool {
-	d := net.Dialer{Timeout: 200 * time.Millisecond}
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		conn, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		cancel()
-		if err == nil {
-			_ = conn.Close()
 			return true
 		}
 		time.Sleep(100 * time.Millisecond)

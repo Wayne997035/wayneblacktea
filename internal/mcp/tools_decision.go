@@ -258,7 +258,10 @@ func (s *Server) handleLogDecision(ctx context.Context, req mcp.CallToolRequest)
 //   - include_auto=true -> manual + auto
 func (s *Server) handleListDecisions(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
-	limit := numberArg(args, "limit")
+	limit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
 	if limit <= 0 {
 		limit = defaultListDecisionsLimit
 	}
@@ -267,7 +270,10 @@ func (s *Server) handleListDecisions(ctx context.Context, req mcp.CallToolReques
 		limit = maxListDecisionsLimit
 	}
 	// [F0930-13] offset: <0 -> 0, mirrors listPageBounds (tools_gtd.go).
-	offset := numberArg(args, "offset")
+	offset, errResult := optionalIntArg(args, "offset") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
 	if offset < 0 {
 		offset = 0
 	}

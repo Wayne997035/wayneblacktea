@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import { ExternalLink } from 'lucide-react'
 import type { KnowledgeItem } from '../../types/api'
 import { useCreateConceptFromKnowledge } from '../../hooks/useReviews'
@@ -24,7 +25,7 @@ const TYPE_LABELS: Record<KnowledgeItem['type'], string> = {
 }
 
 function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, {
+  return new Date(dateStr).toLocaleDateString(uiLocale(), {
     year: 'numeric',
     month: 'short',
     day: 'numeric',

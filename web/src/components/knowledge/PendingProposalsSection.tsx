@@ -262,20 +262,37 @@ export function PendingProposalsSection() {
     batchMutation.mutate(
       { ids, action },
       {
-        onSuccess: () => {
+        // [F1224-164] A 200 can carry per-row failures: each card takes its own result.
+        onSuccess: (data) => {
+          const results = data.results ?? []
+          const okIds = results.filter((r) => r.ok === true).map((r) => r.id)
+          const failed = results.filter((r) => !r.ok && !r.skipped)
           const now = new Date().toISOString()
           setOptimisticResolutions((prev) => {
             const next = new Map(prev)
-            for (const id of ids) {
+            for (const id of okIds) {
               next.set(id, { status: action === 'accept' ? 'accepted' : 'rejected', resolvedAt: now })
             }
             return next
           })
-          setSelectedIds(new Set())
-          const msg = action === 'accept'
-            ? t('knowledge.proposals.batchAcceptedToast', { count: ids.length, defaultValue: `${ids.length} proposals accepted` })
-            : t('knowledge.proposals.batchRejectedToast', { count: ids.length, defaultValue: `${ids.length} proposals rejected` })
-          addToast({ type: action === 'accept' ? 'success' : 'info', message: msg })
+          // Failed rows stay selected so the user can retry them.
+          setSelectedIds(new Set(failed.map((r) => r.id)))
+          if (okIds.length > 0) {
+            const count = okIds.length
+            const msg = action === 'accept'
+              ? t('knowledge.proposals.batchAcceptedToast', { count, defaultValue: `${count} proposals accepted` })
+              : t('knowledge.proposals.batchRejectedToast', { count, defaultValue: `${count} proposals rejected` })
+            addToast({ type: action === 'accept' ? 'success' : 'info', message: msg })
+          }
+          if (failed.length > 0) {
+            addToast({
+              type: 'error',
+              message: t('knowledge.proposals.batchFailedToast', {
+                count: failed.length,
+                error: failed[0].error || t('common.error'),
+              }),
+            })
+          }
         },
         onError: () => {
           addToast({ type: 'error', message: t('error.loadFailed') })

@@ -113,6 +113,8 @@ type AddTaskArgs struct {
 type CompleteTaskArgs struct {
 	TaskID   uuid.UUID `mcp:"task_id"`
 	Artifact string    `mcp:"artifact"`
+	// Result is the real outcome of the task; "" means unknown. [F1224-141]
+	Result string `mcp:"result"`
 }
 
 // ListGoalsArgs — list_goals. [F170-05] Same Limit/Offset contract as
@@ -128,6 +130,25 @@ type CreateGoalArgs struct {
 	Area        string `mcp:"area"`
 	Description string `mcp:"description"`
 	DueDate     string `mcp:"due_date"`
+}
+
+// UpdateGoalArgs — update_goal. [F1224-151] Every field but the id is a
+// pointer: absent keeps the stored value, and an empty string is a real value
+// (it clears description and due_date, and is refused for title and area).
+type UpdateGoalArgs struct {
+	GoalID      uuid.UUID `mcp:"goal_id"`
+	Title       *string   `mcp:"title"`
+	Area        *string   `mcp:"area"`
+	Description *string   `mcp:"description"`
+	Status      *string   `mcp:"status"`
+	DueDate     *string   `mcp:"due_date"`
+}
+
+// DeleteGoalArgs — delete_goal (two-step confirmation flow). [F1224-152]
+type DeleteGoalArgs struct {
+	GoalID        uuid.UUID `mcp:"goal_id"`
+	Confirm       bool      `mcp:"confirm"`
+	DeletionToken string    `mcp:"deletion_token"`
 }
 
 // UpdateTaskArgs — update_task. Status/Title/Description/Priority/

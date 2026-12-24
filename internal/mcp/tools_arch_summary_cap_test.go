@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -69,7 +70,7 @@ func TestGetProjectArch_SummaryCappedByDefault(t *testing.T) {
 	if n := utf8.RuneCountInString(body); n > 1201 {
 		t.Errorf("summary body is %d runes, want <= 1201", n)
 	}
-	if !strings.HasSuffix(body, clipMarker) {
+	if !strings.HasSuffix(body, safetext.ClipMarker) {
 		t.Error("clipped summary has no visible clip marker")
 	}
 	if out.SummaryTruncated == nil || !*out.SummaryTruncated {
@@ -90,7 +91,7 @@ func TestGetProjectArch_SummaryCapBoundary(t *testing.T) {
 	}
 
 	over, _ := callGetProjectArchSummary(t, strings.Repeat("b", 1201), nil)
-	if got := archSummaryBody(t, over.Summary); !strings.HasSuffix(got, clipMarker) {
+	if got := archSummaryBody(t, over.Summary); !strings.HasSuffix(got, safetext.ClipMarker) {
 		t.Error("a 1,201-rune summary must be clipped")
 	}
 	if over.SummaryTruncated == nil || !*over.SummaryTruncated {
@@ -129,10 +130,10 @@ func TestGetProjectArch_IncludeFullSummary(t *testing.T) {
 func TestGetProjectArch_TruncatedKeepsFence(t *testing.T) {
 	t.Parallel()
 	out, _ := callGetProjectArchSummary(t, strings.Repeat("d", 5000), nil)
-	if c := strings.Count(out.Summary, archSnapshotMarkerEnd); c != 1 {
+	if c := strings.Count(out.Summary, safetext.ArchSnapshotMarkerEnd); c != 1 {
 		t.Errorf("end marker appears %d times, want exactly 1", c)
 	}
-	if !strings.HasSuffix(out.Summary, archSnapshotMarkerEnd) {
+	if !strings.HasSuffix(out.Summary, safetext.ArchSnapshotMarkerEnd) {
 		t.Error("end marker must be the last thing in the summary field (clip must run before fencing)")
 	}
 }
@@ -140,7 +141,7 @@ func TestGetProjectArch_TruncatedKeepsFence(t *testing.T) {
 // [F1210-04]
 func TestGetProjectArch_ClipThenNeutralise(t *testing.T) {
 	t.Parallel()
-	marker := archSnapshotMarkerEnd
+	marker := safetext.ArchSnapshotMarkerEnd
 	runes := []rune(strings.Repeat("e", 5000))
 	head := append([]rune{}, runes[:100]...)
 	summary := string(head) + marker + string(runes[100:1500]) + marker + string(runes[1500:])
@@ -149,7 +150,7 @@ func TestGetProjectArch_ClipThenNeutralise(t *testing.T) {
 	if strings.Contains(body, marker) {
 		t.Error("a raw end marker survived inside the summary body")
 	}
-	if c := strings.Count(body, boundaryMarkerPlaceholder); c != 1 {
+	if c := strings.Count(body, safetext.BoundaryMarkerPlaceholder); c != 1 {
 		t.Errorf("placeholder count = %d, want exactly 1 (head marker neutralised, tail marker clipped away)", c)
 	}
 	if c := strings.Count(raw, marker); c != 1 {

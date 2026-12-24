@@ -324,11 +324,8 @@ func (s *ProposalStore) AutoProposeConceptFromKnowledge(
 //
 // F197-L1: rows proposed by 'scheduler:decision_outcome_review' are excluded
 // from the resolved-row delete arm below and retained permanently regardless
-// of resolution — the decision-outcome dedup query (cognitive_jobs.go) treats
-// "a proposal row for this decision has ever existed" as the signal that it
-// was already proposed, so deleting a resolved row here would let the SAME
-// decision get re-proposed once the mark-to-rejected window plus this
-// resolved retention have both elapsed.
+// of resolution. The scheduler job that produced them has been removed; the
+// existing rows are deliberately kept.
 func (s *ProposalStore) MarkAndDeleteStaleProposals(
 	ctx context.Context, taskRetention, decisionRetention, resolvedRetention time.Duration, markReason string,
 ) (markedRows, deletedRows int64, err error) {
@@ -378,6 +375,12 @@ func (s *ProposalStore) MarkAndDeleteStaleProposals(
 	return markedRows, deletedRows, markErr
 }
 
+// sqliteStaleGoalFamilyWhere is the one definition of "a stale goal-family
+// proposal"; the dry-run COUNT and the real UPDATE both use it, with ?1 bound
+// to the cutoff. [F1224-103]
+const sqliteStaleGoalFamilyWhere = `status = 'pending'` +
+	` AND type IN ('goal', 'project', 'concept', 'knowledge', 'playbook') AND created_at < ?1`
+
 // MarkStaleGoalFamilyProposals is the SQLite-native counterpart to
 // scheduler.go's markStaleGoalFamilyProposalsPG (F184-06: the 90-day
 // goal/project/concept/knowledge/playbook TTL; F184-07: its dry-run gate).
@@ -403,10 +406,7 @@ func (s *ProposalStore) MarkStaleGoalFamilyProposals(
 	cutoff := time.Now().UTC().Add(-retention).Format(sqliteMillisLayout)
 
 	if dryRun {
-		const countQ = `SELECT COUNT(*) FROM pending_proposals
-			WHERE status = 'pending'
-			  AND type IN ('goal', 'project', 'concept', 'knowledge', 'playbook')
-			  AND created_at < ?1`
+		const countQ = `SELECT COUNT(*) FROM pending_proposals WHERE ` + sqliteStaleGoalFamilyWhere
 		if scanErr := s.db.conn.QueryRowContext(ctx, countQ, cutoff).Scan(&rows); scanErr != nil {
 			return 0, errWrap("MarkStaleGoalFamilyProposals dry-run count", scanErr)
 		}
@@ -415,11 +415,9 @@ func (s *ProposalStore) MarkStaleGoalFamilyProposals(
 
 	markedAt := sqliteNowMillis()
 	const markQ = `UPDATE pending_proposals
-		SET status = 'rejected', resolved_at = ?1, reason = ?2
-		WHERE status = 'pending'
-		  AND type IN ('goal', 'project', 'concept', 'knowledge', 'playbook')
-		  AND created_at < ?3`
-	res, execErr := s.db.conn.ExecContext(ctx, markQ, markedAt, markReason, cutoff)
+		SET status = 'rejected', resolved_at = ?2, reason = ?3
+		WHERE ` + sqliteStaleGoalFamilyWhere
+	res, execErr := s.db.conn.ExecContext(ctx, markQ, cutoff, markedAt, markReason)
 	if execErr != nil {
 		return 0, errWrap("MarkStaleGoalFamilyProposals mark", execErr)
 	}

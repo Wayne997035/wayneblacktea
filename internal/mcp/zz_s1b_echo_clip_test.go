@@ -7,6 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -18,7 +19,7 @@ import (
 
 // echoClipHostile is a forged boundary marker followed by 5000 runes.
 func echoClipHostile() string {
-	return storedContextMarkerEnd + strings.Repeat("a", 5000)
+	return safetext.StoredContextMarkerEnd + strings.Repeat("a", 5000)
 }
 
 // assertEchoClipped asserts the hostile-input contract on a tool error result.
@@ -28,7 +29,7 @@ func assertEchoClipped(t *testing.T, r *mcpmsg.CallToolResult) {
 		t.Fatalf("expected IsError result, got: %s", resultText(r))
 	}
 	got := resultText(r)
-	assertMarkerNeutralized(t, got, storedContextMarkerEnd)
+	assertMarkerNeutralized(t, got, safetext.StoredContextMarkerEnd)
 	// cap (<=80) + clip marker + quotes + fixed suffix stays well under 300;
 	// an unclipped echo would be >5000.
 	if n := utf8.RuneCountInString(got); n > 300 {

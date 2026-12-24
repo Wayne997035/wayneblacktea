@@ -337,8 +337,8 @@ then runs a single DELETE for the rows past their delete retention:
 | `pending` & `type` in goal / project / concept / knowledge / playbook | 90 days, then marked `rejected` (reason `ttl-expired-90d`) | Keeps the queue bounded; the marked row ages out via the 90-day rule |
 
 The 90-day rule never deletes `type=task` rows whose
-`proposed_by='scheduler:decision_outcome_review'`: the decision-outcome
-dedup treats an existing row as "already proposed", so those rows are kept
+`proposed_by='scheduler:decision_outcome_review'`: the scheduler job that
+produced them has been removed, and the existing rows are deliberately kept
 permanently (see the DELETE in `runDailyPendingProposalsPrunePG`,
 `internal/scheduler/scheduler.go`). The `reason` values are
 `pendingProposalsTaskTTLReason` / `pendingProposalsGoalFamilyTTLReason` in

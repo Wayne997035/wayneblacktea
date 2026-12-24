@@ -72,6 +72,12 @@ var (
 	// report a missing project as a missing task. Stores MUST return this value,
 	// never ErrNotFound, for the project check (see ProjectRef for the order).
 	ErrProjectNotFound = errors.New("gtd: project not found")
+	// ErrGoalNotFound is returned by the project writers when goal_id names a
+	// goal that does not exist in this workspace [F1224-155].
+	ErrGoalNotFound = errors.New("gtd: goal not found")
+	// ErrGoalHasProjects is returned by DeleteGoal while any project still
+	// references the goal [F1224-153].
+	ErrGoalHasProjects = errors.New("gtd: goal has projects")
 	// ErrConflict is returned on uniqueness violations (e.g. duplicate project name).
 	ErrConflict = errors.New("gtd: conflict")
 	// ErrInvalidRepoName is returned when a non-empty repo_name fails
@@ -130,6 +136,7 @@ var reservedAuditActions = map[string]bool{
 	"project_deleted":  true,
 	"task_deleted":     true,
 	"project_restored": true,
+	"goal_deleted":     true, // [F1224-158]
 }
 
 // canonicalAuditAction reduces action to a lowercase, whitespace/format-free

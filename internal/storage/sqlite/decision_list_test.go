@@ -230,7 +230,7 @@ func TestDecisionStore_List_OrderingTiebreaksOnID(t *testing.T) {
 // TestDecisionStore_List_OffsetPaginatesResults is [F0930-13]'s SQLite
 // offset test, mirroring the PG twin
 // (TestStore_List_OffsetPaginatesResults, internal/decision/list_test.go) —
-// dual-backend parity per backend-security-design.md §6.5. Before this,
+// dual-backend parity with internal/decision/list_test.go. Before this, [F1224-106]
 // decision.ListParams had no Offset field at all and neither backend's SQL
 // accepted one; this pins that Offset actually pages the real SQLite List
 // query (internal/storage/sqlite/decision.go), not just that the Go-side

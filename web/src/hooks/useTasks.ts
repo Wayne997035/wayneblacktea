@@ -1,7 +1,7 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../lib/api'
 import { useToastStore } from '../stores/toastStore'
-import type { Task, CreateTaskRequest, Project } from '../types/api'
+import type { Task, CreateTaskRequest, DeleteResponse, Project } from '../types/api'
 
 /**
  * Filter passed to the project-tasks endpoint.
@@ -94,6 +94,20 @@ export function useCreateTask() {
       void queryClient.invalidateQueries({ queryKey: ['dashboard', 'upcoming'] })
       void queryClient.invalidateQueries({ queryKey: ['dashboard', 'stats'] })
       void queryClient.invalidateQueries({ queryKey: ['dashboard', 'automation-feed'] })
+    },
+  })
+}
+
+// [F1224-168]
+export function useDeleteTask() {
+  const queryClient = useQueryClient()
+  return useMutation<DeleteResponse, Error, string>({
+    mutationFn: (id) => apiFetch<DeleteResponse>(`/api/tasks/${id}`, { method: 'DELETE' }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+      void queryClient.invalidateQueries({ queryKey: ['context', 'today'] })
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
   })
 }

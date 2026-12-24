@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -158,7 +159,7 @@ func (s *Server) handleMarkNextActionDone(ctx context.Context, req mcp.CallToolR
 // resources.go is out of scope for this change (PR #158 round-2 security
 // review dispatch); every constant and helper called below (clipSafe,
 // clipAndFenceStoredContext, appendNextActionsWithinByteBudget,
-// storedDataNotice, handoffResource*MaxRunes/Bytes) is the existing one that
+// safetext.StoredDataNotice, handoffResource*MaxRunes/Bytes) is the existing one that
 // file already defines, not a newly chosen number.
 //
 // handleMarkNextActionDone is the only caller. Its caller supplies only
@@ -179,7 +180,7 @@ func buildHardenedHandoffView(h *db.SessionHandoff) handoffResource {
 	out := handoffResource{
 		HandoffPresent:   true,
 		ID:               &id,
-		StoredDataNotice: storedDataNotice,
+		StoredDataNotice: safetext.StoredDataNotice,
 		// clipSafe, not textValue: repo_name rides in the SAME payload as the
 		// fenced Intent/ContextSummary below, so an un-neutralised marker here
 		// forges an escape for those fences (boundary_markers.go).

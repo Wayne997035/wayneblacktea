@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
@@ -85,10 +87,10 @@ func wrapUntrustedProposal(p *db.PendingProposal) *db.PendingProposal {
 	out := *p
 	out.Payload = neutralizeJSONBlob(p.Payload, proposalPayloadFieldMaxRunes)
 	if p.ProposedBy.Valid {
-		out.ProposedBy.String = neutralizeBoundaryMarkers(p.ProposedBy.String)
+		out.ProposedBy.String = safetext.NeutralizeBoundaryMarkers(p.ProposedBy.String)
 	}
 	if p.Reason.Valid {
-		out.Reason.String = neutralizeBoundaryMarkers(p.Reason.String)
+		out.Reason.String = safetext.NeutralizeBoundaryMarkers(p.Reason.String)
 	}
 	return &out
 }
@@ -355,7 +357,10 @@ func (s *Server) handleProposeProject(ctx context.Context, req mcp.CallToolReque
 		return mcp.NewToolResultError("name, title and area are required"), nil
 	}
 
-	priority := numberArg(args, "priority")
+	priority, errResult := optionalIntArg(args, "priority") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
 	if priority != 0 && (priority < 1 || priority > 5) {
 		return mcp.NewToolResultError("priority must be between 1 and 5"), nil
 	}
@@ -411,9 +416,9 @@ func (s *Server) handleProposeProject(ctx context.Context, req mcp.CallToolReque
 // indistinguishable from a complete one.
 func (s *Server) handleListPendingProposals(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
-	// [F1003-02] optionalIntArg (tools_context.go), not numberArg: a fractional
-	// or non-numeric limit/offset is now REJECTED instead of silently
-	// truncated (F9/U12 bug class) — matches list_active_repos
+	// [F1003-02] optionalIntArg (tools_context.go): a fractional or non-numeric
+	// limit/offset is REJECTED instead of silently truncated (F9/U12 bug
+	// class) — matches list_active_repos
 	// (parseRepoPagingArgs), the one sibling that, like this tool, is not
 	// seam-migrated.
 	rawLimit, errResult := optionalIntArg(args, "limit")
@@ -717,6 +722,9 @@ func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 func seamErrorResult(proposalID uuid.UUID, err error) *mcp.CallToolResult {
 	if errors.Is(err, proposal.ErrNotFound) || errors.Is(err, proposal.ErrAlreadyResolved) {
 		return mcp.NewToolResultError("proposal already resolved by concurrent request")
+	}
+	if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156] the proposal stays pending
+		return mcp.NewToolResultError(goalNotFoundMsg)
 	}
 	var opErr *proposal.OpError
 	if errors.As(err, &opErr) {

@@ -113,6 +113,11 @@ func (s *Server) handleAssembleContext(ctx context.Context, req mcp.CallToolRequ
 		return mcp.NewToolResultError("context assembler is not configured"), nil
 	}
 
+	budget, errResult := optionalIntArg(args, "budget_chars") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+
 	cpReq := contextpack.Request{
 		Objective:    objective,
 		RepoName:     stringArg(args, "repo_name"),
@@ -120,7 +125,7 @@ func (s *Server) handleAssembleContext(ctx context.Context, req mcp.CallToolRequ
 		TaskID:       taskID,
 		BranchName:   stringArg(args, "branch_name"),
 		FilesTouched: stringArrayArg(args, "files_touched", maxFilesTouched, maxFileTouchedRune),
-		BudgetChars:  clampBudgetChars(numberArg(args, "budget_chars")),
+		BudgetChars:  clampBudgetChars(budget),
 		IncludeTypes: filterKnownContextPackTypes(
 			stringArrayArg(args, "include_types", maxIncludeTypes, maxIncludeTypesRunes),
 		),

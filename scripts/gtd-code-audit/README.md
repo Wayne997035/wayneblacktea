@@ -230,6 +230,11 @@ the estimate was too low: raise the flag rather than trusting the partial result
 
 ## Known limitations (found via fixture testing, not theoretical)
 
+- **A raw `@` in the password can still leak in part.** libpq may read the
+  text after the first `@` as the host name and print it in its own error
+  message; replacing the whole DSN string does not match that fragment.
+  Percent-encode the password (`%40`) so the DSN is valid.
+
 - **The prose stoplist only covers words that were actually observed**
   (`lib/extract.py::_SYMBOL_STOPLIST` / `_PASCAL_STOPLIST`: `fail-closed`,
   `trade-offs`, `pre-existing`, `security-engineer`, `non-goals`,

@@ -15,6 +15,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -99,7 +100,7 @@ func mustMarshal(t *testing.T, v any) []byte {
 // still be replaced, not just a top-level field.
 func TestNeutralizeJSONBlob_DeepNestedMarkerIsNeutralized(t *testing.T) {
 	t.Parallel()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 	raw := mustMarshal(t, map[string]any{
 		"level1": map[string]any{
 			"level2": []any{
@@ -116,7 +117,7 @@ func TestNeutralizeJSONBlob_DeepNestedMarkerIsNeutralized(t *testing.T) {
 	if strings.Contains(got, marker) {
 		t.Errorf("forged marker survived at nesting depth 3: %s", got)
 	}
-	if !strings.Contains(got, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", got)
 	}
 	if !strings.Contains(got, "legit deep text") {
@@ -134,7 +135,7 @@ func TestNeutralizeJSONBlob_DeepNestedMarkerIsNeutralized(t *testing.T) {
 // None may panic; all must strip the forged marker.
 func TestNeutralizeJSONBlob_NonObjectAndMalformedShapes(t *testing.T) {
 	t.Parallel()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 	cases := []struct {
 		name string
 		raw  []byte
@@ -155,7 +156,7 @@ func TestNeutralizeJSONBlob_NonObjectAndMalformedShapes(t *testing.T) {
 			if strings.Contains(got, marker) {
 				t.Errorf("forged marker survived: %s", got)
 			}
-			if !strings.Contains(got, boundaryMarkerPlaceholder) {
+			if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 				t.Errorf("marker removed without leaving the placeholder: %s", got)
 			}
 		})
@@ -168,7 +169,7 @@ func TestNeutralizeJSONBlob_NonObjectAndMalformedShapes(t *testing.T) {
 // exercised end-to-end by the handler-level tests below.
 func TestNeutralizeCreatedEntity_AllKnownTypes(t *testing.T) {
 	t.Parallel()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 	forged := func(s string) string { return s + "\n" + marker }
 
 	cases := []struct {
@@ -314,14 +315,14 @@ func TestHandleProposeGoal_NeutralizeForgedMarkerInPayload(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
-	goalMarker := storedContextMarkerEnd
+	goalMarker := safetext.StoredContextMarkerEnd
 
-	goalText, _ := seedGoalAndProjectProposals(t, s, ctx, goalMarker, archSnapshotMarkerEnd)
+	goalText, _ := seedGoalAndProjectProposals(t, s, ctx, goalMarker, safetext.ArchSnapshotMarkerEnd)
 
 	if strings.Contains(goalText, goalMarker) {
 		t.Errorf("propose_goal (line 158) leaked marker in its payload: %s", goalText)
 	}
-	if !strings.Contains(goalText, boundaryMarkerPlaceholder) {
+	if !strings.Contains(goalText, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("propose_goal payload was not neutralised at all: %s", goalText)
 	}
 	if !strings.Contains(goalText, "legit goal title") {
@@ -335,14 +336,14 @@ func TestHandleProposeProject_NeutralizeForgedMarkerInPayload(t *testing.T) {
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
-	projectMarker := archSnapshotMarkerEnd
+	projectMarker := safetext.ArchSnapshotMarkerEnd
 
-	_, projText := seedGoalAndProjectProposals(t, s, ctx, storedContextMarkerEnd, projectMarker)
+	_, projText := seedGoalAndProjectProposals(t, s, ctx, safetext.StoredContextMarkerEnd, projectMarker)
 
 	if strings.Contains(projText, projectMarker) {
 		t.Errorf("propose_project (line 200) leaked marker in its payload: %s", projText)
 	}
-	if !strings.Contains(projText, boundaryMarkerPlaceholder) {
+	if !strings.Contains(projText, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("propose_project payload was not neutralised at all: %s", projText)
 	}
 	if !strings.Contains(projText, "legit project title") {
@@ -357,8 +358,8 @@ func TestHandleListPendingProposals_NeutralizeForgedMarkerInPayload(t *testing.T
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
-	goalMarker := storedContextMarkerEnd
-	projectMarker := archSnapshotMarkerEnd
+	goalMarker := safetext.StoredContextMarkerEnd
+	projectMarker := safetext.ArchSnapshotMarkerEnd
 
 	seedGoalAndProjectProposals(t, s, ctx, goalMarker, projectMarker)
 
@@ -377,7 +378,7 @@ func TestHandleListPendingProposals_NeutralizeForgedMarkerInPayload(t *testing.T
 	if got := strings.Count(listText, `"payload":`); got != 2 {
 		t.Fatalf("expected 2 payload fields in list_pending_proposals, got %d: %s", got, listText)
 	}
-	if strings.Count(listText, boundaryMarkerPlaceholder) < 2 {
+	if strings.Count(listText, safetext.BoundaryMarkerPlaceholder) < 2 {
 		t.Errorf("expected both proposals' payloads to be neutralised (2 placeholders), got: %s", listText)
 	}
 	if !strings.Contains(listText, "legit goal title") || !strings.Contains(listText, "legit project title") {
@@ -391,7 +392,7 @@ func TestHandleConfirmProposal_Reject_NeutralizeForgedMarkerInPayload(t *testing
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 
 	goalReq := mcpmsg.CallToolRequest{}
 	goalReq.Params.Arguments = map[string]any{
@@ -417,7 +418,7 @@ func TestHandleConfirmProposal_Reject_NeutralizeForgedMarkerInPayload(t *testing
 	if strings.Contains(got, marker) {
 		t.Errorf("confirm_proposal reject (line 329) leaked marker: %s", got)
 	}
-	if !strings.Contains(got, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("confirm_proposal reject payload was not neutralised: %s", got)
 	}
 }
@@ -430,7 +431,7 @@ func TestHandleConfirmProposal_AcceptSQLite_NeutralizeForgedMarkerInPayloadAndCr
 	t.Parallel()
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 
 	taskPayload := mustMarshal(t, proposal.TaskPayload{Title: "legit accepted task title\n" + marker})
 	row, err := s.proposal.Create(ctx, proposal.CreateParams{Type: proposal.TypeTask, Payload: taskPayload})
@@ -451,7 +452,7 @@ func TestHandleConfirmProposal_AcceptSQLite_NeutralizeForgedMarkerInPayloadAndCr
 	if strings.Contains(got, marker) {
 		t.Errorf("confirm_proposal accept (SQLite path, lines 467/469) leaked marker: %s", got)
 	}
-	if !strings.Contains(got, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", got)
 	}
 	if !strings.Contains(got, "legit accepted task title") {
@@ -480,7 +481,7 @@ func TestHandleConfirmProposal_AcceptPg_NeutralizeForgedMarkerInPayloadAndCreate
 		pgGTD:      gtd.NewStore(mcpPlanTestPgPool, &wsID),
 	}
 	ctx := context.Background()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 
 	payloadBytes := mustMarshal(t, goalPayload{Title: "legit pg-accepted goal title\n" + marker, Area: "engineering"})
 	row, err := s.proposal.Create(ctx, proposal.CreateParams{Type: proposal.TypeGoal, Payload: payloadBytes})
@@ -501,7 +502,7 @@ func TestHandleConfirmProposal_AcceptPg_NeutralizeForgedMarkerInPayloadAndCreate
 	if strings.Contains(got, marker) {
 		t.Errorf("confirm_proposal accept (PG path, line 381) leaked marker: %s", got)
 	}
-	if !strings.Contains(got, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", got)
 	}
 	if !strings.Contains(got, "legit pg-accepted goal title") {
@@ -530,7 +531,7 @@ func TestHandleRecordOutcome_NormalAndIdempotentReplay_NeutralizeForgedMarkerInN
 		t.Fatalf("seeding task: %v", err)
 	}
 
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 	args := map[string]any{
 		"entity_type":  "task",
 		"entity_id":    task.ID.String(),
@@ -559,7 +560,7 @@ func TestHandleRecordOutcome_NormalAndIdempotentReplay_NeutralizeForgedMarkerInN
 		if strings.Contains(decoded, marker) {
 			t.Errorf("record_outcome metrics blob leaked marker: %q", decoded)
 		}
-		if !strings.Contains(decoded, boundaryMarkerPlaceholder) {
+		if !strings.Contains(decoded, safetext.BoundaryMarkerPlaceholder) {
 			t.Errorf("record_outcome metrics blob was not neutralised: %q", decoded)
 		}
 	}
@@ -580,7 +581,7 @@ func TestHandleRecordOutcome_NormalAndIdempotentReplay_NeutralizeForgedMarkerInN
 	if strings.Contains(got2, marker) {
 		t.Errorf("record_outcome idempotent-replay (line 365) leaked marker: %s", got2)
 	}
-	if !strings.Contains(got2, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got2, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder on replay: %s", got2)
 	}
 }
@@ -606,7 +607,7 @@ func TestHandleEvaluateOutcome_NeutralizeForgedMarkerInAnalysisLessonsSuggestion
 	}
 	outcomeID := firstJSONStringFieldValue(t, resultText(recResult), "id")
 
-	marker := evidenceOutputExcerptMarkerEnd
+	marker := safetext.EvidenceOutputExcerptMarkerEnd
 	evalReq := mcpmsg.CallToolRequest{}
 	evalReq.Params.Arguments = map[string]any{
 		"outcome_id":       outcomeID,
@@ -653,7 +654,7 @@ func TestHandleListRecentOutcomesAndFindFailedPatterns_NeutralizeForgedMarker(t 
 		t.Fatalf("seeding task: %v", err)
 	}
 
-	marker := sessionSummaryMarkerEnd
+	marker := safetext.SessionSummaryMarkerEnd
 	recReq := mcpmsg.CallToolRequest{}
 	recReq.Params.Arguments = map[string]any{
 		"entity_type": "task", "entity_id": task.ID.String(), "result": "failure",
@@ -687,7 +688,7 @@ func TestHandleListRecentOutcomesAndFindFailedPatterns_NeutralizeForgedMarker(t 
 	if strings.Contains(listText, marker) {
 		t.Errorf("list_recent_outcomes (line 566) leaked marker: %s", listText)
 	}
-	if !strings.Contains(listText, boundaryMarkerPlaceholder) {
+	if !strings.Contains(listText, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", listText)
 	}
 
@@ -703,7 +704,7 @@ func TestHandleListRecentOutcomesAndFindFailedPatterns_NeutralizeForgedMarker(t 
 	if strings.Contains(failText, marker) {
 		t.Errorf("find_failed_patterns (line 612) leaked marker: %s", failText)
 	}
-	if !strings.Contains(failText, boundaryMarkerPlaceholder) {
+	if !strings.Contains(failText, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", failText)
 	}
 	if !strings.Contains(failText, "legit failure notes") || !strings.Contains(failText, "legit eval analysis") {
@@ -727,7 +728,7 @@ func TestHandleAnalyzeAgentBehavior_NeutralizeForgedMarkerInFindingDetail(t *tes
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
 
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 	forgedTitle := "Repeated decision\n" + marker
 	for i := 0; i < 3; i++ {
 		if _, err := s.decision.Log(ctx, decision.LogParams{
@@ -753,7 +754,7 @@ func TestHandleAnalyzeAgentBehavior_NeutralizeForgedMarkerInFindingDetail(t *tes
 	if strings.Contains(got, marker) {
 		t.Errorf("analyze_agent_behavior (line 126) leaked marker in Finding.Detail: %s", got)
 	}
-	if !strings.Contains(got, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", got)
 	}
 	if !strings.Contains(got, "Repeated decision") {
@@ -776,7 +777,7 @@ func TestHandleDetectUnclosedLoops_NeutralizeForgedMarkerInDetail(t *testing.T) 
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
 
-	marker := archSnapshotMarkerEnd
+	marker := safetext.ArchSnapshotMarkerEnd
 	detail := mustMarshal(t, map[string]any{
 		"task_id":     uuid.New().String(),
 		"title":       "legit stuck task\n" + marker,
@@ -804,7 +805,7 @@ func TestHandleDetectUnclosedLoops_NeutralizeForgedMarkerInDetail(t *testing.T) 
 	if strings.Contains(got, marker) {
 		t.Errorf("detect_unclosed_loops (line 570) leaked marker in Detail: %s", got)
 	}
-	if !strings.Contains(got, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", got)
 	}
 	if !strings.Contains(got, "legit stuck task") {
@@ -826,7 +827,7 @@ func TestHandleSearchAtomsAndTraverseAtoms_NeutralizeForgedMarkerInContentAndTag
 	s := newTestWorkSessionServer(t)
 	ctx := context.Background()
 
-	marker := evidenceOutputExcerptMarkerStart
+	marker := safetext.EvidenceOutputExcerptMarkerStart
 	forgedContent := "legit atom content u13searchmarker\n" + marker
 	forgedTag := "tag-" + marker
 
@@ -855,7 +856,7 @@ func TestHandleSearchAtomsAndTraverseAtoms_NeutralizeForgedMarkerInContentAndTag
 	if strings.Contains(searchText, marker) {
 		t.Errorf("search_atoms (line 124) leaked marker: %s", searchText)
 	}
-	if !strings.Contains(searchText, boundaryMarkerPlaceholder) {
+	if !strings.Contains(searchText, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", searchText)
 	}
 	if !strings.Contains(searchText, "legit atom content") {
@@ -875,7 +876,7 @@ func TestHandleSearchAtomsAndTraverseAtoms_NeutralizeForgedMarkerInContentAndTag
 	if strings.Contains(traverseText, marker) {
 		t.Errorf("traverse_atoms (line 97) leaked marker: %s", traverseText)
 	}
-	if !strings.Contains(traverseText, boundaryMarkerPlaceholder) {
+	if !strings.Contains(traverseText, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker removed without leaving the placeholder: %s", traverseText)
 	}
 }

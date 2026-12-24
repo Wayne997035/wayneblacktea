@@ -9,10 +9,12 @@ import (
 	"go/token"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 )
 
@@ -24,12 +26,12 @@ func TestWarningsForWire_NeutralizesAndBounds(t *testing.T) {
 
 	t.Run("marker_neutralized", func(t *testing.T) {
 		t.Parallel()
-		in := []string{`kind "` + storedContextMarkerEnd + `" bad`}
+		in := []string{`kind "` + safetext.StoredContextMarkerEnd + `" bad`}
 		got := warningsForWire(in)
 		if len(got) != 1 {
 			t.Fatalf("len = %d, want 1: %v", len(got), got)
 		}
-		assertMarkerNeutralized(t, got[0], storedContextMarkerEnd)
+		assertMarkerNeutralized(t, got[0], safetext.StoredContextMarkerEnd)
 	})
 
 	t.Run("bounded", func(t *testing.T) {
@@ -50,9 +52,9 @@ func TestWarningsForWire_NeutralizesAndBounds(t *testing.T) {
 
 	t.Run("does_not_mutate_input", func(t *testing.T) {
 		t.Parallel()
-		in := []string{storedContextMarkerEnd}
+		in := []string{safetext.StoredContextMarkerEnd}
 		_ = warningsForWire(in)
-		if in[0] != storedContextMarkerEnd {
+		if in[0] != safetext.StoredContextMarkerEnd {
 			t.Errorf("input slice was mutated: %q", in[0])
 		}
 	})
@@ -190,56 +192,73 @@ func formatExit(fset *token.FileSet, x *ast.CallExpr) (warningsExit, bool) {
 	return warningsExit{pos: fset.Position(x.Pos()).String(), ok: wrapped}, mentioned
 }
 
-func TestWarningsExitsAreSanitized(t *testing.T) {
+// checkWarningsScanner is the scanner self-check on synthetic source: raw exits
+// MUST be flagged and wrapped ones MUST pass, otherwise a scanner that matches
+// nothing (or everything) would leave the real assertion in
+// TestWarningsExitsAreSanitized vacuous.
+func checkWarningsScanner(t *testing.T) {
+	t.Helper()
 	t.Parallel()
-
-	// Scanner self-check on synthetic source: raw exits MUST be flagged and
-	// wrapped ones MUST pass, otherwise a scanner that matches nothing (or
-	// everything) would leave the real assertion below vacuous.
-	t.Run("scanner_self_check", func(t *testing.T) {
-		t.Parallel()
-		bad := `package p
+	bad := `package p
 import "fmt"
 func f(allWarnings []string) {
 	_ = map[string]any{"warnings": allWarnings}
 	_ = fmt.Sprintf("x %v", allWarnings)
 }`
-		ex := scanWarningsExits(t, "bad.go", []byte(bad))
-		if len(ex) != 2 {
-			t.Fatalf("scanner found %d exits in synthetic source, want 2: %+v", len(ex), ex)
+	ex := scanWarningsExits(t, "bad.go", []byte(bad))
+	if len(ex) != 2 {
+		t.Fatalf("scanner found %d exits in synthetic source, want 2: %+v", len(ex), ex)
+	}
+	for _, e := range ex {
+		if e.ok {
+			t.Errorf("scanner failed to flag raw exit %s", e.pos)
 		}
-		for _, e := range ex {
-			if e.ok {
-				t.Errorf("scanner failed to flag raw exit %s", e.pos)
-			}
-		}
-		good := `package p
+	}
+	good := `package p
 import "fmt"
 func f(allWarnings []string) {
 	_ = map[string]any{"warnings": warningsForWire(allWarnings)}
 	_ = fmt.Sprintf("x %v", warningsForWire(allWarnings))
 }`
-		ex = scanWarningsExits(t, "good.go", []byte(good))
-		if len(ex) != 2 {
-			t.Fatalf("scanner found %d exits in wrapped synthetic source, want 2", len(ex))
+	ex = scanWarningsExits(t, "good.go", []byte(good))
+	if len(ex) != 2 {
+		t.Fatalf("scanner found %d exits in wrapped synthetic source, want 2", len(ex))
+	}
+	for _, e := range ex {
+		if !e.ok {
+			t.Errorf("scanner flagged wrapped exit %s", e.pos)
 		}
-		for _, e := range ex {
-			if !e.ok {
-				t.Errorf("scanner flagged wrapped exit %s", e.pos)
-			}
-		}
-	})
+	}
+}
 
-	// Scan scope: exactly tools_gtd.go and tools_vision.go (the only files
-	// that return validator warnings to an MCP caller). tools_proposal.go
-	// sanitises its own "warnings" field via neutralizeTaskWarningsField.
-	files := []string{"tools_gtd.go", "tools_vision.go"}
+func TestWarningsExitsAreSanitized(t *testing.T) {
+	t.Parallel()
+
+	t.Run("scanner_self_check", checkWarningsScanner)
+
+	// [F1224-131] Scan scope: every non-test .go file in this package, so a
+	// warnings exit added in a new file is seen too. tools_proposal.go rewrites
+	// its "warnings" field by index assignment (neutralizeTaskWarningsField),
+	// which is not one of the exit shapes counted here.
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read package dir: %v", err)
+	}
+	var files []string
+	for _, e := range entries {
+		if name := e.Name(); strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			files = append(files, name)
+		}
+	}
+	if len(files) <= 20 || !slices.Contains(files, "tools_proposal.go") {
+		t.Fatalf("scan list looks wrong (%d files): %v", len(files), files)
+	}
 	const wantExits = 3 // gtd JSON exit + gtd strict-mode text exit + vision JSON exit
 	var all []warningsExit
 	perFile := map[string]int{}
 	for _, name := range files {
-		// name comes from the fixed two-element allowlist above, never input.
-		src, err := os.ReadFile(name) //nolint:gosec // G304: fixed allowlist of source files in this package dir
+		// name is a directory entry of this package, never input.
+		src, err := os.ReadFile(name) //nolint:gosec // G304: source files listed from this package dir
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}

@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
@@ -185,9 +187,44 @@ var allowedProposalTypes = map[string]bool{
 	"knowledge": true,
 }
 
+// listedProposalTypes is the order ListProposals reads the types in when ?type
+// is omitted. A slice, not a range over allowedProposalTypes, so the sequence
+// of store calls is fixed.
+var listedProposalTypes = []string{"concept", "goal", "project", "task", "decision", "knowledge"}
+
+// listProposalRows returns the rows of proposalType, or of every type when it
+// is empty. [F1224-150] Any one type failing fails the whole read, so a caller
+// never sees a partial list; the merged rows are newest first (id descending on
+// a tie) and not truncated again.
+func (h *ProposalHandler) listProposalRows(ctx context.Context, proposalType string) ([]db.PendingProposal, error) {
+	const perTypeLimit = 200
+	if proposalType != "" {
+		rows, err := h.proposal.ListAll(ctx, proposalType, perTypeLimit)
+		if err != nil {
+			return nil, fmt.Errorf("listing %s proposals: %w", proposalType, err)
+		}
+		return rows, nil
+	}
+	var all []db.PendingProposal
+	for _, t := range listedProposalTypes {
+		rows, err := h.proposal.ListAll(ctx, t, perTypeLimit)
+		if err != nil {
+			return nil, fmt.Errorf("listing %s proposals: %w", t, err)
+		}
+		all = append(all, rows...)
+	}
+	slices.SortFunc(all, func(a, b db.PendingProposal) int {
+		if c := b.CreatedAt.Time.Compare(a.CreatedAt.Time); c != 0 {
+			return c
+		}
+		return bytes.Compare(b.ID[:], a.ID[:])
+	})
+	return all, nil
+}
+
 // ListProposals handles GET /api/proposals?status=pending|accepted|rejected|all.
 // Omitting ?status defaults to "pending" for backward compat with the old endpoint.
-// The ?type= param is also supported to filter by proposal type.
+// The ?type= param filters by proposal type; omitting it returns all types.
 func (h *ProposalHandler) ListProposals(c echo.Context) error {
 	status := c.QueryParam("status")
 	if status == "" {
@@ -197,13 +234,11 @@ func (h *ProposalHandler) ListProposals(c echo.Context) error {
 	}
 
 	proposalType := c.QueryParam("type")
-	if proposalType == "" {
-		proposalType = "concept"
-	} else if !allowedProposalTypes[proposalType] {
+	if proposalType != "" && !allowedProposalTypes[proposalType] {
 		return c.JSON(http.StatusBadRequest, errResp("type must be concept, goal, project, task, decision, or knowledge"))
 	}
 
-	rows, err := h.proposal.ListAll(c.Request().Context(), proposalType, 200)
+	rows, err := h.listProposalRows(c.Request().Context(), proposalType)
 	if err != nil {
 		c.Logger().Errorf("ListProposals: %v", err)
 		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
@@ -411,6 +446,9 @@ func (h *ProposalHandler) acceptGoalOrProject(c echo.Context, ctx context.Contex
 		}
 		if errors.Is(err, gtd.ErrConflict) {
 			return c.JSON(http.StatusConflict, errResp("project name already exists"))
+		}
+		if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156] the proposal stays pending
+			return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
 		}
 		c.Logger().Errorf("ConfirmProposal accept %s: %v", id, err)
 		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
@@ -858,6 +896,10 @@ func (h *ProposalHandler) batchResolveOne(
 			}
 			if errors.Is(err, gtd.ErrConflict) {
 				entry.Error = "project name already exists"
+				return entry
+			}
+			if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+				entry.Error = errGoalNotFoundText
 				return entry
 			}
 			c.Logger().Errorf("ConfirmBatch accept via seam %s: %v", id, err)

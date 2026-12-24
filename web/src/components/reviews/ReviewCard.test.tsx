@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { ReviewCard } from './ReviewCard'
 import type { DueReview } from '../../types/api'
 
@@ -87,5 +88,52 @@ describe('ReviewCard', () => {
 
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
+
+// [F1224-163] The due label follows the interface language.
+describe('ReviewCard due label in zh-TW', () => {
+  const DAY = 86_400_000
+
+  beforeEach(async () => {
+    await i18next.changeLanguage('zh-TW')
+  })
+
+  afterEach(async () => {
+    await i18next.changeLanguage('en')
+  })
+
+  function cardText(due: Date): string {
+    const { container } = render(<ReviewCard review={{ ...review, title: '概念', content: '內容', due_date: due.toISOString() }} />)
+    return container.textContent ?? ''
+  }
+
+  // [F1224-163]
+  it('localises today', () => {
+    const text = cardText(new Date(Date.now() - 60_000))
+    expect(text).toContain('今天')
+    expect(text).not.toContain('Today')
+  })
+
+  // [F1224-163]
+  it('localises yesterday', () => {
+    const text = cardText(new Date(Date.now() - DAY - 60_000))
+    expect(text).toContain('昨天')
+    expect(text).not.toContain('Yesterday')
+  })
+
+  // [F1224-163]
+  it('localises days ago', () => {
+    const text = cardText(new Date(Date.now() - 4 * DAY - 60_000))
+    expect(text).toContain('4 天前')
+    expect(text).not.toContain('ago')
+  })
+
+  // [F1224-163] Both languages are checked: a formatter that ignored the
+  // interface language would still match whichever one the machine uses.
+  it.each(['zh-TW', 'en'])('localises a future date in %s', async (lang) => {
+    await i18next.changeLanguage(lang)
+    const future = new Date(Date.now() + 10 * DAY)
+    expect(cardText(future)).toContain(future.toLocaleDateString(lang))
   })
 })

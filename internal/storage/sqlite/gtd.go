@@ -415,11 +415,8 @@ func (s *GTDStore) CreateProject(ctx context.Context, p gtd.CreateProjectParams)
 	if priority == 0 {
 		priority = 3
 	}
-	const q = `INSERT INTO projects
-		(id, workspace_id, goal_id, name, title, description, area, priority, repo_name, created_at, updated_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`
 	now := nowRFC3339()
-	_, err := s.db.conn.ExecContext(ctx, q,
+	res, err := s.db.conn.ExecContext(ctx, insertProjectSQL,
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.GoalID),
 		p.Name, p.Title, nullStringIfEmpty(p.Description), area, priority,
 		nullStringIfEmpty(p.RepoName), now)
@@ -429,6 +426,9 @@ func (s *GTDStore) CreateProject(ctx context.Context, p gtd.CreateProjectParams)
 		if isUniqueViolation(err) {
 			return nil, gtd.ErrConflict
 		}
+		return nil, errWrap("CreateProject", err)
+	}
+	if err := projectInserted(res, p); err != nil {
 		return nil, errWrap("CreateProject", err)
 	}
 	// Re-read so callers see all server defaults populated.
@@ -481,7 +481,7 @@ func (s *GTDStore) ImportGoal(ctx context.Context, g db.Goal) error {
 }
 
 // ImportTask inserts a task row using t's own id/created_at/updated_at/status
-// (plus checklist/vision_item_id, which CreateTask does not set) instead of
+// (plus checklist, which CreateTask does not set) instead of
 // generating fresh ones. See ImportProject doc comment for the full
 // rationale (cmd/qa-seed fidelity import).
 func (s *GTDStore) ImportTask(ctx context.Context, t db.Task) error {
@@ -579,11 +579,8 @@ func (s *GTDStore) CreateProjectTx(ctx context.Context, tx *sql.Tx, p gtd.Create
 	if priority == 0 {
 		priority = 3
 	}
-	const q = `INSERT INTO projects
-		(id, workspace_id, goal_id, name, title, description, area, priority, repo_name, created_at, updated_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`
 	now := nowRFC3339()
-	_, err := tx.ExecContext(ctx, q,
+	res, err := tx.ExecContext(ctx, insertProjectSQL,
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.GoalID),
 		p.Name, p.Title, nullStringIfEmpty(p.Description), area, priority,
 		nullStringIfEmpty(p.RepoName), now)
@@ -593,7 +590,34 @@ func (s *GTDStore) CreateProjectTx(ctx context.Context, tx *sql.Tx, p gtd.Create
 		}
 		return uuid.UUID{}, errWrap("CreateProjectTx", err)
 	}
+	if err := projectInserted(res, p); err != nil {
+		return uuid.UUID{}, errWrap("CreateProjectTx", err)
+	}
 	return id, nil
+}
+
+// insertProjectSQL inserts nothing when ?3 names no goal of workspace ?2
+// [F1224-155]; checking inside the INSERT leaves no window for a delete
+// [F1224-154].
+const insertProjectSQL = `INSERT INTO projects
+	(id, workspace_id, goal_id, name, title, description, area, priority, repo_name, created_at, updated_at)
+	SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10
+	WHERE ?3 IS NULL OR EXISTS (
+		SELECT 1 FROM goals WHERE id = ?3 AND (?2 IS NULL OR workspace_id = ?2))`
+
+// projectInserted turns insertProjectSQL's zero-row result into an error.
+func projectInserted(res sql.Result, p gtd.CreateProjectParams) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("creating project %q: rows affected: %w", p.Name, err)
+	}
+	if n > 0 {
+		return nil
+	}
+	if p.GoalID != nil {
+		return gtd.ErrGoalNotFound
+	}
+	return fmt.Errorf("creating project %q: no row inserted", p.Name)
 }
 
 // GetProjectByID returns a single project by UUID, regardless of status.
@@ -986,6 +1010,38 @@ func (s *GTDStore) CountTasksByProjectAllStatuses(ctx context.Context, projectID
 	return count, nil
 }
 
+// insertTaskSQL is the one INSERT behind CreateTask and CreateTaskTx.
+// [F1224-177] The project check is part of the statement: no row inserted and
+// no error means the project (?3) is not in this workspace (?2).
+const insertTaskSQL = `INSERT INTO tasks
+	(id, workspace_id, project_id, title, description, priority,
+	 importance, context, assignee, due_date, kind,
+	 branch_name, pr_url, commit_shas, created_at, updated_at, area, vision_item_id)
+	SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17
+	WHERE ?3 IS NULL OR EXISTS (
+		SELECT 1 FROM projects WHERE id = ?3 AND (?2 IS NULL OR workspace_id = ?2))`
+
+// taskInsertResult maps a guarded insert that wrote nothing. [F1224-177]
+func taskInsertResult(res sql.Result, project *uuid.UUID) error {
+	n, err := res.RowsAffected()
+	switch {
+	case err != nil:
+		return errWrap("task insert rows affected", err)
+	case n != 0:
+		return nil
+	case project != nil:
+		return gtd.ErrProjectNotFound
+	default:
+		return errors.New("task insert wrote no row")
+	}
+}
+
+// Each writer names its own statement so the guard test can run it alone.
+const (
+	createTaskSQL   = insertTaskSQL
+	createTaskTxSQL = insertTaskSQL
+)
+
 // CreateTask inserts a new task with all Phase A/B fields supported.
 // Hand-rolled INSERT (instead of sqlc CreateTask) so that branch_name, pr_url,
 // and commit_shas columns added in migration 000047 are included without
@@ -1034,11 +1090,6 @@ func (s *GTDStore) CreateTask(ctx context.Context, p gtd.CreateTaskParams) (*db.
 
 	// commit_shas stored as JSON TEXT in SQLite; always empty on creation.
 	const commitSHAsJSON = "[]"
-	const q = `INSERT INTO tasks
-		(id, workspace_id, project_id, title, description, priority,
-		 importance, context, assignee, due_date, kind,
-		 branch_name, pr_url, commit_shas, created_at, updated_at, area)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16)`
 	now := nowRFC3339()
 	var branchVal any
 	if p.BranchName != nil && *p.BranchName != "" {
@@ -1048,13 +1099,16 @@ func (s *GTDStore) CreateTask(ctx context.Context, p gtd.CreateTaskParams) (*db.
 	if p.PRUrl != nil && *p.PRUrl != "" {
 		prURLVal = *p.PRUrl
 	}
-	_, err := s.db.conn.ExecContext(ctx, q,
+	res, err := s.db.conn.ExecContext(ctx, createTaskSQL,
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.ProjectID),
 		p.Title, nullStringIfEmpty(p.Description), priority, importance,
 		nullStringIfEmpty(p.Context), nullStringIfEmpty(assignee), dueVal, kind,
-		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area))
+		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area), nullStringFromUUID(p.VisionItemID))
 	if err != nil {
 		return nil, errWrap("CreateTask", err)
+	}
+	if err := taskInsertResult(res, p.ProjectID); err != nil {
+		return nil, err
 	}
 	return s.taskByID(ctx, id)
 }
@@ -1110,11 +1164,6 @@ func (s *GTDStore) CreateTaskTx(ctx context.Context, tx *sql.Tx, p gtd.CreateTas
 
 	// commit_shas stored as JSON TEXT in SQLite; always empty on creation.
 	const commitSHAsJSON = "[]"
-	const q = `INSERT INTO tasks
-		(id, workspace_id, project_id, title, description, priority,
-		 importance, context, assignee, due_date, kind,
-		 branch_name, pr_url, commit_shas, created_at, updated_at, area)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16)`
 	now := nowRFC3339()
 	var branchVal any
 	if p.BranchName != nil && *p.BranchName != "" {
@@ -1124,13 +1173,16 @@ func (s *GTDStore) CreateTaskTx(ctx context.Context, tx *sql.Tx, p gtd.CreateTas
 	if p.PRUrl != nil && *p.PRUrl != "" {
 		prURLVal = *p.PRUrl
 	}
-	_, err := tx.ExecContext(ctx, q,
+	res, err := tx.ExecContext(ctx, createTaskTxSQL,
 		id.String(), s.db.workspaceArg(), nullStringFromUUID(p.ProjectID),
 		p.Title, nullStringIfEmpty(p.Description), priority, importance,
 		nullStringIfEmpty(p.Context), nullStringIfEmpty(assignee), dueVal, kind,
-		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area))
+		branchVal, prURLVal, commitSHAsJSON, now, areaOrUnsorted(p.Area), nullStringFromUUID(p.VisionItemID))
 	if err != nil {
 		return uuid.UUID{}, errWrap("CreateTaskTx", err)
+	}
+	if err := taskInsertResult(res, p.ProjectID); err != nil {
+		return uuid.UUID{}, err
 	}
 	return id, nil
 }
@@ -1417,6 +1469,52 @@ var (
 	sqliteTaskRestoreInsertQ    = sqliteRestoreInsertSQL("tasks", "task", sqliteTaskRestoreColumns)
 )
 
+// restorableProjectGroup finds the newest deletion group of a project that is
+// still inside the restore window, and the name the project had.
+func (s *GTDStore) restorableProjectGroup(
+	ctx context.Context, tx *sql.Tx, id uuid.UUID,
+) (deletionID, payloadName string, err error) {
+	// [SEC-PR191-01] deleted_at >= retentionCutoff enforces the 30-day
+	// restore window at the lookup itself, not just via the scheduled
+	// pruner (which doesn't run on every process — stdio transport wires
+	// none at all).
+	retentionCutoff := time.Now().UTC().Add(-gtd.DeletionTombstoneRetention).Format(sqliteTimestampLayout)
+	row := tx.QueryRowContext(
+		ctx,
+		`SELECT deletion_id, json_extract(payload,'$.name')
+		   FROM deletion_tombstones
+		  WHERE entity_kind = 'project' AND project_id = ?1
+		    AND (?2 IS NULL OR workspace_id = ?2)
+		    AND deleted_at >= ?3
+		  ORDER BY deleted_at DESC
+		  LIMIT 1`,
+		id.String(), s.db.workspaceArg(), retentionCutoff,
+	)
+	if err := row.Scan(&deletionID, &payloadName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", gtd.ErrNotFound
+		}
+		return "", "", errWrap("RestoreProject find group", err)
+	}
+	return deletionID, payloadName, nil
+}
+
+// clearMissingRestoredGoal drops a restored project's goal_id when that goal is
+// gone: the tombstone may name a goal deleted since. [F1224-157]
+func (s *GTDStore) clearMissingRestoredGoal(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE projects SET goal_id = NULL
+		  WHERE id = ?1 AND goal_id IS NOT NULL
+		    AND NOT EXISTS (SELECT 1 FROM goals g
+		                     WHERE g.id = projects.goal_id AND (?2 IS NULL OR g.workspace_id = ?2))`,
+		id.String(), s.db.workspaceArg(),
+	); err != nil {
+		return errWrap("RestoreProject clear missing goal", err)
+	}
+	return nil
+}
+
 // RestoreProject is the SQLite twin of gtd.Store.RestoreProject — see that
 // method's doc comment for the full design rationale (design 4, decisions
 // 3cc5350f/17a1086b, F191-11). The tombstone group is found by its most
@@ -1434,28 +1532,9 @@ func (s *GTDStore) RestoreProject(ctx context.Context, id uuid.UUID, actor strin
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// [SEC-PR191-01] deleted_at >= retentionCutoff enforces the 30-day
-	// restore window at the lookup itself, not just via the scheduled
-	// pruner (which doesn't run on every process — stdio transport wires
-	// none at all).
-	retentionCutoff := time.Now().UTC().Add(-gtd.DeletionTombstoneRetention).Format(sqliteTimestampLayout)
-	var deletionID, payloadName string
-	row := tx.QueryRowContext(
-		ctx,
-		`SELECT deletion_id, json_extract(payload,'$.name')
-		   FROM deletion_tombstones
-		  WHERE entity_kind = 'project' AND project_id = ?1
-		    AND (?2 IS NULL OR workspace_id = ?2)
-		    AND deleted_at >= ?3
-		  ORDER BY deleted_at DESC
-		  LIMIT 1`,
-		id.String(), s.db.workspaceArg(), retentionCutoff,
-	)
-	if err := row.Scan(&deletionID, &payloadName); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, 0, gtd.ErrNotFound
-		}
-		return nil, 0, errWrap("RestoreProject find group", err)
+	deletionID, payloadName, err := s.restorableProjectGroup(ctx, tx, id)
+	if err != nil {
+		return nil, 0, err
 	}
 
 	// Precheck: an id or name collision is rejected before anything is
@@ -1483,6 +1562,9 @@ func (s *GTDStore) RestoreProject(ctx context.Context, id uuid.UUID, actor strin
 	}
 
 	if err := clearInvalidRestoredRepoNameSQLite(ctx, tx, id); err != nil {
+		return nil, 0, err
+	}
+	if err := s.clearMissingRestoredGoal(ctx, tx, id); err != nil {
 		return nil, 0, err
 	}
 
@@ -1681,6 +1763,55 @@ func (s *GTDStore) goalByID(ctx context.Context, id uuid.UUID) (*db.Goal, error)
 		return nil, errWrap("goalByID", err)
 	}
 	return &g, nil
+}
+
+// GetGoalByID returns one goal of this workspace, whatever its status, or
+// gtd.ErrNotFound.
+func (s *GTDStore) GetGoalByID(ctx context.Context, id uuid.UUID) (*db.Goal, error) {
+	return s.goalByID(ctx, id)
+}
+
+// DeleteGoal is the SQLite twin of gtd.Store.DeleteGoal [F1224-153]. The DELETE
+// itself carries the no-project condition [F1224-154]. Every statement runs on
+// tx: the pool holds one connection, so reading through s.db.conn here would
+// block forever.
+func (s *GTDStore) DeleteGoal(ctx context.Context, id uuid.UUID, actor string) error {
+	tx, err := s.db.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return errWrap("DeleteGoal begin", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM goals
+		  WHERE id = ?1 AND (?2 IS NULL OR workspace_id = ?2)
+		    AND NOT EXISTS (SELECT 1 FROM projects WHERE goal_id = ?1)`,
+		id.String(), s.db.workspaceArg())
+	if err != nil {
+		return errWrap("DeleteGoal", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return errWrap("DeleteGoal rows affected", err)
+	}
+	if affected == 0 {
+		var exists bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM goals WHERE id = ?1 AND (?2 IS NULL OR workspace_id = ?2))`,
+			id.String(), s.db.workspaceArg()).Scan(&exists); err != nil {
+			return errWrap("DeleteGoal reread", err)
+		}
+		if exists {
+			return gtd.ErrGoalHasProjects
+		}
+		return gtd.ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO activity_log (id, workspace_id, actor, action, notes) VALUES (?1, ?2, ?3, ?4, ?5)`,
+		uuid.New().String(), s.db.workspaceArg(), actor, "goal_deleted", "goal_id="+id.String()); err != nil {
+		return errWrap("DeleteGoal audit", err)
+	}
+	return errWrap("DeleteGoal commit", tx.Commit())
 }
 
 // UpdateTaskStatus sets the status of a task.
@@ -2118,6 +2249,30 @@ func mergeTaskPRFields(existing *db.Task, p gtd.UpdateTaskParams, m *mergedTaskF
 	}
 }
 
+const updateTaskSQL = `UPDATE tasks
+	SET title       = ?2,
+	    description = ?3,
+	    priority    = ?4,
+	    importance  = ?5,
+	    assignee    = ?6,
+	    due_date    = ?7,
+	    context     = ?8,
+	    status      = ?9,
+	    kind        = ?10,
+	    branch_name = ?11,
+	    pr_url      = ?12,
+	    commit_shas = CASE WHEN ?13 IS NOT NULL THEN json_insert(COALESCE(commit_shas, '[]'), '$[#]', ?13) ELSE commit_shas END,
+	    area        = COALESCE(?16, area),
+	    project_id  = CASE WHEN ?17 = 1 THEN ?18 ELSE project_id END,
+	    completed_at = CASE WHEN ?9 = 'completed'
+	        THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?14 END)
+	        ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
+	    updated_at  = ?14
+	WHERE id = ?1
+	  AND (?15 IS NULL OR workspace_id = ?15)
+	  AND (?17 <> 1 OR ?18 IS NULL OR EXISTS (
+	      SELECT 1 FROM projects WHERE id = ?18 AND (?15 IS NULL OR workspace_id = ?15)))` // [F1224-176][F1224-177]
+
 // UpdateTask performs a partial update of a task by ID. nil fields in p are
 // preserved from the existing row; no field is cleared by being nil. Several
 // *string fields, such as Description, Assignee, Context, BranchName and PRUrl,
@@ -2179,27 +2334,6 @@ func (s *GTDStore) UpdateTask(ctx context.Context, id uuid.UUID, p gtd.UpdateTas
 	// see mergeTaskPRFields' doc comment for why. ?13 is nil (SQL NULL) when
 	// the caller didn't pass AppendCommitSHA, in which case the CASE leaves
 	// commit_shas untouched entirely.
-	const q = `UPDATE tasks
-		SET title       = ?2,
-		    description = ?3,
-		    priority    = ?4,
-		    importance  = ?5,
-		    assignee    = ?6,
-		    due_date    = ?7,
-		    context     = ?8,
-		    status      = ?9,
-		    kind        = ?10,
-		    branch_name = ?11,
-		    pr_url      = ?12,
-		    commit_shas = CASE WHEN ?13 IS NOT NULL THEN json_insert(COALESCE(commit_shas, '[]'), '$[#]', ?13) ELSE commit_shas END,
-		    area        = COALESCE(?16, area),
-		    project_id  = CASE WHEN ?17 = 1 THEN ?18 ELSE project_id END,
-		    completed_at = CASE WHEN ?9 = 'completed'
-		        THEN (CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN completed_at ELSE ?14 END)
-		        ELSE NULL END, -- [F1203-76][F1203-77][F1203-78]
-		    updated_at  = ?14
-		WHERE id = ?1
-		  AND (?15 IS NULL OR workspace_id = ?15)`
 	// ?16 is SQL NULL unless this call sets area, so COALESCE keeps the stored
 	// value — see gtd.UpdateTaskParams.Area for why this is done in SQL.
 	// [F1011-13] ?17 is the integer 1 when this call sets or clears project_id and
@@ -2211,7 +2345,7 @@ func (s *GTDStore) UpdateTask(ctx context.Context, id uuid.UUID, p gtd.UpdateTas
 	}
 	now := nowRFC3339()
 	res, err := s.db.conn.ExecContext(
-		ctx, q,
+		ctx, updateTaskSQL,
 		id.String(), m.title, m.desc, m.priority, m.importance, m.assignee, m.dueDate, m.taskCtx, m.status, m.kind,
 		m.branchName, m.prURL, m.appendCommitSHA,
 		now, s.db.workspaceArg(), areaArg,
@@ -2222,7 +2356,14 @@ func (s *GTDStore) UpdateTask(ctx context.Context, id uuid.UUID, p gtd.UpdateTas
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
-		return nil, gtd.ErrNotFound
+		if p.Project == nil || p.Project.ID == nil {
+			return nil, gtd.ErrNotFound
+		}
+		// [F1224-177] 0 rows is either the task or the target project gone.
+		if _, err := s.taskByID(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, gtd.ErrProjectNotFound
 	}
 	return s.taskByID(ctx, id)
 }
@@ -2314,7 +2455,9 @@ func (s *GTDStore) UpdateProject(ctx context.Context, id uuid.UUID, p gtd.Update
 			SET title = ?2, description = ?3, area = ?4, priority = ?5, status = ?6,
 			    goal_id = ?7, repo_name = ?8, updated_at = ?9
 			WHERE id = ?1
-			  AND (?10 IS NULL OR workspace_id = ?10)`
+			  AND (?10 IS NULL OR workspace_id = ?10)
+			  AND (?7 IS NULL OR goal_id IS ?7 OR EXISTS (
+			      SELECT 1 FROM goals g WHERE g.id = ?7 AND (?10 IS NULL OR g.workspace_id = ?10)))`
 		res, err = s.db.conn.ExecContext(
 			ctx, q,
 			id.String(),
@@ -2332,7 +2475,9 @@ func (s *GTDStore) UpdateProject(ctx context.Context, id uuid.UUID, p gtd.Update
 		const q = `UPDATE projects
 			SET title = ?2, description = ?3, area = ?4, priority = ?5, status = ?6, goal_id = ?7, updated_at = ?8
 			WHERE id = ?1
-			  AND (?9 IS NULL OR workspace_id = ?9)`
+			  AND (?9 IS NULL OR workspace_id = ?9)
+			  AND (?7 IS NULL OR goal_id IS ?7 OR EXISTS (
+			      SELECT 1 FROM goals g WHERE g.id = ?7 AND (?9 IS NULL OR g.workspace_id = ?9)))`
 		res, err = s.db.conn.ExecContext(
 			ctx, q,
 			id.String(),
@@ -2351,7 +2496,15 @@ func (s *GTDStore) UpdateProject(ctx context.Context, id uuid.UUID, p gtd.Update
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
-		return nil, gtd.ErrNotFound
+		// [F1224-155] With a goal in the request and the project still
+		// readable, the goal is what failed.
+		if p.GoalID == nil {
+			return nil, gtd.ErrNotFound
+		}
+		if _, err := s.projectByID(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, gtd.ErrGoalNotFound
 	}
 	return s.projectByID(ctx, id)
 }
@@ -2626,10 +2779,9 @@ type sqliteDeleteProjectAdapter struct {
 }
 
 // sqliteProjectTaskIDs is the SQLite twin of the Postgres projectTaskIDs.
-// It names the set of tasks about to be deleted: LockTaskRows and the step-1
-// preview (TaskIDsByProjectAllStatuses) read with it, and every task-level
-// cleanup filters on it so the cleanups and the DELETE can never select
-// different sets.
+// It names the set of tasks about to be deleted. [F1224-101]
+// LockTaskRows and the step-1 preview (TaskIDsByProjectAllStatuses) read with it, and the task-level cleanups filter on it.
+// SnapshotProjectAndTasks and DeleteTaskRows repeat the same predicate inline.
 const sqliteProjectTaskIDs = `SELECT id FROM tasks WHERE project_id = ?1 AND (?2 IS NULL OR workspace_id = ?2)`
 
 // sqliteRandomUUIDExpr fabricates a random v4 UUID string, evaluated once per
@@ -2720,9 +2872,10 @@ func (a *sqliteDeleteProjectAdapter) WorkspacePrecheck(ctx context.Context) (boo
 
 // LockTaskRows only reads the ids: SQLite needs no row lock here, because the
 // delete transaction holds the store's single connection (SetMaxOpenConns(1)
-// in Open), so no other write in this process can run until it ends. The
-// cleanups and the snapshot keep filtering on sqliteProjectTaskIDs, which
-// therefore selects this same set. [PR #200 SE-R2-01]
+// in Open), so no other write in this process can run until it ends.
+// The cleanups filter on sqliteProjectTaskIDs;
+// SnapshotProjectAndTasks and DeleteTaskRows repeat the same predicate inline,
+// so they stay in step only while the text is kept identical. [PR #200 SE-R2-01] [F1224-101]
 func (a *sqliteDeleteProjectAdapter) LockTaskRows(ctx context.Context) ([]uuid.UUID, error) {
 	rows, err := a.tx.QueryContext(ctx, sqliteProjectTaskIDs, a.id.String(), a.s.db.workspaceArg())
 	if err != nil {

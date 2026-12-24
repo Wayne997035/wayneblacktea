@@ -468,12 +468,13 @@ func runTaskDoubleAccept(t *testing.T, be taskBackend) {
 }
 
 // runTaskPayloadRejected: every payload the decoder refuses is a 400 with the
-// decoder's text, no row, and the proposal stays pending. The title caps are in
-// BYTES (501 ASCII bytes and 167 CJK characters = 501 bytes both exceed 500).
+// decoder's text, no row, and the proposal stays pending. The title cap counts
+// runes (501 ASCII characters and 501 CJK characters both exceed 500).
+// [F1224-124]
 func runTaskPayloadRejected(t *testing.T, be taskBackend) {
 	t.Setenv("WBT_STRICT_VAGUENESS", taskStrictOff)
 	title501 := strings.Repeat("a", 501)
-	titleCJK501 := strings.Repeat("決", 167)
+	titleCJK501 := strings.Repeat("決", 501)
 	withTitle := func(title string) func(string) []byte {
 		return func(description string) []byte { return taskPayloadJSON(t, title, description, "") }
 	}
@@ -489,7 +490,7 @@ func runTaskPayloadRejected(t *testing.T, be taskBackend) {
 			wantMsg: taskMissingTitleText,
 		},
 		{name: "title 501 ASCII bytes", payload: withTitle(title501), title: title501, wantMsg: taskTitleCapText},
-		{name: "title 167 CJK chars (501 bytes)", payload: withTitle(titleCJK501), title: titleCJK501, wantMsg: taskTitleCapText},
+		{name: "title 501 CJK chars", payload: withTitle(titleCJK501), title: titleCJK501, wantMsg: taskTitleCapText},
 		{name: "payload is a JSON array", payload: func(string) []byte { return []byte(`[]`) }, wantMsg: taskDecodeFailedText},
 	}
 	// Raw non-JSON bytes (`{bad json`) cannot be stored for a TypeTask on EITHER
@@ -517,15 +518,19 @@ func runTaskPayloadRejected(t *testing.T, be taskBackend) {
 }
 
 // runTaskCapBoundaries is the negative control of runTaskPayloadRejected: the
-// 400 is cap-driven, not blanket. A title of exactly 500 bytes, and one of 498
-// bytes made of multi-byte characters, are accepted.
+// 400 is cap-driven, not blanket. A title of exactly 500 ASCII characters, one
+// of 166 multi-byte characters and one of 500 multi-byte characters are
+// accepted. [F1224-124]
 func runTaskCapBoundaries(t *testing.T, be taskBackend) {
 	t.Setenv("WBT_STRICT_VAGUENESS", taskStrictOff)
 	cjk498 := strings.Repeat("決", 166)
 	be.trackTitle(t, cjk498)
+	cjk500 := strings.Repeat("決", 500)
+	be.trackTitle(t, cjk500)
 	cases := []struct{ name, title string }{
 		{"title exactly 500 bytes", be.titleOfBytes(t, "cap", 500)},
 		{"title 166 CJK chars (498 bytes)", cjk498},
+		{"title 500 CJK chars", cjk500},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

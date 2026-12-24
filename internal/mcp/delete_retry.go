@@ -1,15 +1,11 @@
 package mcp
 
 import (
-	"errors"
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 )
-
-// deadlockSQLState is PostgreSQL's deadlock_detected.
-const deadlockSQLState = "40P01"
 
 // deleteDeadlockRetries is how many times a confirmed delete is run again after PostgreSQL picked it as a
 // deadlock victim; the first call is not counted, so a delete is attempted at most 1+3 times.
@@ -32,16 +28,11 @@ const deleteDeadlockBackoff = 50 * time.Millisecond
 // error is matched through the %w chain: the Store wraps what the database returned with the step that failed.
 func retryDeadlockVictim[T any](op string, call func() (T, error)) (T, error) {
 	v, err := call()
-	for attempt := 1; attempt <= deleteDeadlockRetries && isDeadlockVictim(err); attempt++ {
+	// [F1224-121] gtd.IsDeadlockVictim is shared with the PG lock probes.
+	for attempt := 1; attempt <= deleteDeadlockRetries && gtd.IsDeadlockVictim(err); attempt++ {
 		slog.Warn("delete: deadlock victim, retrying", "op", op, "attempt", attempt)
 		time.Sleep(time.Duration(attempt) * deleteDeadlockBackoff)
 		v, err = call()
 	}
 	return v, err
-}
-
-// isDeadlockVictim reports whether err, or an error it wraps, is a PostgreSQL error with SQLSTATE 40P01.
-func isDeadlockVictim(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == deadlockSQLState
 }

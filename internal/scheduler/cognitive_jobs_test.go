@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -281,43 +282,6 @@ func TestWeeklyGoalReview_PayloadShape(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Test: Job 3 — decision_outcome_review (nil pool and nil cognitive deps)
-// ---------------------------------------------------------------------------
-
-// TestDecisionOutcomeReview_SkipsNilCognitiveDeps verifies that
-// runDecisionOutcomeReview skips gracefully when cognitiveDeps is nil.
-func TestDecisionOutcomeReview_SkipsNilCognitiveDeps(t *testing.T) {
-	if testPgPool == nil {
-		t.Skip("requires testPgPool")
-	}
-	sc := &Scheduler{
-		disciplinePool: testPgPool,
-		cognitiveDeps:  nil,
-	}
-	// Must not panic.
-	sc.runDecisionOutcomeReview()
-}
-
-// TestDecisionOutcomeReview_SkipsNilPool verifies that runDecisionOutcomeReview
-// exits gracefully when disciplinePool is nil (SQLite dev path).
-func TestDecisionOutcomeReview_SkipsNilPool(t *testing.T) {
-	propStore := &stubProposalStore{}
-	wsID := uuid.New()
-	sc := &Scheduler{
-		disciplinePool: nil,
-		cognitiveDeps: &cognitiveDeps{
-			proposal:    propStore,
-			workspaceID: &wsID,
-		},
-	}
-	// Must not panic and must not create any proposals.
-	sc.runDecisionOutcomeReview()
-	if len(propStore.created) != 0 {
-		t.Errorf("expected 0 proposals when pool is nil, got %d", len(propStore.created))
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Test: Job 4 — knowledge_to_skill_candidate (nil pool skip)
 // ---------------------------------------------------------------------------
 
@@ -427,12 +391,13 @@ func TestBehaviorRuleCandidate_SkipsEmptySummary(t *testing.T) {
 // Test: WithCognitiveDeps job registration (P3.0b — daily_reflection retired)
 // ---------------------------------------------------------------------------
 
-// TestWithCognitiveDeps_DoesNotRegisterDailyReflection verifies that a fresh
-// scheduler's cognitive job registration contains exactly the six surviving
-// jobs (weekly_goal_review, stuck_task_detection, decision_outcome_review,
-// knowledge_to_skill_candidate, proposal_cleanup, behavior_rule_candidate)
-// and does NOT register the retired cognitive-daily-reflection job.
-func TestWithCognitiveDeps_DoesNotRegisterDailyReflection(t *testing.T) {
+// TestWithCognitiveDeps_RegistersExactlyFiveJobs [F1224-237] verifies that a
+// fresh scheduler registers exactly the five cognitive jobs: the
+// decision-outcome-review job (the source of the daily "Record outcome for
+// decision" proposals) and the retired daily-reflection job do not exist.
+// The comparison is a sorted slice, not a set, so a missing, extra or
+// twice-registered name all fail.
+func TestWithCognitiveDeps_RegistersExactlyFiveJobs(t *testing.T) {
 	store := &stubLearningStore{}
 	sc, err := New(store, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
@@ -445,29 +410,25 @@ func TestWithCognitiveDeps_DoesNotRegisterDailyReflection(t *testing.T) {
 		t.Fatalf("WithCognitiveDeps() error: %v", err)
 	}
 
-	wantNames := map[string]bool{
-		"cognitive-weekly-goal-review":           false,
-		"cognitive-stuck-task-detection":         false,
-		"cognitive-decision-outcome-review":      false,
-		"cognitive-knowledge-to-skill-candidate": false,
-		"cognitive-proposal-cleanup":             false,
-		"cognitive-behavior-rule-candidate":      false,
+	want := []string{
+		"cognitive-weekly-goal-review",
+		"cognitive-stuck-task-detection",
+		"cognitive-knowledge-to-skill-candidate",
+		"cognitive-proposal-cleanup",
+		"cognitive-behavior-rule-candidate",
 	}
 
+	var got []string
 	for _, j := range sc.s.Jobs() {
-		name := j.Name()
-		if name == "cognitive-daily-reflection" {
-			t.Error("retired cognitive-daily-reflection job is still registered")
-		}
-		if _, tracked := wantNames[name]; tracked {
-			wantNames[name] = true
+		if strings.HasPrefix(j.Name(), "cognitive-") {
+			got = append(got, j.Name())
 		}
 	}
 
-	for name, found := range wantNames {
-		if !found {
-			t.Errorf("expected cognitive job %q to be registered, but it was not found", name)
-		}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("registered cognitive jobs = %q, want exactly %q", got, want)
 	}
 }
 

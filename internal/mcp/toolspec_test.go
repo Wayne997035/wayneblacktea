@@ -316,6 +316,49 @@ func TestValidate_OptionalFieldAbsent_NoError(t *testing.T) {
 	}
 }
 
+// [F1224-132] A number outside the target field's width is refused.
+func TestDecodeIntField_OutOfRange(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		key string
+		v   float64
+	}{
+		{"count", 1e20},
+		{"count", -1e20},
+		{"count", 9.3e18},
+		{"count", 2147483648},
+		{"count", -2147483649},
+		{"importance", 32768},
+		{"importance", -32769},
+	} {
+		var out decodeTestArgs
+		r := decodeToolArgs(map[string]any{c.key: c.v}, &out)
+		if r == nil {
+			t.Errorf("%s=%v: accepted (count=%d importance=%d)", c.key, c.v, out.Count, out.Importance)
+			continue
+		}
+		if text := resultText(r); !strings.HasPrefix(text, c.key+" is out of range") {
+			t.Errorf("%s=%v: text = %q", c.key, c.v, text)
+		}
+	}
+	for _, c := range []struct {
+		count      float64
+		importance float64
+	}{
+		{2147483647, 32767},
+		{-2147483648, -32768},
+	} {
+		var out decodeTestArgs
+		if r := decodeToolArgs(map[string]any{"count": c.count, "importance": c.importance}, &out); r != nil {
+			t.Errorf("boundary %v/%v refused: %s", c.count, c.importance, resultText(r))
+			continue
+		}
+		if float64(out.Count) != c.count || float64(out.Importance) != c.importance {
+			t.Errorf("decoded %d/%d, want %v/%v", out.Count, out.Importance, c.count, c.importance)
+		}
+	}
+}
+
 // ---- decodeToolArgs() tests ----
 
 type decodeTestArgs struct {

@@ -16,8 +16,10 @@ import (
 // the SQLite ProposalStore is a separate Create
 // implementation (internal/storage/sqlite/proposal.go), not a wrapper
 // around the Postgres one, so it needs its own test proving the guard is
-// actually wired here too, not just on the Postgres side. Uses a real
-// SQLite database (":memory:"), not a mock, per §6.5's SQLite exception.
+// actually wired here too, not just on the Postgres side. Uses a real SQLite
+// database (":memory:"), not a mock. The limit is proposal.MaxPayloadBytes
+// (internal/proposal/store.go), exported so both backends enforce one value.
+// [F1224-106]
 //
 // Sizes are expressed relative to proposal.MaxPayloadBytes (not hardcoded
 // KB literals) so a future cap change — like [F983-01]'s 128 KB -> 2 MiB

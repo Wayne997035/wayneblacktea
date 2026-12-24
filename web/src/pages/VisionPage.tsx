@@ -1,21 +1,16 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../utils/locale'
 import { useVision, useCreateVision, useUpdateVision } from '../hooks/useVision'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 import type { VisionItemSummary, VisionStatus } from '../types/api'
 
 // --- Status configuration ---
+// [F1224-162] Every visible string and aria-label on this page comes from vision.*.
 
 const STATUS_TABS: VisionStatus[] = ['open', 'discussing', 'maturing', 'promoted', 'dismissed']
-
-const STATUS_LABELS: Record<VisionStatus, string> = {
-  open:       'Open',
-  discussing: 'Discussing',
-  maturing:   'Maturing',
-  promoted:   'Promoted',
-  dismissed:  'Dismissed',
-}
 
 const STATUS_STYLE: Record<VisionStatus, { bg: string; text: string }> = {
   open:       { bg: 'var(--color-status-active-bg)',    text: 'var(--color-status-active-text)' },
@@ -32,13 +27,14 @@ interface StatusBadgeProps {
 }
 
 function VisionStatusBadge({ status }: StatusBadgeProps) {
+  const { t } = useTranslation()
   const { bg, text } = STATUS_STYLE[status]
   return (
     <span
       className="px-2 py-0.5 rounded-full font-mono whitespace-nowrap uppercase"
       style={{ background: bg, color: text, fontSize: '10px' }}
     >
-      {STATUS_LABELS[status]}
+      {t(`vision.status.${status}`)}
     </span>
   )
 }
@@ -48,6 +44,7 @@ interface VisionCardProps {
 }
 
 function VisionCard({ item }: VisionCardProps) {
+  const { t } = useTranslation()
   const { mutate: update, isPending } = useUpdateVision()
 
   function handleStatusChange(e: React.ChangeEvent<HTMLSelectElement>) {
@@ -65,7 +62,7 @@ function VisionCard({ item }: VisionCardProps) {
       <div className="flex items-start justify-between gap-3 mb-2">
         <VisionStatusBadge status={item.status} />
         <span className="text-caption shrink-0" style={{ color: 'var(--color-text-muted)' }}>
-          {new Date(item.created_at).toLocaleDateString(undefined, {
+          {new Date(item.created_at).toLocaleDateString(uiLocale(), {
             month: 'short',
             day: 'numeric',
           })}
@@ -93,7 +90,7 @@ function VisionCard({ item }: VisionCardProps) {
 
       {item.parent_initiative && (
         <p className="text-caption mb-2" style={{ color: 'var(--color-text-muted)' }}>
-          Initiative: {item.parent_initiative}
+          {t('vision.initiative', { name: item.parent_initiative })}
         </p>
       )}
 
@@ -103,7 +100,7 @@ function VisionCard({ item }: VisionCardProps) {
           className="text-caption shrink-0"
           style={{ color: 'var(--color-text-muted)' }}
         >
-          Status:
+          {t('vision.statusFieldLabel')}
         </label>
         <select
           id={`status-${item.id}`}
@@ -118,11 +115,11 @@ function VisionCard({ item }: VisionCardProps) {
             cursor: isPending ? 'not-allowed' : 'pointer',
             opacity: isPending ? 0.6 : 1,
           }}
-          aria-label={`Change status for ${item.title}`}
+          aria-label={t('vision.changeStatusAria', { title: item.title })}
         >
           {STATUS_TABS.map((s) => (
             <option key={s} value={s}>
-              {STATUS_LABELS[s]}
+              {t(`vision.status.${s}`)}
             </option>
           ))}
         </select>
@@ -138,10 +135,11 @@ interface CreateVisionFormProps {
 }
 
 function CreateVisionForm({ onClose }: CreateVisionFormProps) {
+  const { t } = useTranslation()
   const [title, setTitle] = useState('')
   const [whyBlocked, setWhyBlocked] = useState('')
-  const [titleError, setTitleError] = useState('')
-  const [whyError, setWhyError] = useState('')
+  const [titleError, setTitleError] = useState(false)
+  const [whyError, setWhyError] = useState(false)
   const { mutate: create, isPending } = useCreateVision()
 
   function handleSubmit(e: React.FormEvent) {
@@ -149,17 +147,17 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
     let valid = true
 
     if (!title.trim()) {
-      setTitleError('Title is required')
+      setTitleError(true)
       valid = false
     } else {
-      setTitleError('')
+      setTitleError(false)
     }
 
     if (!whyBlocked.trim()) {
-      setWhyError('Why blocked is required')
+      setWhyError(true)
       valid = false
     } else {
-      setWhyError('')
+      setWhyError(false)
     }
 
     if (!valid) return
@@ -183,14 +181,14 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
       style={{ background: 'var(--color-overlay-50)' }}
       role="dialog"
       aria-modal="true"
-      aria-label="Create vision item"
+      aria-label={t('vision.form.dialogLabel')}
     >
       <div
         className="rounded-lg p-6 w-full max-w-md"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
         <h2 className="text-page-title mb-4" style={{ color: 'var(--color-text-primary)' }}>
-          New Vision Item
+          {t('vision.form.heading')}
         </h2>
 
         <form onSubmit={handleSubmit} noValidate>
@@ -200,7 +198,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               className="block text-body-sm mb-1"
               style={{ color: 'var(--color-text-primary)' }}
             >
-              Title <span aria-hidden="true" style={{ color: 'var(--color-error)' }}>*</span>
+              {t('vision.form.titleLabel')} <span aria-hidden="true" style={{ color: 'var(--color-error)' }}>*</span>
             </label>
             <input
               id="vision-title"
@@ -216,7 +214,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
             />
             {titleError && (
               <p id="vision-title-error" className="text-caption mt-1" style={{ color: 'var(--color-error)' }} role="alert">
-                {titleError}
+                {t('vision.form.titleRequired')}
               </p>
             )}
           </div>
@@ -227,7 +225,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               className="block text-body-sm mb-1"
               style={{ color: 'var(--color-text-primary)' }}
             >
-              Why Blocked <span aria-hidden="true" style={{ color: 'var(--color-error)' }}>*</span>
+              {t('vision.form.whyLabel')} <span aria-hidden="true" style={{ color: 'var(--color-error)' }}>*</span>
             </label>
             <textarea
               id="vision-why-blocked"
@@ -240,11 +238,11 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               maxLength={2000}
               className="w-full rounded-md px-3 py-2 text-body resize-none"
               style={inputStyle}
-              placeholder="What is currently preventing this from being actionable?"
+              placeholder={t('vision.form.whyPlaceholder')}
             />
             {whyError && (
               <p id="vision-why-error" className="text-caption mt-1" style={{ color: 'var(--color-error)' }} role="alert">
-                {whyError}
+                {t('vision.form.whyRequired')}
               </p>
             )}
           </div>
@@ -261,7 +259,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
                 cursor: 'pointer',
               }}
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
@@ -275,7 +273,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
                 opacity: isPending ? 0.6 : 1,
               }}
             >
-              {isPending ? 'Creating…' : 'Create'}
+              {isPending ? t('vision.form.creating') : t('vision.form.create')}
             </button>
           </div>
         </form>
@@ -290,12 +288,8 @@ type StatusFilter = VisionStatus | 'all'
 
 const FILTER_TABS: StatusFilter[] = ['all', ...STATUS_TABS]
 
-const FILTER_LABELS: Record<StatusFilter, string> = {
-  all: 'All',
-  ...STATUS_LABELS,
-}
-
 export function VisionPage() {
+  const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<StatusFilter>('all')
   const [showCreate, setShowCreate] = useState(false)
 
@@ -307,7 +301,7 @@ export function VisionPage() {
     <div className="p-6 max-w-[900px] mx-auto">
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
-          Vision
+          {t('vision.title')}
         </h1>
         <button
           type="button"
@@ -319,17 +313,17 @@ export function VisionPage() {
             border: 'none',
             cursor: 'pointer',
           }}
-          aria-label="Create new vision item"
+          aria-label={t('vision.newAria')}
         >
           <Plus size={14} aria-hidden="true" />
-          New Vision
+          {t('vision.new')}
         </button>
       </div>
 
       {/* Status tabs */}
       <div
         role="tablist"
-        aria-label="Vision status filter"
+        aria-label={t('vision.filterLabel')}
         className="flex flex-wrap gap-1 mb-6 p-1 rounded-lg"
         style={{
           background: 'var(--color-bg-card)',
@@ -354,7 +348,7 @@ export function VisionPage() {
               cursor: 'pointer',
             }}
           >
-            {FILTER_LABELS[tab]}
+            {tab === 'all' ? t('vision.tabs.all') : t(`vision.status.${tab}`)}
           </button>
         ))}
       </div>
@@ -369,7 +363,7 @@ export function VisionPage() {
           }}
           role="alert"
         >
-          Failed to load vision items.
+          {t('vision.loadFailed')}
         </div>
       )}
 

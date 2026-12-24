@@ -412,7 +412,11 @@ func (s *Server) handleSearchSkills(ctx context.Context, req mcp.CallToolRequest
 	// [GTD b0c90957] Server-side clamp, not just the schema max: mcp.Max is a
 	// hint a client can ignore, and this handler is the one place the value
 	// reaches SQL.
-	limit := skill.ClampListLimit(int(numberArg(args, "limit")))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := skill.ClampListLimit(int(rawLimit))
 
 	f := skill.SearchFilter{
 		Query: query,
@@ -523,7 +527,11 @@ func (s *Server) handleListRelevantSkills(ctx context.Context, req mcp.CallToolR
 	args := req.GetArguments()
 	query := stringArg(args, "query")
 
-	limit := skill.ClampListLimit(int(numberArg(args, "limit"))) // [GTD b0c90957]
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := skill.ClampListLimit(int(rawLimit)) // [GTD b0c90957]
 
 	var wsStr *string
 	if wsID := s.workspaceUUID(); wsID != nil {

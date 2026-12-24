@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import en from './en.json'
+import zhTW from './zh-TW.json'
 
 // [F1214-05] <html lang> follows the interface language: on load (the
 // language read back from localStorage) and after every switch, so screen
@@ -25,5 +27,21 @@ describe('i18n <html lang>', () => {
 
     await i18n.changeLanguage('zh-TW')
     expect(document.documentElement.lang).toBe('zh-TW')
+  })
+})
+
+// [F1224-169] Both languages offer the same keys. `_one` keys are English-only
+// plural forms (Chinese has no singular form), so they are not compared.
+function keysOf(node: object, prefix = ''): string[] {
+  return Object.entries(node).flatMap(([k, v]) =>
+    typeof v === 'object' && v !== null ? keysOf(v, `${prefix}${k}.`) : [`${prefix}${k}`],
+  )
+}
+
+describe('i18n resources', () => {
+  // [F1224-169]
+  it('en and zh-TW have the same keys', () => {
+    const comparable = (node: object) => keysOf(node).filter((k) => !k.endsWith('_one')).sort()
+    expect(comparable(zhTW)).toEqual(comparable(en))
   })
 })

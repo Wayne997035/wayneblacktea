@@ -92,35 +92,10 @@ COPY --from=frontend /web/dist ./cmd/server/web/dist
 # Railway removes the previous deployment only once a new one reaches Active,
 # so a failed build leaves the current version serving.
 # [F1130-02] The -X symbol paths below must carry the go.mod module path; TestLdflagsXPaths_MatchModulePath fails when they drift.
+# [F1224-200] The derivation and the guards live in build/build-identity.sh; it
+# must be sourced by this same RUN, ahead of go build.
 RUN set -eu; \
-    VERSION_VAL="${WBT_VERSION}"; \
-    COMMIT_VAL="${WBT_COMMIT}"; \
-    DATE_VAL="${WBT_BUILD_DATE}"; \
-    if [ "${COMMIT_VAL}" = "none" ] && [ -n "${RAILWAY_GIT_COMMIT_SHA}" ]; then \
-        case "${RAILWAY_GIT_COMMIT_SHA}" in \
-            *[!0-9a-fA-F]*) echo "refusing: RAILWAY_GIT_COMMIT_SHA is not a hex sha" >&2; exit 1 ;; \
-        esac; \
-        COMMIT_VAL="${RAILWAY_GIT_COMMIT_SHA}"; \
-        if [ "${DATE_VAL}" = "unknown" ]; then \
-            DATE_VAL="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
-        fi; \
-    fi; \
-    if [ -z "${VERSION_VAL}" ]; then echo "refusing: WBT_VERSION is empty" >&2; exit 1; fi; \
-    case "${VERSION_VAL}" in \
-        *[!A-Za-z0-9._+-]*) echo "refusing: WBT_VERSION has characters outside [A-Za-z0-9._+-]" >&2; exit 1 ;; \
-    esac; \
-    if [ -z "${COMMIT_VAL}" ]; then echo "refusing: WBT_COMMIT is empty" >&2; exit 1; fi; \
-    if [ "${COMMIT_VAL}" != "none" ]; then \
-        case "${COMMIT_VAL}" in \
-            *[!0-9a-fA-F]*) echo "refusing: WBT_COMMIT is neither none nor a hex sha" >&2; exit 1 ;; \
-        esac; \
-    fi; \
-    if [ -z "${DATE_VAL}" ]; then echo "refusing: WBT_BUILD_DATE is empty" >&2; exit 1; fi; \
-    if [ "${DATE_VAL}" != "unknown" ]; then \
-        case "${DATE_VAL}" in \
-            *[!0-9TZ:.-]*) echo "refusing: WBT_BUILD_DATE is neither unknown nor a timestamp" >&2; exit 1 ;; \
-        esac; \
-    fi; \
+    . ./build/build-identity.sh; \
     echo "build identity: version=${VERSION_VAL} commit=${COMMIT_VAL} date=${DATE_VAL}"; \
     CGO_ENABLED=0 go build -ldflags "-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Version=${VERSION_VAL} \
     -X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Commit=${COMMIT_VAL} \

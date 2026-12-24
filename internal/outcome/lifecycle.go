@@ -100,10 +100,11 @@ const (
 )
 
 // RecordExecutionResult is the single convergence point for the outcome-
-// mutating call sites that record a *result for an entity* — record_outcome
-// and finish_work's autoCreateOutcomeOnFailure (internal/mcp/tools_outcome.go,
-// tools_worksession.go). complete_task's seedDraftOutcome does NOT go through
-// this function: it only ever wants a fresh result="unknown" placeholder and
+// mutating call sites that record a *result for an entity* — record_outcome,
+// complete_task called with a result, finish_work's autoCreateOutcomeOnFailure
+// (internal/mcp/tools_outcome.go, tools_gtd.go, tools_worksession.go) and the
+// merged-PR reconcile (merged.go). complete_task without a result goes to
+// seedDraftOutcome and does NOT use this function: it only ever wants a fresh result="unknown" placeholder and
 // uses the dedicated atomic StoreIface.SeedDraft instead (see its doc
 // comment for why the two have different atomicity requirements).
 //

@@ -335,9 +335,13 @@ func (s *DecisionStore) decisionByID(ctx context.Context, id uuid.UUID) (*db.Dec
 // (db.go's SetMaxOpenConns(1)) and the accept transaction is holding it, so
 // the s.db.conn read decisionByID does would deadlock — same constraint
 // KnowledgeStore.getByIDTx documents.
+//
+// The read is workspace-scoped like the other tx read-backs: a store opened
+// with a workspace sees only that workspace's rows. [F1224-105]
 func (s *DecisionStore) decisionByIDTx(ctx context.Context, tx *sql.Tx, id uuid.UUID) (*db.Decision, error) {
-	const q = `SELECT ` + decisionsSelectCols + ` FROM decisions WHERE id = ?1 LIMIT 1`
-	d, err := scanDecision(tx.QueryRowContext(ctx, q, id.String()).Scan)
+	const q = `SELECT ` + decisionsSelectCols + ` FROM decisions
+		WHERE id = ?1 AND (?2 IS NULL OR workspace_id = ?2) LIMIT 1`
+	d, err := scanDecision(tx.QueryRowContext(ctx, q, id.String(), s.db.workspaceArg()).Scan)
 	if err != nil {
 		return nil, errWrap("decisionByIDTx", err)
 	}

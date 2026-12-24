@@ -682,6 +682,11 @@ func (s *Store) AddEvidence(ctx context.Context, ev Evidence) (*Evidence, error)
 	if s.workspaceID != nil {
 		ws = s.workspaceID
 	}
+	// An unconfigured store stamps the zero UUID, not NULL, unless the caller
+	// supplied a WorkspaceID. Same as the SQLite backend. [F1224-107]
+	if ws == nil {
+		ws = &uuid.Nil
+	}
 
 	var excerptArg any
 	if ev.OutputExcerpt != nil {
@@ -707,11 +712,11 @@ func (s *Store) AddEvidence(ctx context.Context, ev Evidence) (*Evidence, error)
 // the store's configured workspace (wbt-2.0 P2 review F5 — mirrors GetByID's
 // workspace predicate; defence in depth alongside the caller-side GetByID
 // gate that handleGetWorkSessionTrace already performs before calling this).
-// AddEvidence (called only from within Finish, after Finish's own
-// workspace-scoped UPDATE has matched a row) always stamps workspace_id with
-// this same resolved value, so the predicate here never excludes rows
-// written through the normal Finish path. Ordered by created_at ASC. Returns
-// an empty (non-nil) slice when no rows exist.
+// A configured store matches its workspace exactly and never sees
+// NULL-workspace rows. An unconfigured store matches the zero UUID (what
+// AddEvidence stamps) and also NULL, so rows written without a workspace stay
+// readable. Ordered by created_at ASC. Returns an empty (non-nil) slice when
+// no rows exist. [F1224-107]
 func (s *Store) GetEvidence(ctx context.Context, sessionID uuid.UUID) ([]Evidence, error) {
 	var ws uuid.UUID
 	if s.workspaceID != nil {
@@ -719,10 +724,11 @@ func (s *Store) GetEvidence(ctx context.Context, sessionID uuid.UUID) ([]Evidenc
 	}
 
 	const q = `SELECT ` + evidenceSelectReturning + `
-		FROM work_session_evidence WHERE workspace_id = $1 AND session_id = $2
+		FROM work_session_evidence
+		WHERE (workspace_id = $1 OR ($4 AND workspace_id IS NULL)) AND session_id = $2
 		ORDER BY created_at ASC LIMIT $3`
 
-	rows, err := s.pool.Query(ctx, q, ws, sessionID, MaxEvidenceListLimit)
+	rows, err := s.pool.Query(ctx, q, ws, sessionID, MaxEvidenceListLimit, s.workspaceID == nil)
 	if err != nil {
 		return nil, fmt.Errorf("worksession.GetEvidence: %w", err)
 	}

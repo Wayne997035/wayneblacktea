@@ -109,8 +109,8 @@ func TestMigration000085_ProposalDedupIndexExists(t *testing.T) {
 // PLAN proof (D10 ambiguity resolution, SQLite twin of
 // internal/storage.TestMigration000085_ProposalDedupIndexUsedByQuery) that
 // idx_pending_proposals_type_proposer_source is not just present but
-// actually usable for the dedup predicate shape
-// DecisionsPendingOutcomeReview's NOT EXISTS subquery filters on: type,
+// actually usable for the source plus source_entity_id dedup query shape
+// (still used by the stuck-task and knowledge-to-skill jobs): type,
 // proposed_by, AND the json_extract(payload, '$.source_entity_id')
 // expression — all three MUST appear in the index seek condition, not
 // pushed to a residual scan filter.
@@ -131,9 +131,9 @@ func TestMigration000085_ProposalDedupIndexUsedByQuery(t *testing.T) {
 		t.Fatalf("seed pending_proposals row: %v", err)
 	}
 
-	// Isolated single-table form of DecisionsPendingOutcomeReview's dedup
-	// NOT EXISTS predicate (internal/storage/sqlite/cognitive_jobs.go): same
-	// three equality/expression conditions, with the correlated d.id
+	// Isolated single-table form of the source plus source_entity_id dedup
+	// query shape (still used by the stuck-task and knowledge-to-skill jobs):
+	// same three equality/expression conditions, with the correlated id
 	// replaced by a bound parameter so the plan can be inspected directly.
 	rows, err := conn.QueryContext(
 		ctx, `EXPLAIN QUERY PLAN

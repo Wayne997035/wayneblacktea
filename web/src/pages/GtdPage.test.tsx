@@ -36,6 +36,7 @@ vi.mock('../hooks/useTasks', () => ({
   useAllTasks: (status?: string) => useAllTasksMock(status),
   useTasksByProject: (projectId: string, status?: string) => useTasksByProjectMock(projectId, status),
   useCompleteTask: (projectId?: string) => useCompleteTaskMock(projectId),
+  useDeleteTask: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 
 const goal: Goal = {

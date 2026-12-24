@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
@@ -201,7 +202,7 @@ func TestListKnowledge_ClipsContentKeepsRowsInEnvelope(t *testing.T) {
 		if n := utf8.RuneCountInString(it.Content); n > 801 {
 			t.Errorf("row %d content is %d runes, want <= 801", i, n)
 		}
-		if !strings.HasSuffix(it.Content, clipMarker) {
+		if !strings.HasSuffix(it.Content, safetext.ClipMarker) {
 			t.Errorf("row %d content has no visible clip marker", i)
 		}
 	}
@@ -301,7 +302,7 @@ func TestF1207_04_SearchKnowledgeClipsContentKeepsRows(t *testing.T) {
 		if n > 801 {
 			t.Errorf("row %d content is %d runes, want <= 801 (800 + 1 clip marker)", i, n)
 		}
-		if !strings.HasSuffix(o.Content, clipMarker) {
+		if !strings.HasSuffix(o.Content, safetext.ClipMarker) {
 			t.Errorf("row %d content has no visible clip marker", i)
 		}
 	}
@@ -340,7 +341,7 @@ func TestF1207_04_SearchKnowledgeIncludeAtomsClipsItems(t *testing.T) {
 		if n > 801 {
 			t.Errorf("item %d content is %d runes, want <= 801 (800 + 1 clip marker)", i, n)
 		}
-		if !strings.HasSuffix(o.Content, clipMarker) {
+		if !strings.HasSuffix(o.Content, safetext.ClipMarker) {
 			t.Errorf("item %d content has no visible clip marker", i)
 		}
 	}
