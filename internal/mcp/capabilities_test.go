@@ -13,13 +13,12 @@ import (
 )
 
 // TestServerCapabilityRegistry_MatchesKnownSet is the drift guard the A3/G2
-// task asked for: if a new optional capability setter (With*) is added to
-// *Server without anyone updating this test, it fails immediately — forcing
-// the author to also wire the new capability into WireOptionalCapabilities
-// so the two MCP transports (HTTP cmd/server, stdio internal/mcprunner)
-// cannot silently drift apart again the way stdio drifted before this PR
-// (missing WithDecisionDrafter / WithCompletionCandidates /
-// WithMergedPRsStore).
+// task asked for: it only catches a change in the set of With* setters on
+// *Server, prompting the author to also wire a new capability into
+// WireOptionalCapabilities so the two MCP transports (HTTP cmd/server, stdio
+// internal/mcprunner) do not drift apart. It does not check the wiring itself;
+// TestWireOptionalCapabilities_ReportMatchesServerFields
+// (capabilities_wiring_test.go) does that.
 //
 // This is deliberately reflection-driven against the real *Server type
 // rather than a hand-maintained list checked by inspection — it catches
