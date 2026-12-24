@@ -12,6 +12,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
@@ -293,6 +294,9 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 			// directly (used to live only in mcpProtocolAppendix).
 			mcp.WithString("task_id", mcp.Description("Task UUID (accepts an 8+ char unique prefix)"), mcp.Required()),
 			mcp.WithString("artifact", mcp.Description("Link or note for the output (PR URL or commit SHA auto-detected)")),
+			// [F1224-141] [F1224-143] the enum rejects bad values at the seam,
+			// before the task is completed.
+			mcp.WithString("result", mcp.Description("Real outcome; omit if unknown"), mcp.Enum("success", "failure", "partial")),
 		), seam(s, "complete_task", s.handleCompleteTask),
 		uuidArgs("task_id"),
 	)
@@ -1460,9 +1464,36 @@ func (s *Server) handleCompleteTask(ctx context.Context, args CompleteTaskArgs) 
 		}
 	}
 
-	s.seedDraftOutcome(ctx, args.TaskID)
+	// [F1224-142] unknown result keeps the draft; [F1224-141] a given one is
+	// written as the real outcome instead.
+	if args.Result == "" {
+		s.seedDraftOutcome(ctx, args.TaskID)
+	} else {
+		s.recordTaskResult(ctx, args.TaskID, args.Result)
+	}
 
 	return jsonText(ackTask(wrapUntrustedTask(task))) // U13 Phase B (tools_gtd.go:958)
+}
+
+// recordTaskResult best-effort writes the caller-supplied result for a task
+// that has just been completed. It follows RecordExecutionResult's rules, so an
+// open draft is finalized and a different earlier result is superseded.
+// Failures are logged only: the task is already completed. [F1224-144]
+// [F1224-149]
+func (s *Server) recordTaskResult(ctx context.Context, taskID uuid.UUID, result string) {
+	if s.outcome == nil {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcome.MergedWriteTimeout)
+	defer cancel()
+	if _, _, _, err := outcome.RecordExecutionResult(writeCtx, s.outcome, outcome.CreateOutcomeParams{
+		WorkspaceID: s.workspaceUUID(),
+		EntityType:  "task",
+		EntityID:    taskID,
+		Result:      result,
+	}); err != nil {
+		slog.Warn("complete_task: recording outcome failed (non-fatal)", "task_id", taskID, "err", err)
+	}
 }
 
 // seedDraftOutcome best-effort records a result:"unknown" outcome for a

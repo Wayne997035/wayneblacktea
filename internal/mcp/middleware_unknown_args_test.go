@@ -18,14 +18,14 @@ import (
 // arguments: <sorted,joined>` ([SEC-194-01]; the unknown half is %q-quoted,
 // the valid half is not — valid argument names come from the server's own
 // registered schema, never from caller input). complete_task declares
-// exactly {artifact, task_id} (tools_gtd.go), sorted alphabetically.
+// exactly {artifact, result, task_id} (tools_gtd.go), sorted alphabetically.
 //
 // Asserted with an EXACT match below, not strings.Contains: "artifact_url"
 // itself contains the substring "artifact", so a Contains(text, "artifact")
 // check passes trivially the moment Contains(text, "artifact_url") already
 // passed — it never actually verifies the valid-arguments half of the
 // message is present.
-const wantCompleteTaskUnknownArgText = `unknown argument(s): "artifact_url"; valid arguments: artifact, task_id`
+const wantCompleteTaskUnknownArgText = `unknown argument(s): "artifact_url"; valid arguments: artifact, result, task_id`
 
 // unknownArgsRPCResult issues a real tools/call over ms.HandleMessage (same
 // JSON-RPC entry point every transport uses) and returns the tool-level

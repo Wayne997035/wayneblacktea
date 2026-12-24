@@ -19,6 +19,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
@@ -467,6 +468,13 @@ func (s *Server) handleReconcileMergedPRsConfirm(
 	if err != nil {
 		return storeErrorResult("batch complete", err), nil
 	}
+
+	// [F1224-145] [F1224-149] appliedIDs, not rec.matches: a task the guard
+	// skipped was not closed by this call and gets no outcome. The ctx is
+	// detached because the closing has already happened.
+	outcomeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcome.MergedWriteTimeout)
+	outcome.RecordMergedTasks(outcomeCtx, s.outcome, s.workspaceUUID(), appliedIDs)
+	cancel()
 
 	// Round-3 Finding 2: only write a completion_candidates 'auto_applied'
 	// audit row for a match that appliedIDs confirms was GENUINELY applied
