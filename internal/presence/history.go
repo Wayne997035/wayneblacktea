@@ -26,12 +26,17 @@ type historyEntry struct {
 	selected int // 1-based index into versions
 
 	note string
+
+	// restored marks a turn rebuilt from a stored summary; pinned is its
+	// proposal sentence. Such a turn cannot be re-answered. [F1224-427]
+	restored bool
+	pinned   string
 }
 
 func (e historyEntry) isTurn() bool { return e.turnID != uuid.Nil }
 
 func (e historyEntry) hasProposal() bool {
-	return slices.ContainsFunc(e.versions, func(v answerVersion) bool { return v.proposal })
+	return e.pinned != "" || slices.ContainsFunc(e.versions, func(v answerVersion) bool { return v.proposal })
 }
 
 // flattenHistory is the conversation as a model reads it: each question with
@@ -48,12 +53,21 @@ func flattenHistory(entries []historyEntry) []runtime.ChatMessage {
 			say("assistant", e.note)
 			continue
 		}
-		say("user", e.question)
-		say("assistant", e.versions[e.selected-1].text)
+		// A restored turn may have no question or answer text left; an empty
+		// message is not sent.
+		if !e.restored || e.question != "" {
+			say("user", e.question)
+		}
+		if answer := e.versions[e.selected-1].text; !e.restored || answer != "" {
+			say("assistant", answer)
+		}
 		for i, v := range e.versions {
 			if v.proposal && i != e.selected-1 {
 				say("assistant", v.text)
 			}
+		}
+		if e.pinned != "" {
+			say("assistant", e.pinned)
 		}
 	}
 	if n := len(out); n > runtime.MaxHistoryMessages {
@@ -100,7 +114,7 @@ func (s *Session) turnIndexLocked(id uuid.UUID) int {
 // at or after it (asking again could propose the same thing twice). [F1224-352]
 func (s *Session) retryIndexLocked(id uuid.UUID) (int, bool) {
 	at := s.turnIndexLocked(id)
-	if at < 0 || len(s.history[at].versions) != 1 {
+	if at < 0 || s.history[at].restored || len(s.history[at].versions) != 1 {
 		return 0, false
 	}
 	newer := 0
