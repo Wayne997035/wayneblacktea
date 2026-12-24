@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,7 +19,13 @@ import (
 // attentionBodyLimit caps the POST body; a key and a mode fit many times over.
 const attentionBodyLimit = 1024
 
-const codeRequestTooLarge = "request_too_large"
+// attentionStoreTimeout bounds each store call of the three routes.
+const attentionStoreTimeout = 5 * time.Second
+
+const (
+	codeRequestTooLarge      = "request_too_large"
+	codeAttentionUnavailable = "attention_unavailable"
+)
 
 // AttentionHandler serves /api/attention/mutes: what the user has dismissed on
 // the reminder line. [F1224-480]
@@ -37,9 +45,11 @@ func NewAttentionHandler(store today.MuteStore, now func() time.Time) *Attention
 // List returns the mutes still in force, in the store's order. [F1224-480]
 func (h *AttentionHandler) List(c echo.Context) error {
 	now := h.now()
-	mutes, err := h.store.ListMutes(c.Request().Context())
+	ctx, cancel := context.WithTimeout(c.Request().Context(), attentionStoreTimeout)
+	defer cancel()
+	mutes, err := h.store.ListMutes(ctx)
 	if err != nil {
-		return err
+		return attentionFailed(c, err)
 	}
 	mutes = slices.DeleteFunc(slices.Clone(mutes), func(m today.Mute) bool {
 		return m.Until != nil && !m.Until.After(now)
@@ -72,8 +82,10 @@ func (h *AttentionHandler) Put(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusBadRequest, errResp(codeInvalidRequest))
 	}
-	if err := h.store.PutMute(c.Request().Context(), in.Key, until, now); err != nil {
-		return err
+	ctx, cancel := context.WithTimeout(c.Request().Context(), attentionStoreTimeout)
+	defer cancel()
+	if err := h.store.PutMute(ctx, in.Key, until, now); err != nil {
+		return attentionFailed(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)
 }
@@ -86,10 +98,19 @@ func (h *AttentionHandler) Delete(c echo.Context) error {
 	if err != nil || !mutableKey(key, h.now()) {
 		return c.JSON(http.StatusBadRequest, errResp(codeInvalidRequest))
 	}
-	if err := h.store.DeleteMute(c.Request().Context(), key); err != nil {
-		return err
+	ctx, cancel := context.WithTimeout(c.Request().Context(), attentionStoreTimeout)
+	defer cancel()
+	if err := h.store.DeleteMute(ctx, key); err != nil {
+		return attentionFailed(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)
+}
+
+// attentionFailed logs the cause; the caller only learns it is unavailable.
+// [F1224-482]
+func attentionFailed(c echo.Context, err error) error {
+	slog.Warn("attention: store call failed", "error", err)
+	return c.JSON(http.StatusInternalServerError, errResp(codeAttentionUnavailable))
 }
 
 // mutableKey reports whether some mode accepts key: the key shapes are defined

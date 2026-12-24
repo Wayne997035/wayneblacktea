@@ -3,6 +3,7 @@ package handler_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -251,7 +252,9 @@ func (s noticeTaskSource) TasksFiltered(_ context.Context, f gtd.TaskFilter) ([]
 
 type noticeProposalSource []db.PendingProposal
 
-func (s noticeProposalSource) ListPending(context.Context) ([]db.PendingProposal, error) { return s, nil }
+func (s noticeProposalSource) ListPending(context.Context) ([]db.PendingProposal, error) {
+	return s, nil
+}
 
 type noticeClock map[string]time.Time
 
@@ -304,5 +307,29 @@ func TestAttentionHandler_AcceptsEveryGeneratedKeyShape(t *testing.T) {
 	}
 	if n := svc.Build(context.Background(), now).Notice; n != nil {
 		t.Errorf("notice = %+v, want none", n)
+	}
+}
+
+// [F1224-482] A failing store gives one constant answer, and every store call
+// has at most five seconds.
+func TestAttentionHandler_StoreFailure_ConstantError(t *testing.T) {
+	boom := errors.New("secret-dsn")
+	p := newAttentionProbe()
+	p.listErr, p.putErr, p.delErr = boom, boom, boom
+	for _, req := range []struct{ method, path, body string }{
+		{http.MethodGet, attentionPath, ""},
+		{http.MethodPost, attentionPath, muteBody(t, "setup:llm_down", "ack")},
+		{http.MethodDelete, deletePath("kind:due"), ""},
+	} {
+		rec := serveAttention(p, fixedClock(attentionNow), req.method, req.path, req.body)
+		wantBody(t, rec, http.StatusInternalServerError, `{"error":"attention_unavailable"}`)
+	}
+	if len(p.deadlines) != 3 {
+		t.Fatalf("store calls = %d, want 3", len(p.deadlines))
+	}
+	for i, left := range p.deadlines {
+		if left <= 0 || left > 5*time.Second {
+			t.Errorf("call %d: time left %v, want a deadline of at most 5s", i, left)
+		}
 	}
 }
