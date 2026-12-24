@@ -19,6 +19,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
@@ -468,6 +469,13 @@ func (s *Server) handleReconcileMergedPRsConfirm(
 		return storeErrorResult("batch complete", err), nil
 	}
 
+	// [F1224-145] [F1224-149] appliedIDs, not rec.matches: a task the guard
+	// skipped was not closed by this call and gets no outcome. The ctx is
+	// detached because the closing has already happened.
+	outcomeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcome.MergedWriteTimeout)
+	outcome.RecordMergedTasks(outcomeCtx, s.outcome, s.workspaceUUID(), appliedIDs)
+	cancel()
+
 	// Round-3 Finding 2: only write a completion_candidates 'auto_applied'
 	// audit row for a match that appliedIDs confirms was GENUINELY applied
 	// this call. Before this fix, the loop below ran unconditionally over
@@ -583,11 +591,6 @@ func reconcileMCPHasControlChars(s string) bool {
 	return false
 }
 
-// reconcileCandidateStore returns the server's completion candidate store
-// when the live store actually implements the full completioncandidate.Store
-// interface (PG or SQLite). Returns nil when the feature is disabled or when
-// the wired store is a narrowed fake (e.g. dashboard test stub) that doesn't
-// expose WriteAutoApplied.
 // reconcileRepoResolver builds the task → github_slug resolver for one
 // reconcile call ([F0925-31]). Any load failure degrades to "every repo
 // unknown", which only turns auto-closes into candidates.
@@ -635,6 +638,11 @@ func reconcileMCPWriteUnverifiedCandidates(ctx context.Context, store completion
 	return wrote
 }
 
+// reconcileCandidateStore returns the server's completion candidate store
+// when the live store actually implements the full completioncandidate.Store
+// interface (PG or SQLite). Returns nil when the feature is disabled or when
+// the wired store is a narrowed fake (e.g. dashboard test stub) that doesn't
+// expose WriteAutoApplied.
 func (s *Server) reconcileCandidateStore() completioncandidate.Store {
 	if s.completionCandidates == nil {
 		return nil

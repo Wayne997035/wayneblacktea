@@ -294,7 +294,7 @@ Updates one or more mutable fields of a task. All params except `task_id` are op
 
 ### `complete_task`
 
-`task_id` (UUID, or an 8+ char unique prefix of one) required. Optional `artifact` (PR URL / SHA). Not significant: a pure status update triggers no classifier or decision-draft LLM call.
+`task_id` (UUID, or an 8+ char unique prefix of one) required. Optional `artifact` (PR URL / SHA). Optional result (success/partial/failure): the task's real outcome, written to its outcome row; omit it when unknown and a result="unknown" draft is seeded instead. Not significant: a pure status update triggers no classifier or decision-draft LLM call.
 
 > "Call `complete_task` with task_id=TASK_UUID, artifact='https://github.com/.../pull/42'."
 
@@ -816,7 +816,7 @@ Search memory atoms by keyword across content, keywords, and tags. Returns atoms
 
 ### `reconcile_merged_prs`
 
-Accepts a Claude-supplied list of recently-merged PRs and matches them against pending/in_progress tasks by `pr_url` or `branch_name`. TWO-STEP: the first call (`confirm` absent/false) only PREVIEWS matches — returns `{matches, ambiguous, no_match, reconcile_token, expires_at}` — and does NOT complete any tasks. The second call MUST include `confirm=true` and the `reconcile_token` from the first call to actually apply the completions computed during preview; on the second call any resent `payload` is ignored entirely — only the exact match-set computed during preview is applied. Tokens expire after 60s. Idempotent: a preview for an already-applied batch shows those tasks in `no_match`. Ambiguous branch_name matches (>1 task on same branch) auto-apply the most-recent task; siblings are surfaced ONLY in this call's own `ambiguous` response field for manual resolution — they are NOT persisted as completion_candidates rows, so a client that needs to act on them later must capture this response.
+Accepts a Claude-supplied list of recently-merged PRs and matches them against pending/in_progress tasks by `pr_url` or `branch_name`. TWO-STEP: the first call (`confirm` absent/false) only PREVIEWS matches — returns `{matches, ambiguous, no_match, reconcile_token, expires_at}` — and does NOT complete any tasks. The second call MUST include `confirm=true` and the `reconcile_token` from the first call to actually apply the completions computed during preview; on the second call any resent `payload` is ignored entirely — only the exact match-set computed during preview is applied. Tokens expire after 60s. Idempotent: a preview for an already-applied batch shows those tasks in `no_match`. Ambiguous branch_name matches (>1 task on same branch) auto-apply the most-recent task; siblings are surfaced ONLY in this call's own `ambiguous` response field for manual resolution — they are NOT persisted as completion_candidates rows, so a client that needs to act on them later must capture this response. Every task it closes (this tool or POST /api/tasks/reconcile-merged-prs) gets a success outcome.
 
 | Arg | Required |
 |-----|----------|

@@ -113,6 +113,8 @@ type AddTaskArgs struct {
 type CompleteTaskArgs struct {
 	TaskID   uuid.UUID `mcp:"task_id"`
 	Artifact string    `mcp:"artifact"`
+	// Result is the real outcome of the task; "" means unknown. [F1224-141]
+	Result string `mcp:"result"`
 }
 
 // ListGoalsArgs — list_goals. [F170-05] Same Limit/Offset contract as
