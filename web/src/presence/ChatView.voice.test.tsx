@@ -269,4 +269,24 @@ describe('ChatView voice', () => {
     expect(sent()).toHaveLength(1)
     expect(screen.queryByText(en.voice.failed)).toBeNull()
   })
+
+  // [F1224-513]
+  it('keeps speech heard during a run', async () => {
+    await setup()
+    enter('今天進度')
+    expect(mic()).toBeEnabled()
+    await press()
+    expect(lamps()).toHaveLength(1)
+
+    await say('再加一件')
+    expect(sent()).toHaveLength(1)
+    expect(textbox().value).toBe('再加一件')
+    await say('還有這個')
+    expect(sent()).toHaveLength(1)
+    expect(textbox().value).toBe('再加一件\n還有這個')
+
+    await reply()
+    expect(screen.getByText('A1')).toBeInTheDocument()
+    expect(textbox().value).toBe('再加一件\n還有這個')
+  })
 })

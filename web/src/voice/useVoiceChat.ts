@@ -5,10 +5,12 @@ interface UseVoiceChatOptions {
   channelOpen: boolean
   /** The page's one way out for a message. False: nothing was sent. */
   sendText: (text: string) => boolean
+  /** Keeps what could not be sent. */
+  keepText: (text: string) => void
 }
 
 // Voice on the chat page: voice mode is simply "capture is listening".
-export function useVoiceChat({ channelOpen, sendText }: UseVoiceChatOptions) {
+export function useVoiceChat({ channelOpen, sendText, keepText }: UseVoiceChatOptions) {
   const { i18n } = useTranslation()
   const zh = i18n.language.startsWith('zh')
 
@@ -17,7 +19,8 @@ export function useVoiceChat({ channelOpen, sendText }: UseVoiceChatOptions) {
     channelOpen,
     // [F1224-512] what was said goes the same way as what was typed
     onText: (text) => {
-      sendText(text)
+      // [F1224-513] still waiting for an answer: the words are not thrown away
+      if (!sendText(text)) keepText(text)
     },
     onSpeechStart: () => {},
   })

@@ -265,7 +265,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   }
 
   // [F1224-510]
-  const voice = useVoiceChat({ channelOpen: status === 'open', sendText })
+  // [F1224-513] speech that could not be sent is added to the draft, never over it
+  const keepText = (text: string) => setDraft((prev) => (prev.trim() === '' ? text : `${prev}\n${text}`))
+  const voice = useVoiceChat({ channelOpen: status === 'open', sendText, keepText })
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
