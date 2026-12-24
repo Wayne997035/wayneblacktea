@@ -10,7 +10,7 @@ export class FakeWebSocket {
   closed = false
   onopen: (() => void) | null = null
   onmessage: ((ev: { data: string }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((ev: { code: number; reason: string }) => void) | null = null
   onerror: (() => void) | null = null
 
   constructor(public url: string) {
@@ -36,8 +36,8 @@ export class FakeWebSocket {
     this.onmessage?.({ data: typeof frame === 'string' ? frame : JSON.stringify(frame) })
   }
 
-  serverClose() {
+  serverClose(code = 1006, reason = '') {
     this.readyState = 3
-    this.onclose?.()
+    this.onclose?.({ code, reason })
   }
 }

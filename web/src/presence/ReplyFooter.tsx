@@ -16,6 +16,8 @@ interface ReplyFooterProps {
   selected: AnswerVersion
   total: number
   notice: ReanswerNotice | null
+  /** [F1224-416] Both version buttons off, while the channel is not open. */
+  switchDisabled?: boolean
   onRetry: () => void
   onSelect: (version: AnswerVersion) => void
 }
@@ -33,6 +35,7 @@ const buttonClass = 'rounded-md px-3 min-h-11 min-w-11 disabled:opacity-50'
 
 export function ReplyFooter(props: ReplyFooterProps) {
   const { model, offerRetry, retryDisabled, asking, selected, total, notice, onRetry, onSelect } = props
+  const { switchDisabled = false } = props
   const { t } = useTranslation()
 
   // [F1224-360] nothing to say (an old server): the bubble looks as before
@@ -53,7 +56,7 @@ export function ReplyFooter(props: ReplyFooterProps) {
             type="button"
             aria-label={t('presence.reanswer.previous')}
             onClick={() => onSelect(1)}
-            disabled={selected === 1}
+            disabled={switchDisabled || selected === 1}
             className={buttonClass}
             style={buttonStyle}
           >
@@ -66,7 +69,7 @@ export function ReplyFooter(props: ReplyFooterProps) {
             type="button"
             aria-label={t('presence.reanswer.next')}
             onClick={() => onSelect(2)}
-            disabled={selected === 2}
+            disabled={switchDisabled || selected === 2}
             className={buttonClass}
             style={buttonStyle}
           >

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { apiFetch } from '../lib/api'
-import type { AnswerVersion, ClientFrame } from '../types/presence'
+import { ApiError, apiFetch } from '../lib/api'
+import type { AnswerVersion, ClientFrame, SessionRequest, SessionResponse } from '../types/presence'
+import { readSessionPointer, removeSessionPointerIf, writeSessionPointer } from './sessionPointer'
 
-// [F1209-33] Control-channel client for /presence: creates a session over HTTP,
-// then opens the same-origin WebSocket. No auto-reconnect (that is slice 8c).
+// [F1209-33] Control-channel client for /presence: creates (or resumes) a session
+// over HTTP, then opens the same-origin WebSocket. A line that drops is
+// reconnected on its own, resuming the same conversation.
 
-export type ChannelStatus = 'connecting' | 'open' | 'degraded'
+export type ChannelStatus = 'connecting' | 'reconnecting' | 'open' | 'degraded'
 
-export type ServerFrameType = 'presence.state' | 'runtime.step' | 'runtime.result'
+export type ServerFrameType = 'presence.state' | 'runtime.step' | 'runtime.result' | 'context.updated'
 
 export interface ServerFrame {
   type: ServerFrameType
@@ -17,8 +19,15 @@ export interface ServerFrame {
 
 export type WebSocketCtor = new (url: string) => WebSocket
 
+/** Why the transcript on screen no longer belongs to the session. */
+export type ResetCause = 'not_restored' | 'taken_over' | 'requested'
+
 interface UseControlChannelOptions {
   onFrame: (frame: ServerFrame) => void
+  /** [F1224-416] The server is now on another conversation. */
+  onReset?: (cause: ResetCause) => void
+  /** [F1224-416] A socket closed under us: nothing in flight will finish. */
+  onDisconnect?: () => void
   /** Injectable for tests; defaults to the global WebSocket. */
   webSocketCtor?: WebSocketCtor
 }
@@ -31,11 +40,40 @@ interface ControlChannel {
   retry: (turnId: string) => boolean
   /** [F1224-362] Tells the server which version of a turn is on screen. Same return as send. */
   select: (turnId: string, version: AnswerVersion) => boolean
+  /** [F1224-417] Drops this conversation and opens a new one. Same return as send. */
+  startNew: () => boolean
 }
 
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? ''
 
-const KNOWN_TYPES: ReadonlySet<string> = new Set(['presence.state', 'runtime.step', 'runtime.result'])
+const KNOWN_TYPES: ReadonlySet<string> = new Set([
+  'presence.state',
+  'runtime.step',
+  'runtime.result',
+  'context.updated',
+])
+
+// [F1224-411] waits before reconnect attempts 1..5, and how long a line must
+// stay open before the count starts over (else a line that is closed right after
+// opening would be retried every second for ever).
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000]
+const STABLE_AFTER_MS = 10_000
+// [F1224-412] a 409 means the old line has not been torn down yet (or another tab
+// holds the conversation): ask again every second, this many times in all.
+const CONFLICT_LIMIT = 8
+const CONFLICT_DELAY_MS = 1000
+
+/** A v4 UUID from getRandomValues: randomUUID exists only in secure contexts. */
+function newClientId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
+}
+
+/** One per page load, in memory only: lets the server recognise this tab's own stale socket. */
+const CLIENT_ID = newClientId()
 
 /**
  * ws/wss URL for the control channel. A non-empty `base` (an absolute URL) supplies
@@ -63,14 +101,24 @@ function parseFrame(data: unknown): ServerFrame | null {
   return { type: obj.type as ServerFrameType, seq: obj.seq, payload }
 }
 
-export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelOptions): ControlChannel {
+export function useControlChannel({
+  onFrame,
+  onReset,
+  onDisconnect,
+  webSocketCtor,
+}: UseControlChannelOptions): ControlChannel {
   const [status, setStatus] = useState<ChannelStatus>('connecting')
   const socketRef = useRef<WebSocket | null>(null)
+  const startNewRef = useRef<() => boolean>(() => false)
   const onFrameRef = useRef(onFrame)
+  const onResetRef = useRef(onReset)
+  const onDisconnectRef = useRef(onDisconnect)
   const ctorRef = useRef(webSocketCtor)
 
   useEffect(() => {
     onFrameRef.current = onFrame
+    onResetRef.current = onReset
+    onDisconnectRef.current = onDisconnect
     ctorRef.current = webSocketCtor
   })
 
@@ -78,40 +126,154 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
     let disposed = false
     let lastSeq = 0
     let ws: WebSocket | null = null
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let stableTimer: ReturnType<typeof setTimeout> | undefined
+    let attempts = 0
+    // [F1224-413] read once per mount; reconnects use this memory copy only
+    let resumeId = readSessionPointer()
+    /** The session of the last successful POST; `lastSeq` counts its frames. */
+    let currentId: string | null = null
+    /** The session whose id has been stored, once per conversation. */
+    let storedId: string | null = null
+    let conflicts = 0
+    /** Set once the 409s ran out, until the new conversation has arrived. */
+    let takingOver = false
 
     const degrade = () => {
       if (!disposed) setStatus('degraded')
     }
 
-    apiFetch<{ id: string }>('/api/presence/sessions', { method: 'POST' })
-      .then(({ id }) => {
+    // [F1224-411] one attempt = POST plus socket; either one failing uses one up
+    const reconnect = () => {
+      if (attempts >= RETRY_DELAYS_MS.length) {
+        degrade()
+        return
+      }
+      setStatus('reconnecting')
+      retryTimer = setTimeout(connect, RETRY_DELAYS_MS[attempts++])
+    }
+
+    const openSocket = (id: string) => {
+      const Ctor: WebSocketCtor = ctorRef.current ?? WebSocket
+      const url = buildControlUrl(API_BASE, window.location.origin, window.location.protocol, id)
+      ws = new Ctor(`${url}?client_id=${CLIENT_ID}`)
+      socketRef.current = ws
+      ws.onopen = () => {
         if (disposed) return
-        const Ctor: WebSocketCtor = ctorRef.current ?? WebSocket
-        ws = new Ctor(buildControlUrl(API_BASE, window.location.origin, window.location.protocol, id))
-        socketRef.current = ws
-        ws.onopen = () => {
-          if (!disposed) setStatus('open')
+        setStatus('open')
+        stableTimer = setTimeout(() => {
+          attempts = 0
+        }, STABLE_AFTER_MS)
+      }
+      ws.onmessage = (ev: MessageEvent) => {
+        if (disposed) return
+        const frame = parseFrame(ev.data)
+        if (frame === null || frame.seq <= lastSeq) return
+        lastSeq = frame.seq
+        // [F1224-413] worth resuming only once a run has been accepted
+        if (frame.type === 'runtime.result' && frame.payload.status !== 'rejected' && storedId !== currentId) {
+          storedId = currentId
+          resumeId = currentId
+          if (currentId !== null) writeSessionPointer(currentId)
         }
-        ws.onmessage = (ev: MessageEvent) => {
-          if (disposed) return
-          const frame = parseFrame(ev.data)
-          if (frame === null || frame.seq <= lastSeq) return
-          lastSeq = frame.seq
-          onFrameRef.current(frame)
-        }
-        // [F1224-284] The server closes the socket when a sign-in is revoked. Ask
-        // once: a 401 makes apiFetch show the login page, anything else is
-        // ignored. Only onclose asks, so an error followed by a close asks once.
-        ws.onclose = () => {
+        onFrameRef.current(frame)
+      }
+      // No onerror: the browser always follows an error with a close, which decides.
+      // [F1224-410] the close reason decides between stopping and reconnecting
+      ws.onclose = (ev: CloseEvent) => {
+        if (disposed) return
+        clearTimeout(stableTimer)
+        onDisconnectRef.current?.()
+        if (ev.reason === 'session revoked') {
           degrade()
-          if (!disposed) apiFetch('/api/sessions').catch(() => {})
+          // [F1224-284] Ask once: a 401 makes apiFetch show the login page.
+          apiFetch('/api/sessions').catch(() => {})
+          return
         }
-        ws.onerror = degrade
-      })
-      .catch(degrade)
+        if (ev.reason === 'unsupported') {
+          degrade()
+          return
+        }
+        reconnect()
+      }
+    }
+
+    function connect(initial = false) {
+      const body: SessionRequest = { client_id: CLIENT_ID }
+      if (resumeId !== null) {
+        body.resume_id = resumeId
+        body.last_seq = lastSeq
+      }
+      const sent = body.resume_id
+      apiFetch<SessionResponse>('/api/presence/sessions', { method: 'POST', body: JSON.stringify(body) })
+        .then(({ id, resumed }) => {
+          if (disposed) return
+          conflicts = 0
+          // [F1224-413] another session numbers its frames from the start again
+          if (id !== currentId) lastSeq = 0
+          currentId = id
+          if (resumed === true) resumeId = id
+          else if (sent !== undefined) {
+            resumeId = null
+            // [F1224-414] unless another tab has stored its own id meanwhile
+            removeSessionPointerIf(sent)
+            onResetRef.current?.('not_restored')
+          }
+          if (takingOver) {
+            takingOver = false
+            onResetRef.current?.('taken_over')
+          }
+          openSocket(id)
+        })
+        .catch((err: unknown) => {
+          if (disposed) return
+          // [F1224-412] these retries do not use up the backoff. The stored id
+          // stays: the other tab is still using it.
+          if (err instanceof ApiError && err.status === 409 && sent !== undefined) {
+            if (++conflicts >= CONFLICT_LIMIT) {
+              resumeId = null
+              takingOver = true
+              conflicts = 0
+            }
+            setStatus('reconnecting')
+            retryTimer = setTimeout(connect, CONFLICT_DELAY_MS)
+            return
+          }
+          conflicts = 0
+          // 401: apiFetch has already shown the login page. A first load with
+          // nothing to resume keeps failing fast.
+          if ((err instanceof ApiError && err.status === 401) || (initial && sent === undefined)) degrade()
+          else reconnect()
+        })
+    }
+
+    // [F1224-417]
+    startNewRef.current = () => {
+      const old = ws
+      if (disposed || old === null || old.readyState !== 1) return false
+      const frame: ClientFrame = { type: 'user.new_conversation' }
+      old.send(JSON.stringify(frame))
+      // Detached before closing: a late frame or close from it must change nothing.
+      old.onopen = null
+      old.onmessage = null
+      old.onclose = null
+      old.close()
+      clearTimeout(stableTimer)
+      removeSessionPointerIf(currentId)
+      resumeId = null
+      currentId = null
+      setStatus('connecting')
+      onResetRef.current?.('requested')
+      connect()
+      return true
+    }
+
+    connect(true)
 
     return () => {
       disposed = true
+      clearTimeout(retryTimer)
+      clearTimeout(stableTimer)
       socketRef.current = null
       ws?.close()
     }
@@ -135,5 +297,7 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
     [post],
   )
 
-  return { status, send, retry, select }
+  const startNew = useCallback(() => startNewRef.current(), [])
+
+  return { status, send, retry, select, startNew }
 }

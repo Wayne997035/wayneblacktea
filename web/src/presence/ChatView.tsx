@@ -1,19 +1,21 @@
-import { useCallback, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
 import { TodayMeta, TodayPanel } from './TodayPanel'
 import { ApprovalCards } from './ApprovalCards'
 import { ReplyFooter } from './ReplyFooter'
+import { ConversationSummary } from './ConversationSummary'
 import type { ReanswerNotice } from './ReplyFooter'
 import type { AnswerVersion, RuntimeResultPayload } from '../types/presence'
 import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } from '../hooks/useApprovals'
 import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
-import type { ServerFrame, WebSocketCtor } from './useControlChannel'
+import type { ResetCause, ServerFrame, WebSocketCtor } from './useControlChannel'
 
 // [F1209-34] Presence chat page. TASTE-DEFERRED: layout/colors use existing theme vars.
-// Transcript lives in component state only: reloading starts a new conversation.
+// The transcript lives in component state. A reload or a dropped line resumes the
+// same conversation and shows the server's short summary of it.
 
 const MAX_TEXT_RUNES = 4000
 
@@ -39,7 +41,15 @@ interface Turn {
   notice: ReanswerNotice | null
 }
 
-type Entry = { id: number; role: 'user'; text: string } | { id: number; role: 'error'; code: string } | Turn
+interface Question {
+  id: number
+  role: 'user'
+  text: string
+  /** [F1224-416] the line dropped before an answer came */
+  unfinished?: boolean
+}
+
+type Entry = Question | { id: number; role: 'error'; code: string } | Turn
 
 type ResultPayload = Partial<Record<keyof RuntimeResultPayload, unknown>>
 
@@ -76,7 +86,14 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const [failed, setFailed] = useState(false)
   // [F1224-361] the turn being asked again, if any
   const [askingTurn, setAskingTurn] = useState<string | null>(null)
+  // [F1224-415] payload of the last context.updated: what a resumed conversation held
+  const [summary, setSummary] = useState<Record<string, unknown> | null>(null)
+  // [F1224-416]
+  const [restoreFailed, setRestoreFailed] = useState(false)
   const nextId = useRef(1)
+  /** Entry id of the question still waiting for its answer. */
+  const pendingRef = useRef<number | null>(null)
+  const hasContentRef = useRef(false)
   const runningRef = useRef(false)
   const refreshToday = useRefreshToday()
   const refreshApprovals = useRefreshApprovals()
@@ -89,6 +106,45 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     )
   }, [])
 
+  // Empties the transcript and everything that belonged to it. The draft stays.
+  const clearTranscript = useCallback(() => {
+    setEntries([])
+    setSummary(null)
+    setStep(null)
+    runningRef.current = false
+    setRunning(false)
+    setAskingTurn(null)
+    setFailed(false)
+    pendingRef.current = null
+  }, [])
+
+  useEffect(() => {
+    hasContentRef.current = entries.length > 0 || summary !== null
+  }, [entries, summary])
+
+  // [F1224-416] A first visit and an empty screen are told nothing about a takeover.
+  const onReset = useCallback(
+    (cause: ResetCause) => {
+      // [F1224-417] asking for a new conversation is not a failure to restore one
+      if (cause === 'requested') setRestoreFailed(false)
+      else if (cause === 'not_restored' || hasContentRef.current) setRestoreFailed(true)
+      clearTranscript()
+    },
+    [clearTranscript],
+  )
+
+  // [F1224-416] the question in flight stays, marked; a re-answer is just dropped
+  const onDisconnect = useCallback(() => {
+    const pending = pendingRef.current
+    pendingRef.current = null
+    runningRef.current = false
+    setRunning(false)
+    setStep(null)
+    setAskingTurn(null)
+    if (pending === null) return
+    setEntries((prev) => prev.map((e) => (e.id === pending && e.role === 'user' ? { ...e, unfinished: true } : e)))
+  }, [])
+
   const onFrame = useCallback((frame: ServerFrame) => {
     if (frame.type === 'presence.state') {
       if (typeof frame.payload.state === 'string') setServerState(frame.payload.state)
@@ -97,6 +153,14 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
     if (frame.type === 'runtime.step') {
       setStep(typeof frame.payload.turn === 'number' ? frame.payload.turn : 0)
+      return
+    }
+    // [F1224-415] the summary replaces the transcript, it is never appended
+    if (frame.type === 'context.updated') {
+      clearTranscript()
+      setSummary(frame.payload)
+      refreshToday()
+      void refreshApprovals()
       return
     }
     // runtime.result
@@ -112,6 +176,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // [F1224-361] a busy rejection means another run still holds the lock
     if (!(retried && status === 'rejected' && code === 'busy')) {
       runningRef.current = false
+      pendingRef.current = null
       setRunning(false)
       setStep(null)
     }
@@ -142,9 +207,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // failed / cancelled / rejected / anything else: localized line only, never payload text.
     setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '' }])
     if (status === 'failed') setFailed(true)
-  }, [refreshToday, refreshApprovals, patchTurn])
+  }, [refreshToday, refreshApprovals, patchTurn, clearTranscript])
 
-  const { status, send, retry, select } = useControlChannel({ onFrame, webSocketCtor })
+  const { status, send, retry, select, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
 
   // [F1224-361] the ref, not the redrawn button, is what stops a second click
   const askAgain = (turnId: string) => {
@@ -185,7 +250,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       setRunning(false)
       return
     }
-    setEntries((prev) => [...prev, { id: nextId.current++, role: 'user', text }])
+    const id = nextId.current++
+    pendingRef.current = id
+    setEntries((prev) => [...prev, { id, role: 'user', text }])
+    setRestoreFailed(false)
     setDraft('')
   }
 
@@ -205,7 +273,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         ? 'ERROR'
         : status === 'connecting'
           ? 'PREPARING'
-          : awaitingApproval
+          : status === 'reconnecting'
+            ? 'RECONNECTING'
+            : awaitingApproval
             ? 'WAITING_APPROVAL'
             : serverState
 
@@ -215,6 +285,16 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         <h1 className="text-xl font-semibold">{t('presence.title')}</h1>
         <div className="flex items-center justify-end gap-3 flex-wrap">
           <TodayMeta />
+          {/* [F1224-417] */}
+          <button
+            type="button"
+            onClick={() => startNew()}
+            disabled={status !== 'open'}
+            className="rounded-md px-3 min-h-11 text-sm disabled:opacity-50"
+            style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+          >
+            {t('presence.newConversation')}
+          </button>
           <CoreState state={coreState} />
         </div>
       </div>
@@ -231,6 +311,17 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           {t('presence.degraded')}
         </div>
       )}
+      {/* [F1224-416] */}
+      {status === 'reconnecting' && (
+        <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+          {t('presence.reconnecting')}
+        </p>
+      )}
+      {restoreFailed && (
+        <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+          {t('presence.resumeFailed')}
+        </p>
+      )}
 
       <div
         role="log"
@@ -238,6 +329,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         className="flex flex-col gap-3 min-h-64 rounded-md p-4"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
+        {summary !== null && <ConversationSummary payload={summary} />}
         {entries.map((entry, index) => {
           if (entry.role === 'error') {
             return (
@@ -248,33 +340,40 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           }
           const answer = entry.role === 'assistant' ? entry.versions[entry.selected - 1] : null
           return (
-            <div
-              key={entry.id}
-              data-role={entry.role}
-              className={`max-w-[80%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap break-words ${entry.role === 'user' ? 'self-end' : 'self-start'}`}
-              style={{
-                background: entry.role === 'user' ? 'var(--color-bg-hover)' : 'var(--color-bg-input)',
-                border: '1px solid var(--color-border)',
-              }}
-            >
-              <span className="sr-only">{entry.role === 'user' ? t('presence.you') : t('presence.assistant')}: </span>
-              {entry.role === 'user' ? entry.text : answer?.proposal ? t('approvals.chatProposed') : answer?.text}
-              {entry.role === 'assistant' && (
-                <ReplyFooter
-                  model={answer?.model ?? ''}
-                  offerRetry={
-                    entry.canReanswer && entry.turnId !== '' && entry.versions.length === 1 && index > lastProposal
-                  }
-                  retryDisabled={running || status !== 'open'}
-                  asking={status === 'open' && askingTurn === entry.turnId}
-                  selected={entry.selected}
-                  total={entry.versions.length}
-                  notice={entry.notice}
-                  onRetry={() => askAgain(entry.turnId)}
-                  onSelect={(version) => showVersion(entry.turnId, version)}
-                />
+            <Fragment key={entry.id}>
+              <div
+                data-role={entry.role}
+                className={`max-w-[80%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap break-words ${entry.role === 'user' ? 'self-end' : 'self-start'}`}
+                style={{
+                  background: entry.role === 'user' ? 'var(--color-bg-hover)' : 'var(--color-bg-input)',
+                  border: '1px solid var(--color-border)',
+                }}
+              >
+                <span className="sr-only">{entry.role === 'user' ? t('presence.you') : t('presence.assistant')}: </span>
+                {entry.role === 'user' ? entry.text : answer?.proposal ? t('approvals.chatProposed') : answer?.text}
+                {entry.role === 'assistant' && (
+                  <ReplyFooter
+                    model={answer?.model ?? ''}
+                    offerRetry={
+                      entry.canReanswer && entry.turnId !== '' && entry.versions.length === 1 && index > lastProposal
+                    }
+                    retryDisabled={running || status !== 'open'}
+                    asking={status === 'open' && askingTurn === entry.turnId}
+                    selected={entry.selected}
+                    total={entry.versions.length}
+                    notice={entry.notice}
+                    switchDisabled={status !== 'open'}
+                    onRetry={() => askAgain(entry.turnId)}
+                    onSelect={(version) => showVersion(entry.turnId, version)}
+                  />
+                )}
+              </div>
+              {entry.role === 'user' && entry.unfinished && (
+                <p className="self-end -mt-2 text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                  {t('presence.unfinished')}
+                </p>
               )}
-            </div>
+            </Fragment>
           )
         })}
         {running && step !== null && (

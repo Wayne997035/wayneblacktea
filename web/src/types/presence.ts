@@ -6,6 +6,7 @@
 export type AnswerVersion = 1 | 2
 
 export type ClientFrame =
+  | { type: 'user.new_conversation' }
   | { type: 'user.text'; payload: { text: string } }
   | { type: 'answer.retry'; payload: { turn_id: string } }
   | { type: 'answer.select'; payload: { turn_id: string; version: AnswerVersion } }
@@ -25,4 +26,19 @@ export interface RuntimeResultPayload {
   can_reanswer: boolean
   /** This result answers an `answer.retry`. */
   retry: boolean
+}
+
+// Reconnect and resume (GTD:357b8a7d). The server side is internal/presence.
+
+/** Body of `POST /api/presence/sessions`. No `resume_id` asks for a new conversation. */
+export interface SessionRequest {
+  client_id: string
+  resume_id?: string
+  last_seq?: number
+}
+
+export interface SessionResponse {
+  id: string
+  /** Absent on a server without resume support, which means false. */
+  resumed?: boolean
 }
