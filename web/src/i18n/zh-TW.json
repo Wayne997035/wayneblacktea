@@ -709,5 +709,31 @@
     "loadFailed": "讀取核准卡片失敗。",
     "retry": "重試",
     "chatProposed": "請看下方卡片,按同意後才會建立。一次只能提一張,要建多張請分次說。"
+  },
+  "persona": {
+    "title": "助理風格",
+    "directness": "直接程度",
+    "humor": "幽默",
+    "verbosityLabel": "回答長度",
+    "verbosity": {
+      "minimal": "精簡",
+      "adaptive": "自動",
+      "detailed": "詳細"
+    },
+    "initiative": "主動程度",
+    "challenge_level": "挑戰程度",
+    "contextModeLabel": "情境模式",
+    "contextMode": {
+      "incident": "事故",
+      "exploration": "探索",
+      "execution": "執行"
+    },
+    "incidentNote": "事故模式期間,幽默、直接程度與回答長度會暫時覆蓋,你存的值會保留。",
+    "fixedRules": "四條固定規則永遠生效,不能關閉:說實話、講明不確定之處、揭露風險、清楚說明能做什麼與做了什麼。",
+    "save": "儲存",
+    "saving": "儲存中…",
+    "saved": "已儲存",
+    "saveFailed": "儲存失敗,你改的內容還在。",
+    "loadFailed": "讀取風格設定失敗。"
   }
 }
