@@ -1246,3 +1246,116 @@ func TestRouterModelCaller_ToolFallback_PersonaRebuiltPerCall(t *testing.T) {
 		}
 	}
 }
+
+// A call that failed because its caller cancelled is booked apart, so calls a
+// provider may still charge for can be counted. [F1224-502]
+func TestRouterCaller_CancelledCallLedger(t *testing.T) {
+	cases := []struct {
+		name         string
+		ledgerCaller string
+		run          func(t *testing.T, c *RouterModelCaller, g *toolGen)
+		wantCallers  []string
+		wantTokens   int64
+	}{
+		{
+			name: "cancelled during the call", run: cancelledDuringCall,
+			wantCallers: []string{"runtime.conversation.cancelled"},
+		},
+		{
+			name: "cancelled re-answer", ledgerCaller: "runtime.reanswer", run: cancelledDuringCall,
+			wantCallers: []string{"runtime.reanswer.cancelled"},
+		},
+		{
+			name: "tool attempt timeout", run: toolAttemptTimedOut,
+			wantCallers: []string{"runtime.conversation", "runtime.conversation"},
+		},
+		{
+			name: "whole deadline exceeded", run: deadlineExceededDuringCall,
+			wantCallers: []string{"runtime.conversation"},
+		},
+		{
+			name: "answered although cancelled", run: answeredAfterCancel,
+			wantCallers: []string{"runtime.conversation"}, wantTokens: 10,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &toolGen{name: provClaude, tools: true, log: &callLog{}}
+			router, err := llm.NewRouter(llm.RouterConfig{
+				Candidates: []llm.GenerateClient{g}, Healthy: func(string) bool { return true },
+			})
+			if err != nil {
+				t.Fatalf("NewRouter: %v", err)
+			}
+			ledger := &fakeRecorder{}
+			c := NewRouterModelCaller(router, RouterCallerOptions{CostRecorder: ledger, LedgerCaller: tc.ledgerCaller})
+			tc.run(t, c, g)
+
+			var got []string
+			for _, r := range ledger.rows {
+				got = append(got, r.Caller)
+			}
+			if !reflect.DeepEqual(got, tc.wantCallers) {
+				t.Fatalf("callers = %q, want %q", got, tc.wantCallers)
+			}
+			if n := len(g.requests()); n != len(tc.wantCallers) {
+				t.Errorf("provider calls = %d, want %d", n, len(tc.wantCallers))
+			}
+			if in := ledger.rows[0].InputTokens; in != tc.wantTokens {
+				t.Errorf("input tokens = %d, want %d", in, tc.wantTokens)
+			}
+		})
+	}
+}
+
+func cancelledDuringCall(t *testing.T, c *RouterModelCaller, g *toolGen) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g.fn = func(ctx context.Context, _ int, _ llm.GenerateRequest) (llm.GenerateResult, error) {
+		cancel()
+		return llm.GenerateResult{}, ctx.Err()
+	}
+	if _, err := c.Generate(ctx, simpleReq("hi")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+// toolAttemptTimedOut times out the with-tools attempt only; the plain call
+// that follows fails for a reason of its own.
+func toolAttemptTimedOut(t *testing.T, c *RouterModelCaller, g *toolGen) {
+	t.Helper()
+	shortenToolTimeout(t)
+	g.fn = func(ctx context.Context, n int, req llm.GenerateRequest) (llm.GenerateResult, error) {
+		if n == 1 {
+			return blocksUntilDone(ctx, n, req)
+		}
+		return llm.GenerateResult{}, errBadRequest
+	}
+	if _, err := c.Generate(context.Background(), toolReq()); !errors.Is(err, errBadRequest) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func deadlineExceededDuringCall(t *testing.T, c *RouterModelCaller, g *toolGen) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	g.fn = blocksUntilDone
+	if _, err := c.Generate(ctx, simpleReq("hi")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want deadline exceeded", err)
+	}
+}
+
+func answeredAfterCancel(t *testing.T, c *RouterModelCaller, g *toolGen) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g.fn = func(context.Context, int, llm.GenerateRequest) (llm.GenerateResult, error) {
+		cancel()
+		return okResult("late", "m-late"), nil
+	}
+	if _, err := c.Generate(ctx, simpleReq("hi")); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+}

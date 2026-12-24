@@ -64,6 +64,11 @@ var toolAttemptTimeout = 10 * time.Second
 // [F1224-234]
 const costLedgerCaller = "runtime.conversation"
 
+// cancelledCallerSuffix marks the row of a call that failed because its caller
+// cancelled it: it books 0 tokens although the provider may charge for it.
+// [F1224-502]
+const cancelledCallerSuffix = ".cancelled"
+
 // defaultRouterCallerMaxTokens is the generation cap when none is configured.
 const defaultRouterCallerMaxTokens = 1024
 
@@ -256,7 +261,11 @@ func (c *RouterModelCaller) call(
 ) (llm.GenerateResult, error) {
 	gen.System = BuildSystemPrompt(chatSystemPrompt(gen.Tools, c.now()), persona, len(gen.Tools) > 0)
 	res, err := client.Generate(ctx, gen)
-	c.recordCost(ctx, client, res)
+	caller := c.ledgerCaller
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) { // [F1224-502]
+		caller += cancelledCallerSuffix
+	}
+	c.recordCost(ctx, client, res, caller)
 	if err != nil {
 		return res, fmt.Errorf("generate: %w", err)
 	}
@@ -265,7 +274,9 @@ func (c *RouterModelCaller) call(
 
 // recordCost writes the ledger row of one provider call: names and token counts
 // only, never prompt or answer text. [F1224-234]
-func (c *RouterModelCaller) recordCost(ctx context.Context, client llm.GenerateClient, res llm.GenerateResult) {
+func (c *RouterModelCaller) recordCost(
+	ctx context.Context, client llm.GenerateClient, res llm.GenerateResult, caller string,
+) {
 	if c.recorder == nil {
 		return
 	}
@@ -277,7 +288,7 @@ func (c *RouterModelCaller) recordCost(ctx context.Context, client llm.GenerateC
 		model = client.Name()
 	}
 	c.recorder.Record(ctx, c.workspaceID, aicost.RecordParams{
-		Caller:       c.ledgerCaller,
+		Caller:       caller,
 		Model:        model,
 		InputTokens:  int64(max(res.Usage.InputTokens, 0)),
 		OutputTokens: int64(max(res.Usage.OutputTokens, 0)),
