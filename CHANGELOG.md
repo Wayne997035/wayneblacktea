@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `add_vision_item` always returns `{"item": …, "warnings": […]}`; it used to return the bare item when there were no warnings.
 - MCP integer arguments with a fraction or outside the integer range are now refused with an error instead of being truncated.
 - `POST /api/projects` and `PATCH /api/projects/:id` answer 400 `goal not found` when `goal_id` names no goal. The MCP project tools refuse the same way.
-- Listing proposals without `type` returns every type, over HTTP and MCP; it used to return concepts only.
+- `GET /api/proposals` without `type` returns every type; it used to return concepts only.
 - `list_tasks` full rows no longer carry `checklist`; read it with `get_task`.
 
 ### Added — wbt-2.0 close-out
