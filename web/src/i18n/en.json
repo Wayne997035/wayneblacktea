@@ -1,4 +1,25 @@
 {
+  "auth": {
+    "unreachable": "Cannot reach the server.",
+    "wrongKey": "Invalid API key",
+    "tooMany": "Too many attempts, wait a moment",
+    "serverUnavailable": "The server is temporarily unreachable"
+  },
+  "devices": {
+    "title": "Signed-in devices",
+    "current": "This device",
+    "signedIn": "Signed in {{date}}",
+    "lastUsed": "Last used {{date}}",
+    "expires": "Expires {{date}}",
+    "revoke": "Sign out",
+    "revokeLabel": "Sign out {{device}}",
+    "confirmRevoke": "Sign out {{device}}?",
+    "signOutHere": "Sign out on this device",
+    "unknownDevice": "Unknown device",
+    "empty": "No signed-in devices",
+    "unavailable": "The device list is not available right now.",
+    "actionFailed": "That did not work. Please try again."
+  },
   "nav": {
     "dashboard": "Dashboard",
     "gtd": "GTD",

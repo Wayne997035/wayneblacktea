@@ -487,6 +487,16 @@ export const ALLOWED_MODELS = [
 
 export type AllowedModel = (typeof ALLOWED_MODELS)[number]
 
+/** One row of GET /api/sessions: a signed-in browser or client. */
+export interface WebSession {
+  id: string
+  user_agent: string
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+  current: boolean
+}
+
 /** Subset of GET /api/health/llm provider fields used by the dashboard banner. */
 export interface LLMProviderHealth {
   provider: string

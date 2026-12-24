@@ -45,7 +45,36 @@ describe('useControlChannel', () => {
     expect(result.current.send('hi')).toBe(false)
     await new Promise((r) => setTimeout(r, 30))
     expect(FakeWebSocket.instances).toHaveLength(1)
-    expect(apiFetch).toHaveBeenCalledTimes(1)
+    // one call to create the presence session, one sign-in check after the close
+    expect(apiFetch).toHaveBeenCalledTimes(2)
+  })
+
+  // [F1224-284]
+  it('checks the session once after an unexpected close', async () => {
+    const checks = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/sessions').length
+
+    const open = renderHook(() => useControlChannel({ onFrame: () => {}, webSocketCtor: ctor }))
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+    const ws = FakeWebSocket.instances[0]
+    act(() => ws.open())
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('503: down'))
+    act(() => {
+      ws.onerror?.()
+      ws.serverClose()
+    })
+    expect(checks()).toBe(1)
+    expect(open.result.current.status).toBe('degraded')
+    open.unmount()
+
+    FakeWebSocket.reset()
+    vi.mocked(apiFetch).mockClear()
+    const closed = renderHook(() => useControlChannel({ onFrame: () => {}, webSocketCtor: ctor }))
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+    const second = FakeWebSocket.instances[0]
+    act(() => second.open())
+    closed.unmount()
+    second.serverClose()
+    expect(checks()).toBe(0)
   })
 
   // [F1209-33]

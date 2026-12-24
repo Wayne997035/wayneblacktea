@@ -6,6 +6,7 @@ import { useRepos, useRefreshRepos } from '../hooks/useRepos'
 import { useWorkspaceSettings, useUpdateWorkspaceSettings } from '../hooks/useWorkspaceSettings'
 import { ALLOWED_MODELS, type AllowedModel } from '../types/api'
 import { RepoCard } from '../components/workspace/RepoCard'
+import { SignedInDevices } from '../components/workspace/SignedInDevices'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 
@@ -129,6 +130,8 @@ export function WorkspacePage() {
           {t('workspace.settings.modelHint')}
         </p>
       </section>
+
+      <SignedInDevices />
 
       {isError && (
         <div

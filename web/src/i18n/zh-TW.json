@@ -1,4 +1,25 @@
 {
+  "auth": {
+    "unreachable": "連不上伺服器。",
+    "wrongKey": "API 金鑰錯誤",
+    "tooMany": "嘗試次數太多，請稍候",
+    "serverUnavailable": "伺服器暫時連不上"
+  },
+  "devices": {
+    "title": "已登入裝置",
+    "current": "此裝置",
+    "signedIn": "登入時間 {{date}}",
+    "lastUsed": "最後使用 {{date}}",
+    "expires": "到期日 {{date}}",
+    "revoke": "登出",
+    "revokeLabel": "登出 {{device}}",
+    "confirmRevoke": "確定要登出 {{device}} 嗎？",
+    "signOutHere": "登出此裝置",
+    "unknownDevice": "未知裝置",
+    "empty": "沒有已登入的裝置",
+    "unavailable": "目前拿不到裝置清單。",
+    "actionFailed": "操作失敗，請再試一次。"
+  },
   "nav": {
     "dashboard": "儀表板",
     "gtd": "GTD",

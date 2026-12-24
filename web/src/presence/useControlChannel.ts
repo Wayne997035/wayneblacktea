@@ -94,7 +94,13 @@ export function useControlChannel({ onFrame, webSocketCtor }: UseControlChannelO
           lastSeq = frame.seq
           onFrameRef.current(frame)
         }
-        ws.onclose = degrade
+        // [F1224-284] The server closes the socket when a sign-in is revoked. Ask
+        // once: a 401 makes apiFetch show the login page, anything else is
+        // ignored. Only onclose asks, so an error followed by a close asks once.
+        ws.onclose = () => {
+          degrade()
+          if (!disposed) apiFetch('/api/sessions').catch(() => {})
+        }
         ws.onerror = degrade
       })
       .catch(degrade)

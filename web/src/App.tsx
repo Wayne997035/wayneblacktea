@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { createBrowserRouter, RouterProvider, Navigate } from 'react-router-dom'
 import { PageShell } from './components/layout/PageShell'
 import { DashboardPage } from './pages/DashboardPage'
@@ -17,7 +18,7 @@ import { AutomationCandidatesPage } from './pages/AutomationCandidatesPage'
 import { ChatView } from './presence/ChatView'
 import { LoginPage } from './pages/LoginPage'
 import { useAuthStore } from './stores/authStore'
-import { apiFetch } from './lib/api'
+import { ApiError, apiFetch } from './lib/api'
 
 const router = createBrowserRouter([
   {
@@ -47,11 +48,26 @@ export function App() {
   const status = useAuthStore((s) => s.status)
   const setStatus = useAuthStore((s) => s.setStatus)
 
-  useEffect(() => {
+  const { t } = useTranslation()
+
+  // [F1224-281] Only a 401 means "signed out". Any other failure, including no
+  // HTTP response at all, means we could not ask.
+  const probe = useCallback(() => {
     apiFetch('/api/context/today')
       .then(() => setStatus('authenticated'))
-      .catch(() => setStatus('unauthenticated'))
+      .catch((err: unknown) =>
+        setStatus(err instanceof ApiError && err.status === 401 ? 'unauthenticated' : 'unreachable'),
+      )
   }, [setStatus])
+
+  useEffect(() => {
+    probe()
+  }, [probe])
+
+  const retry = () => {
+    setStatus('loading')
+    probe()
+  }
 
   if (status === 'loading') {
     return (
@@ -66,6 +82,27 @@ export function App() {
 
   if (status === 'unauthenticated') {
     return <LoginPage />
+  }
+
+  if (status === 'unreachable') {
+    return (
+      <div
+        className="flex flex-col items-center justify-center gap-4 min-h-screen px-4 text-center"
+        style={{ background: 'var(--color-bg-base)', color: 'var(--color-text-primary)' }}
+      >
+        <p role="alert" className="text-sm">
+          {t('auth.unreachable')}
+        </p>
+        <button
+          type="button"
+          onClick={retry}
+          className="rounded-lg px-6 min-h-11 text-sm font-medium"
+          style={{ background: 'var(--color-accent-blue)', color: 'var(--color-bg-base)' }}
+        >
+          {t('common.retry')}
+        </button>
+      </div>
+    )
   }
 
   return <RouterProvider router={router} />

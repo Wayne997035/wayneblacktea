@@ -1,12 +1,22 @@
 import { useState } from 'react'
-import { loginWithKey } from '../lib/api'
+import { useTranslation } from 'react-i18next'
+import { ApiError, loginWithKey } from '../lib/api'
 import { useAuthStore } from '../stores/authStore'
+
+// [F1224-282] A request that got no HTTP response is the server's problem, not the key's.
+function errorKey(err: unknown): string {
+  const status = err instanceof ApiError ? err.status : 0
+  if (status === 401) return 'auth.wrongKey'
+  if (status === 429) return 'auth.tooMany'
+  return 'auth.serverUnavailable'
+}
 
 export function LoginPage() {
   const [key, setKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const setStatus = useAuthStore((s) => s.setStatus)
+  const { t } = useTranslation()
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -17,12 +27,7 @@ export function LoginPage() {
       setKey('')
       setStatus('authenticated')
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : ''
-      if (msg.startsWith('429')) {
-        setError('Too many attempts, wait a moment')
-      } else {
-        setError('Invalid API key')
-      }
+      setError(errorKey(err))
     } finally {
       setLoading(false)
     }
@@ -68,8 +73,8 @@ export function LoginPage() {
             }}
           />
           {error && (
-            <p className="text-sm" style={{ color: 'var(--color-error)' }}>
-              {error}
+            <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>
+              {t(error)}
             </p>
           )}
           <button
