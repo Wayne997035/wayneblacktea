@@ -13,6 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
@@ -937,5 +940,66 @@ func TestRenderUserPrompt_ObservationBudget(t *testing.T) {
 				t.Errorf("cut = %v, want %v", cut, c.cut)
 			}
 		})
+	}
+}
+
+type fakeRecorder struct {
+	mu   sync.Mutex
+	rows []aicost.RecordParams
+	ws   []*uuid.UUID
+}
+
+func (r *fakeRecorder) Record(_ context.Context, ws *uuid.UUID, p aicost.RecordParams) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rows, r.ws = append(r.rows, p), append(r.ws, ws)
+}
+
+// [F1224-234] Every provider call, failed ones included, leaves one row.
+func TestRouterModelCaller_RecordsEveryProviderCall(t *testing.T) {
+	log := &callLog{}
+	gq, cl, or := toolTrio(log)
+	gq.fn, cl.fn = fails(errBadRequest), fails(retryable(provClaude, "http_5xx"))
+	or.fn = func(context.Context, int, llm.GenerateRequest) (llm.GenerateResult, error) {
+		return llm.GenerateResult{
+			Text: "ok", Model: "m-answer", Usage: llm.Usage{InputTokens: -5, OutputTokens: -7},
+		}, nil
+	}
+	rec, ws := &fakeRecorder{}, uuid.New()
+	router, err := llm.NewRouter(llm.RouterConfig{
+		Candidates: []llm.GenerateClient{cl, toolGenModel{gq, "m-groq-client"}, or},
+		Healthy:    func(string) bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	caller := NewRouterModelCaller(router, RouterCallerOptions{CostRecorder: rec, WorkspaceID: &ws})
+	if _, err := caller.Generate(context.Background(), toolReq()); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	want := []aicost.RecordParams{
+		{Caller: "runtime.conversation", Model: "m-groq-client"},
+		{Caller: "runtime.conversation", Model: "claude"},
+		{Caller: "runtime.conversation", Model: "m-answer"},
+	}
+	if !reflect.DeepEqual(rec.rows, want) {
+		t.Fatalf("rows = %+v, want %+v", rec.rows, want)
+	}
+	for _, got := range rec.ws {
+		if got == nil || *got != ws {
+			t.Errorf("workspace = %v, want %s", got, ws)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := caller.Generate(ctx, toolReq()); err == nil {
+		t.Fatal("cancelled call succeeded")
+	}
+	if len(rec.rows) != 4 {
+		t.Errorf("rows = %d, want 4 with the cancelled call", len(rec.rows))
+	}
+	bare := newCallerOver(t, &toolGen{name: provGroq, log: log, fn: answers("x")})
+	if _, err := bare.Generate(context.Background(), simpleReq("hi")); err != nil {
+		t.Errorf("nil recorder: %v", err)
 	}
 }

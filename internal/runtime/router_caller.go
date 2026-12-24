@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
@@ -37,6 +39,10 @@ func chatSystemPrompt(tools []llm.ToolDef) string {
 // leaves no time for the fallback. A var so tests can shorten it. [F1224-27]
 var toolAttemptTimeout = 10 * time.Second
 
+// costLedgerCaller is the ai_cost_ledger caller of conversation calls.
+// [F1224-234]
+const costLedgerCaller = "runtime.conversation"
+
 // defaultRouterCallerMaxTokens is the generation cap when none is configured.
 const defaultRouterCallerMaxTokens = 1024
 
@@ -49,6 +55,11 @@ const finishReasonStopFallback FinishReason = "stop"
 type RouterCallerOptions struct {
 	// MaxTokens caps one generation. <= 0 means 1024.
 	MaxTokens int
+	// CostRecorder, when set, gets one ledger row per provider call, failed
+	// calls included. It must not block. [F1224-234]
+	CostRecorder aicost.Recorder
+	// WorkspaceID is the workspace written on those rows.
+	WorkspaceID *uuid.UUID
 }
 
 // RouterModelCaller is the production ModelCaller: it asks an llm.Router for a
@@ -56,8 +67,10 @@ type RouterCallerOptions struct {
 // falls through to the next provider when one fails retryably. It holds no
 // per-call state, so it is safe for concurrent use. [F1209-25]
 type RouterModelCaller struct {
-	router    *llm.Router
-	maxTokens int
+	router      *llm.Router
+	maxTokens   int
+	recorder    aicost.Recorder
+	workspaceID *uuid.UUID
 }
 
 var _ ModelCaller = (*RouterModelCaller)(nil)
@@ -68,7 +81,9 @@ func NewRouterModelCaller(router *llm.Router, opts RouterCallerOptions) *RouterM
 	if mt <= 0 {
 		mt = defaultRouterCallerMaxTokens
 	}
-	return &RouterModelCaller{router: router, maxTokens: mt}
+	return &RouterModelCaller{
+		router: router, maxTokens: mt, recorder: opts.CostRecorder, workspaceID: opts.WorkspaceID,
+	}
 }
 
 // Generate renders req into llm.GenerateRequests and calls providers in router
@@ -162,16 +177,39 @@ func (c *RouterModelCaller) generateWithTools(
 }
 
 // call is the only place a provider is called: it builds the system prompt for
-// the tools this call sends. [F1224-230]
+// the tools this call sends and records the call in the cost ledger, whether it
+// succeeded or not. [F1224-230] [F1224-234]
 func (c *RouterModelCaller) call(
 	ctx context.Context, client llm.GenerateClient, gen llm.GenerateRequest,
 ) (llm.GenerateResult, error) {
 	gen.System = chatSystemPrompt(gen.Tools)
 	res, err := client.Generate(ctx, gen)
+	c.recordCost(ctx, client, res)
 	if err != nil {
 		return res, fmt.Errorf("generate: %w", err)
 	}
 	return res, nil
+}
+
+// recordCost writes the ledger row of one provider call: names and token counts
+// only, never prompt or answer text. [F1224-234]
+func (c *RouterModelCaller) recordCost(ctx context.Context, client llm.GenerateClient, res llm.GenerateResult) {
+	if c.recorder == nil {
+		return
+	}
+	model := res.Model
+	if model == "" {
+		model = failedResponse(client).Model
+	}
+	if model == "" {
+		model = client.Name()
+	}
+	c.recorder.Record(ctx, c.workspaceID, aicost.RecordParams{
+		Caller:       costLedgerCaller,
+		Model:        model,
+		InputTokens:  int64(max(res.Usage.InputTokens, 0)),
+		OutputTokens: int64(max(res.Usage.OutputTokens, 0)),
+	})
 }
 
 // failedResponse says which provider and model a failed call went to, and

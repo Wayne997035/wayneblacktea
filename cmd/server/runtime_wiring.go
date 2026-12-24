@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
@@ -20,9 +21,18 @@ import (
 // routes (registerPresence). cands comes in as a parameter so tests can inject
 // fakes. [F1209-27]
 func wireRuntime(stores storage.ServerStores, cands []llm.GenerateClient) *wbtruntime.Runner {
+	runner, _ := buildRuntime(stores, cands)
+	return runner
+}
+
+// buildRuntime is wireRuntime that also hands back the SQLite cost recorder
+// (nil unless one was wired), so a test can wait for its writes. [F1224-236]
+func buildRuntime(
+	stores storage.ServerStores, cands []llm.GenerateClient,
+) (*wbtruntime.Runner, *wbtsqlite.AICostRecorder) {
 	if len(cands) == 0 {
 		slog.Warn("runtime: no LLM provider key configured, conversation runtime disabled")
-		return nil
+		return nil, nil
 	}
 	router, err := llm.NewRouter(llm.RouterConfig{
 		Candidates: cands,
@@ -32,7 +42,7 @@ func wireRuntime(stores storage.ServerStores, cands []llm.GenerateClient) *wbtru
 	})
 	if err != nil {
 		slog.Warn("runtime: router not built, conversation runtime disabled", "error", err)
-		return nil
+		return nil, nil
 	}
 	assembler, err := contextpack.NewAssembler(
 		stores.GTD(), stores.Decision(), stores.Knowledge(), stores.Atom(),
@@ -41,7 +51,7 @@ func wireRuntime(stores storage.ServerStores, cands []llm.GenerateClient) *wbtru
 	)
 	if err != nil {
 		slog.Warn("runtime: context assembler not built, conversation runtime disabled", "error", err)
-		return nil
+		return nil, nil
 	}
 
 	var store wbtruntime.StoreIface // stays a true nil interface when there is no pool
@@ -51,12 +61,16 @@ func wireRuntime(stores storage.ServerStores, cands []llm.GenerateClient) *wbtru
 		slog.Warn("runtime: no Postgres pool, runs will not be persisted (SQLite mode)")
 	}
 
-	caller := wbtruntime.NewRouterModelCaller(router, wbtruntime.RouterCallerOptions{})
+	recorder, sqliteRecorder := wireCostRecorder(stores) // [F1224-236]
+	caller := wbtruntime.NewRouterModelCaller(router, wbtruntime.RouterCallerOptions{
+		CostRecorder: recorder,
+		WorkspaceID:  stores.WorkspaceID(),
+	})
 	return wbtruntime.NewRunner(caller, wbtruntime.LoopOptions{
 		ContextAssembler: assembler,
 		WorkSessionStore: stores.WorkSession(),
 		Capabilities:     wireCapabilities(stores), // [F1224-232]
-	}, store)
+	}, store), sqliteRecorder
 }
 
 // wireCapabilities builds the Capability Gateway with list_recent_decisions,
@@ -90,6 +104,20 @@ func wireCapabilities(stores storage.ServerStores) wbtruntime.CapabilityInvoker 
 	}
 	slog.Info("runtime: capabilities registered", "names", names)
 	return gateway
+}
+
+// wireCostRecorder picks the cost ledger writer of the backend in use. The
+// second value is the same recorder in SQLite mode; both are nil when there is
+// no database. [F1224-236]
+func wireCostRecorder(stores storage.ServerStores) (aicost.Recorder, *wbtsqlite.AICostRecorder) {
+	if pool := stores.PgxPool(); pool != nil {
+		return aicost.NewPgRecorder(pool), nil
+	}
+	if d := stores.SqliteDB(); d != nil {
+		r := wbtsqlite.NewAICostRecorder(d)
+		return r, r
+	}
+	return nil, nil
 }
 
 // describeRuntimeCandidates lists candidates as provider(model) for the startup

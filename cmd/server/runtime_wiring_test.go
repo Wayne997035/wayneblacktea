@@ -158,7 +158,29 @@ func TestWireRuntime_CapabilityGatewayWired(t *testing.T) {
 	}
 }
 
-// backendStores answers only the three accessors wireCapabilities reads.
+// [F1224-236] The production assembly records each provider call.
+func TestWireRuntime_CostLedgerWired(t *testing.T) {
+	stores := newRuntimeWiringStores(t)
+	runner, recorder := buildRuntime(stores, []llm.GenerateClient{&toolCand{}})
+	if runner == nil || recorder == nil {
+		t.Fatalf("runner=%v recorder=%v, want both", runner, recorder)
+	}
+	if _, err := runner.Run(context.Background(), wiringRunParams()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	recorder.Wait()
+	var rows int
+	if err := stores.SqliteDB().SqlConn().QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM ai_cost_ledger WHERE caller = 'runtime.conversation' AND workspace_id = ?`,
+		stores.WorkspaceID().String()).Scan(&rows); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if rows != 2 {
+		t.Errorf("ledger rows = %d, want 2", rows)
+	}
+}
+
+// backendStores answers only the three accessors the two wire helpers read.
 type backendStores struct {
 	storage.ServerStores
 	pool *pgxpool.Pool
@@ -173,9 +195,13 @@ func TestWireCapabilities_NoStore_TrueNil(t *testing.T) {
 	if got := wireCapabilities(backendStores{}); got != nil {
 		t.Errorf("wireCapabilities = %#v, want nil", got)
 	}
+	recorder, sqliteRecorder := wireCostRecorder(backendStores{})
+	if recorder != nil || sqliteRecorder != nil {
+		t.Errorf("wireCostRecorder = %#v, %#v, want nils", recorder, sqliteRecorder)
+	}
 }
 
-// [F1224-232] The Postgres branch, which production takes. No query
+// [F1224-232] [F1224-236] The Postgres branch, which production takes. No query
 // is sent: the address has no server.
 func TestWireRuntime_PoolBranch_Wired(t *testing.T) {
 	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/x?sslmode=disable")
@@ -190,5 +216,9 @@ func TestWireRuntime_PoolBranch_Wired(t *testing.T) {
 	}
 	if decls := caps.Declarations(); len(decls) != 1 || decls[0].Name != "list_recent_decisions" {
 		t.Errorf("declarations = %+v", decls)
+	}
+	recorder, sqliteRecorder := wireCostRecorder(stores)
+	if recorder == nil || sqliteRecorder != nil {
+		t.Errorf("wireCostRecorder = %#v, %#v, want only the Postgres one", recorder, sqliteRecorder)
 	}
 }
