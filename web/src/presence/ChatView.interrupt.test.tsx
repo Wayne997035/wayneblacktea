@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import type { ReactNode } from 'react'
 import { ChatView } from './ChatView'
@@ -187,5 +188,73 @@ describe('ChatView interrupt', () => {
     })
     expect(sentOf('user.interrupt')).toHaveLength(1)
     expect(screen.getAllByText(en.presence.stopped)).toHaveLength(1)
+  })
+
+  // [F1224-506]
+  it('a double click never sends the draft', async () => {
+    await setup()
+    enter('q1')
+    type('draft')
+    const button = screen.getByRole('button', { name: en.presence.stop })
+    fireEvent.click(button)
+    // the same element, redrawn as send
+    expect(button).toHaveTextContent(en.presence.send)
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    expect(sentOf('user.text')).toHaveLength(1)
+    expect(textbox()).toHaveValue('draft')
+    await tick(599)
+    fireEvent.click(button)
+    expect(sentOf('user.text')).toHaveLength(1)
+    await tick(1)
+    fireEvent.click(button)
+    expect(sentOf('user.text')).toHaveLength(2)
+  })
+
+  // [F1224-506]
+  it('a double click on send never stops the run', async () => {
+    const first = await setup()
+    type('q1')
+    const button = screen.getByRole('button', { name: en.presence.send })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(sentOf('user.interrupt')).toHaveLength(0)
+    expect(stopBtn()).toBe(button)
+    expect(button).toBeEnabled()
+    await tick(599)
+    fireEvent.click(button)
+    expect(sentOf('user.interrupt')).toHaveLength(0)
+    await tick(1)
+    fireEvent.click(button)
+    expect(sentOf('user.interrupt')).toHaveLength(1)
+    first.unmount()
+
+    // Enter is not a click on the button: stop answers at once
+    await setup()
+    enter('q2')
+    clickStop()
+    expect(sentOf('user.interrupt')).toHaveLength(1)
+  })
+
+  // [F1224-506]
+  it('moves focus to the input only for the keyboard', async () => {
+    // user-event hangs on vitest's fake clock: real timers while it acts
+    const user = userEvent.setup()
+    const first = await setup()
+    enter('q1')
+    vi.useRealTimers()
+    screen.getByRole('button', { name: en.presence.stop }).focus()
+    await user.keyboard('{Enter}')
+    expect(sentOf('user.interrupt')).toHaveLength(1)
+    expect(textbox()).toHaveFocus()
+    first.unmount()
+
+    vi.useFakeTimers()
+    await setup()
+    enter('q2')
+    vi.useRealTimers()
+    await user.click(screen.getByRole('button', { name: en.presence.stop }))
+    expect(sentOf('user.interrupt')).toHaveLength(1)
+    expect(textbox()).not.toHaveFocus()
   })
 })

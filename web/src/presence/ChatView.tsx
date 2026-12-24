@@ -96,6 +96,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const nextId = useRef(1)
   /** Entry id of the question still waiting for its answer. */
   const pendingRef = useRef<number | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const hasContentRef = useRef(false)
   const runningRef = useRef(false)
   const refreshToday = useRefreshToday()
@@ -236,7 +237,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
 
   // [F1224-504] the ref, not the redrawn button, says whether there is a run to stop
   // [F1224-505] the screen is unlocked here, without waiting for the server
-  const stop = () => {
+  const stop = (byKeyboard: boolean) => {
     // false: the line is already gone, and the disconnect handling takes it from here
     if (!runningRef.current || !interrupt()) return
     const pending = pendingRef.current
@@ -246,6 +247,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     setStep(null)
     setFailed(false)
     setServerState('READY')
+    // [F1224-506] with an empty draft the button turns disabled and would drop the focus.
+    // Not for pointers: focusing would pop up a phone's keyboard.
+    if (byKeyboard) inputRef.current?.focus()
     if (pending === null) return
     setEntries((prev) => prev.map((e) => (e.id === pending && e.role === 'user' ? { ...e, stopped: true } : e)))
   }
@@ -417,6 +421,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
 
       <div className="flex gap-2 items-end">
         <textarea
+          ref={inputRef}
           aria-label={t('presence.placeholder')}
           placeholder={t('presence.placeholder')}
           value={draft}
