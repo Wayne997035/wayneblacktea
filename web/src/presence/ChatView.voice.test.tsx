@@ -298,8 +298,7 @@ describe('ChatView voice', () => {
   it('keeps speech heard during a run', async () => {
     await setup()
     enter('今天進度')
-    // [F1224-526] the line is gone and no close event yet: the run cannot be stopped
-    lastSocket().readyState = 3
+    lastSocket().readyState = 3 // [F1224-526] line gone, no close event yet: the run cannot be stopped
     expect(mic()).toBeEnabled()
     await press()
     expect(lamps()).toHaveLength(1)
