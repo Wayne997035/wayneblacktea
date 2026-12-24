@@ -19,6 +19,9 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/context/today` | Yes | — | Goals + projects + weekly progress + handoff |
 | GET | `/api/goals` | Yes | — | Active goals ordered by due date |
 | POST | `/api/goals` | Yes | — | Create goal |
+| DELETE | `/api/goals/:id` | Yes | 30/s | Delete a goal that has no projects |
+| DELETE | `/api/projects/:id` | Yes | 30/s | Delete a project that has no tasks |
+| DELETE | `/api/tasks/:id` | Yes | 30/s | Delete a task |
 | GET | `/api/projects` | Yes | — | Active projects |
 | POST | `/api/projects` | Yes | — | Create project |
 | GET | `/api/projects/:id` | Yes | — | Project + recent decisions |
@@ -71,6 +74,18 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 `name` (unique slug), `title`, `area` required. `priority` 1–5.
 
 A `goal_id` that names no goal is refused with 400 `goal not found`, here and on `PATCH /api/projects/:id`.
+
+### DELETE /api/goals/:id, /api/projects/:id, /api/tasks/:id
+
+No body. Success is 200 `{"deleted":true}`. The delete is permanent: the web UI cannot undo it.
+
+| Endpoint | Refused when | Errors |
+|----------|--------------|--------|
+| `/api/goals/:id` | the goal has projects, whatever their status | 400 `invalid goal id`, 404 `goal not found`, 409 `goal has projects` |
+| `/api/projects/:id` | the project has tasks, including completed and cancelled ones | 400 `invalid project id`, 404 `project not found`, 409 `project has tasks` |
+| `/api/tasks/:id` | never | 400 `invalid task id`, 404 `task not found` |
+
+A refused request deletes nothing. 429 past the rate limit, 500 `internal server error` otherwise.
 
 ### POST /api/tasks
 
