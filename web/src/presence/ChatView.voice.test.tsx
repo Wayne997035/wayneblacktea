@@ -980,4 +980,22 @@ describe('ChatView voice', () => {
     await tick()
     expect(interrupts()).toHaveLength(1)
   })
+
+  // [F1224-524]
+  it('offers send instead of stop once something is typed', async () => {
+    await readingAloud()
+    type('好')
+    expect(stopButton()).toBeNull()
+    expect(sendButton()).toBeEnabled()
+    type('')
+    expect(stopButton()).toBeInTheDocument()
+    expect(sendButton()).toBeNull()
+
+    type('好')
+    const cancels = browser.cancels
+    fireEvent.click(screen.getByRole('button', { name: en.presence.send }), { detail: 1 })
+    await tick()
+    expect(sent().slice(1)).toEqual([{ type: 'user.text', payload: { text: '好' } }])
+    expectQuiet(cancels)
+  })
 })

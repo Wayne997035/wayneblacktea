@@ -510,8 +510,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         <ComposerAction
           canSend={canSend}
           onSend={submit}
-          // [F1224-523] also while reading
-          canStop={(running && status === 'open') || voice.speaking}
+          // [F1224-523] [F1224-524] also while reading, unless there is something to send
+          canStop={(running && status === 'open') || (voice.speaking && draft.trim() === '')}
           onStop={(byKeyboard) => {
             if (runningRef.current) return stop(byKeyboard)
             // [F1224-523] only the sound: an interrupt now would drop the turn on screen
