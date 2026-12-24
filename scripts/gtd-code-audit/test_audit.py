@@ -5,6 +5,7 @@ wayneblacktea checkout using the frozen fixture set in testdata/.
 Run: python3 -m unittest test_audit -v
 """
 import contextlib
+import csv
 import io
 import json
 import os
@@ -18,7 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import audit  # noqa: E402
-from lib import extract, rules  # noqa: E402
+from lib import db, extract, rules  # noqa: E402
 from lib.gitutil import GitOps, safe_path  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -1023,6 +1024,39 @@ class TestDbFailureExitCode(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(out, "")
         self.assertIn("非 UUID", err)
+
+    def test_unreadable_env_file_is_exit_2(self):
+        # [F1224-204] an OSError while reading the credential file is a fetch
+        # failure (exit 2), not a traceback.
+        with mock.patch("lib.db._load_env_local",
+                        side_effect=PermissionError("denied")):
+            rc, out, err = _call_main(["--no-write"], {})
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("讀不到憑證檔: PermissionError", err)
+
+    def test_csv_error_is_exit_2(self):
+        # [F1224-204] unparseable psql output is a fetch failure (exit 2).
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="id\n1\n", stderr="")
+        with mock.patch("lib.db.subprocess.run", return_value=ok), \
+                mock.patch("lib.db.csv.DictReader", side_effect=csv.Error("bad")):
+            rc, out, err = _call_main(["--no-write"], _DB_ENV)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("psql 輸出解析失敗: Error", err)
+
+    def test_oversized_field_is_parsed(self):
+        # [F1224-204] a ticket description longer than csv's 131072 default
+        # must not abort the whole fetch. The limit is process-global, so pin
+        # the stock value for this test and restore it afterwards.
+        self.addCleanup(csv.field_size_limit, csv.field_size_limit(131072))
+        ok = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="description\n" + "x" * 200000 + "\n", stderr="")
+        with mock.patch("lib.db.subprocess.run", return_value=ok), \
+                mock.patch.dict(os.environ, _DB_ENV, clear=True):
+            rows = db.fetch_tasks(Path("/nonexistent/.env.local"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]["description"]), 200000)
 
     def test_offline_tasks_json_still_exits_0(self):
         # [F1124-94] positive control: the new error handling must not

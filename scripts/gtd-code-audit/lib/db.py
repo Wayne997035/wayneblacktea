@@ -83,7 +83,10 @@ def fetch_tasks(env_local: Path, status: str = "pending",
     """Read-only SELECT against the tasks table. Returns a list of dicts
     keyed by CSV_COLUMNS. Raises RuntimeError on any failure — callers
     should not silently proceed with an empty result on error."""
-    dsn, sslrootcert = _resolve_credentials(env_local)
+    try:
+        dsn, sslrootcert = _resolve_credentials(env_local)
+    except OSError as e:  # [F1224-204] unreadable credential file
+        raise RuntimeError(f"讀不到憑證檔: {type(e).__name__}") from e
 
     if ids:
         bad = [i for i in ids if not UUID_RE.fullmatch(i)]  # [F1124-42]
@@ -123,5 +126,11 @@ def fetch_tasks(env_local: Path, status: str = "pending",
         raise RuntimeError(
             f"psql 回傳非 0(exit {r.returncode}): {mask_dsn(r.stderr.strip())}")
 
-    reader = csv.DictReader(io.StringIO(r.stdout))
-    return [dict(row) for row in reader]
+    # [F1224-204] the default field limit is 131072, below the size of a real
+    # ticket description; the setting is process-global.
+    csv.field_size_limit(16 * 1024 * 1024)
+    try:
+        reader = csv.DictReader(io.StringIO(r.stdout))
+        return [dict(row) for row in reader]
+    except csv.Error as e:  # [F1224-204]
+        raise RuntimeError(f"psql 輸出解析失敗: {type(e).__name__}") from e
