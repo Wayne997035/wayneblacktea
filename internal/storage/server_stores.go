@@ -32,6 +32,7 @@ import (
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
 	"github.com/google/uuid"
@@ -82,6 +83,8 @@ type ServerStores interface {
 	Reflection() reflection.StoreIface
 	BehaviorRule() behaviorrule.StoreIface
 	DisciplineEventStore() watchdog.DisciplineEventStoreIface
+	// WebSession holds the browser login sessions.
+	WebSession() websession.Store
 
 	// KnowledgePruner / LearningPruner return decay.PrunerStore for the
 	// active backend's knowledge / concepts stores. Both the Postgres and

@@ -13,6 +13,7 @@ import (
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 )
 
 // presenceRunner is the one Runner method the starter needs; the field is an
@@ -56,29 +57,88 @@ func (s runnerStarter) Run(
 	return run, nil
 }
 
+// presenceTiming lets tests drive the clock and the ping period; the zero value
+// is the production setting.
+type presenceTiming struct {
+	now          func() time.Time
+	pingInterval time.Duration
+}
+
 // registerPresence mounts the presence routes on api, so the group's auth
 // middleware guards both the POST and the WebSocket handshake. main.go calls
-// it with newRunnerStarter(runner). [F1209-32]
-func registerPresence(api *echo.Group, starter presence.RunStarter, allowedOrigins string) {
+// it with newRunnerStarter(runner). [F1209-32] [F1224-266]
+func registerPresence(
+	api *echo.Group, starter presence.RunStarter, allowedOrigins, apiKey string,
+	sessions websession.Store, timing presenceTiming,
+) {
+	now := timing.now
+	if now == nil {
+		now = time.Now
+	}
 	presence.RegisterRoutes(api, presence.Config{
-		Starter:          starter,
-		AllowedOrigins:   allowedOrigins,
-		CredentialExpiry: sessionCredentialExpiry,
+		Starter:        starter,
+		AllowedOrigins: allowedOrigins,
+		PingInterval:   timing.pingInterval,
+		Credential:     sessionCredential(apiKey, sessions, now),
 	})
 }
 
-// sessionCredentialExpiry reports when the session cookie that authorised r
-// expires, so a WebSocket opened with it closes no later than the cookie.
-// An X-API-Key request wins over the cookie in APIKeyMiddleware and has no
-// expiry here: the key is read at startup, so changing it means a restart,
-// which closes every socket. [SE229-02]
-func sessionCredentialExpiry(r *http.Request) (time.Time, bool) {
-	if r.Header.Get("X-API-Key") != "" {
-		return time.Time{}, false
+// sessionCredential builds the credential of a handshake that already passed
+// APIKeyMiddleware. An X-API-Key request wins over the cookie there and stays
+// valid: the key is read at startup, so changing it means a restart, which
+// closes every socket. [F1224-258] [F1224-259]
+func sessionCredential(
+	apiKey string, sessions websession.Store, now func() time.Time,
+) func(*http.Request) (presence.Credential, error) {
+	fingerprint := websession.Fingerprint(apiKey)
+	return func(r *http.Request) (presence.Credential, error) {
+		if r.Header.Get("X-API-Key") != "" {
+			return keyCredential{}, nil
+		}
+		id, ok := auth.SessionID(r.Context())
+		cookies := r.CookiesNamed(apimw.WbtSessionCookie)
+		if !ok || len(cookies) == 0 {
+			return noCredential{}, nil
+		}
+		return cookieCredential{
+			sessions: sessions, now: now, id: id,
+			tokenHash: websession.HashToken(cookies[0].Value), fingerprint: fingerprint,
+		}, nil
 	}
-	ck, err := r.Cookie(apimw.WbtSessionCookie)
+}
+
+// keyCredential is an X-API-Key connection: always valid, nothing to extend.
+type keyCredential struct{}
+
+func (keyCredential) Verify(context.Context) (bool, error) { return true, nil }
+func (keyCredential) Touch(context.Context) error          { return nil }
+
+// noCredential refuses a handshake that carries no web session.
+type noCredential struct{}
+
+func (noCredential) Verify(context.Context) (bool, error) { return false, nil }
+func (noCredential) Touch(context.Context) error          { return nil }
+
+// cookieCredential is one web session, looked up again on every check.
+type cookieCredential struct {
+	sessions    websession.Store
+	now         func() time.Time
+	id          uuid.UUID
+	tokenHash   string
+	fingerprint string
+}
+
+func (c cookieCredential) Verify(ctx context.Context) (bool, error) {
+	_, ok, err := c.sessions.Lookup(ctx, c.tokenHash, c.fingerprint, c.now())
 	if err != nil {
-		return time.Time{}, false
+		return false, fmt.Errorf("presence: look up session: %w", err)
 	}
-	return auth.SessionExpiresAt(ck.Value)
+	return ok, nil
+}
+
+func (c cookieCredential) Touch(ctx context.Context) error {
+	if _, err := c.sessions.Touch(ctx, c.id, c.now()); err != nil {
+		return fmt.Errorf("presence: touch session: %w", err)
+	}
+	return nil
 }

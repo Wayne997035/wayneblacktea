@@ -249,7 +249,7 @@ func TestDashboardHandler_GetStats_WeeklyInvariant(t *testing.T) {
 func TestDashboardHandler_GetStats_Unauthorized(t *testing.T) {
 	const apiKey = "secret"
 	e := echo.New()
-	e.Use(apimw.APIKeyMiddleware(apiKey))
+	e.Use(apimw.APIKeyMiddleware(apiKey, nil, "", nil))
 	h := handler.NewDashboardHandler(
 		&fakeDashboardGTDStore{completed: 3, total: 5},
 		&fakeDashboardDecisionStore{list: []db.Decision{}},

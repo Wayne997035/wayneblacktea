@@ -113,7 +113,7 @@ func TestRegisterTodayRoutes_RequiresKey(t *testing.T) {
 	const key = "wiring-test-key-0123456789"
 	stores := newRuntimeWiringStores(t)
 	e := echo.New()
-	api := e.Group("/api", apimw.APIKeyMiddleware(key))
+	api := e.Group("/api", apimw.APIKeyMiddleware(key, nil, "", nil))
 	registerTodayRoutes(e, api, handler.NewTodayHandler(today.New(stores.GTD(), stores.Proposal())))
 
 	get := func(apiKey string) *httptest.ResponseRecorder {

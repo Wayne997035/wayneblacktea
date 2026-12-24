@@ -4,15 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
+
+	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 )
 
 // Limits of the control channel (spec sprint-talk-c "Limits"). [F1209-30]
@@ -25,12 +27,29 @@ const (
 	defaultPingInterval = 30 * time.Second
 	defaultReadTimeout  = 60 * time.Second
 
-	// defaultMaxConnAge mirrors sessionTokenWindow (internal/auth/authorize.go:18,
-	// unexported). It is only an upper bound: the handshake is authorised once,
-	// so control() also caps each socket at Config.CredentialExpiry — a cookie
-	// session closes when its token expires. [SE229-02]
+	// defaultMaxConnAge is only an upper bound on one socket; the credential is
+	// re-checked on every ping and before every message.
 	defaultMaxConnAge = 24 * time.Hour
+
+	// credentialTimeout bounds each Verify and Touch, so a stalled database
+	// cannot hold the ping loop or the read loop.
+	credentialTimeout = 5 * time.Second
+	// maxVerifyFailures is how many consecutive keepalive checks may fail
+	// before the socket is closed.
+	maxVerifyFailures = 2
+
+	reasonRevoked     = "session revoked"
+	reasonCheckFailed = "session check failed"
 )
+
+// Credential is what authorised one handshake, re-checked while the socket
+// lives. [F1224-258] [F1224-259]
+type Credential interface {
+	// Verify reports whether the credential is still valid. It writes nothing.
+	Verify(ctx context.Context) (bool, error)
+	// Touch records a use, extending the session.
+	Touch(ctx context.Context) error
+}
 
 // Config wires the presence routes. Zero durations and MaxSessions take the
 // spec defaults; tests inject shorter values. [F1209-30]
@@ -48,10 +67,9 @@ type Config struct {
 	ReadTimeout  time.Duration
 	MaxConnAge   time.Duration
 
-	// CredentialExpiry reports when the credential that authorised the
-	// handshake stops being valid; ok=false means it has no expiry of its own
-	// and only MaxConnAge applies. nil = always MaxConnAge. [SE229-02]
-	CredentialExpiry func(r *http.Request) (expiresAt time.Time, ok bool)
+	// Credential returns the credential of a handshake request. Required:
+	// RegisterRoutes panics on nil, there is no "unrestricted" default.
+	Credential func(r *http.Request) (Credential, error)
 }
 
 func (c Config) withDefaults() Config {
@@ -82,8 +100,11 @@ type handler struct {
 // RegisterRoutes mounts the presence endpoints on g, so the group's middleware
 // (APIKeyMiddleware) runs on the handshake. [F1209-30]
 func RegisterRoutes(g *echo.Group, cfg Config) {
+	if cfg.Credential == nil {
+		panic("presence: Config.Credential is required")
+	}
 	cfg = cfg.withDefaults()
-	allowed := parseOrigins(cfg.AllowedOrigins)
+	allowed := apimw.ParseOrigins(cfg.AllowedOrigins)
 	h := &handler{
 		cfg: cfg,
 		reg: newRegistry(cfg.MaxSessions, cfg.ReapAfter),
@@ -97,34 +118,17 @@ func RegisterRoutes(g *echo.Group, cfg Config) {
 	g.GET("/presence/sessions/:id/control", h.control)
 }
 
-// parseOrigins splits and trims the allow-list exactly like
-// internal/middleware/cors.go:27-30, dropping empty entries.
-func parseOrigins(s string) []string {
-	var out []string
-	for _, o := range strings.Split(s, ",") {
-		if o = strings.TrimSpace(o); o != "" {
-			out = append(out, o)
-		}
-	}
-	return out
-}
-
 // originAllowed is the CSWSH defence. An Origin must equal one allow-list entry
 // exactly. A missing Origin is accepted only for a request that carried an
-// X-API-Key header: internal/auth/authorize.go:47-51 authenticates by header
-// alone when one is present, so "middleware passed + header non-empty" means
-// the header was valid. Cookie-only auth without Origin is refused. [F1209-30]
+// X-API-Key header: APIKeyMiddleware authenticates by header alone when one is
+// present, so "middleware passed + header non-empty" means the header was
+// valid. Cookie-only auth without Origin is refused. [F1209-30] [F1224-256]
 func originAllowed(r *http.Request, allowed []string) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return r.Header.Get("X-API-Key") != ""
 	}
-	for _, a := range allowed {
-		if origin == a {
-			return true
-		}
-	}
-	return false
+	return apimw.OriginAllowed(origin, allowed)
 }
 
 func (h *handler) create(c echo.Context) error {
@@ -150,10 +154,15 @@ func (h *handler) control(c echo.Context) error {
 		}
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "session_not_found"})
 	}
-	maxAge, ok := h.connMaxAge(c.Request())
-	if !ok {
+	cred, valid, err := h.authorize(c.Request())
+	if err != nil {
 		s.release()
-		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "credential_expired"})
+		slog.Warn("presence: handshake credential check failed", "session", s.id, "err", err)
+		return c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "session_check_failed"})
+	}
+	if !valid {
+		s.release()
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 	}
 	conn, err := h.upgrader.Upgrade(c.Response(), c.Request(), nil)
 	if err != nil {
@@ -162,27 +171,36 @@ func (h *handler) control(c echo.Context) error {
 		slog.Warn("presence: upgrade refused", "session", s.id, "err", err)
 		return nil
 	}
-	h.serve(s, conn, maxAge)
+	h.serve(s, conn, cred)
 	return nil
 }
 
-// connMaxAge is how long the socket may live: MaxConnAge, cut down to the
-// remaining lifetime of the credential that authorised the handshake. ok=false
-// when that credential has already expired. [SE229-02]
-func (h *handler) connMaxAge(r *http.Request) (time.Duration, bool) {
-	age := h.cfg.MaxConnAge
-	if h.cfg.CredentialExpiry == nil {
-		return age, true
+// authorize resolves the handshake's credential and checks it once. [F1224-265]
+func (h *handler) authorize(r *http.Request) (Credential, bool, error) {
+	cred, err := h.cfg.Credential(r)
+	if err != nil {
+		return nil, false, fmt.Errorf("presence: credential: %w", err)
 	}
-	exp, has := h.cfg.CredentialExpiry(r)
-	if !has {
-		return age, true
+	valid, err := verify(r.Context(), cred)
+	return cred, valid, err
+}
+
+func verify(ctx context.Context, cred Credential) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, credentialTimeout)
+	defer cancel()
+	valid, err := cred.Verify(ctx)
+	if err != nil {
+		return false, fmt.Errorf("presence: verify credential: %w", err)
 	}
-	left := time.Until(exp)
-	if left <= 0 {
-		return 0, false
+	return valid, nil
+}
+
+func touch(ctx context.Context, s *Session, cred Credential) {
+	ctx, cancel := context.WithTimeout(ctx, credentialTimeout)
+	defer cancel()
+	if err := cred.Touch(ctx); err != nil {
+		slog.Warn("presence: session extend failed", "session", s.id, "err", err)
 	}
-	return min(age, left), true
 }
 
 type clientEnvelope struct {
@@ -197,7 +215,7 @@ type userTextPayload struct {
 // serve owns one connection until it ends, then tears everything down: the
 // session is marked DEGRADED and removed, the run context is cancelled and the
 // keepalive and run goroutines are awaited. [F1209-29] [F1209-30]
-func (h *handler) serve(s *Session, conn *websocket.Conn, maxAge time.Duration) {
+func (h *handler) serve(s *Session, conn *websocket.Conn, cred Credential) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	defer func() {
@@ -224,7 +242,7 @@ func (h *handler) serve(s *Session, conn *websocket.Conn, maxAge time.Duration) 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		h.keepalive(ctx, conn, maxAge)
+		h.keepalive(ctx, s, conn, cred)
 	}()
 
 	for {
@@ -232,39 +250,59 @@ func (h *handler) serve(s *Session, conn *websocket.Conn, maxAge time.Duration) 
 		if err != nil {
 			return
 		}
-		if mt != websocket.TextMessage || !h.dispatch(ctx, &wg, s, data) {
+		if mt != websocket.TextMessage {
 			closePolicy(conn, "unsupported")
+			return
+		}
+		if code, reason := h.dispatch(ctx, &wg, s, cred, data); code != 0 {
+			closeWith(conn, code, reason)
 			return
 		}
 	}
 }
 
-// dispatch handles one client frame. It returns false when the frame must
-// close the connection (unknown type or malformed JSON). client seq is ignored.
-func (h *handler) dispatch(ctx context.Context, wg *sync.WaitGroup, s *Session, data []byte) bool {
+// dispatch handles one client frame. A non-zero code means the connection must
+// close with it: an unknown type or malformed JSON, or a credential that is no
+// longer valid or cannot be checked. client seq is ignored. A message is only
+// started after Verify, and only an admitted one counts as use.
+// [F1224-259] [F1224-265]
+func (h *handler) dispatch(
+	ctx context.Context, wg *sync.WaitGroup, s *Session, cred Credential, data []byte,
+) (code int, reason string) {
 	var env clientEnvelope
-	if err := json.Unmarshal(data, &env); err != nil {
-		return false
-	}
-	if env.Type != "user.text" {
-		return false
+	if err := json.Unmarshal(data, &env); err != nil || env.Type != "user.text" {
+		return websocket.ClosePolicyViolation, "unsupported"
 	}
 	var p userTextPayload
 	if len(env.Payload) > 0 {
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return false
+			return websocket.ClosePolicyViolation, "unsupported"
 		}
 	}
-	s.handleText(ctx, wg, h.cfg.Starter, p.Text)
-	return true
+	valid, err := verify(ctx, cred)
+	if err != nil {
+		slog.Warn("presence: session check failed", "session", s.id, "err", err)
+		return websocket.CloseInternalServerErr, reasonCheckFailed
+	}
+	if !valid {
+		return websocket.ClosePolicyViolation, reasonRevoked
+	}
+	if s.handleText(ctx, wg, h.cfg.Starter, p.Text) {
+		touch(ctx, s, cred)
+	}
+	return 0, ""
 }
 
-// keepalive pings the client and closes the socket (1008) once maxAge is up.
-func (h *handler) keepalive(ctx context.Context, conn *websocket.Conn, maxAge time.Duration) {
+// keepalive pings the client, re-checks the credential on every ping and closes
+// the socket when it was revoked (1008), when it could not be checked twice in
+// a row (1011), or once MaxConnAge is up (1008). It never records a use.
+// [F1224-258] [F1224-265]
+func (h *handler) keepalive(ctx context.Context, s *Session, conn *websocket.Conn, cred Credential) {
 	ping := time.NewTicker(h.cfg.PingInterval)
 	defer ping.Stop()
-	age := time.NewTimer(maxAge)
+	age := time.NewTimer(h.cfg.MaxConnAge)
 	defer age.Stop()
+	failures := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -273,6 +311,23 @@ func (h *handler) keepalive(ctx context.Context, conn *websocket.Conn, maxAge ti
 			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout)); err != nil {
 				closeQuietly(conn)
 				return
+			}
+			valid, err := verify(ctx, cred)
+			switch {
+			case err != nil:
+				failures++
+				slog.Warn("presence: session check failed", "session", s.id, "failures", failures, "err", err)
+				if failures >= maxVerifyFailures {
+					closeWith(conn, websocket.CloseInternalServerErr, reasonCheckFailed)
+					closeQuietly(conn)
+					return
+				}
+			case !valid:
+				closePolicy(conn, reasonRevoked)
+				closeQuietly(conn)
+				return
+			default:
+				failures = 0
 			}
 		case <-age.C:
 			closePolicy(conn, "session expired")
@@ -284,7 +339,11 @@ func (h *handler) keepalive(ctx context.Context, conn *websocket.Conn, maxAge ti
 
 // closePolicy sends close code 1008 with a short reason.
 func closePolicy(conn *websocket.Conn, reason string) {
-	msg := websocket.FormatCloseMessage(websocket.ClosePolicyViolation, reason)
+	closeWith(conn, websocket.ClosePolicyViolation, reason)
+}
+
+func closeWith(conn *websocket.Conn, code int, reason string) {
+	msg := websocket.FormatCloseMessage(code, reason)
 	if err := conn.WriteControl(websocket.CloseMessage, msg, time.Now().Add(writeTimeout)); err != nil {
 		slog.Debug("presence: write close frame", "err", err)
 	}

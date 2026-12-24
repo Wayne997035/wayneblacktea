@@ -32,6 +32,7 @@ with every edit to `main.go`.
 | `project_status_snapshots`[^4] | 180 days (`PrunerSpec{Name:"project_status_snapshot"}` in `wireScheduler`) | `scheduler.runPrune`, job `daily-project_status_snapshot-prune` at 04:40 Asia/Taipei |
 | `runtime_runs` + `runtime_turns` + `trace_spans` + `runtime_actions`[^5] | 30 days by `started_at` (`PrunerSpec{Name:"runtime_run"}` in `pgPrunerSpecs`) | `scheduler.runPrune`, job `daily-runtime_run-prune` at 04:55 Asia/Taipei |
 | `action_approvals`[^6] | 30 days by `expires_at` (`PrunerSpec{Name:"action_approval"}` in `pgPrunerSpecs`) | `scheduler.runPrune`, job `daily-action_approval-prune` at 05:05 Asia/Taipei |
+| `web_sessions` | rows expire 30 days after last use and are deleted 24 hours after expiry, both backends (`PrunerSpec{Name:"web_session"}` in `registerWebSessionPruner`) | `scheduler.runPrune`, job `daily-web_session-prune` at 05:10 Asia/Taipei |
 
 Decisions are intentionally excluded from decay pruning.
 

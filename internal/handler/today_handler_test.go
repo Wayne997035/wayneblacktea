@@ -127,7 +127,7 @@ func (b todayBackend) seed(t *testing.T) {
 // todayAPI mounts the handler the way the server does: behind the api key.
 func todayAPI(svc *today.Service) *echo.Echo {
 	e := echo.New()
-	api := e.Group("/api", apimw.APIKeyMiddleware(todayTestKey))
+	api := e.Group("/api", apimw.APIKeyMiddleware(todayTestKey, nil, "", nil))
 	api.GET("/today", handler.NewTodayHandler(svc).GetToday)
 	return e
 }

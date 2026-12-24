@@ -2,16 +2,14 @@ package presence
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +20,7 @@ import (
 
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
 )
 
 const (
@@ -49,26 +48,75 @@ type testEnv struct {
 	srv *httptest.Server
 }
 
+// fakeCredential scripts Verify by call number (the handshake is call 1; a nil
+// script is always valid) and counts both methods.
+type fakeCredential struct {
+	verify func(n int) (bool, error)
+
+	mu       sync.Mutex
+	verifies int
+	touches  int
+}
+
+func (f *fakeCredential) source(*http.Request) (Credential, error) { return f, nil }
+
+func (f *fakeCredential) Verify(context.Context) (bool, error) {
+	f.mu.Lock()
+	f.verifies++
+	n := f.verifies
+	f.mu.Unlock()
+	if f.verify == nil {
+		return true, nil
+	}
+	return f.verify(n)
+}
+
+func (f *fakeCredential) Touch(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.touches++
+	return nil
+}
+
+func (f *fakeCredential) verified() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.verifies
+}
+
+func (f *fakeCredential) touched() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.touches
+}
+
+const testCookie = "test-session-cookie"
+
+// cookieSessions knows exactly one cookie: testCookie under testAPIKey.
+type cookieSessions struct{ websession.Store }
+
+func (cookieSessions) Lookup(_ context.Context, hash, fp string, now time.Time) (websession.Session, bool, error) {
+	ok := hash == websession.HashToken(testCookie) && fp == websession.Fingerprint(testAPIKey)
+	return websession.Session{ID: uuid.New(), LastSeenAt: now, ExpiresAt: now.Add(websession.TTL)}, ok, nil
+}
+
 // newEnv builds a real Echo app with Recover + APIKeyMiddleware on the group.
+// A nil cfg.Credential gets one that is always valid.
 func newEnv(t *testing.T, cfg Config) *testEnv {
 	t.Helper()
 	if cfg.AllowedOrigins == "" {
 		cfg.AllowedOrigins = testOrigin
 	}
+	if cfg.Credential == nil {
+		cfg.Credential = (&fakeCredential{}).source
+	}
 	e := echo.New()
 	e.Use(echomw.Recover())
-	api := e.Group("/api", apimw.APIKeyMiddleware(testAPIKey))
+	api := e.Group("/api", apimw.APIKeyMiddleware(testAPIKey, cookieSessions{}, cfg.AllowedOrigins, nil))
 	RegisterRoutes(api, cfg)
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
 	return &testEnv{t: t, srv: srv}
-}
-
-func cookieValue() string {
-	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(testAPIKey))
-	mac.Write([]byte(ts))
-	return ts + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
 // apiKeyHeader authenticates with X-API-Key; cookieHeader with the session cookie.
@@ -80,7 +128,7 @@ func apiKeyHeader() http.Header {
 
 func cookieHeader() http.Header {
 	h := http.Header{}
-	h.Set("Cookie", "wbt_session="+cookieValue())
+	h.Set("Cookie", "wbt_session="+testCookie)
 	return h
 }
 
@@ -624,41 +672,238 @@ func TestPresenceChannel_UnconnectedSessionReaped(t *testing.T) { // [F1209-30]
 	}
 }
 
-// [SE229-02] The socket must not outlive the credential that opened it: with
-// MaxConnAge at an hour, a credential that expires in 300ms still closes the
-// socket with 1008, and one that has already expired is refused at the
-// handshake.
-func TestPresenceChannel_ClosesWhenCredentialExpires(t *testing.T) {
-	expires := time.Now().Add(300 * time.Millisecond)
-	env := newEnv(t, Config{
-		Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
-			return completedRun("x", 0), nil
-		}),
-		MaxConnAge:       time.Hour,
-		CredentialExpiry: func(*http.Request) (time.Time, bool) { return expires, true },
-	})
-	conn, _ := env.mustConnect()
-	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+// readClose reads until the peer closes and returns the close frame.
+func readClose(t *testing.T, conn *websocket.Conn, within time.Duration) *websocket.CloseError {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(within)); err != nil {
 		t.Fatalf("set read deadline: %v", err)
 	}
 	for {
-		_, _, err := conn.ReadMessage()
+		_, data, err := conn.ReadMessage()
 		if err == nil {
+			t.Logf("frame before close: %s", data)
 			continue
 		}
 		var ce *websocket.CloseError
-		if !errors.As(err, &ce) || ce.Code != websocket.ClosePolicyViolation {
-			t.Fatalf("socket not closed with 1008 within 2s of credential expiry: %v", err)
+		if !errors.As(err, &ce) {
+			t.Fatalf("socket not closed within %v: %v", within, err)
 		}
-		break
+		return ce
+	}
+}
+
+func countingStarter(n *atomic.Int32) starterFunc {
+	return func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+		n.Add(1)
+		return completedRun("x", 0), nil
+	}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// [SE229-02] [F1224-258] The socket must not outlive the credential that opened
+// it: with MaxConnAge at an hour, a credential that expires in 300ms still
+// closes the socket with 1008, and one that has already expired is refused at
+// the handshake.
+func TestPresenceChannel_ClosesWhenCredentialExpires(t *testing.T) {
+	expires := time.Now().Add(300 * time.Millisecond)
+	cred := &fakeCredential{verify: func(int) (bool, error) { return time.Now().Before(expires), nil }}
+	env := newEnv(t, Config{PingInterval: 50 * time.Millisecond, MaxConnAge: time.Hour, Credential: cred.source})
+	conn, _ := env.mustConnect()
+	if ce := readClose(t, conn, 2*time.Second); ce.Code != websocket.ClosePolicyViolation {
+		t.Fatalf("close = %d %q, want 1008", ce.Code, ce.Text)
 	}
 
-	expired := newEnv(t, Config{
-		CredentialExpiry: func(*http.Request) (time.Time, bool) { return time.Now().Add(-time.Second), true },
-	})
 	h := apiKeyHeader()
 	h.Set("Origin", testOrigin)
-	if conn, status := expired.dial(expired.mustCreate(), h); conn != nil || status != http.StatusUnauthorized {
+	if conn, status := env.dial(env.mustCreate(), h); conn != nil || status != http.StatusUnauthorized {
 		t.Fatalf("expired credential: conn=%v status=%d, want refused with 401", conn != nil, status)
+	}
+}
+
+// [F1224-258] A session revoked while the socket is open is closed by the next
+// ping, with no message from the client.
+func TestControlChannel_RevokedSessionClosesOnPing(t *testing.T) {
+	var revoked atomic.Bool
+	cred := &fakeCredential{verify: func(int) (bool, error) { return !revoked.Load(), nil }}
+	env := newEnv(t, Config{PingInterval: 50 * time.Millisecond, Credential: cred.source})
+	conn, _ := env.mustConnect()
+	revoked.Store(true)
+	ce := readClose(t, conn, 2*time.Second)
+	if ce.Code != websocket.ClosePolicyViolation || ce.Text != "session revoked" {
+		t.Fatalf("close = %d %q, want 1008 session revoked", ce.Code, ce.Text)
+	}
+}
+
+// [F1224-259] A revoked session cannot start another run, and a connection that
+// only answers pings never counts as use.
+func TestControlChannel_VerifyBeforeTextAndIdleDoesNotTouch(t *testing.T) {
+	t.Run("revoked: no run starts", func(t *testing.T) {
+		var revoked atomic.Bool
+		var runs atomic.Int32
+		cred := &fakeCredential{verify: func(int) (bool, error) { return !revoked.Load(), nil }}
+		env := newEnv(t, Config{Starter: countingStarter(&runs), PingInterval: time.Hour, Credential: cred.source})
+		conn, _ := env.mustConnect()
+		revoked.Store(true)
+		sendText(t, conn, "hello")
+		ce := readClose(t, conn, 2*time.Second)
+		if ce.Code != websocket.ClosePolicyViolation || ce.Text != "session revoked" || runs.Load() != 0 {
+			t.Fatalf("close = %d %q, runs = %d", ce.Code, ce.Text, runs.Load())
+		}
+		if n := cred.touched(); n != 0 {
+			t.Fatalf("touches = %d, want 0", n)
+		}
+	})
+	t.Run("idle: pings verify but never touch", func(t *testing.T) {
+		cred := &fakeCredential{}
+		env := newEnv(t, Config{PingInterval: 20 * time.Millisecond, Credential: cred.source})
+		env.mustConnect()
+		waitFor(t, "3 ping periods", func() bool { return cred.verified() >= 4 })
+		if n := cred.touched(); n != 0 {
+			t.Fatalf("touches = %d, want 0", n)
+		}
+	})
+}
+
+// [F1224-265] When the session cannot be checked nothing is let through.
+func TestControlChannel_StoreErrorsFailClosed(t *testing.T) {
+	down := errors.New("database down")
+
+	t.Run("a: verify fails before a message", func(t *testing.T) {
+		var runs atomic.Int32
+		cred := &fakeCredential{verify: func(n int) (bool, error) {
+			if n > 1 {
+				return false, down
+			}
+			return true, nil
+		}}
+		env := newEnv(t, Config{Starter: countingStarter(&runs), PingInterval: time.Hour, Credential: cred.source})
+		conn, _ := env.mustConnect()
+		sendText(t, conn, "hello")
+		ce := readClose(t, conn, 2*time.Second)
+		if ce.Code != websocket.CloseInternalServerErr || ce.Text != "session check failed" || runs.Load() != 0 {
+			t.Fatalf("close = %d %q, runs = %d", ce.Code, ce.Text, runs.Load())
+		}
+	})
+
+	// The first call is the handshake; later ones are keepalive checks.
+	for name, failing := range map[string][]int{
+		"b: one failed ping check keeps the socket":      {2},
+		"b: failures that are not consecutive are reset": {2, 4, 6},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var runs atomic.Int32
+			cred := &fakeCredential{verify: func(n int) (bool, error) {
+				if slices.Contains(failing, n) {
+					return false, down
+				}
+				return true, nil
+			}}
+			env := newEnv(t, Config{Starter: countingStarter(&runs), PingInterval: 20 * time.Millisecond, Credential: cred.source})
+			conn, _ := env.mustConnect()
+			waitFor(t, "8 checks", func() bool { return cred.verified() >= 8 })
+			sendText(t, conn, "still here")
+			readRun(t, conn)
+			if runs.Load() != 1 {
+				t.Fatalf("runs = %d, want 1", runs.Load())
+			}
+		})
+	}
+
+	t.Run("b: two consecutive failed ping checks close 1011", func(t *testing.T) {
+		cred := &fakeCredential{verify: func(n int) (bool, error) {
+			if n > 1 {
+				return false, down
+			}
+			return true, nil
+		}}
+		env := newEnv(t, Config{PingInterval: 20 * time.Millisecond, Credential: cred.source})
+		conn, _ := env.mustConnect()
+		ce := readClose(t, conn, 2*time.Second)
+		if ce.Code != websocket.CloseInternalServerErr || ce.Text != "session check failed" {
+			t.Fatalf("close = %d %q", ce.Code, ce.Text)
+		}
+		if n := cred.verified(); n != 3 {
+			t.Fatalf("checks = %d, want the handshake and exactly 2 pings", n)
+		}
+	})
+
+	t.Run("c: handshake answers 503 or 401", handshakeAnswersStoreErrors)
+	t.Run("d,e: only an admitted message counts as use", onlyAdmittedMessagesTouch)
+}
+
+func handshakeAnswersStoreErrors(t *testing.T) {
+	down := errors.New("database down")
+	for name, tc := range map[string]struct {
+		source func(*http.Request) (Credential, error)
+		want   int
+	}{
+		"source error": {func(*http.Request) (Credential, error) { return nil, down }, http.StatusServiceUnavailable},
+		"verify error": {
+			(&fakeCredential{verify: func(int) (bool, error) { return false, down }}).source,
+			http.StatusServiceUnavailable,
+		},
+		"no live row": {
+			(&fakeCredential{verify: func(int) (bool, error) { return false, nil }}).source,
+			http.StatusUnauthorized,
+		},
+	} {
+		env := newEnv(t, Config{Credential: tc.source})
+		h := apiKeyHeader()
+		h.Set("Origin", testOrigin)
+		id := env.mustCreate()
+		if conn, status := env.dial(id, h); conn != nil || status != tc.want {
+			t.Errorf("%s: conn=%v status=%d, want %d", name, conn != nil, status, tc.want)
+		}
+	}
+}
+
+func onlyAdmittedMessagesTouch(t *testing.T) {
+	release := make(chan struct{})
+	cred := &fakeCredential{}
+	env := newEnv(t, Config{
+		Starter: starterFunc(func(context.Context, uuid.UUID, string, []runtime.ChatMessage) (runtime.Run, error) {
+			<-release
+			return completedRun("x", 0), nil
+		}),
+		PingInterval: time.Hour,
+		Credential:   cred.source,
+	})
+	conn, _ := env.mustConnect()
+	refused := func(text, code string) {
+		t.Helper()
+		sendText(t, conn, text)
+		if f := readFrame(t, conn); f.Type != frameResult || f.str("error_code") != code {
+			t.Fatalf("frame = %s %v, want %s", f.Type, f.Payload, code)
+		}
+	}
+	refused("   ", errCodeInvalidText)
+	refused(strings.Repeat("a", maxTextRunes+1), errCodeInvalidText)
+	if n := cred.touched(); n != 0 {
+		t.Fatalf("touches after refused messages = %d", n)
+	}
+	sendText(t, conn, "first")
+	if f := readFrame(t, conn); f.state() != StateReasoning {
+		t.Fatalf("frame = %s %v", f.Type, f.Payload)
+	}
+	refused("second", errCodeBusy)
+	// The read loop is sequential: the busy reply follows first's Touch.
+	if n := cred.touched(); n != 1 {
+		t.Fatalf("touches = %d, want 1", n)
+	}
+	close(release)
+	readRun(t, conn)
+	refused("", errCodeInvalidText)
+	if n := cred.touched(); n != 1 {
+		t.Fatalf("touches = %d, want 1", n)
 	}
 }

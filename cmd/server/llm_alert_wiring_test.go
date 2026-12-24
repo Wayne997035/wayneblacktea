@@ -31,7 +31,7 @@ func TestWireLLMNotifier_NilClientReturnsNilNotifier(t *testing.T) {
 func statusRequest(t *testing.T, method string) *httptest.ResponseRecorder {
 	t.Helper()
 	e := echo.New()
-	e.Group("/api", apimw.APIKeyMiddleware("0123456789abcdef0123456789abcdef"))
+	e.Group("/api", apimw.APIKeyMiddleware("0123456789abcdef0123456789abcdef", nil, "", nil))
 	registerLLMStatusRoute(e, handler.NewLLMHealthHandler(nil))
 	req := httptest.NewRequestWithContext(context.Background(), method, "/health/llm-status", nil)
 	req.RemoteAddr = "192.0.2.10:4321"
