@@ -205,6 +205,15 @@ wayneblacktea exposes two MCP transports that share the same tool registry (`int
 
 Both transports wire the same optional AI features (activity classifier, decision drafter, snapshot support, completion-candidate + merged-PRs stores) through a single shared assembly function, `internal/mcp.WireOptionalCapabilities` (backed by `internal/mcp.Resolve{Snapshot,Candidate,MergedPRs}Store`) — `cmd/server/main.go` and `internal/mcprunner.Run` both call it immediately after `mcp.New(stores)` instead of hand-wiring `With*` calls independently, which is what keeps the two transports from silently drifting apart. Each capability is gated on its own precondition (LLM provider chain configured; `CLAUDE_API_KEY` + a Postgres pool for snapshot; a resolvable store for completion-candidates / merged-PRs) — never on transport-specific state — and a `CapabilityReport` is logged after wiring so any capability left unset is an observed fact, not a silent omission. A registry test (`internal/mcp/capabilities_test.go`) fails if a new `With*` capability setter is added to `Server` without also being wired here.
 
+## Conversation capabilities
+
+The chat loop may ask only for capabilities registered in `cmd/server/runtime_wiring.go`, and the Capability Gateway (`internal/capability/gateway.go`) allows only reads.
+
+| Capability | Returns |
+|------------|---------|
+| `list_recent_decisions` | The most recent recorded decisions, optionally for one repository |
+| `get_progress` | Tasks in progress, items waiting on the user, tasks completed today and the server version. It reads `internal/today`, the same query `GET /api/today` serves |
+
 ## Dashboard
 
 The React dashboard (`web/`) is built once at compile time and embedded into the `wayneblacktea-server` binary via `//go:embed`. It is served at `GET /` by the same Echo process that handles the API.

@@ -11,6 +11,7 @@ import (
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 )
 
 // wireRuntime assembles the conversation Runner: router over cands, the
@@ -19,16 +20,19 @@ import (
 // panic, when it cannot build one: no candidate means no key is configured,
 // and the server still starts. main.go hands the Runner to the /presence
 // routes (registerPresence). cands comes in as a parameter so tests can inject
-// fakes. [F1209-27]
-func wireRuntime(stores storage.ServerStores, cands []llm.GenerateClient) *wbtruntime.Runner {
-	runner, _ := buildRuntime(stores, cands)
+// fakes. progress is the Service GET /api/today reads, so chat and page agree.
+// [F1209-27]
+func wireRuntime(
+	stores storage.ServerStores, cands []llm.GenerateClient, progress *today.Service,
+) *wbtruntime.Runner {
+	runner, _ := buildRuntime(stores, cands, progress)
 	return runner
 }
 
 // buildRuntime is wireRuntime that also hands back the SQLite cost recorder
 // (nil unless one was wired), so a test can wait for its writes. [F1224-236]
 func buildRuntime(
-	stores storage.ServerStores, cands []llm.GenerateClient,
+	stores storage.ServerStores, cands []llm.GenerateClient, progress *today.Service,
 ) (*wbtruntime.Runner, *wbtsqlite.AICostRecorder) {
 	if len(cands) == 0 {
 		slog.Warn("runtime: no LLM provider key configured, conversation runtime disabled")
@@ -69,15 +73,15 @@ func buildRuntime(
 	return wbtruntime.NewRunner(caller, wbtruntime.LoopOptions{
 		ContextAssembler: assembler,
 		WorkSessionStore: stores.WorkSession(),
-		Capabilities:     wireCapabilities(stores), // [F1224-232]
+		Capabilities:     wireCapabilities(stores, progress), // [F1224-232]
 	}, store), sqliteRecorder
 }
 
-// wireCapabilities builds the Capability Gateway with list_recent_decisions,
-// auditing into the backend in use. Without an audit store, or when the gateway
+// wireCapabilities builds the Capability Gateway with list_recent_decisions and
+// get_progress, auditing into the backend in use. Without an audit store, or when the gateway
 // cannot be built, it returns a true nil interface and the conversation runs
 // without capabilities. [F1224-232]
-func wireCapabilities(stores storage.ServerStores) wbtruntime.CapabilityInvoker {
+func wireCapabilities(stores storage.ServerStores, progress *today.Service) wbtruntime.CapabilityInvoker {
 	var actions capability.ActionStore
 	if pool := stores.PgxPool(); pool != nil {
 		actions = capability.NewPGActionStore(pool)
@@ -87,7 +91,10 @@ func wireCapabilities(stores storage.ServerStores) wbtruntime.CapabilityInvoker 
 		slog.Warn("runtime: no database for the capability audit, capabilities disabled")
 		return nil
 	}
-	registry, err := capability.NewRegistry(capability.NewListRecentDecisions(stores.Decision()))
+	registry, err := capability.NewRegistry(
+		capability.NewListRecentDecisions(stores.Decision()),
+		capability.NewGetProgress(progress), // [F1224-277]
+	)
 	if err != nil {
 		slog.Warn("runtime: capability registry not built, capabilities disabled", "error", err)
 		return nil
