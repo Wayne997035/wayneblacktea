@@ -319,7 +319,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      submit()
+      // [F1224-528] a key still held down is not a second message
+      if (!e.repeat) submit()
     }
   }
 

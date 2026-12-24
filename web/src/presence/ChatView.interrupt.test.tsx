@@ -258,6 +258,19 @@ describe('ChatView interrupt', () => {
     expect(sentOf('user.interrupt')).toHaveLength(1)
   })
 
+  // [F1224-528] stopping by keyboard moves the focus here while Enter may still be down
+  it('a held Enter never sends the draft', async () => {
+    await setup()
+    enter('q1')
+    type('draft')
+    clickStop()
+    fireEvent.keyDown(textbox(), { key: 'Enter', repeat: true })
+    expect(sentOf('user.text')).toHaveLength(1)
+    expect(textbox()).toHaveValue('draft')
+    fireEvent.keyDown(textbox(), { key: 'Enter' })
+    expect(sentOf('user.text')).toHaveLength(2)
+  })
+
   // [F1224-506]
   it('moves focus to the input only for the keyboard', async () => {
     // user-event hangs on vitest's fake clock: real timers while it acts
