@@ -40,6 +40,8 @@ interface ControlChannel {
   retry: (turnId: string) => boolean
   /** [F1224-362] Tells the server which version of a turn is on screen. Same return as send. */
   select: (turnId: string, version: AnswerVersion) => boolean
+  /** [F1224-504] Stops the run in flight. Same return as send. */
+  interrupt: () => boolean
   /** [F1224-417] Drops this conversation and opens a new one. Same return as send. */
   startNew: () => boolean
 }
@@ -297,7 +299,10 @@ export function useControlChannel({
     [post],
   )
 
+  // [F1224-504]
+  const interrupt = useCallback(() => post({ type: 'user.interrupt' }), [post])
+
   const startNew = useCallback(() => startNewRef.current(), [])
 
-  return { status, send, retry, select, startNew }
+  return { status, send, retry, select, interrupt, startNew }
 }

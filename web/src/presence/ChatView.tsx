@@ -210,7 +210,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     if (status === 'failed') setFailed(true)
   }, [refreshToday, refreshApprovals, patchTurn, clearTranscript])
 
-  const { status, send, retry, select, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
+  const { status, send, retry, select, interrupt, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
 
   // [F1224-361] the ref, not the redrawn button, is what stops a second click
   const askAgain = (turnId: string) => {
@@ -230,6 +230,15 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const showVersion = (turnId: string, version: AnswerVersion) => {
     select(turnId, version)
     patchTurn(turnId, () => ({ selected: version }))
+  }
+
+  // [F1224-504] the ref, not the redrawn button, says whether there is a run to stop
+  const stop = () => {
+    // false: the line is already gone, and the disconnect handling takes it from here
+    if (!runningRef.current || !interrupt()) return
+    runningRef.current = false
+    setRunning(false)
+    pendingRef.current = null
   }
 
   // [F1224-363] no re-answer at or before a turn that proposed a write
@@ -405,6 +414,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         <ComposerAction
           canSend={canSend}
           onSend={submit}
+          canStop={running && status === 'open'}
+          onStop={stop}
         />
       </div>
       <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>

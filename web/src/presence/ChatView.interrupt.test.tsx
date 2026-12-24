@@ -1,0 +1,155 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import i18next from 'i18next'
+import type { ReactNode } from 'react'
+import { ChatView } from './ChatView'
+import type { WebSocketCtor } from './useControlChannel'
+import { FakeWebSocket } from './fakeWebSocket'
+import en from '../i18n/en.json'
+import zhTW from '../i18n/zh-TW.json'
+
+vi.mock('../lib/api', async () => ({
+  ...(await vi.importActual<typeof import('../lib/api')>('../lib/api')),
+  apiFetch: vi.fn(),
+}))
+import { apiFetch } from '../lib/api'
+
+const ctor = FakeWebSocket as unknown as WebSocketCtor
+const STORED = '11111111-2222-4333-8444-555555555555'
+const emptyBlock = { items: [], total: 0, truncated: false }
+const copy = en.presence.reanswer
+
+const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
+const lastSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
+
+function wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  )
+}
+
+async function setup() {
+  const view = render(<ChatView webSocketCtor={ctor} />, { wrapper })
+  await tick()
+  act(() => lastSocket().open())
+  return view
+}
+
+let seq = 0
+function frame(type: string, payload: Record<string, unknown>) {
+  act(() => lastSocket().emit({ type, seq: ++seq, payload }))
+}
+
+const reply = (over: Record<string, unknown> = {}) =>
+  frame('runtime.result', {
+    status: 'completed',
+    finish_reason: 'stop',
+    text: 'A1',
+    turn_id: 't1',
+    model: 'claude-haiku-5-5',
+    can_reanswer: true,
+    ...over,
+  })
+
+const textbox = () => screen.getByRole('textbox')
+const type = (text: string) => fireEvent.change(textbox(), { target: { value: text } })
+
+/** Sends with Enter, which the button's double-click guard never sees. */
+function enter(text: string) {
+  type(text)
+  fireEvent.keyDown(textbox(), { key: 'Enter' })
+}
+
+const sendBtn = () => screen.queryByRole('button', { name: en.presence.send })
+const stopBtn = () => screen.queryByRole('button', { name: en.presence.stop })
+const clickStop = () => fireEvent.click(screen.getByRole('button', { name: en.presence.stop }))
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  localStorage.clear()
+  FakeWebSocket.reset()
+  seq = 0
+  vi.mocked(apiFetch).mockReset()
+  vi.mocked(apiFetch).mockImplementation((path: string) => {
+    if (path === '/api/runtime/actions') return Promise.resolve({ actions: [] })
+    if (path === '/api/today')
+      return Promise.resolve({
+        generated_at: '2026-12-24T06:00:00Z',
+        version: { version: 'v1', commit: 'c', build_date: 'd' },
+        doing: emptyBlock,
+        waiting: emptyBlock,
+        done_today: emptyBlock,
+      })
+    return Promise.resolve({ id: STORED, resumed: false })
+  })
+})
+
+afterEach(async () => {
+  vi.useRealTimers()
+  await i18next.changeLanguage('en')
+})
+
+describe('ChatView interrupt', () => {
+  // [F1224-504]
+  it.each([
+    ['en', en],
+    ['zh-TW', zhTW],
+  ])('shows stop only while running (%s)', async (lang, words) => {
+    await act(async () => {
+      await i18next.changeLanguage(lang)
+    })
+    const names = words.presence
+    const stop = () => screen.queryByRole('button', { name: names.stop })
+    const send = () => screen.queryByRole('button', { name: names.send })
+    const onlySend = () => {
+      expect(stop()).toBeNull()
+      expect(send()).not.toBeNull()
+    }
+    const onlyStop = () => {
+      expect(stop()).toBeEnabled()
+      expect(send()).toBeNull()
+    }
+    await setup()
+    onlySend()
+    enter('q1')
+    onlyStop()
+    reply()
+    onlySend()
+    fireEvent.click(screen.getByRole('button', { name: names.reanswer.button }))
+    onlyStop()
+    reply({ retry: true, version: 2, text: 'A2' })
+    onlySend()
+
+    enter('q2')
+    act(() => lastSocket().serverClose())
+    expect(screen.getByText(names.reconnecting)).toBeInTheDocument()
+    onlySend()
+    await tick(1000)
+    act(() => lastSocket().open())
+    enter('q3')
+    onlyStop()
+    act(() => lastSocket().serverClose(1008, 'session revoked'))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    onlySend()
+  })
+
+  // [F1224-504]
+  it('does nothing when the line is already gone', async () => {
+    await setup()
+    enter('q1')
+    const socket = lastSocket()
+    socket.readyState = 3
+    clickStop()
+    expect(socket.sent).toHaveLength(1)
+    expect(stopBtn()).not.toBeNull()
+    expect(sendBtn()).toBeNull()
+    expect(screen.queryByText('Stopped')).toBeNull()
+    act(() => socket.serverClose())
+    expect(screen.getByText(en.presence.unfinished)).toBeInTheDocument()
+  })
+})
