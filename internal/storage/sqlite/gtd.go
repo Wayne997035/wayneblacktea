@@ -2626,10 +2626,9 @@ type sqliteDeleteProjectAdapter struct {
 }
 
 // sqliteProjectTaskIDs is the SQLite twin of the Postgres projectTaskIDs.
-// It names the set of tasks about to be deleted: LockTaskRows and the step-1
-// preview (TaskIDsByProjectAllStatuses) read with it, and every task-level
-// cleanup filters on it so the cleanups and the DELETE can never select
-// different sets.
+// It names the set of tasks about to be deleted. [F1224-101]
+// LockTaskRows and the step-1 preview (TaskIDsByProjectAllStatuses) read with it, and the task-level cleanups filter on it.
+// SnapshotProjectAndTasks and DeleteTaskRows repeat the same predicate inline.
 const sqliteProjectTaskIDs = `SELECT id FROM tasks WHERE project_id = ?1 AND (?2 IS NULL OR workspace_id = ?2)`
 
 // sqliteRandomUUIDExpr fabricates a random v4 UUID string, evaluated once per
@@ -2720,9 +2719,10 @@ func (a *sqliteDeleteProjectAdapter) WorkspacePrecheck(ctx context.Context) (boo
 
 // LockTaskRows only reads the ids: SQLite needs no row lock here, because the
 // delete transaction holds the store's single connection (SetMaxOpenConns(1)
-// in Open), so no other write in this process can run until it ends. The
-// cleanups and the snapshot keep filtering on sqliteProjectTaskIDs, which
-// therefore selects this same set. [PR #200 SE-R2-01]
+// in Open), so no other write in this process can run until it ends.
+// The cleanups filter on sqliteProjectTaskIDs;
+// SnapshotProjectAndTasks and DeleteTaskRows repeat the same predicate inline,
+// so they stay in step only while the text is kept identical. [PR #200 SE-R2-01] [F1224-101]
 func (a *sqliteDeleteProjectAdapter) LockTaskRows(ctx context.Context) ([]uuid.UUID, error) {
 	rows, err := a.tx.QueryContext(ctx, sqliteProjectTaskIDs, a.id.String(), a.s.db.workspaceArg())
 	if err != nil {
