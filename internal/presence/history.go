@@ -1,0 +1,140 @@
+package presence
+
+import (
+	"slices"
+
+	"github.com/google/uuid"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+)
+
+// answerVersion is one answer to a turn. proposal says it ended with a write
+// waiting for the user.
+type answerVersion struct {
+	text     string
+	proposal bool
+}
+
+// historyEntry is either a turn (turnID set: a question with one or two
+// answers) or a note (a sentence the server added through the Hub). The list of
+// entries is the only copy of the conversation; what a model reads is flattened
+// from it. [F1224-350]
+type historyEntry struct {
+	turnID   uuid.UUID
+	question string
+	versions []answerVersion
+	selected int // 1-based index into versions
+
+	note string
+}
+
+func (e historyEntry) isTurn() bool { return e.turnID != uuid.Nil }
+
+func (e historyEntry) hasProposal() bool {
+	return slices.ContainsFunc(e.versions, func(v answerVersion) bool { return v.proposal })
+}
+
+// flattenHistory is the conversation as a model reads it: each question with
+// the selected answer, then any proposal made by the other answer, and the
+// notes in place; the newest runtime.MaxHistoryMessages. The result is a new
+// slice, nil when empty. [F1224-350]
+func flattenHistory(entries []historyEntry) []runtime.ChatMessage {
+	var out []runtime.ChatMessage
+	say := func(role, content string) {
+		out = append(out, runtime.ChatMessage{Role: role, Content: content})
+	}
+	for _, e := range entries {
+		if !e.isTurn() {
+			say("assistant", e.note)
+			continue
+		}
+		say("user", e.question)
+		say("assistant", e.versions[e.selected-1].text)
+		for i, v := range e.versions {
+			if v.proposal && i != e.selected-1 {
+				say("assistant", v.text)
+			}
+		}
+	}
+	if n := len(out); n > runtime.MaxHistoryMessages {
+		out = slices.Clone(out[n-runtime.MaxHistoryMessages:])
+	}
+	return out
+}
+
+// appendTurnLocked records a completed turn and returns its id. Entries older
+// than the newest MaxHistoryTurns turns are dropped. Caller holds s.mu.
+func (s *Session) appendTurnLocked(question string, answer answerVersion) uuid.UUID {
+	id := uuid.New()
+	s.history = append(s.history, historyEntry{
+		turnID: id, question: question, versions: []answerVersion{answer}, selected: 1,
+	})
+	turns := 0
+	for i := len(s.history) - 1; i >= 0; i-- {
+		if !s.history[i].isTurn() {
+			continue
+		}
+		if turns++; turns == MaxHistoryTurns {
+			s.history = slices.Clone(s.history[i:])
+			break
+		}
+	}
+	return id
+}
+
+// appendNoteLocked records a sentence the server said. Caller holds s.mu.
+func (s *Session) appendNoteLocked(text string) {
+	s.history = append(s.history, historyEntry{note: text})
+}
+
+// turnIndexLocked is the position of turn id in s.history, or -1.
+func (s *Session) turnIndexLocked(id uuid.UUID) int {
+	if id == uuid.Nil {
+		return -1
+	}
+	return slices.IndexFunc(s.history, func(e historyEntry) bool { return e.turnID == id })
+}
+
+// retryIndexLocked is the position of turn id when it may be re-answered: one
+// of the newest MaxReanswerTurns turns, with one answer, and with no proposal
+// at or after it (asking again could propose the same thing twice). [F1224-352]
+func (s *Session) retryIndexLocked(id uuid.UUID) (int, bool) {
+	at := s.turnIndexLocked(id)
+	if at < 0 || len(s.history[at].versions) != 1 {
+		return 0, false
+	}
+	newer := 0
+	for _, e := range s.history[at:] {
+		if !e.isTurn() {
+			continue
+		}
+		if e.hasProposal() {
+			return 0, false
+		}
+		newer++
+	}
+	return at, newer <= MaxReanswerTurns
+}
+
+// addVersionLocked stores a second answer for turn id and selects it. It
+// reports false when the turn is gone or already has two. [F1224-353]
+func (s *Session) addVersionLocked(id uuid.UUID, answer answerVersion) bool {
+	at := s.turnIndexLocked(id)
+	if at < 0 || len(s.history[at].versions) != 1 {
+		return false
+	}
+	e := &s.history[at]
+	e.versions = append(e.versions, answer)
+	e.selected = len(e.versions)
+	return true
+}
+
+// selectVersionLocked picks the answer of turn id that the user is looking at.
+// An unknown turn or version changes nothing. [F1224-350]
+func (s *Session) selectVersionLocked(id uuid.UUID, version int) {
+	at := s.turnIndexLocked(id)
+	if at < 0 || version < 1 || version > len(s.history[at].versions) {
+		return
+	}
+	s.history[at].selected = version
+}
