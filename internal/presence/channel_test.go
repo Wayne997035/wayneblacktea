@@ -908,3 +908,60 @@ func onlyAdmittedMessagesTouch(t *testing.T) {
 		t.Fatalf("touches = %d, want 1", n)
 	}
 }
+
+// [F1224-352] answer.retry and answer.select pass the same credential check as
+// user.text, and a refused retry does not count as use.
+func TestPresenceChannel_RetryAndSelectRequireVerify(t *testing.T) {
+	for _, typ := range []string{frameAnswerRetry, frameAnswerSelect} {
+		t.Run(typ+" after revocation", func(t *testing.T) {
+			var revoked atomic.Bool
+			var strong atomic.Int32
+			cred := &fakeCredential{verify: func(int) (bool, error) { return !revoked.Load(), nil }}
+			env := newEnv(t, Config{
+				Starter: &recorder{fn: echoAnswers}, Retry: countingStarter(&strong),
+				PingInterval: time.Hour, Credential: cred.source,
+			})
+			conn, sid := env.mustConnect()
+			turnID := ask(t, conn, "q1").str("turn_id")
+			retryTurn(t, conn, turnID)
+			s, ok := env.hub.reg.get(uuid.MustParse(sid))
+			if !ok {
+				t.Fatal("session gone")
+			}
+			selected := func() int {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.history[0].selected
+			}
+			other := ask(t, conn, "q2").str("turn_id")
+			calls := strong.Load()
+
+			revoked.Store(true)
+			if typ == frameAnswerRetry {
+				sendRetry(t, conn, other)
+			} else {
+				sendSelect(t, conn, turnID, 1)
+			}
+			ce := readClose(t, conn, 2*time.Second)
+			if ce.Code != websocket.ClosePolicyViolation || ce.Text != reasonRevoked {
+				t.Fatalf("close = %d %q", ce.Code, ce.Text)
+			}
+			if strong.Load() != calls || selected() != 2 {
+				t.Fatalf("strong calls %d -> %d, selected = %d: acted after revocation",
+					calls, strong.Load(), selected())
+			}
+		})
+	}
+	t.Run("a refused retry does not touch", func(t *testing.T) {
+		var strong atomic.Int32
+		cred := &fakeCredential{}
+		env := newEnv(t, Config{Retry: countingStarter(&strong), PingInterval: time.Hour, Credential: cred.source})
+		conn, _ := env.mustConnect()
+		refused(t, conn, uuid.NewString(), errCodeReanswerUnavailable)
+		sendText(t, conn, "")
+		readFrame(t, conn) // by now the retry has been dispatched in full
+		if n := cred.touched(); n != 0 || strong.Load() != 0 {
+			t.Fatalf("touches = %d, strong = %d, want 0", n, strong.Load())
+		}
+	})
+}

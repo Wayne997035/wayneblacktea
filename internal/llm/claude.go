@@ -18,8 +18,12 @@ const (
 	// every direct-call feature (atomizer, drafter, reflection, summarizer,
 	// reviewer, classifier, snapshot, llm fallback). [F1210-02]
 	DefaultClaudeModel = "claude-haiku-5-5"
-	claudeTimeout      = 30 * time.Second
-	claudeMaxBody      = 1 << 20 // response cap, same as groqMaxBody [F1124-60]
+	// StrongClaudeModel answers a turn the user asks to have answered again.
+	// Its thinking cannot be turned off, so it must stay out of
+	// thinkingOffModels and needs a large output cap. [F1224-354]
+	StrongClaudeModel = "claude-sonnet-5-6"
+	claudeTimeout     = 30 * time.Second
+	claudeMaxBody     = 1 << 20 // response cap, same as groqMaxBody [F1124-60]
 
 	// claudeProviderName is the stable provider label returned by Name().
 	claudeProviderName = "claude"
@@ -30,8 +34,17 @@ const (
 // (ActivityClassifier, ConceptReviewer) keep their own MaxTokens / model
 // constants and pass them through JSONRequest.
 type ClaudeClient struct {
-	client *anthropic.Client
-	model  string
+	client  *anthropic.Client
+	model   string
+	timeout time.Duration // of one call; zero means claudeTimeout
+}
+
+// callTimeout bounds one call. [F1224-354]
+func (c *ClaudeClient) callTimeout() time.Duration {
+	if c.timeout > 0 {
+		return c.timeout
+	}
+	return claudeTimeout
 }
 
 // ClaudeConfig holds construction inputs read from env. Empty Model defaults
@@ -39,6 +52,12 @@ type ClaudeClient struct {
 type ClaudeConfig struct {
 	APIKey string
 	Model  string
+	// Timeout bounds one call. Zero means 30s. [F1224-354]
+	Timeout time.Duration
+	// DisableRetries turns off the SDK's own resending, which by default sends
+	// a request up to three times on connection errors, 408, 409, 429 and 5xx.
+	// For a paid model where one button press must be one request. [F1224-354]
+	DisableRetries bool
 }
 
 // NewClaudeClient builds a ClaudeClient. Returns (nil, nil) when APIKey is
@@ -64,9 +83,12 @@ func newClaudeClientOpts(cfg ClaudeConfig, model string, extra ...option.Request
 		option.WithAPIKey(cfg.APIKey),
 		option.WithMiddleware(capResponseBody),
 	}
+	if cfg.DisableRetries {
+		opts = append(opts, option.WithMaxRetries(0))
+	}
 	opts = append(opts, extra...)
 	c := anthropic.NewClient(opts...)
-	return &ClaudeClient{client: &c, model: model}
+	return &ClaudeClient{client: &c, model: model, timeout: cfg.Timeout}
 }
 
 // capResponseBody wraps the response body in a 1 MiB reader (client.go package
@@ -118,7 +140,7 @@ func (c *ClaudeClient) CompleteJSONUsage(ctx context.Context, req JSONRequest) (
 }
 
 func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage *Usage) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, claudeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.callTimeout())
 	defer cancel()
 
 	maxTokens := req.MaxTokens
@@ -156,6 +178,10 @@ func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage 
 	}
 	return text, nil
 }
+
+// ReasonRefusal is the Retryable.Reason of a reply the model refused to give.
+// [F1224-355]
+const ReasonRefusal = "refusal"
 
 // classifyClaudeErr maps an Anthropic SDK error to a chain reason label.
 // Uses the SDK's typed *anthropic.Error (which exposes StatusCode) so that
@@ -267,7 +293,7 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 		return res, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, claudeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.callTimeout())
 	defer cancel()
 
 	maxTokens := req.MaxTokens
@@ -303,6 +329,15 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	}
 	// [F1213-01] Before the empty-content return so a cut-off empty reply is logged once.
 	NoteTruncation(req.Task, c.model, resp, params.MaxTokens)
+	// Filled before any failure below: those tokens were spent.
+	res.StopReason = string(resp.StopReason)
+	res.Usage = Usage{InputTokens: int(resp.Usage.InputTokens), OutputTokens: int(resp.Usage.OutputTokens)}
+	// A refusal is an HTTP 200 whose partial output must be discarded. It is
+	// judged before the empty-content case. [F1224-355]
+	if resp.StopReason == anthropic.StopReasonRefusal {
+		res.ErrorClass = ReasonRefusal
+		return res, &Retryable{Provider: c.Name(), Reason: ReasonRefusal, Err: errors.New("model refused")}
+	}
 	if len(resp.Content) == 0 {
 		res.ErrorClass = reasonEmptyContent
 		return res, &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no content blocks")}
@@ -318,8 +353,6 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 		}
 	}
 	res.Text = text.String()
-	res.StopReason = string(resp.StopReason)
-	res.Usage = Usage{InputTokens: int(resp.Usage.InputTokens), OutputTokens: int(resp.Usage.OutputTokens)}
 	// [F1124-62] Blocks present but neither text nor tool_use (e.g. thinking
 	// only) is an empty answer; tool-only responses remain successful.
 	if res.Text == "" && len(res.ToolCalls) == 0 {

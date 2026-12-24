@@ -75,11 +75,14 @@ type Session struct {
 	mu        sync.Mutex
 	state     string
 	seq       int64
-	history   []runtime.ChatMessage
+	history   []historyEntry // [F1224-350]
 	inFlight  bool
 	connected bool
 	closed    bool
 	conn      *websocket.Conn
+	// canRetry says a stronger model is wired, so a finished answer can be
+	// offered for re-answering. [F1224-352]
+	canRetry bool
 }
 
 func newSession() *Session {
@@ -104,6 +107,13 @@ func (s *Session) reserve() error {
 func (s *Session) release() {
 	s.mu.Lock()
 	s.connected = false
+	s.mu.Unlock()
+}
+
+// setRetryable records whether a stronger model is wired.
+func (s *Session) setRetryable(yes bool) {
+	s.mu.Lock()
+	s.canRetry = yes
 	s.mu.Unlock()
 }
 
@@ -152,15 +162,33 @@ func (s *Session) setStateLocked(st string) {
 	s.sendLocked(frameState, map[string]any{"state": st})
 }
 
+// resultPayload is the runtime.result of a run that produced nothing; callers
+// fill in what they have.
+func resultPayload(status, code string) map[string]any {
+	return map[string]any{
+		"status":         status,
+		"text":           "",
+		"finish_reason":  "",
+		"error_code":     code,
+		"run_id":         "",
+		fieldTurnID:      "",
+		fieldVersion:     0,
+		fieldModel:       "",
+		fieldCanReanswer: false,
+		fieldRetry:       false,
+	}
+}
+
 // rejectLocked sends the single runtime.result of a refused user.text.
 func (s *Session) rejectLocked(code string) {
-	s.sendLocked(frameResult, map[string]any{
-		"status":        statusRejected,
-		"text":          "",
-		"finish_reason": "",
-		"error_code":    code,
-		"run_id":        "",
-	})
+	s.sendLocked(frameResult, resultPayload(statusRejected, code))
+}
+
+// rejectRetryLocked sends the single runtime.result of a refused answer.retry.
+func (s *Session) rejectRetryLocked(turnID, code string) {
+	p := resultPayload(statusRejected, code)
+	p[fieldTurnID], p[fieldRetry] = turnID, true
+	s.sendLocked(frameResult, p)
 }
 
 // handleText processes one user.text. Admission (in-flight check, history
@@ -181,7 +209,7 @@ func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter Ru
 		return false
 	}
 	s.inFlight = true
-	hist := append([]runtime.ChatMessage(nil), s.history...)
+	hist := flattenHistory(s.history)
 	s.setStateLocked(StateReasoning)
 
 	wg.Add(1)
@@ -191,6 +219,52 @@ func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter Ru
 		s.finishRun(text, run, err)
 	}()
 	return true
+}
+
+// handleRetry processes one answer.retry: the question of turn rawID goes to
+// the stronger model with the history from before that turn, so it never sees
+// the first answer. A refused request calls no model. It reports whether the
+// request was admitted. [F1224-351] [F1224-352]
+func (s *Session) handleRetry(ctx context.Context, wg *sync.WaitGroup, starter RunStarter, rawID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inFlight {
+		s.rejectRetryLocked(rawID, errCodeBusy)
+		return false
+	}
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		id = uuid.Nil // matches no turn
+	}
+	at, ok := s.retryIndexLocked(id)
+	if starter == nil || !ok {
+		s.rejectRetryLocked(rawID, errCodeReanswerUnavailable)
+		return false
+	}
+	s.inFlight = true
+	question := s.history[at].question
+	hist := flattenHistory(s.history[:at])
+	s.setStateLocked(StateReasoning)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		run, err := safeRun(ctx, starter, s.id, question, hist)
+		s.finishRetry(id, rawID, run, err)
+	}()
+	return true
+}
+
+// handleSelect processes one answer.select. There is no response frame; an
+// unknown turn or version is ignored. [F1224-350]
+func (s *Session) handleSelect(rawID string, version int) {
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.selectVersionLocked(id, version)
 }
 
 // safeRun calls the starter and converts a nil starter or a panic into an
@@ -236,13 +310,36 @@ func boundedErr(err error) string {
 	return msg
 }
 
-// appendHistoryLocked appends msgs and keeps the newest
-// runtime.MaxHistoryMessages. Caller holds s.mu.
-func (s *Session) appendHistoryLocked(msgs ...runtime.ChatMessage) {
-	s.history = append(s.history, msgs...)
-	if n := len(s.history); n > runtime.MaxHistoryMessages {
-		s.history = append([]runtime.ChatMessage(nil), s.history[n-runtime.MaxHistoryMessages:]...)
+// logUnanswered records a run that ended without an answer. Ops visibility only;
+// never the user's text or the history. [SE229-05]
+func (s *Session) logUnanswered(status, code string, run runtime.Run, err error) {
+	if status == string(runtime.StatusCompleted) {
+		return
 	}
+	slog.Warn("presence: run ended without an answer",
+		"session", s.id, "status", status, "error_code", code,
+		"finish_reason", string(run.FinishReason), "err", boundedErr(err))
+}
+
+// runPayload is the runtime.result of a run that ended. [F1224-351]
+func runPayload(status, code string, run runtime.Run) map[string]any {
+	p := resultPayload(status, code)
+	p["finish_reason"] = string(run.FinishReason)
+	if run.ID != uuid.Nil {
+		p["run_id"] = run.ID.String()
+	}
+	if status == string(runtime.StatusCompleted) {
+		p["text"] = run.FinalOutput
+		if n := len(run.Turns); n > 0 {
+			p[fieldModel] = run.Turns[n-1].ModelID
+		}
+	}
+	return p
+}
+
+// proposed reports whether run ended with a write waiting for the user.
+func proposed(run runtime.Run) bool {
+	return run.FinishReason == runtime.FinishReasonApprovalRequired
 }
 
 // finishRun does, inside ONE critical section: append history (completed only)
@@ -252,23 +349,42 @@ func (s *Session) appendHistoryLocked(msgs ...runtime.ChatMessage) {
 // REASONING can never precede this run's READY. [F1209-29] [F1209-31]
 func (s *Session) finishRun(text string, run runtime.Run, err error) {
 	status, code := resultStatus(run, err)
-	if status != string(runtime.StatusCompleted) {
-		// Ops visibility only; never the user's text or the history. [SE229-05]
-		slog.Warn("presence: run ended without an answer",
-			"session", s.id, "status", status, "error_code", code,
-			"finish_reason", string(run.FinishReason), "err", boundedErr(err))
-	}
+	s.logUnanswered(status, code, run, err)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	p := runPayload(status, code, run)
 	if status == string(runtime.StatusCompleted) {
-		s.appendHistoryLocked(
-			runtime.ChatMessage{Role: "user", Content: text},
-			runtime.ChatMessage{Role: "assistant", Content: run.FinalOutput},
-		)
+		turnID := s.appendTurnLocked(text, answerVersion{text: run.FinalOutput, proposal: proposed(run)})
+		p[fieldTurnID], p[fieldVersion] = turnID.String(), 1
+		p[fieldCanReanswer] = s.canRetry && !proposed(run)
 	}
+	s.publishLocked(run, p)
+}
 
+// finishRetry is finishRun for answer.retry: only success changes the turn, by
+// adding the second version and selecting it; on any other outcome the first
+// answer stays and can be asked about again. [F1224-353]
+func (s *Session) finishRetry(id uuid.UUID, rawID string, run runtime.Run, err error) {
+	status, code := resultStatus(run, err)
+	s.logUnanswered(status, code, run, err)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	p := runPayload(status, code, run)
+	p[fieldTurnID], p[fieldRetry] = rawID, true
+	if status == string(runtime.StatusCompleted) &&
+		s.addVersionLocked(id, answerVersion{text: run.FinalOutput, proposal: proposed(run)}) {
+		p[fieldVersion] = 2
+	}
+	s.publishLocked(run, p)
+}
+
+// publishLocked sends the frames that end a run and releases the in-flight
+// guard. Caller holds s.mu.
+func (s *Session) publishLocked(run runtime.Run, result map[string]any) {
 	for i, t := range run.Turns {
 		s.sendLocked(frameStep, map[string]any{
 			"turn":          i + 1,
@@ -276,21 +392,7 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 		})
 	}
 
-	out := ""
-	if status == string(runtime.StatusCompleted) {
-		out = run.FinalOutput
-	}
-	runID := ""
-	if run.ID != uuid.Nil {
-		runID = run.ID.String()
-	}
-	s.sendLocked(frameResult, map[string]any{
-		"status":        status,
-		"text":          out,
-		"finish_reason": string(run.FinishReason),
-		"error_code":    code,
-		"run_id":        runID,
-	})
+	s.sendLocked(frameResult, result)
 
 	s.setStateLocked(StateReady)
 	s.inFlight = false
@@ -335,7 +437,21 @@ func sanitizeCode(c string) string {
 }
 
 // Hub lets the server add to the conversation of a live session.
-type Hub struct{ reg *registry }
+type Hub struct {
+	reg    *registry
+	routes *handler // the routes of RegisterRoutes; nil in a bare test Hub
+}
+
+// SetRetryStarter hands the routes the starter of answer.retry. It MUST be
+// called before the server starts serving: it writes the routes' configuration
+// without a lock, so a call made while requests are running is a data race.
+// [F1224-357]
+func (h *Hub) SetRetryStarter(starter RunStarter) {
+	if h == nil || h.routes == nil {
+		return
+	}
+	h.routes.cfg.Retry = starter
+}
 
 // AppendHistory adds text as one assistant message to the history of the
 // session. It writes no frame. A session that is gone or closed, and a nil Hub,
@@ -353,7 +469,7 @@ func (h *Hub) AppendHistory(sessionID uuid.UUID, text string) {
 	if s.closed {
 		return
 	}
-	s.appendHistoryLocked(runtime.ChatMessage{Role: "assistant", Content: text})
+	s.appendNoteLocked(text)
 }
 
 // registry holds the live sessions of one RegisterRoutes call.

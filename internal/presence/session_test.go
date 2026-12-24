@@ -3,6 +3,7 @@ package presence
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -336,4 +338,338 @@ func TestHub_AppendHistory_GoneSession(t *testing.T) {
 	if len(s.history) != 0 {
 		t.Fatalf("closed session history = %+v, want empty", s.history)
 	}
+}
+
+// --- re-answering ------------------------------------------------------
+
+// answerRun is a completed run answered by model.
+func answerRun(out, model string, finish runtime.FinishReason) runtime.Run {
+	r := completedRun(out, 1)
+	r.FinishReason = finish
+	r.Turns[0].ModelID = model
+	return r
+}
+
+// answersWith answers call n with prefix+n from model.
+func answersWith(prefix, model string) func(int, []runtime.ChatMessage) (runtime.Run, error) {
+	return func(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
+		return answerRun(fmt.Sprintf("%s%d", prefix, n), model, "stop"), nil
+	}
+}
+
+func (r *recorder) calls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.hists)
+}
+
+func (r *recorder) question(call int) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.texts[call-1]
+}
+
+func sendFrame(t *testing.T, conn *websocket.Conn, typ string, payload any) {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"type": typ, "payload": payload})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}
+
+func sendRetry(t *testing.T, conn *websocket.Conn, turnID string) {
+	t.Helper()
+	sendFrame(t, conn, frameAnswerRetry, answerRetryPayload{TurnID: turnID})
+}
+
+func sendSelect(t *testing.T, conn *websocket.Conn, turnID string, version int) {
+	t.Helper()
+	sendFrame(t, conn, frameAnswerSelect, answerSelectPayload{TurnID: turnID, Version: version})
+}
+
+func resultOf(t *testing.T, frames []rframe) rframe {
+	t.Helper()
+	for _, f := range frames {
+		if f.Type == frameResult {
+			return f
+		}
+	}
+	t.Fatalf("no runtime.result in %+v", frames)
+	return rframe{}
+}
+
+func ask(t *testing.T, conn *websocket.Conn, text string) rframe {
+	t.Helper()
+	sendText(t, conn, text)
+	return resultOf(t, readRun(t, conn))
+}
+
+func retryTurn(t *testing.T, conn *websocket.Conn, turnID string) rframe {
+	t.Helper()
+	sendRetry(t, conn, turnID)
+	return resultOf(t, readRun(t, conn))
+}
+
+// wantResult compares the named payload fields of a runtime.result.
+func wantResult(t *testing.T, f rframe, want map[string]any) {
+	t.Helper()
+	for k, v := range want {
+		if n, ok := v.(int); ok {
+			v = float64(n)
+		}
+		if got := f.Payload[k]; got != v {
+			t.Errorf("result %s = %#v, want %#v (%s)", k, got, v, f.raw)
+		}
+	}
+}
+
+// refused reads the one frame of a refused answer.retry.
+func refused(t *testing.T, conn *websocket.Conn, turnID, code string) {
+	t.Helper()
+	sendRetry(t, conn, turnID)
+	f := readFrame(t, conn)
+	if f.Type != frameResult {
+		t.Fatalf("frame = %s, want the rejection", f.raw)
+	}
+	wantResult(t, f, map[string]any{
+		"status": statusRejected, "error_code": code, "turn_id": turnID, "retry": true,
+		"version": 0, "model": "", "can_reanswer": false, "text": "",
+	})
+}
+
+func wantHistory(t *testing.T, got []runtime.ChatMessage, want ...runtime.ChatMessage) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Fatalf("history = %+v, want %+v", got, want)
+	}
+}
+
+func twoModels(t *testing.T) (normal, strong *recorder, conn *websocket.Conn) {
+	t.Helper()
+	normal = &recorder{fn: answersWith("a", "claude-haiku-5-5")}
+	strong = &recorder{fn: answersWith("s", "claude-sonnet-5-6")}
+	env := newEnv(t, Config{Starter: normal, Retry: strong})
+	conn, _ = env.mustConnect()
+	return normal, strong, conn
+}
+
+// [F1224-351] The stronger model gets the question with the history from before
+// that turn and never the first answer.
+func TestSession_Retry_UsesHistoryBeforeTurn(t *testing.T) {
+	normal, strong, conn := twoModels(t)
+	ask(t, conn, "q1")
+	first := ask(t, conn, "q2")
+	wantResult(t, first, map[string]any{
+		"version": 1, "model": "claude-haiku-5-5", "can_reanswer": true, "retry": false,
+	})
+	id := first.str("turn_id")
+	if id == "" {
+		t.Fatalf("completed result has no turn_id: %s", first.raw)
+	}
+
+	second := retryTurn(t, conn, id)
+	wantResult(t, second, map[string]any{
+		"status": "completed", "turn_id": id, "version": 2, "retry": true,
+		"can_reanswer": false, "model": "claude-sonnet-5-6", "text": "s1",
+	})
+	if strong.calls() != 1 || normal.calls() != 2 || strong.question(1) != "q2" {
+		t.Fatalf("strong=%d normal=%d", strong.calls(), normal.calls())
+	}
+	wantHistory(t, strong.history(1), userMsg("q1"), botMsg("a1"))
+
+	ask(t, conn, "q3")
+	wantHistory(t, normal.history(3), userMsg("q1"), botMsg("a1"), userMsg("q2"), botMsg("s1"))
+}
+
+// [F1224-350] Selecting a version changes what the next turn reads; an unknown
+// turn or version changes nothing and answers nothing.
+func TestSession_Select_SwitchesHistory(t *testing.T) {
+	normal, _, conn := twoModels(t)
+	id := ask(t, conn, "q1").str("turn_id")
+	retryTurn(t, conn, id)
+
+	sendSelect(t, conn, id, 1)
+	sendSelect(t, conn, id, 3)
+	sendSelect(t, conn, id, 0)
+	sendSelect(t, conn, uuid.NewString(), 2)
+	sendSelect(t, conn, "junk", 2)
+	sendText(t, conn, "q2")
+	frames := readRun(t, conn)
+	if frames[0].Type != frameState || frames[0].state() != StateReasoning {
+		t.Fatalf("answer.select produced a frame: %s", frames[0].raw)
+	}
+	wantHistory(t, normal.history(2), userMsg("q1"), botMsg("a1"))
+
+	sendSelect(t, conn, id, 2)
+	ask(t, conn, "q3")
+	wantHistory(t, normal.history(3), userMsg("q1"), botMsg("s1"), userMsg("q2"), botMsg("a2"))
+}
+
+// [F1224-351] An older turn can be re-answered; the later turns stay.
+func TestSession_Retry_OlderTurn(t *testing.T) {
+	normal, strong, conn := twoModels(t)
+	id := ask(t, conn, "q1").str("turn_id")
+	ask(t, conn, "q2")
+	ask(t, conn, "q3")
+
+	wantResult(t, retryTurn(t, conn, id), map[string]any{"turn_id": id, "version": 2})
+	if strong.question(1) != "q1" || len(strong.history(1)) != 0 {
+		t.Fatalf("strong got %q with %+v, want q1 with no history", strong.question(1), strong.history(1))
+	}
+	ask(t, conn, "q4")
+	wantHistory(t, normal.history(4),
+		userMsg("q1"), botMsg("s1"), userMsg("q2"), botMsg("a2"), userMsg("q3"), botMsg("a3"))
+}
+
+// [F1224-352] No model is called for a turn that cannot be re-answered.
+func TestSession_Retry_Ineligible(t *testing.T) {
+	t.Run("already two versions, unknown turn, junk id", func(t *testing.T) {
+		_, strong, conn := twoModels(t)
+		id := ask(t, conn, "q1").str("turn_id")
+		retryTurn(t, conn, id)
+		refused(t, conn, id, errCodeReanswerUnavailable)
+		refused(t, conn, uuid.NewString(), errCodeReanswerUnavailable)
+		refused(t, conn, "junk", errCodeReanswerUnavailable)
+		refused(t, conn, "", errCodeReanswerUnavailable)
+		if strong.calls() != 1 {
+			t.Fatalf("strong calls = %d, want only the admitted one", strong.calls())
+		}
+	})
+	t.Run("older than the newest 20 turns", func(t *testing.T) {
+		_, strong, conn := twoModels(t)
+		var ids []string
+		for i := 1; i <= MaxReanswerTurns+1; i++ {
+			ids = append(ids, ask(t, conn, fmt.Sprintf("q%d", i)).str("turn_id"))
+		}
+		refused(t, conn, ids[0], errCodeReanswerUnavailable)
+		if strong.calls() != 0 {
+			t.Fatalf("strong calls = %d, want 0", strong.calls())
+		}
+		wantResult(t, retryTurn(t, conn, ids[1]), map[string]any{"version": 2})
+	})
+	t.Run("no stronger model", func(t *testing.T) {
+		normal := &recorder{fn: answersWith("a", "claude-haiku-5-5")}
+		env := newEnv(t, Config{Starter: normal})
+		conn, _ := env.mustConnect()
+		first := ask(t, conn, "q1")
+		wantResult(t, first, map[string]any{"version": 1, "can_reanswer": false})
+		refused(t, conn, first.str("turn_id"), errCodeReanswerUnavailable)
+		if normal.calls() != 1 {
+			t.Fatalf("normal calls = %d: the retry reached a model", normal.calls())
+		}
+	})
+}
+
+// [F1224-352] One run at a time, whichever kind came first.
+func TestSession_Retry_BusyGuard(t *testing.T) {
+	release := make(chan struct{})
+	strong := &recorder{fn: func(int, []runtime.ChatMessage) (runtime.Run, error) {
+		<-release
+		return answerRun("s1", "claude-sonnet-5-6", "stop"), nil
+	}}
+	normal := &recorder{fn: answersWith("a", "claude-haiku-5-5")}
+	env := newEnv(t, Config{Starter: normal, Retry: strong})
+	conn, _ := env.mustConnect()
+	id := ask(t, conn, "q1").str("turn_id")
+
+	sendRetry(t, conn, id)
+	if f := readFrame(t, conn); f.state() != StateReasoning {
+		t.Fatalf("frame = %s", f.raw)
+	}
+	sendText(t, conn, "q2")
+	wantResult(t, readFrame(t, conn), map[string]any{
+		"status": statusRejected, "error_code": errCodeBusy, "retry": false, "turn_id": "",
+	})
+	refused(t, conn, id, errCodeBusy)
+	close(release)
+	wantResult(t, resultOf(t, readRun(t, conn)), map[string]any{"version": 2, "retry": true})
+	if strong.calls() != 1 || normal.calls() != 1 {
+		t.Fatalf("strong=%d normal=%d, want one each", strong.calls(), normal.calls())
+	}
+}
+
+// [F1224-353] A failed, refused or cancelled re-answer leaves the answer and
+// the history alone and can be asked again.
+func TestSession_Retry_FailureKeepsOriginal(t *testing.T) {
+	normal := &recorder{fn: answersWith("a", "claude-haiku-5-5")}
+	strong := &recorder{fn: func(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
+		switch n {
+		case 1:
+			return runtime.Run{Status: runtime.StatusFailed, ErrorCode: "model_refused", FinalOutput: "partial"}, nil
+		case 2:
+			return runtime.Run{}, fmt.Errorf("provider down")
+		case 3:
+			return runtime.Run{Status: runtime.StatusCancelled}, nil
+		default:
+			return answerRun("s", "claude-sonnet-5-6", "stop"), nil
+		}
+	}}
+	env := newEnv(t, Config{Starter: normal, Retry: strong})
+	conn, _ := env.mustConnect()
+	id := ask(t, conn, "q1").str("turn_id")
+
+	for _, want := range []struct{ status, code string }{
+		{"failed", "model_refused"}, {"failed", errCodeRuntimeErr}, {"cancelled", ""},
+	} {
+		wantResult(t, retryTurn(t, conn, id), map[string]any{
+			"status": want.status, "error_code": want.code, "turn_id": id, "retry": true,
+			"version": 0, "model": "", "text": "", "can_reanswer": false,
+		})
+	}
+	ask(t, conn, "q2")
+	wantHistory(t, normal.history(2), userMsg("q1"), botMsg("a1"))
+	wantResult(t, retryTurn(t, conn, id), map[string]any{"version": 2, "text": "s"})
+}
+
+// [F1224-352] A turn that proposed a write, and every turn before it, cannot be
+// re-answered: it could be proposed twice.
+func TestSession_Retry_BlockedByProposal(t *testing.T) {
+	t.Run("the first answer proposed", func(t *testing.T) {
+		normal := &recorder{fn: func(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
+			finish := runtime.FinishReason("stop")
+			if n == 2 {
+				finish = runtime.FinishReasonApprovalRequired
+			}
+			return answerRun(fmt.Sprintf("a%d", n), "claude-haiku-5-5", finish), nil
+		}}
+		strong := &recorder{fn: answersWith("s", "claude-sonnet-5-6")}
+		env := newEnv(t, Config{Starter: normal, Retry: strong})
+		conn, _ := env.mustConnect()
+		one := ask(t, conn, "q1").str("turn_id")
+		two := ask(t, conn, "q2")
+		wantResult(t, two, map[string]any{"version": 1, "can_reanswer": false})
+		three := ask(t, conn, "q3").str("turn_id")
+
+		refused(t, conn, one, errCodeReanswerUnavailable)
+		refused(t, conn, two.str("turn_id"), errCodeReanswerUnavailable)
+		if strong.calls() != 0 {
+			t.Fatalf("strong calls = %d, want 0", strong.calls())
+		}
+		wantResult(t, retryTurn(t, conn, three), map[string]any{"version": 2})
+	})
+	t.Run("the second answer proposed", func(t *testing.T) {
+		normal := &recorder{fn: answersWith("a", "claude-haiku-5-5")}
+		strong := &recorder{fn: func(int, []runtime.ChatMessage) (runtime.Run, error) {
+			return answerRun("proposed", "claude-sonnet-5-6", runtime.FinishReasonApprovalRequired), nil
+		}}
+		env := newEnv(t, Config{Starter: normal, Retry: strong})
+		conn, _ := env.mustConnect()
+		one := ask(t, conn, "q1").str("turn_id")
+		two := ask(t, conn, "q2").str("turn_id")
+		wantResult(t, retryTurn(t, conn, two), map[string]any{
+			"version": 2, "finish_reason": "approval_required",
+		})
+		refused(t, conn, one, errCodeReanswerUnavailable)
+		sendSelect(t, conn, two, 1)
+		refused(t, conn, one, errCodeReanswerUnavailable)
+		ask(t, conn, "q3")
+		wantHistory(t, normal.history(3),
+			userMsg("q1"), botMsg("a1"), userMsg("q2"), botMsg("a2"), botMsg("proposed"))
+		if strong.calls() != 1 {
+			t.Fatalf("strong calls = %d, want 1", strong.calls())
+		}
+	})
 }

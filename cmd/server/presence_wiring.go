@@ -25,8 +25,16 @@ type presenceRunner interface {
 
 // runnerStarter adapts the runtime Runner to presence.RunStarter. [F1209-32]
 type runnerStarter struct {
-	run presenceRunner
+	run         presenceRunner
+	maxDuration time.Duration // of one run; zero means chatRunTimeout
 }
+
+// The whole-run limits: a chat message, and a re-answer by the stronger model,
+// which is slower and thinks before it answers. [F1224-357]
+const (
+	chatRunTimeout     = 60 * time.Second
+	reanswerRunTimeout = 90 * time.Second
+)
 
 // newRunnerStarter returns the starter for r. For r == nil it returns an
 // untyped nil interface (NOT an interface wrapping a nil pointer), so presence
@@ -39,15 +47,19 @@ func newRunnerStarter(r *wbtruntime.Runner) presence.RunStarter {
 	return runnerStarter{run: r}
 }
 
-// Run starts one conversation turn. Budget: MaxTurns 4, MaxDuration 60s,
-// MaxCostMicroUSD 0 (spec sprint-talk-c line 62). [F1209-32]
+// Run starts one conversation turn. Budget: MaxTurns 4, MaxDuration 60s unless
+// s says otherwise, MaxCostMicroUSD 0 (spec sprint-talk-c line 62). [F1209-32]
 func (s runnerStarter) Run(
 	ctx context.Context, sessionID uuid.UUID, text string, history []wbtruntime.ChatMessage,
 ) (wbtruntime.Run, error) {
+	maxDuration := s.maxDuration
+	if maxDuration <= 0 {
+		maxDuration = chatRunTimeout
+	}
 	run, err := s.run.Run(ctx, wbtruntime.RunParams{
 		Trigger:           wbtruntime.Trigger{Type: "user_intent"},
 		Principal:         wbtruntime.Principal{Kind: policy.KindHuman, ID: "web"}, // [F1224-290]
-		Budget:            wbtruntime.Budget{MaxTurns: 4, MaxDuration: 60 * time.Second},
+		Budget:            wbtruntime.Budget{MaxTurns: 4, MaxDuration: maxDuration},
 		PresenceSessionID: &sessionID,
 		Objective:         text,
 		History:           history,

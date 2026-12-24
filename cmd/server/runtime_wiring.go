@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -51,27 +53,15 @@ func buildRuntime(
 		slog.Warn("runtime: router not built, conversation runtime disabled", "error", err)
 		return nil, nil
 	}
-	assembler, err := contextpack.NewAssembler(
-		stores.GTD(), stores.Decision(), stores.Knowledge(), stores.Atom(),
-		stores.Procedural(), stores.Skill(), stores.Outcome(), stores.Reflection(),
-		stores.BehaviorRule(), stores.Session(), stores.WorkSession(),
-	)
+	assembler, err := newContextAssembler(stores)
 	if err != nil {
 		slog.Warn("runtime: context assembler not built, conversation runtime disabled", "error", err)
 		return nil, nil
 	}
 
-	var store wbtruntime.StoreIface // stays a true nil interface when there is no pool
-	if pool := stores.PgxPool(); pool != nil {
-		store = wbtruntime.NewStore(pool)
-	} else {
+	store := newRunStore(stores)
+	if store == nil {
 		slog.Warn("runtime: no Postgres pool, runs will not be persisted (SQLite mode)")
-	}
-
-	// A nil *Gateway inside the interface would not read as "no capabilities".
-	var invoker wbtruntime.CapabilityInvoker
-	if gateway != nil {
-		invoker = gateway
 	}
 
 	recorder, sqliteRecorder := wireCostRecorder(stores) // [F1224-236]
@@ -82,8 +72,104 @@ func buildRuntime(
 	return wbtruntime.NewRunner(caller, wbtruntime.LoopOptions{
 		ContextAssembler: assembler,
 		WorkSessionStore: stores.WorkSession(),
-		Capabilities:     invoker, // [F1224-232]
+		Capabilities:     capabilityInvoker(gateway), // [F1224-232]
 	}, store), sqliteRecorder
+}
+
+// newContextAssembler is the context pack compiler over stores.
+func newContextAssembler(stores storage.ServerStores) (*contextpack.Assembler, error) {
+	assembler, err := contextpack.NewAssembler(
+		stores.GTD(), stores.Decision(), stores.Knowledge(), stores.Atom(),
+		stores.Procedural(), stores.Skill(), stores.Outcome(), stores.Reflection(),
+		stores.BehaviorRule(), stores.Session(), stores.WorkSession(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("context assembler: %w", err)
+	}
+	return assembler, nil
+}
+
+// newRunStore is where runs are persisted: a true nil interface without a
+// Postgres pool.
+func newRunStore(stores storage.ServerStores) wbtruntime.StoreIface {
+	if pool := stores.PgxPool(); pool != nil {
+		return wbtruntime.NewStore(pool)
+	}
+	return nil
+}
+
+// capabilityInvoker is gateway as the loop takes it. A nil *Gateway inside the
+// interface would not read as "no capabilities".
+func capabilityInvoker(gateway *capability.Gateway) wbtruntime.CapabilityInvoker {
+	if gateway == nil {
+		return nil
+	}
+	return gateway
+}
+
+// reanswerConfig is everything that makes the re-answer Runner differ from the
+// chat one.
+type reanswerConfig struct {
+	claude llm.ClaudeConfig
+	caller wbtruntime.RouterCallerOptions
+	loop   wbtruntime.LoopOptions
+}
+
+// newReanswerConfig is the production setting of the stronger model: one press
+// is one request (no SDK resend, no second attempt), room to think, and longer
+// time limits than the chat model. [F1224-354] [F1224-357]
+func newReanswerConfig(apiKey string) reanswerConfig {
+	return reanswerConfig{
+		claude: llm.ClaudeConfig{
+			APIKey:         apiKey,
+			Model:          llm.StrongClaudeModel,
+			Timeout:        60 * time.Second,
+			DisableRetries: true,
+		},
+		caller: wbtruntime.RouterCallerOptions{
+			MaxTokens:          8192,
+			ToolAttemptTimeout: 45 * time.Second,
+			SingleAttempt:      true,
+			LedgerCaller:       "runtime.reanswer", // [F1224-356]
+		},
+		loop: wbtruntime.LoopOptions{ProviderCallDeadline: 60 * time.Second},
+	}
+}
+
+// newReanswerStarter builds the starter of answer.retry: a second Runner whose
+// only provider is the strong Claude model, sharing the gateway, so a proposal
+// it makes waits in the same ledger. It uses CLAUDE_API_KEY only, whatever
+// LLM_FALLBACK_PROVIDERS says, and does not depend on the chat Runner. Without
+// a key, or when it cannot be built, it returns an untyped nil and nothing is
+// offered for re-answering. [F1224-357]
+func newReanswerStarter(stores storage.ServerStores, gateway *capability.Gateway) presence.RunStarter {
+	cfg := newReanswerConfig(os.Getenv("CLAUDE_API_KEY"))
+	client, err := llm.NewClaudeClient(cfg.claude)
+	if err != nil || client == nil {
+		slog.Info("runtime: no Claude key, re-answering with the stronger model is disabled", "error", err)
+		return nil
+	}
+	router, err := llm.NewRouter(llm.RouterConfig{
+		Candidates: []llm.GenerateClient{client},
+		Healthy:    func(string) bool { return true },
+	})
+	if err != nil {
+		slog.Warn("runtime: router not built, re-answering disabled", "error", err)
+		return nil
+	}
+	assembler, err := newContextAssembler(stores)
+	if err != nil {
+		slog.Warn("runtime: context assembler not built, re-answering disabled", "error", err)
+		return nil
+	}
+	caller, loop := cfg.caller, cfg.loop
+	caller.CostRecorder, _ = wireCostRecorder(stores)
+	caller.WorkspaceID = stores.WorkspaceID()
+	loop.ContextAssembler = assembler
+	loop.WorkSessionStore = stores.WorkSession()
+	loop.Capabilities = capabilityInvoker(gateway)
+	runner := wbtruntime.NewRunner(wbtruntime.NewRouterModelCaller(router, caller), loop, newRunStore(stores))
+	return runnerStarter{run: runner, maxDuration: reanswerRunTimeout}
 }
 
 // wireCapabilities builds the Capability Gateway with list_recent_decisions,

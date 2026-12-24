@@ -51,11 +51,14 @@ type ModelRate struct {
 // [F1224-113] openai/gpt-oss-120b (the Groq default model) source:
 // https://console.groq.com/docs/model/openai/gpt-oss-120b (2026-12-24). The
 // cached-input discount is not applied.
+// [F1224-356] claude-sonnet-5-6 (2 / 10) source: the Anthropic pricing page
+// above (2026-12-24).
 // Unknown models produce 0 cost + slog.Warn (see costMicroUSD).
 var RateUSDPerMillion = map[string]ModelRate{
 	"claude-haiku-4-5":  {InPerMillion: 1, OutPerMillion: 5},
 	"claude-haiku-5-5":  {InPerMillion: 0.10, OutPerMillion: 0.50},
 	"claude-sonnet-4-6": {InPerMillion: 3, OutPerMillion: 15},
+	"claude-sonnet-5-6": {InPerMillion: 2, OutPerMillion: 10}, // [F1224-356]
 	"claude-opus-4-8":   {InPerMillion: 5, OutPerMillion: 25},
 	// [F1224-113]
 	"openai/gpt-oss-120b": {InPerMillion: 0.33, OutPerMillion: 0.71},

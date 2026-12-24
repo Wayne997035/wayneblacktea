@@ -57,6 +57,10 @@ type Config struct {
 	// Starter runs one user message. nil is allowed: every user.text then gets
 	// runtime.result{failed, runtime_unavailable}.
 	Starter RunStarter
+	// Retry re-answers one turn with the stronger model (answer.retry). nil
+	// means there is none: no answer is offered for it and every request is
+	// refused. [F1224-352]
+	Retry RunStarter
 	// AllowedOrigins is the comma-separated list used for CORS (same string
 	// returned by resolveAllowedOrigins).
 	AllowedOrigins string
@@ -117,7 +121,7 @@ func RegisterRoutes(g *echo.Group, cfg Config) *Hub {
 	}
 	g.POST("/presence/sessions", h.create)
 	g.GET("/presence/sessions/:id/control", h.control)
-	return &Hub{reg: h.reg}
+	return &Hub{reg: h.reg, routes: h}
 }
 
 // originAllowed is the CSWSH defence. An Origin must equal one allow-list entry
@@ -239,6 +243,7 @@ func (h *handler) serve(s *Session, conn *websocket.Conn, cred Credential) {
 		return conn.SetReadDeadline(time.Now().Add(h.cfg.ReadTimeout))
 	})
 
+	s.setRetryable(h.cfg.Retry != nil)
 	s.attach(conn)
 
 	wg.Add(1)
@@ -263,23 +268,65 @@ func (h *handler) serve(s *Session, conn *websocket.Conn, cred Credential) {
 	}
 }
 
+// clientAction is what one parsed frame asks for. It reports whether the request
+// counts as use of the credential.
+type clientAction func(ctx context.Context, wg *sync.WaitGroup) bool
+
+// parseFrame turns a client frame into its action, doing nothing yet. ok is
+// false for an unknown type or malformed JSON. [F1224-352]
+func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok bool) {
+	var env clientEnvelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, false
+	}
+	switch env.Type {
+	case frameUserText:
+		var p userTextPayload
+		if !decodePayload(env.Payload, &p) {
+			return nil, false
+		}
+		return func(ctx context.Context, wg *sync.WaitGroup) bool {
+			return s.handleText(ctx, wg, h.cfg.Starter, p.Text)
+		}, true
+	case frameAnswerRetry:
+		var p answerRetryPayload
+		if !decodePayload(env.Payload, &p) {
+			return nil, false
+		}
+		return func(ctx context.Context, wg *sync.WaitGroup) bool {
+			return s.handleRetry(ctx, wg, h.cfg.Retry, p.TurnID)
+		}, true
+	case frameAnswerSelect:
+		var p answerSelectPayload
+		if !decodePayload(env.Payload, &p) {
+			return nil, false
+		}
+		return func(context.Context, *sync.WaitGroup) bool {
+			s.handleSelect(p.TurnID, p.Version)
+			return false
+		}, true
+	default:
+		return nil, false
+	}
+}
+
+// decodePayload reads the payload of a frame into v; an absent one leaves v
+// zero.
+func decodePayload(raw json.RawMessage, v any) bool {
+	return len(raw) == 0 || json.Unmarshal(raw, v) == nil
+}
+
 // dispatch handles one client frame. A non-zero code means the connection must
 // close with it: an unknown type or malformed JSON, or a credential that is no
-// longer valid or cannot be checked. client seq is ignored. A message is only
-// started after Verify, and only an admitted one counts as use.
+// longer valid or cannot be checked. client seq is ignored. Nothing is acted on
+// before Verify, and only an admitted run counts as use.
 // [F1224-259] [F1224-265]
 func (h *handler) dispatch(
 	ctx context.Context, wg *sync.WaitGroup, s *Session, cred Credential, data []byte,
 ) (code int, reason string) {
-	var env clientEnvelope
-	if err := json.Unmarshal(data, &env); err != nil || env.Type != "user.text" {
+	action, ok := h.parseFrame(s, data)
+	if !ok {
 		return websocket.ClosePolicyViolation, "unsupported"
-	}
-	var p userTextPayload
-	if len(env.Payload) > 0 {
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return websocket.ClosePolicyViolation, "unsupported"
-		}
 	}
 	valid, err := verify(ctx, cred)
 	if err != nil {
@@ -289,7 +336,7 @@ func (h *handler) dispatch(
 	if !valid {
 		return websocket.ClosePolicyViolation, reasonRevoked
 	}
-	if s.handleText(ctx, wg, h.cfg.Starter, p.Text) {
+	if action(ctx, wg) {
 		touch(ctx, s, cred)
 	}
 	return 0, ""
