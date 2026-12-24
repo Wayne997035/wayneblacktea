@@ -558,3 +558,26 @@ export interface LLMHealth {
 export interface DeleteResponse {
   deleted: boolean
 }
+
+/** [F1224-320] State of one approval card; `expired` is derived by the server. */
+export type ApprovalState = 'awaiting' | 'executed' | 'rejected' | 'expired'
+
+/** [F1224-320] One proposed write waiting for, or given, the user's decision. */
+export interface ApprovalView {
+  id: string
+  capability: string
+  capability_version: string
+  /** Written by the model: treat as untrusted and narrow before use. */
+  args: unknown
+  target_hash: string
+  state: ApprovalState
+  created_at: string
+  expires_at: string
+  decided_at: string | null
+  task_id: string | null
+}
+
+/** GET /api/runtime/actions */
+export interface ApprovalListResponse {
+  actions: ApprovalView[]
+}
