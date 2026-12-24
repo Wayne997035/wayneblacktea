@@ -1,3 +1,4 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createSpeaker } from './speaker'
 
 class FakeUtterance {
@@ -28,7 +29,7 @@ class FakeSynth {
     this.uttered.push(utterance)
   })
   cancel = vi.fn(() => {
-    const last = this.uttered.at(-1)
+    const last: FakeUtterance | undefined = this.uttered[this.uttered.length - 1]
     if (this.onCancel === 'end') last?.onend?.()
     if (this.onCancel === 'error') last?.onerror?.({ error: 'canceled' })
   })

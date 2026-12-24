@@ -1,3 +1,4 @@
+import { expect, test } from 'vitest'
 import { isEcho, toSpeechSegments } from './speechText'
 
 // [F1224-472] Markdown becomes plain, speakable segments.
