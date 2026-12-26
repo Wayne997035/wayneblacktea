@@ -61,6 +61,14 @@ export function GtdPage() {
     return counts
   }, [projectsQuery.data, tasksQuery.data])
 
+  // [F1224-703] Counts need both reads; until then a card must not say 0 / 0.
+  const countReads = [projectsQuery, tasksQuery]
+  const progressState = countReads.some((q) => q.isError && q.data === undefined)
+    ? 'unavailable'
+    : countReads.some((q) => q.data === undefined)
+      ? 'loading'
+      : undefined
+
   const openModal = (type: ModalType) => {
     setFabOpen(false)
     setActiveModal(type)
@@ -117,6 +125,7 @@ export function GtdPage() {
                 goal={goal}
                 completedTasks={goalTaskCounts[goal.id]?.completed ?? 0}
                 totalTasks={goalTaskCounts[goal.id]?.total ?? 0}
+                progressState={progressState}
                 onEdit={(g) => { setEditGoal(g); setActiveModal('editGoal') }}
               />
             ))}

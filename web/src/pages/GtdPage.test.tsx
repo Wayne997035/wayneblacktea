@@ -14,7 +14,7 @@
  * rendered "3 / 5" count fails.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { GtdPage } from './GtdPage'
@@ -147,6 +147,62 @@ describe('GtdPage goal progress rollup', () => {
     // Fix: with status=all, both projects map to g1 -> "3 / 5".
     expect(screen.getByText('3 / 5')).toBeInTheDocument()
     expect(screen.queryByText('1 / 2')).not.toBeInTheDocument()
+  })
+})
+
+// [F1224-703] A count that has not been read is not zero.
+describe('GtdPage goal progress before it is known', () => {
+  const ready = <T,>(data: T) => ({ data, isLoading: false, isError: false })
+  const waiting = { data: undefined, isLoading: true, isError: false }
+  const failed = { data: undefined, isLoading: false, isError: true }
+
+  // [F1224-703]
+  it('shows no progress before it is known', () => {
+    useGoalsMock.mockReturnValue(ready([{ ...goal, due_date: '2099-01-01T00:00:00Z' }]))
+    useAllTasksMock.mockReturnValue(waiting)
+    const page = () => (
+      <MemoryRouter>
+        <GtdPage />
+      </MemoryRouter>
+    )
+    const { rerender } = render(page())
+    const card = () => screen.getByRole('heading', { name: goal.title }).closest('article')!
+    const bar = () => within(card()).queryByLabelText(/tasks/i)
+    const due = () => within(card()).getByText(/d left/)
+
+    expect(card().textContent).not.toContain('0 / 0')
+    expect(bar()).toBeNull()
+    expect(within(card()).getByRole('status')).toBeInTheDocument()
+    expect(due()).toBeInTheDocument()
+
+    useAllTasksMock.mockReturnValue(ready(allTasks))
+    rerender(page())
+    expect(within(card()).getByText('3 / 5')).toBeInTheDocument()
+    expect(bar()).not.toBeNull()
+    expect(within(card()).queryByRole('status')).toBeNull()
+
+    // A later refetch that fails keeps the numbers already read.
+    useAllTasksMock.mockReturnValue({ data: allTasks, isLoading: false, isError: true })
+    rerender(page())
+    expect(within(card()).getByText('3 / 5')).toBeInTheDocument()
+
+    // Either query failing means unknown, even while the other is still loading.
+    for (const [projects, tasks] of [[ready(allProjects), failed], [failed, waiting]]) {
+      useProjectsMock.mockReturnValue(projects)
+      useAllTasksMock.mockReturnValue(tasks)
+      rerender(page())
+      expect(within(card()).getByText('—')).toBeInTheDocument()
+      expect(card().textContent).not.toContain('0 / 0')
+      expect(bar()).toBeNull()
+      expect(within(card()).queryByRole('status')).toBeNull()
+      expect(due()).toBeInTheDocument()
+    }
+
+    // Control: a goal that really has no tasks still reads 0 / 0.
+    useProjectsMock.mockReturnValue(ready(allProjects))
+    useAllTasksMock.mockReturnValue(ready([]))
+    rerender(page())
+    expect(within(card()).getByText('0 / 0')).toBeInTheDocument()
   })
 })
 
