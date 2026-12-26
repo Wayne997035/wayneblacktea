@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +18,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -297,5 +302,67 @@ func TestWireRuntime_ProductionEnvOffersOnlyClaudeAndGroq(t *testing.T) {
 		if !strings.Contains(setup[0].Title, want) {
 			t.Errorf("title %q does not name %s", setup[0].Title, want)
 		}
+	}
+}
+
+type idleEmbedder struct{}
+
+func (idleEmbedder) Embed(context.Context, string) ([]float32, error) { return nil, nil }
+
+// assemblerKnowledgeWrapped reports whether src builds exactly one context
+// assembler and hands it conversationKnowledge(...) as the knowledge source.
+func assemblerKnowledgeWrapped(t *testing.T, src string) bool {
+	t.Helper()
+	parsed, err := parser.ParseFile(token.NewFileSet(), "runtime_wiring.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	calls, wrapped := 0, 0
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "NewAssembler" || identName(sel.X) != "contextpack" {
+			return true
+		}
+		calls++
+		if len(call.Args) > 2 {
+			if arg, ok := call.Args[2].(*ast.CallExpr); ok && identName(arg.Fun) == "conversationKnowledge" {
+				wrapped++
+			}
+		}
+		return true
+	})
+	return calls == 1 && wrapped == 1
+}
+
+// [F1224-659] Chat and re-answering search knowledge without embedding what the
+// user typed; the store everyone else uses keeps embedding.
+func TestConversationKnowledge_NeverEmbeds(t *testing.T) {
+	orig := knowledge.NewStore(nil, idleEmbedder{}, nil)
+	got, ok := conversationKnowledge(orig).(*knowledge.Store)
+	if !ok || got.Embeds() {
+		t.Errorf("conversation knowledge = %T, embeds, want a store without an embedder", got)
+	}
+	if !orig.Embeds() {
+		t.Error("the original store lost its embedder")
+	}
+
+	raw, err := os.ReadFile("runtime_wiring.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	if !assemblerKnowledgeWrapped(t, src) {
+		t.Error("contextpack.NewAssembler is not given conversationKnowledge(...)")
+	}
+	bare := strings.Replace(src, "conversationKnowledge(stores.Knowledge())", "stores.Knowledge()", 1)
+	if bare == src {
+		t.Fatal("replacement did not apply to runtime_wiring.go")
+	}
+	if assemblerKnowledgeWrapped(t, bare) {
+		t.Error("the check does not notice an unwrapped knowledge store")
 	}
 }

@@ -83,6 +83,17 @@ func NewStore(pool *pgxpool.Pool, embed ai.ContextEmbeddingProvider, workspaceID
 	}
 }
 
+// WithoutEmbedding returns a copy of s that never calls the embedding provider,
+// so its searches are full-text only. s is left as it was. [F1224-659]
+func (s *Store) WithoutEmbedding() *Store {
+	lexical := *s
+	lexical.embed = nil
+	return &lexical
+}
+
+// Embeds reports whether s has an embedding provider. [F1224-659]
+func (s *Store) Embeds() bool { return s.embed != nil }
+
 // selectCols is the explicit column list for all read queries.
 // embedding is intentionally excluded: rows may have NULL embedding (async generation),
 // and pgvector-go v0.3.0 DecodeBinary panics on empty bytes even with a pointer scan destination.

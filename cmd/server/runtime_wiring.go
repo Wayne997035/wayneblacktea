@@ -11,6 +11,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -79,7 +80,7 @@ func buildRuntime(
 // newContextAssembler is the context pack compiler over stores.
 func newContextAssembler(stores storage.ServerStores) (*contextpack.Assembler, error) {
 	assembler, err := contextpack.NewAssembler(
-		stores.GTD(), stores.Decision(), stores.Knowledge(), stores.Atom(),
+		stores.GTD(), stores.Decision(), conversationKnowledge(stores.Knowledge()), stores.Atom(),
 		stores.Procedural(), stores.Skill(), stores.Outcome(), stores.Reflection(),
 		stores.BehaviorRule(), stores.Session(), stores.WorkSession(),
 	)
@@ -87,6 +88,17 @@ func newContextAssembler(stores storage.ServerStores) (*contextpack.Assembler, e
 		return nil, fmt.Errorf("context assembler: %w", err)
 	}
 	return assembler, nil
+}
+
+// conversationKnowledge is the knowledge source of a conversation's context.
+// The query there is what the user typed, and it must not reach the embedding
+// provider, so the Postgres store is used without one. Chat and re-answering
+// share this; every other knowledge search is unchanged. [F1224-659]
+func conversationKnowledge(k knowledge.StoreIface) contextpack.KnowledgeReadPort {
+	if pg, ok := k.(*knowledge.Store); ok {
+		return pg.WithoutEmbedding()
+	}
+	return k
 }
 
 // newRunStore is where runs are persisted: a true nil interface without a
