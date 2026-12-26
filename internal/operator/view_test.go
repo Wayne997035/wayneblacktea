@@ -127,11 +127,14 @@ func TestOperatorView_JSON(t *testing.T) {
 	check("failed dry run", `{`+viewManifest+`,"status":"paused","lifecycle":"paused","failure_streak":0,`+
 		`"today_spent_micro_usd":0,"dry_run":{"finished_at":"2027-01-04T03:00:00Z","outcome":"failed",`+
 		`"error_code":"model_error","cost_micro_usd":0,"items":[]}}`)
+
+	t.Run("not configured", viewNotConfigured)
 }
 
-// [F1224-596] Without a mission an operator is not configured: no next run, no
-// manual run, no scheduled one. Rows the code does not know are not listed.
-func TestOperatorView_NotConfigured(t *testing.T) {
+// viewNotConfigured: without a mission an operator is not configured: no next
+// run, no manual run, no scheduled one. Rows the code does not know are not
+// listed. [F1224-596]
+func viewNotConfigured(t *testing.T) {
 	store := &viewStore{states: map[string]State{"retired": {Lifecycle: LifecycleActive, SpendDay: "2027-01-04", SpendMicroUSD: 5}}}
 	var runs atomic.Int32
 	now := viewNow
