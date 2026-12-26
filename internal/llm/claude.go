@@ -12,6 +12,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
@@ -182,6 +183,11 @@ func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage 
 	return text, nil
 }
 
+// reasonSchemaEnforcement is both the stop_reason of a reply that could not be
+// made to follow its schema and the Retryable.Reason of it; the SDK has no
+// constant for it. [F1224-581]
+const reasonSchemaEnforcement = "schema_enforcement_failed"
+
 // ReasonRefusal is the Retryable.Reason of a reply the model refused to give.
 // [F1224-355]
 const ReasonRefusal = "refusal"
@@ -318,6 +324,14 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	if len(tools) > 0 {
 		params.Tools = tools
 	}
+	if len(req.JSONSchema) > 0 {
+		format, err := jsonSchemaFormat(req.JSONSchema)
+		if err != nil {
+			res.ErrorClass = reasonInvalidRequest
+			return res, err
+		}
+		params.OutputConfig.Format = format
+	}
 	// [F1213-01] Same as completeJSON: a model that thinks by default must not
 	// spend the output cap on thinking before it answers.
 	ApplyThinkingOff(&params, c.model)
@@ -339,6 +353,11 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	if resp.StopReason == anthropic.StopReasonRefusal {
 		res.ErrorClass = ReasonRefusal
 		return res, &Retryable{Provider: c.Name(), Reason: ReasonRefusal, Err: errors.New("model refused")}
+	}
+	// As a refusal, what was written is discarded. [F1224-581]
+	if res.StopReason == reasonSchemaEnforcement {
+		res.ErrorClass = reasonSchemaEnforcement
+		return res, &Retryable{Provider: c.Name(), Reason: reasonSchemaEnforcement, Err: errors.New("reply broke the schema")}
 	}
 	if len(resp.Content) == 0 {
 		res.ErrorClass = reasonEmptyContent
@@ -362,6 +381,20 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 		return res, &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no text or tool_use content")}
 	}
 	return res, nil
+}
+
+// jsonSchemaFormat asks for a reply following schema. The SDK type holds the
+// schema as a map, which would send its keys sorted, so the bytes are sent as
+// they are. [F1224-581]
+func jsonSchemaFormat(schema json.RawMessage) (anthropic.JSONOutputFormatParam, error) {
+	body, err := json.Marshal(struct {
+		Type   string          `json:"type"`
+		Schema json.RawMessage `json:"schema"`
+	}{Type: "json_schema", Schema: schema})
+	if err != nil {
+		return anthropic.JSONOutputFormatParam{}, fmt.Errorf("llm: invalid reply schema: %w", err)
+	}
+	return param.Override[anthropic.JSONOutputFormatParam](json.RawMessage(body)), nil
 }
 
 // userBlocks is the content of the user message. A picture goes before the

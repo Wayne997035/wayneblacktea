@@ -69,6 +69,9 @@ type GenerateRequest struct {
 	Temperature float64
 	Tools       []ToolDef // optional; populated only when the caller needs tool-calling
 	Image       *Image    // optional; nil means a text-only request [F1224-537]
+	// JSONSchema, when set, is the JSON schema the reply must follow. It is
+	// bytes so the order of its keys is sent as written. [F1224-581]
+	JSONSchema json.RawMessage
 }
 
 // GenerateResult is the normalised outcome of a Generate call. [F1123-51]
