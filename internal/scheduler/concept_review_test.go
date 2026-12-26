@@ -3,12 +3,15 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/google/uuid"
@@ -37,16 +40,23 @@ type conceptReviewEnv struct {
 
 func newConceptReviewEnv(t *testing.T) *conceptReviewEnv {
 	t.Helper()
+	reviewer := &recordingReviewer{results: []ai.ReviewResult{}}
+	env := newConceptReviewEnvWith(t, reviewer)
+	env.reviewer = reviewer
+	return env
+}
+
+func newConceptReviewEnvWith(t *testing.T, reviewer ai.ConceptReviewerIface) *conceptReviewEnv {
+	t.Helper()
 	d := openCrossBackendSQLiteDB(t, uuid.New())
 	env := &conceptReviewEnv{
 		db:        d,
 		learning:  sqlite.NewLearningStore(d),
 		proposals: sqlite.NewProposalStore(d),
-		reviewer:  &recordingReviewer{results: []ai.ReviewResult{}},
 		recorder:  &fakeRecorder{},
 	}
 	// The real constructor: a proposal store it does not keep would show here.
-	sc, err := New(env.learning, nil, nil, nil, env.reviewer, nil, nil, env.proposals,
+	sc, err := New(env.learning, nil, nil, nil, reviewer, nil, nil, env.proposals,
 		nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -148,5 +158,123 @@ func TestConceptReview_ProposesInsteadOfWriting(t *testing.T) {
 	}
 	if len(env.recorder.got) != 0 {
 		t.Errorf("failures = %q, want none", env.recorder.actions())
+	}
+}
+
+// raisedEarlier stores a proposal about conceptID as an earlier run would have.
+func (e *conceptReviewEnv) raisedEarlier(t *testing.T, conceptID uuid.UUID) uuid.UUID {
+	t.Helper()
+	payload, err := json.Marshal(proposal.ConceptStatusPayload{
+		SourceEntityID: conceptID.String(), Title: "t", NewStatus: "mastered", ReviewCount: 6,
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	row, err := e.proposals.Create(context.Background(), proposal.CreateParams{
+		Type: proposal.TypeConceptStatus, Payload: payload, ProposedBy: "scheduler:concept_review",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return row.ID
+}
+
+// rejected turns the proposal down the way the user does, age ago.
+func (e *conceptReviewEnv) rejected(t *testing.T, id uuid.UUID, age time.Duration) {
+	t.Helper()
+	if _, err := e.proposals.Resolve(context.Background(), id, proposal.StatusRejected); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if err := e.db.ExecContext(context.Background(), `UPDATE pending_proposals SET resolved_at = ? WHERE id = ?`,
+		sqliteTimeArg(time.Now().Add(-age)), id.String()); err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
+}
+
+// [F1224-693] A pending proposal, or one the user turned down less than 90 days
+// ago, keeps its concept away from the model.
+func TestConceptReview_DoesNotRaiseAgain(t *testing.T) {
+	const day = 24 * time.Hour
+	cases := []struct {
+		name  string
+		prior func(t *testing.T, e *conceptReviewEnv, conceptID uuid.UUID)
+		sent  bool
+	}{
+		{"pending", func(t *testing.T, e *conceptReviewEnv, id uuid.UUID) { e.raisedEarlier(t, id) }, false},
+		{"refused 89 days ago", func(t *testing.T, e *conceptReviewEnv, id uuid.UUID) {
+			e.rejected(t, e.raisedEarlier(t, id), 89*day)
+		}, false},
+		{"refused 91 days ago", func(t *testing.T, e *conceptReviewEnv, id uuid.UUID) {
+			e.rejected(t, e.raisedEarlier(t, id), 91*day)
+		}, true},
+		{"expired yesterday", func(t *testing.T, e *conceptReviewEnv, id uuid.UUID) {
+			p := e.raisedEarlier(t, id)
+			e.rejected(t, p, day)
+			if err := e.db.ExecContext(context.Background(),
+				`UPDATE pending_proposals SET reason = 'expired by scheduler' WHERE id = ?`, p.String()); err != nil {
+				t.Fatalf("set reason: %v", err)
+			}
+		}, true},
+		{"another concept refused", func(t *testing.T, e *conceptReviewEnv, _ uuid.UUID) {
+			e.rejected(t, e.raisedEarlier(t, uuid.New()), day)
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newConceptReviewEnv(t)
+			c := env.concept(t, "c", 8, 3)
+			tc.prior(t, env, c.ID)
+
+			env.sc.weeklyAIConceptReview()
+
+			if !tc.sent {
+				if len(env.reviewer.got) != 0 || len(env.recorder.got) != 0 {
+					t.Errorf("model calls = %d, failures = %q, want none of either",
+						len(env.reviewer.got), env.recorder.actions())
+				}
+				return
+			}
+			if len(env.reviewer.got) != 1 || !slices.Equal(env.reviewer.got[0], []ai.ReviewInput{c}) {
+				t.Errorf("model got %+v, want the concept", env.reviewer.got)
+			}
+		})
+	}
+	// A refusal that the daily cleanup had already deleted could not be seen.
+	if conceptRefusalWindow > pendingProposalsResolvedRetentionDuration {
+		t.Errorf("refusal window %v outlives resolved rows (%v)",
+			conceptRefusalWindow, pendingProposalsResolvedRetentionDuration)
+	}
+}
+
+// recordingLLM keeps what the real reviewer sends out.
+type recordingLLM struct{ users []string }
+
+func (*recordingLLM) Name() string { return "fake" }
+
+func (l *recordingLLM) CompleteJSON(_ context.Context, req llm.JSONRequest) (string, error) {
+	l.users = append(l.users, req.User)
+	return "[]", nil
+}
+
+// [F1224-693] Concepts already raised must not fill the 50 places of a run.
+func TestConceptReview_WithheldDoNotCrowdOut(t *testing.T) {
+	client := &recordingLLM{}
+	env := newConceptReviewEnvWith(t, ai.NewConceptReviewerFromLLM(client))
+	for i := range 50 {
+		env.raisedEarlier(t, env.concept(t, fmt.Sprintf("raised-%d", i), 100-i, 3).ID)
+	}
+	last := env.concept(t, "last", 5, 3)
+
+	env.sc.weeklyAIConceptReview()
+
+	if len(client.users) != 1 {
+		t.Fatalf("model calls = %d, want 1", len(client.users))
+	}
+	var sent []ai.ReviewInput
+	if err := json.Unmarshal([]byte(client.users[0]), &sent); err != nil {
+		t.Fatalf("sent %q: %v", client.users[0], err)
+	}
+	if !slices.Equal(sent, []ai.ReviewInput{last}) {
+		t.Errorf("sent %+v, want only the 51st concept", sent)
 	}
 }

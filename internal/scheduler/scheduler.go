@@ -1459,6 +1459,15 @@ func (s *Scheduler) weeklyAIConceptReview() {
 		return
 	}
 
+	concepts, ok := s.conceptsToReview(ctx, concepts)
+	if !ok {
+		return
+	}
+	if len(concepts) == 0 {
+		slog.Info("weekly AI concept review: every eligible concept was already proposed or turned down")
+		return
+	}
+
 	inputs := make([]ai.ReviewInput, 0, len(concepts))
 	for _, c := range concepts {
 		inputs = append(inputs, ai.ReviewInput{
