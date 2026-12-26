@@ -346,7 +346,7 @@ describe('PendingProposalsSection batch failure reasons', () => {
     [
       'zh-TW',
       '全部接受',
-      '4 筆沒有處理，仍保持勾選。 專案名稱已經有人用：2 筆。 對應的目標已經不存在：1 筆。 內容不合格或系統忙碌：1 筆。',
+      '4 筆沒有處理，仍保持勾選。專案名稱已經有人用：2 筆。對應的目標已經不存在：1 筆。內容不合格或系統忙碌：1 筆。',
     ],
   ])('tells why each row failed in %s', async (lng, confirm, message) => {
     await i18next.changeLanguage(lng)

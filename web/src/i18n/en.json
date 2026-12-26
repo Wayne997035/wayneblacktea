@@ -328,7 +328,7 @@
       "batchRejectedToast": "{{count}} proposals rejected",
       "batchFailedToast": "{{count}} not processed and still selected.",
       "batchSkippedToast": "{{count}} already handled elsewhere.",
-      "batchFailureLine": "{{reason}}: {{count}}.",
+      "batchFailureLine": " {{reason}}: {{count}}.",
       "batchFailure": {
         "projectNameTaken": "Project name already in use",
         "goalMissing": "Its goal no longer exists",
