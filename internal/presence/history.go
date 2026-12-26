@@ -1,6 +1,7 @@
 package presence
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/google/uuid"
@@ -15,8 +16,9 @@ type answerVersion struct {
 	proposal bool
 }
 
-// historyEntry is either a turn (turnID set: a question with one or two
-// answers) or a note (a sentence the server added through the Hub). The list of
+// historyEntry is a turn (turnID set: a question with one or two answers), a
+// question that got no answer (failed set), or a note (a sentence the server
+// added through the Hub). The list of
 // entries is the only copy of the conversation; what a model reads is flattened
 // from it. [F1224-350]
 type historyEntry struct {
@@ -26,6 +28,11 @@ type historyEntry struct {
 	selected int // 1-based index into versions
 
 	note string
+
+	// failed is the fixed code of a question that got no answer, "" for every
+	// other entry. Such an entry has no turnID and no answer, so it can be
+	// neither re-answered nor selected. [F1224-720]
+	failed string
 
 	// hasImage says the question carried a picture; imageID names it, uuid.Nil
 	// on a restored turn. [F1224-535] [F1224-536]
@@ -51,9 +58,14 @@ func (e historyEntry) hasProposal() bool {
 const imageNote = "(This message had an image you can no longer see. " +
 	"If the answer depends on it, ask for it again.) "
 
+// failedNote precedes a question the model never answered; %s is the code. It
+// comes first so that cutting a long question does not lose it. [F1224-720]
+const failedNote = "(This message got no answer: the reply failed with code %s. " +
+	"If the user asks to try again, this is the message to answer.) "
+
 // flattenHistory is the conversation as a model reads it: each question with
 // the selected answer, then any proposal made by the other answer, and the
-// notes in place; the newest runtime.MaxHistoryMessages. The result is a new
+// unanswered questions and notes in place; the newest runtime.MaxHistoryMessages. The result is a new
 // slice, nil when empty. [F1224-350]
 func flattenHistory(entries []historyEntry) []runtime.ChatMessage {
 	var out []runtime.ChatMessage
@@ -61,6 +73,14 @@ func flattenHistory(entries []historyEntry) []runtime.ChatMessage {
 		out = append(out, runtime.ChatMessage{Role: role, Content: content})
 	}
 	for _, e := range entries {
+		if e.failed != "" { // [F1224-720]
+			question := e.question
+			if e.hasImage {
+				question = imageNote + question
+			}
+			say("user", fmt.Sprintf(failedNote, e.failed)+question)
+			continue
+		}
 		if !e.isTurn() {
 			say("assistant", e.note)
 			continue
@@ -113,6 +133,13 @@ func (s *Session) appendTurnLocked(question string, answer answerVersion) uuid.U
 		}
 	}
 	return id
+}
+
+// appendFailedLocked records a question whose run failed with code. It takes
+// the picture flag of the run in progress. Caller holds s.mu. [F1224-720]
+func (s *Session) appendFailedLocked(question, code string) {
+	hasImage := s.run != nil && s.run.image != uuid.Nil
+	s.history = append(s.history, historyEntry{question: question, failed: code, hasImage: hasImage})
 }
 
 // appendNoteLocked records a sentence the server said. Caller holds s.mu.
