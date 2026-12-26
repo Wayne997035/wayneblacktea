@@ -1235,3 +1235,60 @@ func TestPresenceChannel_HandshakeAcrossReapIsReapedLater(t *testing.T) {
 		wantAnswered(t, conn, "still here")
 	})
 }
+
+// [F1224-665] A refused handshake gives the session back: the same id connects
+// afterwards.
+func TestPresenceChannel_RefusedHandshakeFreesSession(t *testing.T) {
+	for name, tc := range map[string]struct {
+		valid  bool
+		err    error
+		origin string
+		want   int
+	}{
+		"invalid credential": {false, nil, testOrigin, http.StatusUnauthorized},
+		"check failed":       {false, errors.New("database down"), testOrigin, http.StatusServiceUnavailable},
+		"foreign origin":     {true, nil, "http://evil.example", http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cred := &fakeCredential{verify: func(n int) (bool, error) {
+				if n == 1 {
+					return tc.valid, tc.err
+				}
+				return true, nil
+			}}
+			env := newEnv(t, Config{PingInterval: time.Hour, Credential: cred.source})
+			id := env.mustCreate()
+			h := apiKeyHeader()
+			h.Set("Origin", tc.origin)
+			if conn, status := env.dial(id, h); conn != nil || status != tc.want {
+				t.Fatalf("first dial: conn=%v status=%d, want %d", conn != nil, status, tc.want)
+			}
+			h.Set("Origin", testOrigin)
+			conn, status := env.dial(id, h)
+			if conn == nil {
+				t.Fatalf("second dial = %d, want connected", status)
+			}
+			readFrame(t, conn)
+		})
+	}
+}
+
+// [F1224-666] A socket is closed once it is MaxConnAge old, and its slot comes
+// back.
+func TestPresenceChannel_MaxConnAgeCloses(t *testing.T) {
+	const age = 200 * time.Millisecond
+	env := newEnv(t, Config{MaxConnAge: age, PingInterval: time.Hour, MaxSessions: 1})
+	start := time.Now()
+	conn, _ := env.mustConnect()
+	ce := readClose(t, conn, 3*time.Second)
+	if ce.Code != websocket.ClosePolicyViolation || ce.Text != "session expired" {
+		t.Fatalf("close = %d %q, want 1008 session expired", ce.Code, ce.Text)
+	}
+	if d := time.Since(start); d < age {
+		t.Fatalf("closed after %v, want not before %v", d, age)
+	}
+	waitFor(t, "the slot", func() bool {
+		code, _ := env.createSession(apiKeyHeader())
+		return code == http.StatusCreated
+	})
+}
