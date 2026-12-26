@@ -110,6 +110,30 @@ func withImage(starter RunStarter, images *imageStore, rawID string) (RunStarter
 	return imageRun{starter: sees, img: img, codes: codes}, id, ""
 }
 
+// pictureCodes are the codes of the picture starter carries, nil without one.
+func pictureCodes(starter RunStarter) []perception.Code {
+	r, _ := starter.(imageRun)
+	return r.codes
+}
+
+// addPerceptionLocked puts what was seen in the picture of the run in progress
+// into the result of a completed reply. It goes nowhere else: not into the
+// history, the summary or a log. Caller holds s.mu. [F1224-583] [F1224-584]
+func (s *Session) addPerceptionLocked(result map[string]any, status string, run runtime.Run) {
+	if status != string(runtime.StatusCompleted) || s.run == nil || s.run.image == uuid.Nil {
+		return
+	}
+	seen := perception.Empty()
+	if run.Perception != nil {
+		seen = *run.Perception
+	}
+	seen.Codes = append([]perception.Code{}, s.run.codes...)
+	if len(seen.Codes) == 0 {
+		seen.DemoteCodeBasis()
+	}
+	result[fieldPerception] = seen
+}
+
 // frame is the server -> client envelope. seq is strictly increasing from 1
 // across every frame of a session. [F1209-29]
 type frame struct {
@@ -301,6 +325,7 @@ func (s *Session) handleText(
 	}
 	runCtx, h := s.beginRunLocked(ctx)
 	h.image = picture
+	h.codes = pictureCodes(starter) // [F1224-583]
 	hist := flattenHistory(s.history)
 	s.setStateLocked(StateReasoning)
 
@@ -348,6 +373,7 @@ func (s *Session) handleRetry(
 	}
 	runCtx, h := s.beginRunLocked(ctx)
 	h.image = picture
+	h.codes = pictureCodes(starter) // [F1224-583]
 	question := s.history[at].question
 	hist := flattenHistory(s.history[:at])
 	s.setStateLocked(StateReasoning)
@@ -484,6 +510,7 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 		p[fieldCanReanswer] = s.canRetry && !proposed(run)
 		s.sent = &sentAnswer{turnID: turnID, version: 1, runID: run.ID, proposal: proposed(run)} // [F1224-499]
 	}
+	s.addPerceptionLocked(p, status, run)
 	s.recordRunLocked(status, run)
 	s.checkpointLocked() // before the result, so what was seen can be resumed
 	s.publishLocked(run, p)
@@ -514,6 +541,7 @@ func (s *Session) finishRetry(id uuid.UUID, rawID string, run runtime.Run, err e
 		p[fieldVersion] = 2
 		s.sent = &sentAnswer{turnID: id, version: 2, runID: run.ID, proposal: proposed(run)} // [F1224-499]
 	}
+	s.addPerceptionLocked(p, status, run)
 	s.recordRunLocked(status, run)
 	s.checkpointLocked()
 	s.publishLocked(run, p)

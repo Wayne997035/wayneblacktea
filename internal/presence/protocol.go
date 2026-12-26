@@ -46,6 +46,9 @@ const (
 	fieldCanReanswer = "can_reanswer"
 	// fieldRetry says this result answers an answer.retry.
 	fieldRetry = "retry"
+	// fieldPerception is what was seen in the picture of a completed reply; the
+	// key is absent otherwise. [F1224-583]
+	fieldPerception = "perception"
 )
 
 // errCodeReanswerUnavailable refuses an answer.retry: no stronger model, an

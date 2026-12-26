@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
@@ -25,6 +26,9 @@ type runHandle struct {
 	proposal bool
 	// image is the picture this run was given, uuid.Nil for none.
 	image uuid.UUID
+	// codes were read from that picture; kept here because the store may drop
+	// it while the run goes on. [F1224-583]
+	codes []perception.Code
 }
 
 // sentAnswer marks the answer the last request got, so a stop that crossed it
