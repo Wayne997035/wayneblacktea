@@ -8,11 +8,16 @@ package knowledge
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
+	"github.com/google/uuid"
+
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/decay"
 )
 
 const (
@@ -21,6 +26,15 @@ const (
 	maxHanPairs = 64
 	// HanScanRunes is how much of each content is compared.
 	HanScanRunes = 20000
+
+	// hanTitleWeight is above the most a pair in the content can count (1.69).
+	hanTitleWeight = 2.0
+	// hanMinCoverage is the least share of the best item's pairs, by rarity,
+	// that an item must hold.
+	hanMinCoverage = 0.5
+	// The constants of BM25.
+	hanK1 = 1.2
+	hanB  = 0.75
 )
 
 // hanStop are characters that carry no topic. A pair never spans one.
@@ -111,4 +125,80 @@ func SearchText(
 		return nil, err
 	}
 	return mergeRRF(found, other, limit), nil
+}
+
+// HanHit is one item that holds at least one pair.
+type HanHit struct {
+	ID          uuid.UUID
+	Title, Body []int // which pairs, by index
+	BodyRunes   int
+	Importance  float64
+	BaseLambda  float64
+	RecallCount int
+	SeenAt      time.Time // last recall, else creation
+	CreatedAt   time.Time
+	Items       int     // how many items were compared
+	AvgRunes    float64 // the mean of their BodyRunes
+}
+
+// RankHan returns the ids of the best hits, at most limit: rare pairs count
+// more, a pair in the title more than one in the content, a pair in a short
+// content more than one in a long content, and what was used lately comes first
+// among equals. [F1224-712]
+func RankHan(hits []HanHit, now time.Time, limit int) []uuid.UUID {
+	held := make([][]int, len(hits))
+	df := map[int]int{}
+	for i, h := range hits {
+		held[i] = slices.Compact(slices.Sorted(slices.Values(slices.Concat(h.Title, h.Body))))
+		for _, p := range held[i] {
+			df[p]++
+		}
+	}
+	type scored struct {
+		HanHit
+		coverage, score float64
+	}
+	out := make([]scored, 0, len(hits))
+	best := 0.0
+	for i, h := range hits {
+		weigh := func(pairs []int) (sum float64) {
+			for _, p := range pairs {
+				sum += math.Log(1 + float64(h.Items)/float64(df[p]))
+			}
+			return sum
+		}
+		length := 1.0
+		if h.AvgRunes > 0 { // every content empty: 0/0
+			length = (hanK1 + 1) / (1 + hanK1*(1-hanB+hanB*float64(h.BodyRunes)/h.AvgRunes))
+		}
+		strength := decay.ComputeStrength(h.Importance, h.BaseLambda, now.Sub(h.SeenAt).Hours()/24, h.RecallCount)
+		s := scored{HanHit: h, coverage: weigh(held[i])}
+		// 1 + strength: an old item keeps the worth of its match
+		s.score = (hanTitleWeight*weigh(h.Title) + length*weigh(h.Body)) * (1 + strength)
+		best = max(best, s.coverage)
+		out = append(out, s)
+	}
+	// by coverage, not score: a long content that holds the pairs stays
+	out = slices.DeleteFunc(out, func(s scored) bool { return s.coverage < hanMinCoverage*best })
+	slices.SortFunc(out, func(a, b scored) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), b.CreatedAt.Compare(a.CreatedAt),
+			strings.Compare(a.ID.String(), b.ID.String()))
+	})
+	out = out[:min(limit, len(out))]
+	ids := make([]uuid.UUID, 0, len(out))
+	for _, s := range out {
+		ids = append(ids, s.ID)
+	}
+	return ids
+}
+
+// InOrder returns items in the order of ids; an id without an item is left out.
+func InOrder(ids []uuid.UUID, items []db.KnowledgeItem) []db.KnowledgeItem {
+	out := make([]db.KnowledgeItem, 0, len(items))
+	for _, id := range ids {
+		if i := slices.IndexFunc(items, func(it db.KnowledgeItem) bool { return it.ID == id }); i >= 0 {
+			out = append(out, items[i])
+		}
+	}
+	return out
 }

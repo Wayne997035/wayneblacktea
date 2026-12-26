@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -101,6 +102,56 @@ func TestSearchText(t *testing.T) { // [F1224-711]
 			}
 			if !slices.Equal(ids, tc.want) {
 				t.Errorf("items = %v, want %v", ids, tc.want)
+			}
+		})
+	}
+}
+
+func TestRankHan(t *testing.T) { // [F1224-712]
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	fresh, old := now.Add(-time.Hour), now.AddDate(-2, 0, 0)
+	hit := func(title, body []int, runes int, seen time.Time) HanHit {
+		return HanHit{
+			Title: title, Body: body, BodyRunes: runes, Importance: 0.5, BaseLambda: 0.1,
+			SeenAt: seen, CreatedAt: old, Items: 100, AvgRunes: 500,
+		}
+	}
+	created := func(h HanHit, at time.Time) HanHit { h.CreatedAt = at; return h }
+	empty := func(h HanHit) HanHit { h.AvgRunes = 0; return h }
+	for name, tc := range map[string]struct {
+		hits []HanHit
+		want []int
+	}{
+		"title before content": {[]HanHit{hit(nil, []int{0}, 1, fresh), hit([]int{0}, nil, 500, fresh)}, []int{1, 0}},
+		"short before long":    {[]HanHit{hit(nil, []int{0, 1}, 5000, fresh), hit(nil, []int{0, 1}, 100, fresh)}, []int{1, 0}},
+		"rare before common": {[]HanHit{
+			hit(nil, []int{0, 1}, 500, fresh), hit(nil, []int{0, 1}, 500, fresh.Add(-time.Minute)),
+			hit(nil, []int{0, 1}, 500, fresh.Add(-2*time.Minute)), hit(nil, []int{0, 2}, 500, fresh.Add(-time.Hour)),
+		}, []int{3, 0, 1, 2}},
+		"used lately first":       {[]HanHit{hit(nil, []int{0}, 500, old), hit(nil, []int{0}, 500, fresh)}, []int{1, 0}},
+		"then the newer":          {[]HanHit{hit(nil, []int{0}, 500, fresh), created(hit(nil, []int{0}, 500, fresh), fresh)}, []int{1, 0}},
+		"old match before weaker": {[]HanHit{hit(nil, []int{0, 1}, 500, fresh), hit([]int{0, 1, 2}, []int{0, 1, 2}, 500, old)}, []int{1, 0}},
+		"one of many pairs":       {[]HanHit{hit(nil, []int{0, 1, 2, 3}, 500, fresh), hit([]int{0}, []int{0}, 10, fresh)}, []int{0}},
+		"long content is kept":    {[]HanHit{hit([]int{0}, []int{0}, 10, fresh), hit(nil, []int{0}, 20000, fresh)}, []int{0, 1}},
+		"nothing":                 {nil, nil},
+		// without a length to compare with, the scores still tell the hits apart
+		"every content empty": {[]HanHit{
+			empty(hit([]int{0, 1, 2}, nil, 0, fresh)), empty(created(hit([]int{0, 1}, nil, 0, fresh), fresh)),
+		}, []int{0, 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for i := range tc.hits {
+				tc.hits[i].ID = uuid.UUID{15: byte(i + 1)}
+			}
+			var got []int
+			for _, id := range RankHan(tc.hits, now, 10) {
+				got = append(got, int(id[15])-1)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("order = %v, want %v", got, tc.want)
+			}
+			if n := len(RankHan(tc.hits, now, 1)); n != min(1, len(tc.want)) {
+				t.Errorf("limit 1 returned %d", n)
 			}
 		})
 	}
