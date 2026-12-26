@@ -37,11 +37,12 @@ var (
 	pgErr  error
 )
 
-// startPostgres runs postgres:16-alpine and applies only 000098: the table has
-// no FK and depends on no other table.
+// startPostgres applies only 000098: the table has no FK and depends on no
+// other table. The image and the extension are for NewServerStores, whose pool
+// needs the vector type on every connection. [F1224-766]
 func startPostgres() (*pgxpool.Pool, string, error) {
 	ctx := context.Background()
-	c, err := tcpostgres.Run(ctx, "postgres:16-alpine",
+	c, err := tcpostgres.Run(ctx, "pgvector/pgvector:pg16",
 		tcpostgres.WithDatabase("wbt_presence"),
 		tcpostgres.WithUsername("wbt"),
 		tcpostgres.WithPassword("wbt"),
@@ -62,8 +63,10 @@ func startPostgres() (*pgxpool.Pool, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if _, err := pool.Exec(ctx, string(body)); err != nil {
-		return nil, "", err
+	for _, q := range []string{`CREATE EXTENSION IF NOT EXISTS vector`, string(body)} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			return nil, "", err
+		}
 	}
 	return pool, dsn, nil
 }
