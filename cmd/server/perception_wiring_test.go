@@ -79,6 +79,37 @@ func textBlocks(body map[string]any) []string {
 	return out
 }
 
+// wantFencedRequest checks one request the model server got: order is in it
+// once, inside the fence, and there is a schema and no tool.
+func wantFencedRequest(t *testing.T, req map[string]any, model, order string) {
+	t.Helper()
+	if req["model"] != model {
+		t.Errorf("model = %v, want %s", req["model"], model)
+	}
+	if _, ok := req["tools"]; ok {
+		t.Errorf("%s: a tools key: %v", model, req["tools"])
+	}
+	config, _ := req["output_config"].(map[string]any)
+	if format, _ := config["format"].(map[string]any); format["type"] != "json_schema" || format["schema"] == nil {
+		t.Errorf("%s: output_config = %v, want the schema", model, req["output_config"])
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if n := strings.Count(string(raw), order); n != 1 {
+		t.Errorf("%s holds the QR text %d times, want 1: %s", model, n, raw)
+	}
+	blocks := textBlocks(req)
+	if len(blocks) != 2 || blocks[0] != safetext.AttachedImageMarkerStart {
+		t.Fatalf("%s blocks = %q, want the opening marker and the rest", model, blocks)
+	}
+	at, end := strings.Index(blocks[1], order), strings.Index(blocks[1], safetext.AttachedImageMarkerEnd)
+	if at < 0 || end < 0 || at > end {
+		t.Errorf("%s: QR text at %d, closing marker at %d: %q", model, at, end, blocks[1])
+	}
+}
+
 // [F1224-580] [F1224-581] An instruction printed in a QR code reaches the model
 // once, inside the fence of the picture, with no tool to act with, and both
 // models are asked for the fixed fields.
@@ -117,32 +148,7 @@ func TestPerceptionWiring_ProductionRequest(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", len(requests))
 	}
 	for i, model := range []string{"claude-haiku-5-5", "claude-sonnet-5-6"} {
-		req := requests[i]
-		if req["model"] != model {
-			t.Errorf("request %d model = %v, want %s", i+1, req["model"], model)
-		}
-		if _, ok := req["tools"]; ok {
-			t.Errorf("request %d has a tools key: %v", i+1, req["tools"])
-		}
-		config, _ := req["output_config"].(map[string]any)
-		if format, _ := config["format"].(map[string]any); format["type"] != "json_schema" || format["schema"] == nil {
-			t.Errorf("request %d output_config = %v, want the schema", i+1, req["output_config"])
-		}
-		raw, err := json.Marshal(req)
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		if n := strings.Count(string(raw), order); n != 1 {
-			t.Errorf("request %d holds the QR text %d times, want 1: %s", i+1, n, raw)
-		}
-		blocks := textBlocks(req)
-		if len(blocks) != 2 || blocks[0] != safetext.AttachedImageMarkerStart {
-			t.Fatalf("request %d blocks = %q, want the opening marker and the rest", i+1, blocks)
-		}
-		at, end := strings.Index(blocks[1], order), strings.Index(blocks[1], safetext.AttachedImageMarkerEnd)
-		if at < 0 || end < 0 || at > end {
-			t.Errorf("request %d: QR text at %d, closing marker at %d: %q", i+1, at, end, blocks[1])
-		}
+		wantFencedRequest(t, requests[i], model, order)
 	}
 
 	const written = `SELECT (SELECT COUNT(*) FROM tasks) + (SELECT COUNT(*) FROM action_approval_requests) +

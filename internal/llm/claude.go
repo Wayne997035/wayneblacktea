@@ -324,13 +324,9 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	if len(tools) > 0 {
 		params.Tools = tools
 	}
-	if len(req.JSONSchema) > 0 {
-		format, err := jsonSchemaFormat(req.JSONSchema)
-		if err != nil {
-			res.ErrorClass = reasonInvalidRequest
-			return res, err
-		}
-		params.OutputConfig.Format = format
+	if err := setReplySchema(&params, req.JSONSchema); err != nil {
+		res.ErrorClass = reasonInvalidRequest
+		return res, err
 	}
 	// [F1213-01] Same as completeJSON: a model that thinks by default must not
 	// spend the output cap on thinking before it answers.
@@ -348,16 +344,10 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	// Filled before any failure below: those tokens were spent.
 	res.StopReason = string(resp.StopReason)
 	res.Usage = Usage{InputTokens: int(resp.Usage.InputTokens), OutputTokens: int(resp.Usage.OutputTokens)}
-	// A refusal is an HTTP 200 whose partial output must be discarded. It is
-	// judged before the empty-content case. [F1224-355]
-	if resp.StopReason == anthropic.StopReasonRefusal {
-		res.ErrorClass = ReasonRefusal
-		return res, &Retryable{Provider: c.Name(), Reason: ReasonRefusal, Err: errors.New("model refused")}
-	}
-	// As a refusal, what was written is discarded. [F1224-581]
-	if res.StopReason == reasonSchemaEnforcement {
-		res.ErrorClass = reasonSchemaEnforcement
-		return res, &Retryable{Provider: c.Name(), Reason: reasonSchemaEnforcement, Err: errors.New("reply broke the schema")}
+	// Judged before the empty-content case. [F1224-355] [F1224-581]
+	if reason, discard := discardedReply(resp.StopReason); discard != nil {
+		res.ErrorClass = reason
+		return res, &Retryable{Provider: c.Name(), Reason: reason, Err: discard}
 	}
 	if len(resp.Content) == 0 {
 		res.ErrorClass = reasonEmptyContent
@@ -383,18 +373,35 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	return res, nil
 }
 
-// jsonSchemaFormat asks for a reply following schema. The SDK type holds the
-// schema as a map, which would send its keys sorted, so the bytes are sent as
-// they are. [F1224-581]
-func jsonSchemaFormat(schema json.RawMessage) (anthropic.JSONOutputFormatParam, error) {
+// discardedReply says why the output of an HTTP 200 reply must be thrown away:
+// a refusal, or a reply that could not be made to follow its schema. A nil error
+// means it is kept. [F1224-355] [F1224-581]
+func discardedReply(stop anthropic.StopReason) (string, error) {
+	if stop == anthropic.StopReasonRefusal {
+		return ReasonRefusal, errors.New("model refused")
+	}
+	if stop == reasonSchemaEnforcement {
+		return reasonSchemaEnforcement, errors.New("reply broke the schema")
+	}
+	return "", nil
+}
+
+// setReplySchema asks for a reply following schema, when there is one. The SDK
+// type holds the schema as a map, which would send its keys sorted, so the bytes
+// are sent as they are. [F1224-581]
+func setReplySchema(params *anthropic.MessageNewParams, schema json.RawMessage) error {
+	if len(schema) == 0 {
+		return nil
+	}
 	body, err := json.Marshal(struct {
 		Type   string          `json:"type"`
 		Schema json.RawMessage `json:"schema"`
 	}{Type: "json_schema", Schema: schema})
 	if err != nil {
-		return anthropic.JSONOutputFormatParam{}, fmt.Errorf("llm: invalid reply schema: %w", err)
+		return fmt.Errorf("llm: invalid reply schema: %w", err)
 	}
-	return param.Override[anthropic.JSONOutputFormatParam](json.RawMessage(body)), nil
+	params.OutputConfig.Format = param.Override[anthropic.JSONOutputFormatParam](json.RawMessage(body))
+	return nil
 }
 
 // userBlocks is the content of the user message. A picture goes before the

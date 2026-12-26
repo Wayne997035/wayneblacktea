@@ -162,6 +162,11 @@ func TestReport_Parse(t *testing.T) {
 	t.Run("plain text", func(t *testing.T) {
 		wantFields(t, "just words {", "just words {", empty)
 	})
+}
+
+// [F1224-582] A reply without a whole answer is an error that repeats nothing of
+// it.
+func TestReport_ParseRefuses(t *testing.T) {
 	for name, output := range map[string]string{
 		"cut off in the answer": `{"answer":"SENTINEL-HALF`,
 		"empty answer":          `{"answer":""}`,
