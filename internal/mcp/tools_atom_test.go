@@ -512,6 +512,7 @@ func (s *p230aAtomStore) Traverse(context.Context, uuid.UUID, int) (*atom.Traver
 func (s *p230aAtomStore) Search(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
 	return nil, nil
 }
+
 func (s *p230aAtomStore) SearchText(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
 	return nil, nil
 }

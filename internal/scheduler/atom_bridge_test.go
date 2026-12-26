@@ -49,6 +49,7 @@ func (s *bridgeAtomStore) Traverse(_ context.Context, _ uuid.UUID, _ int) (*atom
 func (s *bridgeAtomStore) Search(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
 	return nil, nil
 }
+
 func (s *bridgeAtomStore) SearchText(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
 	return nil, nil
 }
