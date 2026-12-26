@@ -81,4 +81,27 @@ describe('RunCard', () => {
       expect(card().querySelector('time')!.textContent).toBe('—')
     }
   })
+
+  // [F1224-572]
+  it('words the cost', async () => {
+    const complete: [number, string][] = [
+      [0, '$0'], [99, '< $0.0001'], [100, '$0.0001'], [873, '$0.0009'],
+      [15000, '$0.0150'], [1000000, '$1.00'], [1500000, '$1.50'],
+    ]
+    const incomplete = [
+      { lng: 'zh-TW', steps: '1 步', unknown: '費用不明', atLeast: '至少 $0.0009' },
+      { lng: 'en', steps: '1 step', unknown: 'Cost unknown', atLeast: 'At least $0.0009' },
+    ]
+    for (const c of incomplete) {
+      await i18next.changeLanguage(c.lng)
+      for (const [micro, amount] of complete) {
+        show({ cost_micro_usd: micro })
+        expect(has(`claude-haiku-5-5 · ${c.steps} · ${amount}`), `complete ${micro}`).toBe(true)
+      }
+      for (const [micro, words] of [[0, c.unknown], [99, c.unknown], [873, c.atLeast]] as const) {
+        show({ cost_micro_usd: micro, cost_complete: false })
+        expect(has(`claude-haiku-5-5 · ${c.steps} · ${words}`), `incomplete ${micro}`).toBe(true)
+      }
+    }
+  })
 })

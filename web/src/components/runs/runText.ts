@@ -9,7 +9,17 @@ export function worded(prefix: string, code: string): string {
   return i18n.exists(key) ? i18n.t(key) : code
 }
 
-/** [F1224-572] A cost in millionths of a US dollar. */
-export function costText(microUsd: number): string {
-  return `$${(microUsd / 1_000_000).toFixed(4)}`
+// [F1224-572] Costs are in millionths of a US dollar.
+function amountText(microUsd: number): string {
+  if (microUsd === 0) return '$0'
+  if (microUsd < 100) return '< $0.0001'
+  const usd = microUsd / 1_000_000
+  return `$${usd.toFixed(microUsd < 1_000_000 ? 4 : 2)}`
+}
+
+/** [F1224-572] An incomplete sum is never worded as free or as the exact figure. */
+export function costText(microUsd: number, complete: boolean): string {
+  if (complete) return amountText(microUsd)
+  if (microUsd < 100) return i18n.t('runs.cost.unknown')
+  return i18n.t('runs.cost.atLeast', { cost: amountText(microUsd) })
 }

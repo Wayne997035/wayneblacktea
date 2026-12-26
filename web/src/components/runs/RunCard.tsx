@@ -33,7 +33,7 @@ export function RunCard({ run }: RunCardProps) {
   const summary = [
     run.models.join(', ') || t('runs.noModel'),
     t('runs.steps', { count: run.step_count }),
-    costText(run.cost_micro_usd),
+    costText(run.cost_micro_usd, run.cost_complete), // [F1224-572]
   ].join(' · ')
 
   return (
