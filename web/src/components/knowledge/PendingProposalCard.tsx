@@ -164,9 +164,10 @@ export function PendingProposalCard({
         </div>
 
         {/* Title */}
+        {/* [F1224-641] break-words on every place a title is shown: it can be one long path */}
         <h3
           id={titleId}
-          className="text-card-title mb-1"
+          className="text-card-title mb-1 break-words"
           style={{ color: 'var(--color-text-primary)' }}
         >
           {title}
@@ -277,7 +278,7 @@ export function PendingProposalCard({
           </h3>
           <p
             id={`reject-dialog-desc-${proposal.id}`}
-            className="text-body-sm mb-4"
+            className="text-body-sm mb-4 break-words"
             style={{ color: 'var(--color-text-muted)' }}
           >
             {title}

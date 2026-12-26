@@ -104,7 +104,8 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
       </div>
 
       {title && (
-        <p className="text-body font-medium mb-1" style={{ color: 'var(--color-text-primary)' }}>
+        // [F1224-641]
+        <p className="text-body font-medium mb-1 break-words" style={{ color: 'var(--color-text-primary)' }}>
           {title}
         </p>
       )}

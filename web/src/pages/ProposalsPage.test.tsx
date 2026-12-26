@@ -125,3 +125,20 @@ describe('ProposalsPage proposal types', () => {
     expect(screen.getByRole('tablist', { name: heading })).toBeInTheDocument()
   })
 })
+
+describe('ProposalsPage long title', () => {
+  // [F1224-641]
+  it('wraps a long unbroken title', async () => {
+    const title = 'internal/'.padEnd(120, 'a')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify([{ ...proposals[2], payload: { title } }]), { status: 200 }),
+        ),
+      ),
+    )
+    await renderPage()
+    expect(screen.getByText(title)).toHaveClass('break-words')
+  })
+})

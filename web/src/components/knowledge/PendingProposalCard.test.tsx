@@ -136,3 +136,17 @@ describe('PendingProposalCard tags', () => {
     expect(container.querySelector('.flex-wrap.gap-1.mb-2')).toBeNull()
   })
 })
+
+// [F1224-641] A title with no spaces wraps instead of stretching the card.
+describe('PendingProposalCard long title', () => {
+  // [F1224-641]
+  it('wraps a long unbroken title', () => {
+    const title = 'internal/'.padEnd(120, 'a')
+    const { container } = renderCard(makeProposal({ payload: { title, content: 'body', tags: [] } }))
+    expect(container.querySelector('article h3')).toHaveTextContent(title)
+    expect(container.querySelector('article h3')).toHaveClass('break-words')
+    const inDialog = container.querySelector('dialog p')
+    expect(inDialog).toHaveTextContent(title)
+    expect(inDialog).toHaveClass('break-words')
+  })
+})
