@@ -466,6 +466,53 @@ describe('OperatorPanel', () => {
     expect(elsewhere).toHaveFocus()
   })
 
+  // [F1224-613]
+  it('disable asks first', async () => {
+    const cases = [
+      {
+        lng: 'zh-TW',
+        disable: '停用 每週回顧',
+        others: ['暫停', '繼續', '跑一次', '試跑'],
+        question:
+          '要停用「每週回顧」嗎？正在跑的那次會立刻停止，之後不會自動執行，也不能手動跑，直到你按「啟用」。',
+      },
+      {
+        lng: 'en',
+        disable: 'Disable Weekly review',
+        others: ['Pause', 'Resume', 'Run once', 'Dry run'],
+        question:
+          'Disable "Weekly review"? A run in progress stops at once. It will not run on schedule or by hand until you press Enable.',
+      },
+    ]
+    const degraded = { status: 'degraded', lifecycle: 'degraded' }
+    const user = userEvent.setup()
+    for (const c of cases) {
+      await i18next.changeLanguage(c.lng)
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      const card = await cardFor(degraded)
+      respond = (method) => (method === 'GET' ? ok(list([op(degraded)])) : ok(op(degraded)))
+      calls = []
+      await user.click(within(card).getByRole('button', { name: c.disable }))
+      expect(confirm.mock.calls).toEqual([[c.question]])
+      expect(posts()).toEqual([])
+
+      confirm.mockClear().mockReturnValue(true)
+      await user.click(within(card).getByRole('button', { name: c.disable }))
+      await waitFor(() => expect(posts()).toEqual(['POST /api/operators/activity_review/disable']))
+
+      confirm.mockClear()
+      calls = []
+      for (const [i, label] of c.others.entries()) {
+        const button = within(card).getByRole('button', { name: new RegExp(`^${label} `) })
+        await waitFor(() => expect(button).toBeEnabled())
+        await user.click(button)
+        await waitFor(() => expect(posts()).toHaveLength(i + 1))
+      }
+      expect(confirm).not.toHaveBeenCalled()
+      confirm.mockRestore()
+    }
+  })
+
   // [F1224-610]
   it('polls while something runs', async () => {
     vi.useFakeTimers()

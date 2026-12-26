@@ -147,6 +147,9 @@ export function OperatorCard({ operator, busy, onSend }: OperatorCardProps) {
               aria-describedby={action === 'dry-run' ? noteId : undefined}
               disabled={disabled || busy}
               onClick={(event) => {
+                // [F1224-613] Disabling stops a run in progress: ask first.
+                const name = operatorName(operator.key)
+                if (action === 'disable' && !window.confirm(t('operators.confirmDisable', { name }))) return
                 pressed.current = event.currentTarget
                 onSend(action)
               }}
