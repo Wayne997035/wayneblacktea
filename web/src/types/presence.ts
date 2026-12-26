@@ -37,6 +37,23 @@ export interface RuntimeResultPayload {
   can_reanswer: boolean
   /** This result answers an `answer.retry`. */
   retry: boolean
+  /** [F1224-587] Only on a completed answer about an image; read it with `readPerception`. */
+  perception?: unknown
+}
+
+/** [F1224-587] How a named thing was recognised. */
+export type EntityBasis = 'code' | 'label' | 'appearance'
+
+/** [F1224-587] What was seen in an attached image. */
+export interface Perception {
+  /** Read by software. `format` may be one this page does not know. */
+  codes: { format: string; value: string }[]
+  /** Text the model copied from the image. */
+  text: string[]
+  /** What the model took things to be. */
+  entities: { name: string; basis: EntityBasis }[]
+  /** What could not be made out. */
+  uncertainty: string[]
 }
 
 // Reconnect and resume (GTD:357b8a7d). The server side is internal/presence.
