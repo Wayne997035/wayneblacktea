@@ -62,6 +62,10 @@ type Config struct {
 	// means there is none: no answer is offered for it and every request is
 	// refused. [F1224-352]
 	Retry RunStarter
+	// Images says a model that reads pictures is wired. false refuses every
+	// upload and every message with a picture. A server that already
+	// registered the routes hands it over with Hub.SetImages. [F1224-530]
+	Images bool
 	// AllowedOrigins is the comma-separated list used for CORS (same string
 	// returned by resolveAllowedOrigins).
 	AllowedOrigins string
@@ -107,6 +111,7 @@ type handler struct {
 	cfg      Config
 	reg      *registry
 	upgrader websocket.Upgrader
+	images   *imageStore
 }
 
 // RegisterRoutes mounts the presence endpoints on g, so the group's middleware
@@ -119,8 +124,9 @@ func RegisterRoutes(g *echo.Group, cfg Config) *Hub {
 	cfg = cfg.withDefaults()
 	allowed := apimw.ParseOrigins(cfg.AllowedOrigins)
 	h := &handler{
-		cfg: cfg,
-		reg: newRegistry(cfg.MaxSessions, cfg.ReapAfter),
+		cfg:    cfg,
+		reg:    newRegistry(cfg.MaxSessions, cfg.ReapAfter),
+		images: newImageStore(),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
@@ -129,6 +135,7 @@ func RegisterRoutes(g *echo.Group, cfg Config) *Hub {
 	}
 	g.POST("/presence/sessions", h.create)
 	g.GET("/presence/sessions/:id/control", h.control)
+	h.registerImageRoutes(g)
 	return &Hub{reg: h.reg, routes: h}
 }
 

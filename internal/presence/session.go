@@ -534,6 +534,16 @@ func (h *Hub) SetRetryStarter(starter RunStarter) {
 	h.routes.cfg.Retry = starter
 }
 
+// SetImages says whether a model that reads pictures is wired. Like
+// SetRetryStarter it MUST be called before the server starts serving.
+// [F1224-530]
+func (h *Hub) SetImages(on bool) {
+	if h == nil || h.routes == nil {
+		return
+	}
+	h.routes.cfg.Images = on
+}
+
 // AppendHistory adds text as one assistant message to the history of the
 // session. It writes no frame. A session that is no longer in memory gets it in
 // its stored row; one with no row, a discarded one and a nil Hub are ignored.
