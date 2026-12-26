@@ -157,6 +157,8 @@ async function expectSentence(notice: TodayNotice, sentence: string, to: string 
     expect(link).toBeNull()
   } else {
     expect(link).toHaveAttribute('href', to)
+    // [F1224-749]
+    expect(link).toHaveClass('inline-flex', 'items-center', 'min-h-11')
     // the whole sentence, the count included, is the link
     expect(link?.textContent).toBe(sentence)
   }

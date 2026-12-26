@@ -90,6 +90,8 @@ describe('TodayPanel', () => {
     expect(screen.getByRole('link', { name: 'Pick a layout' })).toHaveAttribute('href', '/gtd')
     expect(screen.getByRole('link', { name: 'Login spec' })).toHaveAttribute('href', '/gtd')
     expect(screen.getByRole('link', { name: 'Add a goal' })).toHaveAttribute('href', '/proposals')
+    // [F1224-749]
+    for (const link of screen.getAllByRole('link')) expect(link).toHaveClass('inline-flex', 'items-center', 'min-h-11')
 
     for (const id of ['conversation_unconfigured', 'llm_down', 'discord_degraded'] as const) {
       const text = screen.getByText(en.today.setup[id])

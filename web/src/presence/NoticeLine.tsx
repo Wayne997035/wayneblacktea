@@ -100,7 +100,8 @@ function Line({ notice, pressedRef, sectionRef }: LineProps) {
     >
       <p className="flex-1 basis-60 min-w-0 break-words">
         {to ? (
-          <Link to={to} className="hover:underline">
+          // [F1224-749]
+          <Link to={to} className="inline-flex items-center min-h-11 hover:underline">
             {sentence}
           </Link>
         ) : (

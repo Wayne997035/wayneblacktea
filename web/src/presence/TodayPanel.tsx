@@ -36,7 +36,8 @@ function ItemText({ row }: { row: Row }) {
     return <span>{SETUP_IDS.has(row.id) ? t(`today.setup.${row.id}`) : row.title}</span>
   }
   return (
-    <Link to={row.kind === 'proposal' ? '/proposals' : '/gtd'} className="hover:underline">
+    // [F1224-749] a touch target of 44
+    <Link to={row.kind === 'proposal' ? '/proposals' : '/gtd'} className="inline-flex items-center min-h-11 hover:underline">
       {row.title}
     </Link>
   )
