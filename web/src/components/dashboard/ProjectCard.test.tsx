@@ -1,6 +1,7 @@
 // [F1224-163] The "updated" line is fully in the interface language.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { ProjectCard } from './ProjectCard'
 import type { Project } from '../../types/api'
@@ -29,6 +30,42 @@ function cardText(updatedAt: Date): string {
   const { container } = render(<ProjectCard project={project} variant="expanded" />)
   return container.textContent ?? ''
 }
+
+describe('ProjectCard from the keyboard', () => {
+  // [F1224-761]
+  it('a key on the inner button does not open the card', async () => {
+    await i18next.changeLanguage('en')
+    const project: Project = {
+      id: 'p1',
+      name: 'demo',
+      title: 'Demo',
+      status: 'active',
+      area: 'eng',
+      priority: 3,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }
+    const onClick = vi.fn()
+    const onEdit = vi.fn()
+    const user = userEvent.setup()
+    render(<ProjectCard project={project} variant="expanded" onClick={onClick} onEdit={onEdit} />)
+    const edit = screen.getByRole('button', { name: 'Edit project' })
+
+    for (const [index, key] of ['{Enter}', ' '].entries()) {
+      edit.focus()
+      await user.keyboard(key)
+      expect(onEdit).toHaveBeenCalledTimes(index + 1)
+      expect(onClick).not.toHaveBeenCalled()
+    }
+
+    // Control: the card itself still opens.
+    screen.getByRole('button', { name: 'Demo' }).focus()
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(onClick).toHaveBeenCalledTimes(2)
+    expect(onEdit).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('ProjectCard updated line in zh-TW', () => {
   // [F1224-163]

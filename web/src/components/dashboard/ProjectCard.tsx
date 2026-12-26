@@ -32,6 +32,7 @@ export function ProjectCard({ project, variant = 'compact', onClick, onEdit }: P
   const isInteractive = Boolean(onClick)
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return // [F1224-761] a key on a button inside is that button's
     if (onClick && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault()
       onClick()
