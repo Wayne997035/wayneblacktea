@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
 // failingFor is proposeCand that fails every call for one message, the way a
@@ -33,10 +34,10 @@ func TestWiring_TryAgainNamesTheFailedQuestion(t *testing.T) {
 	a := reanswerApp(t, wiringStores(t), []llm.GenerateClient{cand})
 	conn := dialReanswer(t, a, a.login(t))
 
-	if got := frameResultOf(t, conn, "user.text", map[string]any{"text": question}); got["status"] != "failed" {
+	if got := frameResultOf(t, conn, "user.text", map[string]any{"text": question}); got["status"] != string(wbtruntime.StatusFailed) {
 		t.Fatalf("first = %v, want failed", got)
 	}
-	if got := frameResultOf(t, conn, "user.text", map[string]any{"text": again}); got["status"] != "completed" {
+	if got := frameResultOf(t, conn, "user.text", map[string]any{"text": again}); got["status"] != string(wbtruntime.StatusCompleted) {
 		t.Fatalf("second = %v, want completed", got)
 	}
 
