@@ -142,7 +142,9 @@ export function PageShell() {
 
         <main
           inert={sidebarOpen}
-          className="flex-1 min-w-0"
+          // [F1224-740] nothing here scrolls sideways; a select is as wide as its
+          // longest option unless told otherwise
+          className="flex-1 min-w-0 [&_select]:max-w-full"
           style={{ background: 'var(--color-bg-base)' }}
         >
           {/* [F1203-59] */}

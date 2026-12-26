@@ -67,6 +67,13 @@ describe('PageShell frame', () => {
     expect(walked).toBeGreaterThanOrEqual(3)
   })
 
+  // [F1224-740] `main` no longer scrolls sideways, so a select sized by its longest
+  // option (a long project name) would widen the whole document on a phone
+  it('keeps a select inside the page', () => {
+    const { main } = renderShell()
+    expect(main.className.split(' ')).toContain('[&_select]:max-w-full')
+  })
+
   // [F1224-740] [F1224-749]
   it('the closed menu is out of reach and gives the focus back', () => {
     const { drawer, main } = renderShell()
