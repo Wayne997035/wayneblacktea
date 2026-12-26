@@ -104,4 +104,75 @@ describe('RunCard', () => {
       }
     }
   })
+
+  // [F1224-573]
+  it('says what each action did', async () => {
+    const actions = [
+      { capability: 'create_task', status: 'pending', approval: 'awaiting' },
+      { capability: 'create_task', status: 'pending', approval: 'expired' },
+      { capability: 'get_progress', status: 'executed' },
+      { capability: 'create_task', status: 'denied', error_code: 'user_rejected', approval: 'rejected' },
+      { capability: 'list_recent_decisions', status: 'denied', error_code: 'policy_denied' },
+      { capability: 'get_progress', status: 'failed', error_code: 'timeout' },
+      { capability: 'get_progress', status: 'pending' },
+      { capability: 'create_task', status: 'pending', approval: 'awaiting', error_code: 'target_changed' },
+      { capability: 'send_email', status: 'executed' },
+      { capability: 'constructor', status: 'executed' },
+      { capability: 'get_progress', status: 'denied' },
+    ]
+    const cases = [
+      {
+        lng: 'zh-TW',
+        none: '沒有用到工具',
+        lines: [
+          '建立任務：等你同意', '建立任務：過期了，沒有執行', '查目前進度：已執行', '建立任務：你拒絕了',
+          '查最近的決策：被擋下（policy_denied）', '查目前進度：失敗（timeout）', '查目前進度：沒有留下結果',
+          '建立任務：等你同意', 'send_email：已執行', 'constructor：已執行', '查目前進度：被擋下',
+        ],
+      },
+      {
+        lng: 'en',
+        none: 'No tools used',
+        lines: [
+          'Create a task: waiting for you', 'Create a task: expired, not run', 'Check progress: done',
+          'Create a task: you rejected it', 'Look up recent decisions: blocked (policy_denied)',
+          'Check progress: failed (timeout)', 'Check progress: no result recorded', 'Create a task: waiting for you',
+          'send_email: done', 'constructor: done', 'Check progress: blocked',
+        ],
+      },
+    ]
+    for (const c of cases) {
+      await i18next.changeLanguage(c.lng)
+      show({ actions })
+      expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(c.lines)
+      expect(has(c.none)).toBe(false)
+
+      show({ actions: [] })
+      expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+      expect(has(c.none)).toBe(true)
+    }
+  })
+
+  // [F1224-573]
+  it('asks for a decision only while one is waiting', async () => {
+    const cases = [
+      { lng: 'zh-TW', line: '有動作等你同意。', link: '到對話頁決定' },
+      { lng: 'en', line: 'Something is waiting for your approval.', link: 'Decide on the chat page' },
+    ]
+    for (const c of cases) {
+      await i18next.changeLanguage(c.lng)
+      show({ actions: [{ capability: 'create_task', status: 'pending', approval: 'awaiting' }] })
+      expect(card().textContent).toContain(c.line)
+      expect(screen.getByRole('link', { name: c.link })).toHaveAttribute('href', '/presence')
+      for (const button of screen.queryAllByRole('button')) {
+        expect(button.textContent).not.toMatch(/同意|拒絕|approve|reject/i)
+      }
+
+      for (const approval of ['expired', 'executed', 'rejected', undefined]) {
+        show({ actions: [{ capability: 'create_task', status: 'pending', approval }] })
+        expect(card().textContent, String(approval)).not.toContain(c.line)
+        expect(screen.queryByRole('link'), String(approval)).toBeNull()
+      }
+    }
+  })
 })

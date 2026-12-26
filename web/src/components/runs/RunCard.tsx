@@ -1,8 +1,9 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { uiLocale } from '../../utils/locale'
 import type { RunSummary } from '../../types/api'
-import { costText, worded } from './runText'
+import { actionStateText, costText, worded } from './runText'
 
 interface RunCardProps {
   run: RunSummary
@@ -54,6 +55,30 @@ export function RunCard({ run }: RunCardProps) {
           {worded('runs.status', run.status)}
         </span>
       </div>
+      {/* [F1224-573] What the run did, or asked to do. */}
+      {run.actions.length > 0 ? (
+        <ul className="text-body-sm min-w-0">
+          {run.actions.map((action, i) => (
+            <li key={i} className="min-w-0 break-words">
+              {t('runs.action', { name: worded('runs.capability', action.capability), state: actionStateText(action) })}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-body-sm min-w-0 break-words">{t('runs.noActions')}</p>
+      )}
+      {/* [F1224-573] No approve button here: the chat page owns the decision. */}
+      {run.actions.some((action) => action.approval === 'awaiting') && (
+        <p
+          className="rounded-md px-3 text-body-sm min-w-0 break-words flex flex-wrap items-center gap-x-2"
+          style={{ background: 'var(--color-status-on-hold-bg)', color: 'var(--color-status-on-hold-text)' }}
+        >
+          <span className="min-w-0 break-words">{t('runs.awaiting')}</span>
+          <Link to="/presence" className="inline-flex items-center min-h-11 underline min-w-0 break-words">
+            {t('runs.goDecide')}
+          </Link>
+        </p>
+      )}
       <p className="text-caption min-w-0 break-words" style={{ color: 'var(--color-text-muted)' }}>
         {summary}
       </p>
