@@ -20,8 +20,8 @@ import (
 )
 
 // wireRuntime assembles the conversation Runner: router over cands, the
-// RouterModelCaller, a context assembler over the 11 stores, and (Postgres
-// only) the runtime run/turn store. It returns nil, never an error and never a
+// RouterModelCaller, a context assembler over the 11 stores, and the runtime
+// run/turn store of the backend in use. It returns nil, never an error and never a
 // panic, when it cannot build one: no candidate means no key is configured,
 // and the server still starts. main.go hands the Runner to the /presence
 // routes (registerPresence). cands comes in as a parameter so tests can inject
@@ -61,7 +61,7 @@ func buildRuntime(
 
 	store := newRunStore(stores)
 	if store == nil {
-		slog.Warn("runtime: no Postgres pool, runs will not be persisted (SQLite mode)")
+		slog.Warn("runtime: no database, runs will not be persisted")
 	}
 
 	recorder, sqliteRecorder := wireCostRecorder(stores) // [F1224-236]
@@ -89,11 +89,14 @@ func newContextAssembler(stores storage.ServerStores) (*contextpack.Assembler, e
 	return assembler, nil
 }
 
-// newRunStore is where runs are persisted: a true nil interface without a
-// Postgres pool.
+// newRunStore is where runs are persisted: the backend in use, or a true nil
+// interface without a database. [F1224-569]
 func newRunStore(stores storage.ServerStores) wbtruntime.StoreIface {
 	if pool := stores.PgxPool(); pool != nil {
 		return wbtruntime.NewStore(pool)
+	}
+	if d := stores.SqliteDB(); d != nil {
+		return wbtsqlite.NewRuntimeStore(d)
 	}
 	return nil
 }
