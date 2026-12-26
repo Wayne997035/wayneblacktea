@@ -272,6 +272,25 @@ func (s *PgStore) DetectAndUpsert(ctx context.Context, p DetectParams) ([]Candid
 	return candidates, nil
 }
 
+// upsertFound writes what a rule found. The rules call it after their last row,
+// when their query has given its connection back: writing in between takes a
+// second one, and waits forever once every connection is held that way.
+// [F1224-767]
+func (s *PgStore) upsertFound(ctx context.Context, ws any, found []UpsertParams) ([]Candidate, error) {
+	var out []Candidate
+	for _, up := range found {
+		if wsID, ok := ws.(*uuid.UUID); ok && wsID != nil {
+			up.WorkspaceID = wsID
+		}
+		c, err := s.UpsertCandidate(ctx, up)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *c)
+	}
+	return out, nil
+}
+
 // pgDetectStaleInProgress implements rule 1 for Postgres.
 func (s *PgStore) pgDetectStaleInProgress(ctx context.Context, ws any, staleHours int) ([]Candidate, error) {
 	const q = `SELECT id, updated_at FROM tasks
@@ -285,7 +304,7 @@ func (s *PgStore) pgDetectStaleInProgress(ctx context.Context, ws any, staleHour
 	}
 	defer rows.Close()
 
-	var out []Candidate
+	var found []UpsertParams
 	for rows.Next() {
 		var taskID uuid.UUID
 		var updatedAt time.Time
@@ -298,17 +317,14 @@ func (s *PgStore) pgDetectStaleInProgress(ctx context.Context, ws any, staleHour
 			Confidence:   ConfidenceMedium,
 			EvidenceRefs: []string{"stale since " + updatedAt.UTC().Format(time.RFC3339)},
 		}
-		if wsID, ok := ws.(*uuid.UUID); ok && wsID != nil {
-			up.WorkspaceID = wsID
-		}
-		c, err := s.UpsertCandidate(ctx, up)
-		if err != nil {
-			return nil, fmt.Errorf("pg rule1 upsert: %w", err)
-		}
-		out = append(out, *c)
+		found = append(found, up)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("pg rule1 iter: %w", err)
+	}
+	out, err := s.upsertFound(ctx, ws, found)
+	if err != nil {
+		return nil, fmt.Errorf("pg rule1 upsert: %w", err)
 	}
 	return out, nil
 }
@@ -330,7 +346,7 @@ func (s *PgStore) pgDetectFinishWorkGap(ctx context.Context, ws any, lookbackDay
 	}
 	defer rows.Close()
 
-	var out []Candidate
+	var found []UpsertParams
 	for rows.Next() {
 		var taskID uuid.UUID
 		var completedAtStr *string
@@ -347,17 +363,14 @@ func (s *PgStore) pgDetectFinishWorkGap(ctx context.Context, ws any, lookbackDay
 			Confidence:   ConfidenceHigh,
 			EvidenceRefs: []string{evidence},
 		}
-		if wsID, ok := ws.(*uuid.UUID); ok && wsID != nil {
-			up.WorkspaceID = wsID
-		}
-		c, err := s.UpsertCandidate(ctx, up)
-		if err != nil {
-			return nil, fmt.Errorf("pg rule2 upsert: %w", err)
-		}
-		out = append(out, *c)
+		found = append(found, up)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("pg rule2 iter: %w", err)
+	}
+	out, err := s.upsertFound(ctx, ws, found)
+	if err != nil {
+		return nil, fmt.Errorf("pg rule2 upsert: %w", err)
 	}
 	return out, nil
 }
@@ -380,7 +393,7 @@ func (s *PgStore) pgDetectArtifactEvidence(ctx context.Context, ws any, lookback
 	}
 	defer rows.Close()
 
-	var out []Candidate
+	var found []UpsertParams
 	for rows.Next() {
 		var alIDStr string
 		var taskID uuid.UUID
@@ -399,17 +412,14 @@ func (s *PgStore) pgDetectArtifactEvidence(ctx context.Context, ws any, lookback
 			EvidenceRefs:      []string{"activity_log:" + alIDStr},
 			SuggestedArtifact: artifact,
 		}
-		if wsID, ok := ws.(*uuid.UUID); ok && wsID != nil {
-			up.WorkspaceID = wsID
-		}
-		c, err := s.UpsertCandidate(ctx, up)
-		if err != nil {
-			return nil, fmt.Errorf("pg rule3 upsert: %w", err)
-		}
-		out = append(out, *c)
+		found = append(found, up)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("pg rule3 iter: %w", err)
+	}
+	out, err := s.upsertFound(ctx, ws, found)
+	if err != nil {
+		return nil, fmt.Errorf("pg rule3 upsert: %w", err)
 	}
 	return out, nil
 }
@@ -432,7 +442,7 @@ func (s *PgStore) pgDetectCompletionSignal(ctx context.Context, ws any, lookback
 	}
 	defer rows.Close()
 
-	var out []Candidate
+	var found []UpsertParams
 	for rows.Next() {
 		var alIDStr string
 		var taskID uuid.UUID
@@ -445,17 +455,14 @@ func (s *PgStore) pgDetectCompletionSignal(ctx context.Context, ws any, lookback
 			Confidence:   ConfidenceLow,
 			EvidenceRefs: []string{"activity_log:" + alIDStr},
 		}
-		if wsID, ok := ws.(*uuid.UUID); ok && wsID != nil {
-			up.WorkspaceID = wsID
-		}
-		c, err := s.UpsertCandidate(ctx, up)
-		if err != nil {
-			return nil, fmt.Errorf("pg rule4 upsert: %w", err)
-		}
-		out = append(out, *c)
+		found = append(found, up)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("pg rule4 iter: %w", err)
+	}
+	out, err := s.upsertFound(ctx, ws, found)
+	if err != nil {
+		return nil, fmt.Errorf("pg rule4 upsert: %w", err)
 	}
 	return out, nil
 }
