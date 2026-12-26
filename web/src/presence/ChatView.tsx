@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
@@ -136,6 +136,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   /** [F1224-509] What each unanswered stop hit, oldest first: a question's entry id or a turn id. */
   const stoppedRef = useRef<(number | string)[]>([])
   const hasContentRef = useRef(false)
+  const logRef = useRef<HTMLDivElement>(null)
+  /** [F1224-670] whether the reader is at the newest entry; scrolled up, they stay put */
+  const atBottomRef = useRef(true)
   /** [F1224-491] of the run now reporting its steps; step 1 starts it over */
   const toolTimedOutRef = useRef(false)
   const runningRef = useRef(false)
@@ -376,6 +379,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
     const id = nextId.current++
     pendingRef.current = { id, text, image }
+    // [F1224-670] what the user just said is brought into view wherever they were reading
+    atBottomRef.current = true
     setEntries((prev) => [...prev, { id, role: 'user', text, preview: image?.preview }])
     if (image) images.remove()
     setRestoreFailed(false)
@@ -450,6 +455,13 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
   }, [imagesAvailable, attachImage, status])
 
+  // [F1224-670] set outright: smooth scrolling would report "not at the bottom" halfway
+  const followNewest = () => {
+    const box = logRef.current
+    if (box && atBottomRef.current) box.scrollTop = box.scrollHeight
+  }
+  useLayoutEffect(followNewest, [entries, summary, step, running])
+
   // [F1224-323] Order: disconnected, error, connecting, waiting for approval, server state.
   const awaitingApproval = !running && (approvals ?? []).some((a) => isActionable(a, now))
   const coreState =
@@ -522,9 +534,18 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       )}
 
       <div
+        ref={logRef}
         role="log"
         aria-label={t('presence.transcript')}
-        className="flex flex-col gap-3 min-h-64 rounded-md p-4"
+        // [F1224-670] it scrolls on its own, by keyboard too, so the composer stays in sight
+        tabIndex={0}
+        onScroll={(e) => {
+          const box = e.currentTarget
+          atBottomRef.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40
+        }}
+        // a thumbnail that loads makes the content taller
+        onLoadCapture={followNewest}
+        className="flex flex-col gap-3 min-h-64 max-h-[60vh] overflow-y-auto rounded-md p-4"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
         {summary !== null && <ConversationSummary payload={summary} />}
