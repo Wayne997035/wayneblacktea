@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,5 +137,60 @@ func TestPresenceImages_Upload(t *testing.T) {
 				t.Errorf("get %d = %d, want 200", i, code)
 			}
 		}
+	})
+}
+
+// withDimensions rewrites the frame header of a baseline JPEG and cuts the file
+// right after the scan header: the header can be read, the pixels cannot.
+func withDimensions(t *testing.T, data []byte, w, h int) []byte {
+	t.Helper()
+	at := bytes.Index(data, []byte{0xFF, 0xC0})
+	if at < 0 {
+		t.Fatal("no SOF0 marker")
+	}
+	out := slices.Clone(data)
+	out[at+5], out[at+6] = byte(h>>8), byte(h)
+	out[at+7], out[at+8] = byte(w>>8), byte(w)
+	scan := bytes.Index(out, []byte{0xFF, 0xDA})
+	if scan < 0 {
+		t.Fatal("no SOS marker")
+	}
+	return out[:scan+2+int(out[scan+2])<<8+int(out[scan+3])]
+}
+
+// [F1224-531] Only a real JPEG within the limits is kept, and its size is read
+// before the whole picture is decoded.
+func TestPresenceImages_RejectsBadInput(t *testing.T) {
+	good := jpegOf(t, 8, 8)
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatalf("png: %v", err)
+	}
+	const unsupported = `{"error":"unsupported_image"}`
+	const tooLarge = `{"error":"image_too_large"}`
+	for name, tc := range map[string]struct {
+		contentType string
+		body        []byte
+		status      int
+		want        string
+	}{
+		"png bytes":            {"image/jpeg", pngData.Bytes(), 415, unsupported},
+		"wrong type":           {"image/png", good, 415, unsupported},
+		"no type":              {"", good, 415, unsupported},
+		"truncated":            {"image/jpeg", good[:len(good)-20], 415, unsupported},
+		"empty":                {"image/jpeg", []byte{}, 400, `{"error":"invalid_request"}`},
+		"one byte too many":    {"image/jpeg", make([]byte, 1_000_001), 413, tooLarge},
+		"too wide":             {"image/jpeg", jpegOf(t, 1569, 1), 413, tooLarge},
+		"too tall":             {"image/jpeg", jpegOf(t, 1, 1569), 413, tooLarge},
+		"huge header, no data": {"image/jpeg", withDimensions(t, good, 4000, 4000), 413, tooLarge},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := imageEnv(t, Config{}, true)
+			code, body := env.postImage(tc.contentType, tc.body)
+			wantResponse(t, code, body, tc.status, tc.want)
+		})
+	}
+	t.Run("largest accepted", func(t *testing.T) {
+		imageEnv(t, Config{}, true).upload(jpegOf(t, 1568, 1568))
 	})
 }

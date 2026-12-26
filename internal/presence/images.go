@@ -5,7 +5,10 @@ package presence
 // writes to disk or to a table, and nothing logs a picture or its id.
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"image/jpeg"
 	"io"
 	"mime"
 	"net/http"
@@ -17,8 +20,16 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// maxImageBytes is this route's own cap, independent of the global body limit.
-const maxImageBytes = 1_000_000
+const (
+	// maxImageBytes is this route's own cap, independent of the global body
+	// limit.
+	maxImageBytes = 1_000_000
+	// maxImageSide is the longest side accepted, in pixels.
+	maxImageSide = 1568
+	// jpegQuality is high because the browser already compressed once and text
+	// must stay readable.
+	jpegQuality = 95
+)
 
 // The codes of a refused upload or of a message with a picture.
 const (
@@ -84,7 +95,40 @@ func (h *handler) uploadImage(c echo.Context) error {
 	if len(data) == 0 {
 		return failImage(c, http.StatusBadRequest, errCodeInvalidRequest)
 	}
-	return c.JSON(http.StatusCreated, map[string]string{"image_id": h.images.put(data).String()})
+	clean, err := reencodeJPEG(data)
+	switch {
+	case errors.Is(err, errImageDimensions):
+		return failImage(c, http.StatusRequestEntityTooLarge, errCodeImageTooLarge)
+	case err != nil:
+		return failImage(c, http.StatusUnsupportedMediaType, errCodeUnsupportedImage)
+	}
+	return c.JSON(http.StatusCreated, map[string]string{"image_id": h.images.put(clean).String()})
+}
+
+var errImageDimensions = errors.New("presence: image dimensions over the limit")
+
+// reencodeJPEG checks data is a JPEG within maxImageSide and returns it encoded
+// again, which drops position data, the orientation tag and anything appended
+// to the file. The size is read from the header BEFORE the full decode, which
+// is what allocates the pixels. Only image/jpeg is used: image.Decode would
+// accept whatever other formats some package registered. [F1224-531]
+func reencodeJPEG(data []byte) ([]byte, error) {
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("presence: read image header: %w", err)
+	}
+	if cfg.Width > maxImageSide || cfg.Height > maxImageSide {
+		return nil, errImageDimensions
+	}
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("presence: decode image: %w", err)
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
+		return nil, fmt.Errorf("presence: encode image: %w", err)
+	}
+	return out.Bytes(), nil
 }
 
 func failImage(c echo.Context, status int, code string) error {
