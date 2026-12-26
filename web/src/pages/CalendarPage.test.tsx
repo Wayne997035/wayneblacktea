@@ -63,6 +63,8 @@ describe('CalendarPage when a read fails', () => {
 
     failing = true
     await act(() => client.refetchQueries())
+    // The query tells the screen a tick later; assert on what is drawn after that.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(client.getQueryCache().getAll().some((q) => q.state.status === 'error')).toBe(true)
     expect(screen.getByRole('option', { name: 'read-repo' })).toBeInTheDocument()
     expect(drawn()).not.toBeNull()

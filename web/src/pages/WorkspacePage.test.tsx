@@ -82,6 +82,8 @@ describe('WorkspacePage', () => {
 
     failing = true
     await act(() => client.refetchQueries())
+    // The query tells the screen a tick later; assert on what is drawn after that.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(client.getQueryState(['workspace', 'repos'])?.status).toBe('error')
     expect(screen.getByText('read-repo')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()

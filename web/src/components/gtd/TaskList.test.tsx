@@ -101,6 +101,8 @@ describe('TaskList when a read fails', () => {
     // What was already read stays on screen when a later read fails.
     failing = true
     await act(() => client.refetchQueries())
+    // The query tells the screen a tick later; assert on what is drawn after that.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(client.getQueryCache().getAll().some((q) => q.state.status === 'error')).toBe(true)
     expect(screen.getByText('Task from Q')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
