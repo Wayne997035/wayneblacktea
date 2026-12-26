@@ -543,11 +543,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                   : serverState
 
   return (
-    // [F1224-511] room under the page, so the floating bar covers no button at the bottom
-    <div
-      className="flex flex-col gap-4 max-w-3xl"
-      style={{ color: 'var(--color-text-primary)', ...(voice.listening ? { paddingBottom: 128 } : {}) }}
-    >
+    // [F1224-741] no room under the page: the composer's own padding is the gap there
+    <div className="flex flex-col gap-4 max-w-3xl p-4 pb-0 sm:p-6 sm:pb-0" style={{ color: 'var(--color-text-primary)' }}>
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">{t('presence.title')}</h1>
         <div className="flex items-center justify-end gap-3 flex-wrap">
@@ -570,21 +567,6 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       {/* [F1224-286] the three blocks keep their own query state and never gate the conversation */}
       <TodayPanel />
 
-      {status === 'degraded' && (
-        <div
-          role="alert"
-          className="rounded-md px-4 py-3 text-sm"
-          style={{ background: 'var(--color-error-bg)', color: 'var(--color-error)', border: '1px solid var(--color-error)' }}
-        >
-          {t('presence.degraded')}
-        </div>
-      )}
-      {/* [F1224-416] */}
-      {status === 'reconnecting' && (
-        <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
-          {t('presence.reconnecting')}
-        </p>
-      )}
       {restoreFailed && (
         <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
           {t('presence.resumeFailed')}
@@ -691,50 +673,74 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       {/* [F1224-323] between the transcript and the composer */}
       <ApprovalCards />
 
-      {/* [F1224-540] above the message box: inside it, a phone has no room */}
-      <ImageRow images={images} disabled={status !== 'open'} />
-
-      <div className="flex gap-2 items-end">
-        <textarea
-          ref={inputRef}
-          aria-label={t('presence.placeholder')}
-          placeholder={t('presence.placeholder')}
-          value={draft}
-          rows={3}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          aria-invalid={tooLong || undefined}
-          aria-describedby={tooLong ? tooLongId : undefined}
-          className="flex-1 rounded-md px-3 py-2 text-sm"
-          style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
-        />
-        <VoiceButton voice={voice} channelOpen={status === 'open'} />
-        <ComposerAction
-          canSend={canSend}
-          onSend={submit}
-          // [F1224-523] [F1224-524] also while reading, unless there is something to send
-          // [F1224-547] an image waiting to go is something to send
-          canStop={(running && status === 'open') || (voice.speaking && draft.trim() === '' && images.image === null)}
-          onStop={(byKeyboard) => {
-            if (runningRef.current) return stop(byKeyboard)
-            // [F1224-523] only the sound: an interrupt now would drop the turn on screen
-            voice.hush()
-            if (byKeyboard) inputRef.current?.focus()
-          }}
-        />
-      </div>
-      {/* [F1224-672] Always mounted, so that the sentence is announced when it appears; -mt-4
-          cancels the column gap. The count changes per keystroke and is not announced. */}
-      <div className="-mt-4 text-sm" style={{ color: 'var(--color-error)' }}>
-        <p id={tooLongId} role="status">
-          {tooLong ? t('presence.tooLong') : ''}
-        </p>
-        {tooLong && (
-          <span aria-hidden="true">{t('presence.tooLongCount', { count: runeCount.toLocaleString(i18n.language) })}</span>
+      {/* [F1224-741] Stays at the bottom of the window. It must remain the last element
+          of this page: with anything after it, scrolling to the end takes it off screen. */}
+      <div
+        data-composer
+        className="flex flex-col gap-2 py-3"
+        style={{ position: 'sticky', bottom: 0, zIndex: 10, background: 'var(--color-bg-base)' }}
+      >
+        {status === 'degraded' && (
+          <div
+            role="alert"
+            className="rounded-md px-4 py-3 text-sm"
+            style={{ background: 'var(--color-error-bg)', color: 'var(--color-error)', border: '1px solid var(--color-error)' }}
+          >
+            {t('presence.degraded')}
+          </div>
         )}
+        {/* [F1224-416] */}
+        {status === 'reconnecting' && (
+          <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+            {t('presence.reconnecting')}
+          </p>
+        )}
+        {/* [F1224-747] */}
+        <VoiceBar voice={voice} />
+        {/* [F1224-540] above the message box: inside it, a phone has no room */}
+        <ImageRow images={images} disabled={status !== 'open'} />
+
+        <div className="flex gap-2 items-end">
+          <textarea
+            ref={inputRef}
+            aria-label={t('presence.placeholder')}
+            placeholder={t('presence.placeholder')}
+            value={draft}
+            rows={3}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            aria-invalid={tooLong || undefined}
+            aria-describedby={tooLong ? tooLongId : undefined}
+            className="flex-1 rounded-md px-3 py-2 text-sm"
+            style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
+          />
+          <VoiceButton voice={voice} channelOpen={status === 'open'} />
+          <ComposerAction
+            canSend={canSend}
+            onSend={submit}
+            // [F1224-523] [F1224-524] also while reading, unless there is something to send
+            // [F1224-547] an image waiting to go is something to send
+            canStop={(running && status === 'open') || (voice.speaking && draft.trim() === '' && images.image === null)}
+            onStop={(byKeyboard) => {
+              if (runningRef.current) return stop(byKeyboard)
+              // [F1224-523] only the sound: an interrupt now would drop the turn on screen
+              voice.hush()
+              if (byKeyboard) inputRef.current?.focus()
+            }}
+          />
+        </div>
+        {/* [F1224-672] Always mounted, so that the sentence is announced when it appears; -mt-2
+            cancels the column gap. The count changes per keystroke and is not announced. */}
+        <div className="-mt-2 text-sm" style={{ color: 'var(--color-error)' }}>
+          <p id={tooLongId} role="status">
+            {tooLong ? t('presence.tooLong') : ''}
+          </p>
+          {tooLong && (
+            <span aria-hidden="true">{t('presence.tooLongCount', { count: runeCount.toLocaleString(i18n.language) })}</span>
+          )}
+        </div>
       </div>
-      <VoiceBar voice={voice} />
     </div>
   )
 }

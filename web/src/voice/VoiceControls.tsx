@@ -32,8 +32,8 @@ export function VoiceButton({ voice, channelOpen }: VoiceButtonProps) {
   )
 }
 
-// [F1224-511] Fixed, not sticky: the whole document scrolls, so a sticky bar
-// would leave the screen. No left/right: it keeps the column's left edge.
+// [F1224-511] [F1224-747] Sits in the composer, which sticks to the bottom of the
+// window, so the bar is in view for as long as the microphone is on.
 export function VoiceBar({ voice }: { voice: VoiceChat }) {
   const { t } = useTranslation()
   const { listening, hearing, track, error, notice } = voice
@@ -48,9 +48,6 @@ export function VoiceBar({ voice }: { voice: VoiceChat }) {
     <div
       className="flex flex-wrap items-center gap-3 rounded-md px-3 py-2 empty:hidden"
       style={{
-        position: 'fixed',
-        bottom: 12,
-        zIndex: 10,
         background: 'var(--color-bg-card)',
         border: '1px solid var(--color-border)',
       }}
