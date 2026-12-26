@@ -115,6 +115,38 @@ afterEach(async () => {
   await i18next.changeLanguage('en')
 })
 
+const sent = () => lastSocket().sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
+const sendButton = (copy = en) => screen.getByRole('button', { name: copy.presence.send })
+const type = (text: string) => fireEvent.change(textbox(), { target: { value: text } })
+const enter = async () => {
+  fireEvent.keyDown(textbox(), { key: 'Enter' })
+  await tick()
+}
+const bubble = () => Array.from(document.querySelectorAll('[data-role="user"]')).at(-1) as HTMLElement
+
+/** A promise the test settles later. */
+function held<T = unknown>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+
+let seq = 0
+async function reply(over: Record<string, unknown> = {}) {
+  act(() =>
+    lastSocket().emit({
+      type: 'runtime.result',
+      seq: ++seq,
+      payload: { status: 'completed', text: 'A1', turn_id: 't1', model: 'claude-haiku-5-5', can_reanswer: true, ...over },
+    }),
+  )
+  await tick()
+}
+
 describe('ChatView images', () => {
   // [F1224-540]
   it('offers images only when the server can read them', async () => {
@@ -182,5 +214,61 @@ describe('ChatView images', () => {
     expect(await drop([png()])).toEqual([false, false])
     await paste([png()])
     expect(uploads()).toHaveLength(0)
+  })
+
+  // [F1224-544]
+  it('sends the image with the question', async () => {
+    await setup()
+    await drop([png()])
+    const preview = thumbnail().getAttribute('src')
+    type('這張收據多少錢?')
+    await enter()
+    expect(lastSocket().sent).toEqual([
+      '{"type":"user.text","payload":{"text":"這張收據多少錢?","image_id":"img-1"}}',
+    ])
+    expect(queryThumbnail()).toBeNull()
+    expect(textbox().value).toBe('')
+    expect(screen.getByRole('img', { name: en.image.sentAlt })).toHaveAttribute('src', preview)
+    expect(bubble()).toContainElement(screen.getByRole('img', { name: en.image.sentAlt }))
+    expect(bubble()).toHaveTextContent('這張收據多少錢?')
+
+    // the next question has no image
+    await reply()
+    type('再問一句')
+    await enter()
+    expect(sent()[1]).toEqual({ type: 'user.text', payload: { text: '再問一句' } })
+    await reply()
+
+    // still uploading: nothing can be sent
+    const slow = held()
+    upload = () => slow.promise
+    await drop([png()])
+    type('等圖傳完')
+    expect(sendButton()).toBeDisabled()
+    await enter()
+    expect(sent()).toHaveLength(2)
+    slow.resolve({ image_id: 'img-slow' })
+    await tick()
+    expect(sendButton()).toBeEnabled()
+    await enter()
+    expect(sent()[2]).toEqual({ type: 'user.text', payload: { text: '等圖傳完', image_id: 'img-slow' } })
+    await reply()
+
+    // an image alone is a question, in the interface language
+    upload = (n) => Promise.resolve({ image_id: `img-${n}` })
+    for (const copy of [en, zhTW]) {
+      await act(() => i18next.changeLanguage(copy === en ? 'en' : 'zh-TW'))
+      await drop([png()])
+      type('  ')
+      expect(sendButton(copy)).toBeEnabled()
+      fireEvent.click(sendButton(copy))
+      await tick()
+      expect(sent().at(-1)).toEqual({
+        type: 'user.text',
+        payload: { text: copy.image.defaultQuestion, image_id: expect.any(String) },
+      })
+      expect(textbox().value).toBe('')
+      await reply()
+    }
   })
 })

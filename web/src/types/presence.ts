@@ -9,7 +9,8 @@ export type ClientFrame =
   | { type: 'user.new_conversation' }
   // [F1224-504] no payload: it always means the run of the last accepted message
   | { type: 'user.interrupt' }
-  | { type: 'user.text'; payload: { text: string } }
+  // [F1224-544] no `image_id` key without an image
+  | { type: 'user.text'; payload: { text: string; image_id?: string } }
   | { type: 'answer.retry'; payload: { turn_id: string } }
   | { type: 'answer.select'; payload: { turn_id: string; version: AnswerVersion } }
 

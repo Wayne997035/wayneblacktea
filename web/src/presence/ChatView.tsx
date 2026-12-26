@@ -18,7 +18,7 @@ import type { ResetCause, ServerFrame, WebSocketCtor } from './useControlChannel
 import { useVoiceChat, type VoiceChat } from '../voice/useVoiceChat'
 import { VoiceBar, VoiceButton } from '../voice/VoiceControls'
 import { ImageRow } from '../image/ImageControls'
-import { useImageAttachment } from '../image/useImageAttachment'
+import { useImageAttachment, type AttachedImage } from '../image/useImageAttachment'
 
 // [F1209-34] Presence chat page. TASTE-DEFERRED: layout/colors use existing theme vars.
 // The transcript lives in component state. A reload or a dropped line resumes the
@@ -56,6 +56,8 @@ interface Question {
   id: number
   role: 'user'
   text: string
+  /** [F1224-544] thumbnail of the image sent with it; only this page has it */
+  preview?: string
   /** [F1224-416] the line dropped before an answer came */
   unfinished?: boolean
   /** [F1224-505] stopped before an answer came; never together with unfinished */
@@ -313,27 +315,40 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
 
   const images = useImageAttachment()
   const runeCount = Array.from(draft).length
-  const canSend = status === 'open' && !running && draft.trim() !== '' && runeCount <= MAX_TEXT_RUNES
+  // [F1224-544] an image alone is enough to send, one still uploading is not
+  const canSend =
+    status === 'open' &&
+    !running &&
+    !images.preparing &&
+    (draft.trim() !== '' || images.image !== null) &&
+    runeCount <= MAX_TEXT_RUNES
+
+  const attached = (): AttachedImage | null => {
+    const slot = images.peek()
+    return slot.status === 'ready' ? slot.image : null
+  }
 
   // The one way out for a message, wherever its text came from. False: nothing was sent.
-  const sendText = (text: string): boolean => {
-    if (runningRef.current || status !== 'open') return false
+  // [F1224-544] Never without an image the user is still waiting for.
+  const sendText = (text: string, image: AttachedImage | null = attached()): boolean => {
+    if (runningRef.current || status !== 'open' || images.peek().status === 'preparing') return false
     runningRef.current = true
     setRunning(true)
-    if (!send(text)) {
+    if (!send(text, image?.id)) {
       runningRef.current = false
       setRunning(false)
       return false
     }
     const id = nextId.current++
     pendingRef.current = id
-    setEntries((prev) => [...prev, { id, role: 'user', text }])
+    setEntries((prev) => [...prev, { id, role: 'user', text, preview: image?.preview }])
+    if (image) images.remove()
     setRestoreFailed(false)
     return true
   }
 
   const submit = () => {
-    if (canSend && sendText(draft)) setDraft('')
+    if (canSend && sendText(draft.trim() === '' ? t('image.defaultQuestion') : draft)) setDraft('')
   }
 
   // [F1224-510]
@@ -500,7 +515,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                 }}
               >
                 <span className="sr-only">{entry.role === 'user' ? t('presence.you') : t('presence.assistant')}: </span>
-                {entry.role === 'user' ? entry.text : answer?.proposal ? t('approvals.chatProposed') : answer?.text}
+                {entry.role === 'user' && entry.preview && (
+                  <img src={entry.preview} alt={t('image.sentAlt')} className="mb-2 block max-h-24 max-w-full rounded-md" />
+                )}
+                {entry.role === 'user' ? entry.text :answer?.proposal ? t('approvals.chatProposed') : answer?.text}
                 {entry.role === 'assistant' && (
                   <ReplyFooter
                     model={answer?.model ?? ''}

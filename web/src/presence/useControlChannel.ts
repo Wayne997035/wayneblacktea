@@ -40,7 +40,7 @@ interface UseControlChannelOptions {
 interface ControlChannel {
   status: ChannelStatus
   /** Returns false (and sends nothing) when the channel is not open. */
-  send: (text: string) => boolean
+  send: (text: string, imageId?: string) => boolean
   /** [F1224-361] Asks the stronger model to answer a turn again. Same return as send. */
   retry: (turnId: string) => boolean
   /** [F1224-362] Tells the server which version of a turn is on screen. Same return as send. */
@@ -309,7 +309,12 @@ export function useControlChannel({
     return true
   }, [])
 
-  const send = useCallback((text: string) => post({ type: 'user.text', payload: { text } }), [post])
+  // [F1224-544]
+  const send = useCallback(
+    (text: string, imageId?: string) =>
+      post({ type: 'user.text', payload: imageId ? { text, image_id: imageId } : { text } }),
+    [post],
+  )
   const retry = useCallback(
     (turnId: string) => post({ type: 'answer.retry', payload: { turn_id: turnId } }),
     [post],
