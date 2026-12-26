@@ -35,6 +35,7 @@ export function DecisionCreateModal({
 }: DecisionCreateModalProps) {
   const { t } = useTranslation()
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
   // See GoalModal — capture trigger so we can restore focus on close.
   const triggerRef = useRef<HTMLElement | null>(
     typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
@@ -92,6 +93,12 @@ export function DecisionCreateModal({
       dialog.removeEventListener('cancel', onCancel)
     }
   }, [onClose, t])
+
+  // [F1224-701] Once, after the effect above: showModal() moves the focus to the first
+  // control (the close button), after React's autoFocus has already run.
+  useEffect(() => {
+    titleRef.current?.focus()
+  }, [])
 
   function validate(): FieldErrors {
     const errs: FieldErrors = {}
@@ -223,6 +230,7 @@ export function DecisionCreateModal({
           >
             <input
               id="decision-create-title"
+              ref={titleRef}
               type="text"
               autoFocus
               value={title}

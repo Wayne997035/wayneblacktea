@@ -756,7 +756,6 @@
     "statusFieldLabel": "狀態：",
     "changeStatusAria": "變更「{{title}}」的狀態",
     "form": {
-      "dialogLabel": "建立願景項目",
       "heading": "新增願景項目",
       "titleLabel": "標題",
       "whyLabel": "卡住原因",
@@ -807,7 +806,9 @@
     "unavailableWith": "LLM 無法使用 — {{failing}}",
     "degraded": "LLM 服務降級（使用備援中）",
     "degradedWith": "LLM 服務降級 — {{failing}}（使用備援中）",
-    "providerFailing": "{{provider}}（{{model}}） 失敗：{{reason}}"
+    "provider": "{{provider}}（{{model}}）",
+    "providerFailing": "{{provider}}（{{model}}）失敗：{{reason}}",
+    "separator": "；"
   },
   "presence": {
     "title": "對話",

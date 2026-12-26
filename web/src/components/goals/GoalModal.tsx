@@ -39,6 +39,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
   const { t } = useTranslation()
   const isEdit = entity !== undefined
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
   // Capture the element that opened the dialog so we can restore focus on close
   // (WCAG 2.4.3).
   const triggerRef = useRef<HTMLElement | null>(
@@ -118,6 +119,12 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
       dialog.removeEventListener('cancel', onCancel)
     }
   }, [onClose, t])
+
+  // [F1224-701] Once, after the effect above: showModal() moves the focus to the first
+  // control (the close button), after React's autoFocus has already run.
+  useEffect(() => {
+    titleRef.current?.focus()
+  }, [])
 
   function validate(): FieldErrors {
     const errs: FieldErrors = {}
@@ -291,6 +298,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
           >
             <input
               id={`${idPrefix}-title`}
+              ref={titleRef}
               type="text"
               autoFocus
               value={title}

@@ -761,7 +761,6 @@
     "statusFieldLabel": "Status:",
     "changeStatusAria": "Change status for {{title}}",
     "form": {
-      "dialogLabel": "Create vision item",
       "heading": "New Vision Item",
       "titleLabel": "Title",
       "whyLabel": "Why Blocked",
@@ -812,7 +811,9 @@
     "unavailableWith": "LLM unavailable — {{failing}}",
     "degraded": "LLM degraded (fallback in use)",
     "degradedWith": "LLM degraded — {{failing}} (fallback in use)",
-    "providerFailing": "{{provider}}({{model}}) failing: {{reason}}"
+    "provider": "{{provider}}({{model}})",
+    "providerFailing": "{{provider}}({{model}}) failing: {{reason}}",
+    "separator": "; "
   },
   "presence": {
     "title": "Presence",

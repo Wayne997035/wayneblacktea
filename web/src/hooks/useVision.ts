@@ -45,8 +45,9 @@ export function useUpdateVision() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['vision'] })
     },
-    onError: (err) => {
-      addToast({ type: 'error', message: err.message ?? i18n.t('vision.updateFailed') })
+    onError: () => {
+      // [F1224-702]
+      addToast({ type: 'error', message: i18n.t('vision.updateFailed') })
     },
   })
 }

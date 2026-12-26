@@ -178,6 +178,27 @@ describe('VisionPage', () => {
     confirm.mockRestore()
   })
 
+  // [F1224-702] The server's own words stay off the screen here too.
+  it('a failed status change is said in local words', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) =>
+        Promise.resolve(
+          init?.method === 'PATCH'
+            ? new Response('zz-server-words', { status: 500 })
+            : new Response(JSON.stringify([item]), { status: 200 }),
+        ),
+      ),
+    )
+    useToastStore.setState({ toasts: [] })
+    renderPage()
+    const status = await screen.findByRole('combobox')
+    await userEvent.setup().selectOptions(status, 'discussing')
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts.map(({ message }) => message)).toEqual(['無法更新願景項目']),
+    )
+  })
+
   // [F1224-163]
   it('switching language re-renders dates', async () => {
     renderPage()
