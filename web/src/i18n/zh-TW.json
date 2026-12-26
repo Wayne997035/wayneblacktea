@@ -325,7 +325,15 @@
       "collapse": "收起提案區塊",
       "batchAcceptedToast": "{{count}} 筆提案已接受",
       "batchRejectedToast": "{{count}} 筆提案已拒絕",
-      "batchFailedToast": "{{count}} 筆未處理:{{error}}",
+      "batchFailedToast": "{{count}} 筆沒有處理，仍保持勾選。",
+      "batchSkippedToast": "{{count}} 筆已經在別處處理過。",
+      "batchFailureLine": "{{reason}}：{{count}} 筆。",
+      "batchFailure": {
+        "projectNameTaken": "專案名稱已經有人用",
+        "goalMissing": "對應的目標已經不存在",
+        "alreadyResolved": "已經處理過或不存在",
+        "other": "內容不合格或系統忙碌"
+      },
       "batchAcceptTitle": "接受 {{count}} 筆提案?",
       "batchRejectTitle": "拒絕 {{count}} 筆提案?",
       "batchAcceptDesc": "選取的提案會全部接受並建立資料。",
