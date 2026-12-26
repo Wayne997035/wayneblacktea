@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { notifyManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation,useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../lib/api'
 import type { OperatorAction } from '../components/runs/operatorText'
 import type { OperatorsResponse, OperatorView } from '../types/api'
@@ -70,9 +70,6 @@ export function useOperatorControls() {
     } catch {
       // The card stays as the server last described it.
     }
-    // react-query draws new data a moment later; the card must not be given back
-    // before it shows the answer, or the focus lands on a button about to go.
-    await new Promise<void>((resolve) => notifyManager.schedule(resolve))
     inFlight.current.delete(key)
     setSending(new Set(inFlight.current))
   }
