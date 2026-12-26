@@ -124,7 +124,6 @@ describe('ChatView', () => {
   it('renders the generic error sentence for error codes outside the table', async () => {
     const ws = await setup()
     for (const payload of [
-      { status: 'failed', error_code: 'runtime_error' },
       { status: 'failed', error_code: 'totally_unknown' },
       { status: 'failed' },
     ]) {
@@ -132,7 +131,7 @@ describe('ChatView', () => {
       fireEvent.click(sendBtn())
       frame(ws, 'runtime.result', payload)
     }
-    expect(screen.getAllByText(en.presence.error.generic)).toHaveLength(3)
+    expect(screen.getAllByText(en.presence.error.generic)).toHaveLength(2)
     expect(document.body.textContent).not.toContain('presence.error.')
   })
 

@@ -830,6 +830,7 @@
       "previous": "上一個答案",
       "next": "下一個答案",
       "imageExpired": "圖片已經過期,不能重答。原答案保留。",
+      "tooFast": "按得太快了，請等幾秒再試。原答案保留。",
       "imageDailyLimit": "今天看圖的次數用完了,原答案保留。"
     },
     "error": {
@@ -837,6 +838,9 @@
       "invalid_text": "這則訊息無法送出,請檢查長度後再試。",
       "model_error": "模型回答失敗,請再試一次。",
       "runtime_unavailable": "助理目前無法使用。",
+      "runtime_error": "這次沒有回答完，可能是花太久或步驟太多。可以再試一次，或把問題拆小一點。",
+      "model_refused": "模型拒絕回答這個問題。",
+      "rate_limited": "送得太快了，請等幾秒再送。",
       "generic": "發生錯誤,請再試一次。",
       "image_expired": "圖片已經過期,請再附一次。",
       "image_unavailable": "目前沒有能看圖的模型,請改用文字。",

@@ -13,6 +13,8 @@ export type ReanswerNotice =
   // [F1224-548]
   | 'imageExpired'
   | 'imageDailyLimit'
+  // [F1224-673]
+  | 'tooFast'
 
 interface ReplyFooterProps {
   /** Model id of the answer on screen; "" when the server did not say. */

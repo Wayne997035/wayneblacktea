@@ -32,6 +32,10 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
   'invalid_text',
   'model_error',
   'runtime_unavailable',
+  // [F1224-673]
+  'runtime_error',
+  'model_refused',
+  'rate_limited',
   // [F1224-546]
   'image_expired',
   'image_unavailable',
@@ -98,6 +102,8 @@ function noticeFor(code: unknown): ReanswerNotice {
   // [F1224-548]
   if (code === 'image_expired') return 'imageExpired'
   if (code === 'image_daily_limit') return 'imageDailyLimit'
+  // [F1224-673]
+  if (code === 'rate_limited') return 'tooFast'
   if (code === 'reanswer_unavailable' || code === 'image_unavailable') return 'unavailable'
   return code === 'busy' ? 'busy' : 'failed'
 }

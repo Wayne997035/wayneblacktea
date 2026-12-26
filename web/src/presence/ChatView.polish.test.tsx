@@ -252,4 +252,43 @@ describe('ChatView polish', () => {
       view.unmount()
     }
   })
+
+  // [F1224-673]
+  it('tells what happened for every code it knows', async () => {
+    const locales: [string, typeof en][] = [
+      ['en', en],
+      ['zh-TW', zhTW],
+    ]
+    for (const [language, copy] of locales) {
+      await i18next.changeLanguage(language)
+      FakeWebSocket.reset()
+      const view = await setup()
+      const ask = (question: string) => {
+        type(question)
+        fireEvent.click(sendButton(copy))
+      }
+      const codes: [string, string, string][] = [
+        ['failed', 'runtime_error', copy.presence.error.runtime_error],
+        ['failed', 'model_refused', copy.presence.error.model_refused],
+        ['rejected', 'rate_limited', copy.presence.error.rate_limited],
+      ]
+      for (const [status, code, line] of codes) {
+        ask(code)
+        frame('runtime.result', { status, error_code: code, text: 'sk-SECRET raw boom' })
+        expect(within(log()).getByText(line)).toBeInTheDocument()
+      }
+      expect(within(log()).queryByText(copy.presence.error.generic)).toBeNull()
+
+      ask('q')
+      completed('A1', { turn_id: 't1', can_reanswer: true })
+      const again = () => screen.getByRole('button', { name: copy.presence.reanswer.button })
+      fireEvent.click(again())
+      frame('runtime.result', { status: 'rejected', error_code: 'rate_limited', turn_id: 't1', retry: true })
+      expect(within(log()).getByText(copy.presence.reanswer.tooFast)).toBeInTheDocument()
+      expect(within(log()).getByText('A1')).toBeInTheDocument()
+      expect(again()).toBeEnabled()
+      expect(document.body.textContent).not.toContain('sk-SECRET')
+      view.unmount()
+    }
+  })
 })

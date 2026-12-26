@@ -834,6 +834,7 @@
       "previous": "Previous answer",
       "next": "Next answer",
       "imageExpired": "The image has expired, so this cannot be asked again. The original is kept.",
+      "tooFast": "Too many requests at once. Wait a few seconds and try again. The original is kept.",
       "imageDailyLimit": "Today's image limit has been reached. The original is kept."
     },
     "error": {
@@ -841,6 +842,9 @@
       "invalid_text": "That message could not be sent. Check its length and try again.",
       "model_error": "The model failed to answer. Please try again.",
       "runtime_unavailable": "The assistant is not available right now.",
+      "runtime_error": "This answer did not finish. It may have taken too long or too many steps. Try again, or split the question.",
+      "model_refused": "The model declined to answer this.",
+      "rate_limited": "Too many messages at once. Wait a few seconds and send again.",
       "generic": "Something went wrong. Please try again.",
       "image_expired": "The image has expired. Please attach it again.",
       "image_unavailable": "No model that can read images is available. Please use text.",
