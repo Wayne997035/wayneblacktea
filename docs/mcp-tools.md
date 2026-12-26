@@ -362,7 +362,7 @@ Auto-proposes a concept card; response includes `concept_proposal_id` when propo
 
 ### `search_knowledge`
 
-`query` required. Optional `limit` (default 10, **max 20**: a larger value is silently clamped to 20 — the response is a bare array with no room for a flag). Each result's `content` is clipped to 800 runes with a visible `…` marker (rows are never dropped); read the single item for the full text. Full-text + vector similarity. Call before fetching a URL.
+`query` required. Optional `limit` (default 10, **max 20**: a larger value is silently clamped to 20 — the response is a bare array with no room for a flag). Each result's `content` is clipped to 800 runes with a visible `…` marker (rows are never dropped); read the single item for the full text. Full-text + vector similarity. Chinese is compared by pairs of neighbouring characters, so a whole sentence finds what it is about; the rarer a pair, the more it counts. Call before fetching a URL.
 
 ### `sync_to_notion`
 
