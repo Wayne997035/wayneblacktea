@@ -868,3 +868,22 @@ func TestPresenceSession_FailedWriteIsLoggedOnce(t *testing.T) {
 		t.Fatalf("inFlight = %v, turns = %d, want false and 1", s.inFlight, len(s.history))
 	}
 }
+
+// [F1224-667] A failed re-answer leaves one WARN with the error code, and
+// neither the question nor the answer of the turn.
+func TestFinishRetry_LogsFailureWithoutUserText(t *testing.T) {
+	log := captureLog(t)
+	s := newSession()
+	s.mu.Lock()
+	id := s.appendTurnLocked("secret question", answerVersion{text: "secret answer"})
+	s.mu.Unlock()
+	s.finishRetry(id, id.String(), runtime.Run{}, fmt.Errorf("boom"))
+
+	out := log.String()
+	if n := strings.Count(out, "run ended without an answer"); n != 1 || !strings.Contains(out, "error_code=runtime_error") {
+		t.Fatalf("failure logs = %d, want 1 with error_code: %q", n, out)
+	}
+	if strings.Contains(out, "secret") {
+		t.Fatalf("failure log leaked the turn: %q", out)
+	}
+}
