@@ -25,7 +25,7 @@ function TaskRow({ task }: { task: UpcomingTaskItem }) {
   return (
     <Link
       to={`/gtd?task_id=${task.id}`}
-      className="flex items-start justify-between gap-2 py-1.5 px-2 rounded"
+      className="flex min-h-11 sm:min-h-0 items-center sm:items-start justify-between gap-2 py-1.5 px-2 rounded"
       style={{
         color: 'var(--color-text-primary)',
         textDecoration: 'none',

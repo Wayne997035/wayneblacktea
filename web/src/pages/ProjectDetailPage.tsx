@@ -65,8 +65,8 @@ export function ProjectDetailPage() {
         <button
           type="button"
           onClick={() => navigate(-1)}
-          aria-label={t('common.cancel')}
-          className="flex items-center gap-2 mb-6 text-body-sm transition-colors"
+          aria-label={t('project.back')}
+          className="flex min-h-11 sm:min-h-0 items-center gap-2 mb-6 text-body-sm transition-colors"
           style={{ color: 'var(--color-text-muted)', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
         >
           <ArrowLeft size={16} aria-hidden="true" />
@@ -84,7 +84,7 @@ export function ProjectDetailPage() {
         type="button"
         onClick={() => navigate(-1)}
         aria-label={t('project.back')}
-        className="flex items-center gap-2 mb-6 text-body-sm transition-colors"
+        className="flex min-h-11 sm:min-h-0 items-center gap-2 mb-6 text-body-sm transition-colors"
         style={{ color: 'var(--color-text-muted)', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
         onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--color-text-primary)' }}
         onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--color-text-muted)' }}

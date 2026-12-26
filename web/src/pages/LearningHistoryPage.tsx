@@ -395,7 +395,7 @@ export function LearningHistoryPage() {
               type="button"
               aria-selected={isActive}
               onClick={() => setFilter(opt.key)}
-              className="rounded-md px-3 py-1.5 text-body-sm transition-colors"
+              className="min-h-11 sm:min-h-0 rounded-md px-3 py-1.5 text-body-sm transition-colors"
               style={{
                 background: isActive ? 'var(--color-accent-blue)' : 'var(--color-bg-hover)',
                 color: isActive ? 'var(--color-bg-base)' : 'var(--color-text-muted)',

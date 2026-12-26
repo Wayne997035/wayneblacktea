@@ -77,7 +77,7 @@ export function WorkspacePage() {
           type="button"
           onClick={() => void refreshRepos()}
           disabled={isFetching}
-          className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
+          className="flex min-h-11 sm:min-h-0 items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
           style={{
             border: '1px solid var(--color-accent-blue)',
             color: 'var(--color-accent-blue)',
@@ -113,7 +113,7 @@ export function WorkspacePage() {
             value={selectedModel}
             onChange={onModelChange}
             disabled={updateSettings.isPending}
-            className="px-3 py-2 rounded-md text-body-sm"
+            className="min-h-11 sm:min-h-0 px-3 py-2 rounded-md text-body-sm"
             style={{
               background: 'var(--color-bg-input)',
               color: 'var(--color-text-primary)',

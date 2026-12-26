@@ -100,7 +100,7 @@ export function CalendarPage() {
             id="calendar-repo-filter"
             value={repoFilter ?? ''}
             onChange={(e) => setRepoFilter(e.target.value === '' ? null : e.target.value)}
-            className="px-2 py-1 rounded text-body-sm"
+            className="min-h-11 sm:min-h-0 px-2 py-1 rounded text-body-sm"
             style={{
               background: 'var(--color-bg-input)',
               border: '1px solid var(--color-border)',

@@ -22,8 +22,8 @@ function dateInputValue(d: Date): string {
 }
 
 /**
- * CalendarControls: sticky top bar with date picker, view toggle, and
- * kind filter checkboxes.
+ * CalendarControls: top bar with date picker, view toggle, and kind filter
+ * checkboxes. It scrolls away on a phone, where it is a third of the screen. [F1224-772]
  */
 export function CalendarControls({
   selectedDate,
@@ -36,7 +36,7 @@ export function CalendarControls({
   const { t } = useTranslation()
   return (
     <div
-      className="sticky z-10 flex flex-wrap items-center gap-3 px-4 py-3 mb-4"
+      className="sm:sticky z-10 flex flex-wrap items-center gap-3 px-4 py-3 mb-4"
       style={{
         // [F1224-740] below the page header, which is sticky too
         top: 'var(--spacing-header)',
@@ -57,7 +57,7 @@ export function CalendarControls({
             if (!y || !m || !d) return
             onDateChange(new Date(y, m - 1, d))
           }}
-          className="px-2 py-1 rounded text-body-sm"
+          className="min-h-11 sm:min-h-0 px-2 py-1 rounded text-body-sm"
           style={{
             background: 'var(--color-bg-input)',
             border: '1px solid var(--color-border)',
@@ -83,7 +83,7 @@ export function CalendarControls({
               type="button"
               onClick={() => onViewChange(v)}
               aria-pressed={active}
-              className="px-3 py-1 text-body-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)]"
+              className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 px-3 py-1 text-body-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)]"
               style={{
                 background: active ? 'var(--color-accent-blue)' : 'var(--color-bg-input)',
                 color: active ? 'var(--color-bg-base)' : 'var(--color-text-primary)',
@@ -106,7 +106,7 @@ export function CalendarControls({
           return (
             <label
               key={k}
-              className="flex items-center gap-1 cursor-pointer text-body-sm"
+              className="flex min-h-11 sm:min-h-0 items-center gap-1 cursor-pointer text-body-sm"
               style={{ color: 'var(--color-text-primary)' }}
             >
               <input
