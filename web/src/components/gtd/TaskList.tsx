@@ -110,12 +110,15 @@ function AllProjectsTasks({ projects, linkedTaskId }: AllProjectsTasksProps) {
 export function TaskList({ projects, linkedTaskId }: TaskListProps) {
   const { t } = useTranslation()
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all')
+  // [F1224-640] The chosen project can be deleted while it is selected. Derived
+  // here so the <select> and the list below never disagree.
+  const shownProjectId = projects.some((p) => p.id === selectedProjectId) ? selectedProjectId : 'all'
 
   return (
     <div>
       <div className="mb-3">
         <select
-          value={selectedProjectId}
+          value={shownProjectId}
           onChange={(e) => setSelectedProjectId(e.target.value)}
           className="rounded-md px-3 py-2 text-body"
           style={{
@@ -132,10 +135,10 @@ export function TaskList({ projects, linkedTaskId }: TaskListProps) {
         </select>
       </div>
 
-      {selectedProjectId === 'all' ? (
+      {shownProjectId === 'all' ? (
         <AllProjectsTasks projects={projects} linkedTaskId={linkedTaskId} />
       ) : (
-        <SingleProjectTasks projectId={selectedProjectId} projects={projects} />
+        <SingleProjectTasks projectId={shownProjectId} projects={projects} />
       )}
     </div>
   )
