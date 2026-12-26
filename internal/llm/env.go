@@ -3,6 +3,7 @@ package llm
 import (
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +22,13 @@ const (
 	envOAICompatModel   = "OPENAI_COMPATIBLE_MODEL"
 	envOAICompatKey     = "OPENAI_COMPATIBLE_API_KEY"
 )
+
+// runtimeProviders is the one list of who may receive conversation content.
+// Every call that sends a conversation, its context or operator content MUST
+// take its candidates from BuildGenerateClientsFromEnv (re-answering uses
+// Claude only and builds it itself). The environment can narrow this list,
+// never add to it. [F1224-650]
+var runtimeProviders = []string{claudeProviderName, "groq"}
 
 // envErrMax bounds a provider-config error before it is logged. [F1207-68]
 // The text can carry BASE_URL userinfo, so it goes through redactBounded.
@@ -108,9 +116,10 @@ func BuildChainFromEnv() *Chain {
 // from the same environment as BuildChainFromEnv (shared resolveOrder).
 // [F1209-22] Order follows resolveOrder(); a provider with no key (the
 // constructor returns nil, nil) is skipped, a configuration error is logged at
-// WARN and skipped. openai-compatible is not a candidate (no Generate). The
-// instances are built separately from the Chain's: they share no pointers
-// and no reasoning gate with it.
+// WARN and skipped. A name outside runtimeProviders is skipped without a log:
+// the startup line lists the real candidates, and BuildChainFromEnv warns about
+// a mistyped name. [F1224-650] The instances are built separately from the
+// Chain's: they share no pointers and no reasoning gate with it.
 func BuildGenerateClientsFromEnv() []GenerateClient {
 	const (
 		nameClaude     = claudeProviderName
@@ -120,6 +129,9 @@ func BuildGenerateClientsFromEnv() []GenerateClient {
 	order := resolveOrder()
 	out := make([]GenerateClient, 0, len(order))
 	for _, name := range order {
+		if !slices.Contains(runtimeProviders, name) {
+			continue
+		}
 		switch name {
 		case nameClaude:
 			c, err := NewClaudeClient(ClaudeConfig{APIKey: os.Getenv(envClaudeKey)})
@@ -156,7 +168,6 @@ func BuildGenerateClientsFromEnv() []GenerateClient {
 				out = append(out, c)
 			}
 		default:
-			// openai-compatible has no Generate; anything else is unknown.
 			slog.Warn("llm: provider is not a generate candidate, skipping", "name", name)
 		}
 	}

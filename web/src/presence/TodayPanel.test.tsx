@@ -168,6 +168,14 @@ describe('TodayPanel', () => {
     expect(screen.queryByText(en.today.empty)).toBeNull()
   })
 
+  // [F1224-650]
+  it('names the two providers chat can use when it is off', () => {
+    for (const locale of [en, zhTW]) {
+      expect(locale.today.setup.conversation_unconfigured).toContain('Claude')
+      expect(locale.today.setup.conversation_unconfigured).toContain('Groq')
+    }
+  })
+
   // [F1224-285]
   it('translates the blocks', async () => {
     await i18next.changeLanguage('zh-TW')

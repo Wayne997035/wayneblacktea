@@ -13,6 +13,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -244,5 +245,57 @@ func TestWireRuntime_PoolBranch_Wired(t *testing.T) {
 	recorder, sqliteRecorder := wireCostRecorder(stores)
 	if recorder == nil || sqliteRecorder != nil {
 		t.Errorf("wireCostRecorder = %#v, %#v, want only the Postgres one", recorder, sqliteRecorder)
+	}
+}
+
+// [F1224-650] The production environment offers chat Claude and Groq only, and
+// with neither key the server behaves as it does with no model at all.
+func TestWireRuntime_ProductionEnvOffersOnlyClaudeAndGroq(t *testing.T) {
+	stores := newRuntimeWiringStores(t)
+	for k, v := range map[string]string{
+		"AI_PROVIDER": "", "AI_FALLBACK_PROVIDERS": "openrouter,openai-compatible,groq,claude",
+		"CLAUDE_API_KEY": "c", "GROQ_API_KEY": "g", "GROQ_MODEL": "",
+		"OPENROUTER_API_KEY": "o", "OPENROUTER_MODEL": "", "OPENROUTER_MODELS": "",
+		"OPENAI_COMPATIBLE_BASE_URL": "http://public-api.test:11434",
+		"OPENAI_COMPATIBLE_MODEL":    "llama3.2", "OPENAI_COMPATIBLE_API_KEY": "",
+	} {
+		t.Setenv(k, v)
+	}
+	cands := llm.BuildGenerateClientsFromEnv()
+	got := strings.Join(describeRuntimeCandidates(cands), ",")
+	if want := "groq(openai/gpt-oss-120b),claude(claude-haiku-5-5)"; got != want {
+		t.Fatalf("candidates = %s, want %s", got, want)
+	}
+	if _, runner := wireConversation(stores, cands, wiringProgress(stores)); runner == nil {
+		t.Fatal("no Runner with a Claude and a Groq key")
+	}
+
+	t.Setenv("CLAUDE_API_KEY", "")
+	t.Setenv("GROQ_API_KEY", "")
+	cands = llm.BuildGenerateClientsFromEnv()
+	if len(cands) != 0 {
+		t.Fatalf("candidates = %v, want none with only an OpenRouter key", describeRuntimeCandidates(cands))
+	}
+	gateway, runner := wireConversation(stores, cands, wiringProgress(stores))
+	if runner != nil {
+		t.Fatal("a Runner was built without a Claude or Groq key")
+	}
+	if s := newRunnerStarter(runner); s != nil {
+		t.Errorf("chat starter = %v, want a nil interface", s)
+	}
+	if s := newReanswerStarter(stores, gateway); s != nil {
+		t.Errorf("re-answer starter = %v, want a nil interface", s)
+	}
+	setup := todaySetup(len(cands),
+		func() []llm.ProviderHealth { return nil },
+		func() handler.DiscordHealthState { return handler.DiscordHealthState{} },
+	)(context.Background())
+	if len(setup) != 1 || setup[0].ID != "conversation_unconfigured" {
+		t.Fatalf("setup = %+v, want one conversation_unconfigured", setup)
+	}
+	for _, want := range []string{"Claude", "Groq", "AI_FALLBACK_PROVIDERS"} {
+		if !strings.Contains(setup[0].Title, want) {
+			t.Errorf("title %q does not name %s", setup[0].Title, want)
+		}
 	}
 }

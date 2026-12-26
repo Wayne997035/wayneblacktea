@@ -43,7 +43,7 @@
       "proposal": "Proposal:"
     },
     "setup": {
-      "conversation_unconfigured": "Set up an AI provider so conversations work",
+      "conversation_unconfigured": "Chat needs a Claude or Groq key, so it is off",
       "llm_down": "Every AI provider keeps failing",
       "discord_degraded": "The Discord bot is not working properly"
     }

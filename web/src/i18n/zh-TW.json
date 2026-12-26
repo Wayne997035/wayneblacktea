@@ -43,7 +43,7 @@
       "proposal": "提案："
     },
     "setup": {
-      "conversation_unconfigured": "尚未設定 AI 供應商，對話無法使用",
+      "conversation_unconfigured": "對話需要 Claude 或 Groq 的金鑰，目前無法使用",
       "llm_down": "所有 AI 供應商持續失敗",
       "discord_degraded": "Discord 機器人運作異常"
     }

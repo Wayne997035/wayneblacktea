@@ -441,10 +441,11 @@ func generateNames(cs []GenerateClient) []string {
 }
 
 func TestBuildGenerateClientsFromEnv_ThreeProviders(t *testing.T) {
-	// [F1209-22] default order claude -> openrouter -> groq.
+	// [F1209-22] default order claude -> openrouter -> groq. [F1224-650] only
+	// claude and groq may receive conversation content.
 	setGenerateEnv(t, map[string]string{"CLAUDE_API_KEY": "c", "OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "g"})
 	got := BuildGenerateClientsFromEnv()
-	if want := []string{claudeProviderName, provOpenRouter, provGroq}; !reflect.DeepEqual(generateNames(got), want) {
+	if want := []string{claudeProviderName, provGroq}; !reflect.DeepEqual(generateNames(got), want) {
 		t.Errorf("names = %v, want %v", generateNames(got), want)
 	}
 }
@@ -453,7 +454,7 @@ func TestBuildGenerateClientsFromEnv_OnlyOpenRouterAndGroq(t *testing.T) {
 	// [F1209-22] a missing Claude key is skipped, not an error.
 	setGenerateEnv(t, map[string]string{"OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "g", "OPENROUTER_MODELS": "a,b"})
 	got := BuildGenerateClientsFromEnv()
-	if want := []string{provOpenRouter, provGroq}; !reflect.DeepEqual(generateNames(got), want) {
+	if want := []string{provGroq}; !reflect.DeepEqual(generateNames(got), want) {
 		t.Errorf("names = %v, want %v", generateNames(got), want)
 	}
 	// Separate instances from the Chain's: no shared OpenRouter pointer.
@@ -483,7 +484,7 @@ func TestBuildGenerateClientsFromEnv_RespectsOrder(t *testing.T) {
 		env  map[string]string
 		want []string
 	}{
-		{"fallback_order", map[string]string{"AI_FALLBACK_PROVIDERS": "groq,openrouter"}, []string{provGroq, provOpenRouter}},
+		{"fallback_order", map[string]string{"AI_FALLBACK_PROVIDERS": "openrouter,groq,claude"}, []string{provGroq, claudeProviderName}},
 		{"single_provider", map[string]string{"AI_PROVIDER": "groq"}, []string{provGroq}},
 		{"openai_compatible_excluded", map[string]string{
 			"AI_FALLBACK_PROVIDERS":      "openai-compatible,groq",
@@ -503,6 +504,78 @@ func TestBuildGenerateClientsFromEnv_RespectsOrder(t *testing.T) {
 			setGenerateEnv(t, env)
 			if got := generateNames(BuildGenerateClientsFromEnv()); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("names = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// [F1224-650] Conversation content goes to Claude and Groq only, whatever the
+// environment says. The list can narrow them, never add to them, and the
+// background chain is left exactly as it was.
+func TestRuntimeProviders_OnlyClaudeAndGroq(t *testing.T) {
+	all := map[string]string{
+		"CLAUDE_API_KEY": "c", "OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "g",
+		"OPENAI_COMPATIBLE_BASE_URL": "http://public-api.test:11434", "OPENAI_COMPATIBLE_MODEL": "llama3.2",
+	}
+	cases := []struct {
+		name      string
+		env       map[string]string
+		drop      []string
+		wantChat  []string
+		wantChain []string
+	}{
+		{
+			name:      "list_names_everyone",
+			env:       map[string]string{"AI_FALLBACK_PROVIDERS": "openrouter,openai-compatible,groq,claude"},
+			wantChat:  []string{provGroq, claudeProviderName},
+			wantChain: []string{provOpenRouter, provOpenAICmp, provGroq, claudeProviderName},
+		},
+		{
+			name:      "nothing_set",
+			wantChat:  []string{claudeProviderName, provGroq},
+			wantChain: []string{claudeProviderName, provOpenRouter, provGroq},
+		},
+		{
+			name:      "single_openrouter",
+			env:       map[string]string{"AI_PROVIDER": "openrouter"},
+			wantChat:  []string{},
+			wantChain: []string{provOpenRouter},
+		},
+		{
+			name:      "single_openai_compatible",
+			env:       map[string]string{"AI_PROVIDER": "openai-compatible"},
+			wantChat:  []string{},
+			wantChain: []string{provOpenAICmp},
+		},
+		{
+			name:      "no_claude_or_groq_key",
+			drop:      []string{"CLAUDE_API_KEY", "GROQ_API_KEY"},
+			wantChat:  []string{},
+			wantChain: []string{provOpenRouter},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{}
+			for k, v := range all {
+				env[k] = v
+			}
+			for k, v := range tc.env {
+				env[k] = v
+			}
+			for _, k := range tc.drop {
+				delete(env, k)
+			}
+			setGenerateEnv(t, env)
+			got := BuildGenerateClientsFromEnv()
+			if got == nil {
+				t.Fatal("conversation candidates are nil, want a non-nil slice")
+			}
+			if names := generateNames(got); !reflect.DeepEqual(names, tc.wantChat) {
+				t.Errorf("conversation candidates = %v, want %v", names, tc.wantChat)
+			}
+			if names := BuildChainFromEnv().Names(); !reflect.DeepEqual(names, tc.wantChain) {
+				t.Errorf("chain = %v, want %v", names, tc.wantChain)
 			}
 		})
 	}

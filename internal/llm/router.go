@@ -38,6 +38,8 @@ const (
 //
 // A candidate absent from a class's list sorts after the listed ones, in
 // Candidates slice order. An empty or unknown TaskClass uses Candidates order.
+// This table only orders candidates; who can be one is decided by
+// runtimeProviders. [F1224-650]
 var taskClassPriority = map[TaskClass][]string{
 	"chat":           {"groq", "claude", "openrouter", "openai-compatible"},
 	"classify":       {"groq", "openrouter", "openai-compatible", "claude"},
