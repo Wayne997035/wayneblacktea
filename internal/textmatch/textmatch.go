@@ -204,6 +204,22 @@ func Rank(hits []Hit, now time.Time, limit int) []uuid.UUID {
 	return ids
 }
 
+// Source says where one kind of item is searched. All of it is SQL written in
+// this module, never input. In Body and Where the parameters are those of the
+// backend's query: 2 is ScanRunes, 4 and up are the source's own. [F1224-732]
+type Source struct {
+	Table string // read as t
+	// Title and Body are what the terms are looked up in. The terms are in lower
+	// case.
+	Title, Body string
+	// Strength names importance, base_lambda, recall_count and seen_at.
+	Strength string
+	Where    string
+}
+
+// NoStrength is the Strength of items that do not fade.
+const NoStrength = "0.0 AS importance, 0.0 AS base_lambda, 0 AS recall_count, t.created_at AS seen_at"
+
 // InOrder returns items in the order of ids; an id without an item is left out.
 func InOrder[T any](ids []uuid.UUID, items []T, id func(T) uuid.UUID) []T {
 	out := make([]T, 0, len(items))
