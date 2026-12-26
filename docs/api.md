@@ -51,7 +51,7 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/vision` | Yes | — | List vision items (`?status=`, `?initiative=`) |
 | POST | `/api/vision` | Yes | 30/s | Add vision item |
 | PATCH | `/api/vision/:id` | Yes | 30/s | Update vision item |
-| GET/POST | `/mcp` | X-API-Key | — | HTTP MCP transport (streamable HTTP) |
+| GET/POST | `/mcp` | X-API-Key | 120/s | HTTP MCP transport (streamable HTTP) |
 
 ---
 

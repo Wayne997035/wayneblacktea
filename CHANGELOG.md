@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Web UI: the proposals page no longer crashes on a playbook proposal or an unknown type, shows the text of task, decision and playbook proposals in full on request, and a page that crashes keeps the menu.
 - Web UI: dialogs are centred, pending tasks read as pending, long proposal tags are clipped, and each result of a batch proposal action lands on its own row.
 - Web UI: after a batch of proposals, the notice gives every reason a row failed, in the interface language, and says how many rows were already handled.
-- Web UI: deleting a goal, project or task that is already gone says so and closes the dialog, and keyboard focus moves to the section heading after a delete.
+- Web UI: deleting a goal, project or task that is already gone says so and closes the dialog, and on the GTD page keyboard focus moves to the section heading after a delete.
 - Web UI: the task list falls back to all projects when the selected project is deleted, and long proposal titles wrap inside their cards.
 - Discord shutdown is bounded in time.
 
