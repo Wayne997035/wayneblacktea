@@ -916,7 +916,9 @@
     "capability": {
       "get_progress": "查目前進度",
       "list_recent_decisions": "查最近的決策",
-      "create_task": "建立任務"
+      "create_task": "建立任務",
+      "propose_knowledge": "提出知識提案",
+      "propose_playbook": "提出做事慣例提案"
     },
     "state": {
       "awaiting": "等你同意",
@@ -939,7 +941,13 @@
       "max_cost_exceeded": "超過花費上限",
       "provider_deadline_exceeded": "模型太久沒有回應",
       "duplicate_call_guard": "模型一直重複同樣的回答",
-      "context_compiler_unavailable": "背景資料整理失敗"
+      "context_compiler_unavailable": "背景資料整理失敗",
+      "daily_budget_exceeded": "操作員今天的花費到上限了",
+      "unusable_reply": "模型的回答格式不對",
+      "read_failed": "讀不到要整理的資料",
+      "write_failed": "提案沒有存成功",
+      "state_unavailable": "讀寫操作員的狀態失敗",
+      "internal_error": "程式發生錯誤"
     },
     "noReason": "沒有留下原因",
     "timeline": {

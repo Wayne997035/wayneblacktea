@@ -921,7 +921,9 @@
     "capability": {
       "get_progress": "Check progress",
       "list_recent_decisions": "Look up recent decisions",
-      "create_task": "Create a task"
+      "create_task": "Create a task",
+      "propose_knowledge": "Propose knowledge",
+      "propose_playbook": "Propose a playbook"
     },
     "state": {
       "awaiting": "waiting for you",
@@ -944,7 +946,13 @@
       "max_cost_exceeded": "Cost more than allowed",
       "provider_deadline_exceeded": "The model took too long to respond",
       "duplicate_call_guard": "The model kept repeating the same answer",
-      "context_compiler_unavailable": "The background information could not be prepared"
+      "context_compiler_unavailable": "The background information could not be prepared",
+      "daily_budget_exceeded": "The operators reached today's spending limit",
+      "unusable_reply": "The model's answer was not in the expected format",
+      "read_failed": "The data to work on could not be read",
+      "write_failed": "A proposal could not be saved",
+      "state_unavailable": "The operator's state could not be read or saved",
+      "internal_error": "The program hit an error"
     },
     "noReason": "No reason was recorded",
     "timeline": {
