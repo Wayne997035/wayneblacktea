@@ -30,10 +30,12 @@ func wireNotices(svc *today.Service, stores storage.ServerStores) *today.Service
 	return &noticed
 }
 
-// registerNoticeJobs records failed watched jobs in the activity log and deletes
-// mutes 30 days after they ended. [F1224-484]
+// registerNoticeJobs records failed watched jobs in the activity log, gives the
+// morning message its source and deletes mutes 30 days after they ended.
+// [F1224-484] [F1224-683]
 func registerNoticeJobs(sched *scheduler.Scheduler, stores storage.ServerStores) error {
 	sched.SetFailureRecorder(stores.GTD())
+	sched.SetMorningSource(wireNotices(today.New(stores.GTD(), stores.Proposal()), stores))
 	if err := sched.WithPruner(scheduler.PrunerSpec{
 		Name:      "attention_mute",
 		Store:     stores.AttentionMute(),

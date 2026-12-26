@@ -16,11 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-co-op/gocron/v2"
 	"github.com/labstack/echo/v4"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 )
@@ -370,6 +372,62 @@ func TestAttentionMutePruner_BothBackends(t *testing.T) {
 			})
 			if got, want := keys(), []string{"all", "kind:setup"}; !slices.Equal(got, want) {
 				t.Errorf("keys left = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// capturedSender keeps what the scheduler sends.
+type capturedSender chan string
+
+func (c capturedSender) Send(_ context.Context, message string) error {
+	c <- message
+	return nil
+}
+
+// [F1224-683] The scheduler registerNoticeJobs wires reports a failure found in
+// the real activity log.
+func TestMorningWiring_FailureReachesDiscord(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) storage.ServerStores{
+		"sqlite": wiringStores, "postgres": postgresWiringStores,
+	} {
+		t.Run(name, func(t *testing.T) {
+			stores := open(t)
+			sent := make(capturedSender, 1)
+			sched, err := scheduler.New(stores.Learning(), sent, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+			if err != nil {
+				t.Fatalf("scheduler.New: %v", err)
+			}
+			if err := registerNoticeJobs(sched, stores); err != nil {
+				t.Fatalf("registerNoticeJobs: %v", err)
+			}
+			action := today.JobFailedAction + "daily-notion-briefing"
+			if err := stores.GTD().LogActivity(context.Background(), "scheduler", action, nil, ""); err != nil {
+				t.Fatalf("LogActivity: %v", err)
+			}
+
+			var found []gocron.Job
+			for _, j := range schedulerJobs(t, sched) {
+				if j.Name() == "daily-review-reminder" {
+					found = append(found, j)
+				}
+			}
+			if len(found) != 1 {
+				t.Fatalf("jobs named daily-review-reminder = %d, want 1", len(found))
+			}
+			sched.Start()
+			defer sched.Stop()
+			if err := found[0].RunNow(); err != nil {
+				t.Fatalf("RunNow: %v", err)
+			}
+			// RunNow only queues the job.
+			select {
+			case msg := <-sent:
+				if !strings.Contains(msg, "Notion 早報") {
+					t.Errorf("message = %q, want it to name Notion 早報", msg)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no message was sent")
 			}
 		})
 	}
