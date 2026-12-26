@@ -270,22 +270,6 @@ func (s *LearningStore) ListForAIReview(ctx context.Context, minReviewCount int)
 	return out, errWrap("ListForAIReview iter", rows.Err())
 }
 
-// UpdateConceptStatus sets the status column for the given concept.
-func (s *LearningStore) UpdateConceptStatus(ctx context.Context, id uuid.UUID, status string) error {
-	const q = `UPDATE concepts
-		SET status = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id = ?1`
-	res, err := s.db.conn.ExecContext(ctx, q, id.String(), status)
-	if err != nil {
-		return errWrap("UpdateConceptStatus", err)
-	}
-	affected, _ := res.RowsAffected()
-	if affected == 0 {
-		return learning.ErrNotFound
-	}
-	return nil
-}
-
 // ApplySuggestedStatusTx moves an active concept to status inside tx, for an
 // accepted concept_status proposal, and returns the row as it is afterwards.
 // Same outcomes as learning.Store.ApplySuggestedStatus. The changed row comes

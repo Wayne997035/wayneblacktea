@@ -3,6 +3,7 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/google/uuid"
 )
 
@@ -20,10 +22,6 @@ import (
 type stubLearningStore struct {
 	forAIReviewConcepts []learning.ConceptForReview
 	forAIReviewErr      error
-
-	updatedIDs      []uuid.UUID
-	updatedStatuses []string
-	updateErr       error
 
 	dueCount    int
 	dueCountErr error
@@ -51,12 +49,6 @@ func (s *stubLearningStore) CountDueReviews(_ context.Context) (int, error) {
 
 func (s *stubLearningStore) ListForAIReview(_ context.Context, _ int) ([]learning.ConceptForReview, error) {
 	return s.forAIReviewConcepts, s.forAIReviewErr
-}
-
-func (s *stubLearningStore) UpdateConceptStatus(_ context.Context, id uuid.UUID, status string) error {
-	s.updatedIDs = append(s.updatedIDs, id)
-	s.updatedStatuses = append(s.updatedStatuses, status)
-	return s.updateErr
 }
 
 func (s *stubLearningStore) ReviewHistory(_ context.Context) ([]learning.ConceptHistoryRow, error) {
@@ -87,21 +79,37 @@ func (r *stubReviewer) ReviewConcepts(_ context.Context, _ []ai.ReviewInput) []a
 
 // --- helpers ---
 
-func makeScheduler(t *testing.T, store learning.StoreIface, reviewer ai.ConceptReviewerIface) *Scheduler {
+func makeScheduler(
+	t *testing.T, store learning.StoreIface, reviewer ai.ConceptReviewerIface, proposals proposal.StoreIface,
+) *Scheduler {
 	t.Helper()
-	sc, err := New(store, nil, nil, nil, reviewer, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	sc, err := New(store, nil, nil, nil, reviewer, nil, nil, proposals, nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
 	return sc
 }
 
+// onlyProposal returns the payload of the single concept_status proposal.
+func onlyProposal(t *testing.T, store *stubProposalStore) proposal.ConceptStatusPayload {
+	t.Helper()
+	if len(store.created) != 1 || store.created[0].Type != string(proposal.TypeConceptStatus) {
+		t.Fatalf("expected 1 concept_status proposal, got %+v", store.created)
+	}
+	var p proposal.ConceptStatusPayload
+	if err := json.Unmarshal(store.created[0].Payload, &p); err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	return p
+}
+
 // --- tests ---
 
 func TestWeeklyAIConceptReview_NilReviewer_JobNotRegistered(t *testing.T) {
 	store := &stubLearningStore{}
+	proposals := &stubProposalStore{}
 	// nil reviewer → New must succeed and NOT register the weekly AI job.
-	sc, err := New(store, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	sc, err := New(store, nil, nil, nil, nil, nil, nil, proposals, nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("New() with nil reviewer error: %v", err)
 	}
@@ -110,9 +118,9 @@ func TestWeeklyAIConceptReview_NilReviewer_JobNotRegistered(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	sc.Stop()
 
-	// UpdateConceptStatus must never have been called.
-	if len(store.updatedIDs) != 0 {
-		t.Errorf("expected no status updates when reviewer is nil, got %d", len(store.updatedIDs))
+	// Nothing may be proposed.
+	if len(proposals.created) != 0 {
+		t.Errorf("expected no proposals when reviewer is nil, got %d", len(proposals.created))
 	}
 }
 
@@ -129,19 +137,14 @@ func TestWeeklyAIConceptReview_ReviewerReturnsMastered(t *testing.T) {
 		},
 	}
 
-	sc := makeScheduler(t, store, reviewer)
+	proposals := &stubProposalStore{}
+	sc := makeScheduler(t, store, reviewer, proposals)
 
 	// Run the job directly (synchronous call, no scheduler tick needed).
 	sc.weeklyAIConceptReview()
 
-	if len(store.updatedIDs) != 1 {
-		t.Fatalf("expected 1 UpdateConceptStatus call, got %d", len(store.updatedIDs))
-	}
-	if store.updatedIDs[0] != conceptID {
-		t.Errorf("expected concept %s to be updated, got %s", conceptID, store.updatedIDs[0])
-	}
-	if store.updatedStatuses[0] != "mastered" {
-		t.Errorf("expected status %q, got %q", "mastered", store.updatedStatuses[0])
+	if p := onlyProposal(t, proposals); p.SourceEntityID != conceptID.String() || p.NewStatus != "mastered" {
+		t.Errorf("proposal = %+v, want concept %s mastered", p, conceptID)
 	}
 }
 
@@ -158,14 +161,12 @@ func TestWeeklyAIConceptReview_ReviewerReturnsNotHelpful(t *testing.T) {
 		},
 	}
 
-	sc := makeScheduler(t, store, reviewer)
+	proposals := &stubProposalStore{}
+	sc := makeScheduler(t, store, reviewer, proposals)
 	sc.weeklyAIConceptReview()
 
-	if len(store.updatedIDs) != 1 {
-		t.Fatalf("expected 1 UpdateConceptStatus call, got %d", len(store.updatedIDs))
-	}
-	if store.updatedStatuses[0] != "not_helpful" {
-		t.Errorf("expected status %q, got %q", "not_helpful", store.updatedStatuses[0])
+	if p := onlyProposal(t, proposals); p.SourceEntityID != conceptID.String() || p.NewStatus != "not_helpful" {
+		t.Errorf("proposal = %+v, want concept %s not_helpful", p, conceptID)
 	}
 }
 
@@ -182,12 +183,13 @@ func TestWeeklyAIConceptReview_ReviewerReturnsActive_NoUpdate(t *testing.T) {
 		},
 	}
 
-	sc := makeScheduler(t, store, reviewer)
+	proposals := &stubProposalStore{}
+	sc := makeScheduler(t, store, reviewer, proposals)
 	sc.weeklyAIConceptReview()
 
-	// Status "active" means no change → UpdateConceptStatus must NOT be called.
-	if len(store.updatedIDs) != 0 {
-		t.Errorf("expected 0 UpdateConceptStatus calls for active status, got %d", len(store.updatedIDs))
+	// Status "active" means no change → nothing is proposed.
+	if len(proposals.created) != 0 {
+		t.Errorf("expected 0 proposals for active status, got %d", len(proposals.created))
 	}
 }
 
@@ -201,11 +203,12 @@ func TestWeeklyAIConceptReview_EmptyResults_NoUpdate(t *testing.T) {
 	// Reviewer returns empty slice (simulates API error / parse failure).
 	reviewer := &stubReviewer{results: nil}
 
-	sc := makeScheduler(t, store, reviewer)
+	proposals := &stubProposalStore{}
+	sc := makeScheduler(t, store, reviewer, proposals)
 	sc.weeklyAIConceptReview()
 
-	if len(store.updatedIDs) != 0 {
-		t.Errorf("expected 0 UpdateConceptStatus calls on empty reviewer results, got %d", len(store.updatedIDs))
+	if len(proposals.created) != 0 {
+		t.Errorf("expected 0 proposals on empty reviewer results, got %d", len(proposals.created))
 	}
 }
 
@@ -216,11 +219,12 @@ func TestWeeklyAIConceptReview_NoEligibleConcepts_NoCallToReviewer(t *testing.T)
 	// reviewer would panic if called — but it must not be called.
 	reviewer := &stubReviewer{results: []ai.ReviewResult{{ID: uuid.New(), NewStatus: "mastered"}}}
 
-	sc := makeScheduler(t, store, reviewer)
+	proposals := &stubProposalStore{}
+	sc := makeScheduler(t, store, reviewer, proposals)
 	sc.weeklyAIConceptReview()
 
-	if len(store.updatedIDs) != 0 {
-		t.Errorf("expected 0 updates when no eligible concepts, got %d", len(store.updatedIDs))
+	if len(proposals.created) != 0 {
+		t.Errorf("expected 0 proposals when no eligible concepts, got %d", len(proposals.created))
 	}
 }
 
@@ -230,11 +234,12 @@ func TestWeeklyAIConceptReview_ListForAIReviewError_NoUpdate(t *testing.T) {
 	}
 	reviewer := &stubReviewer{}
 
-	sc := makeScheduler(t, store, reviewer)
+	proposals := &stubProposalStore{}
+	sc := makeScheduler(t, store, reviewer, proposals)
 	sc.weeklyAIConceptReview() // must not panic
 
-	if len(store.updatedIDs) != 0 {
-		t.Errorf("expected 0 updates when ListForAIReview errors, got %d", len(store.updatedIDs))
+	if len(proposals.created) != 0 {
+		t.Errorf("expected 0 proposals when ListForAIReview errors, got %d", len(proposals.created))
 	}
 }
 

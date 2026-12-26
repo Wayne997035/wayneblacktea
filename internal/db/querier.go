@@ -161,7 +161,6 @@ type Querier interface {
 	// [F1224-695] Applies an accepted concept_status proposal. Only an active
 	// concept of the caller's workspace changes.
 	SetActiveConceptStatus(ctx context.Context, arg SetActiveConceptStatusParams) (Concept, error)
-	UpdateConceptStatus(ctx context.Context, arg UpdateConceptStatusParams) (Concept, error)
 	UpdateGoal(ctx context.Context, arg UpdateGoalParams) (Goal, error)
 	UpdateKnowledgeEmbedding(ctx context.Context, arg UpdateKnowledgeEmbeddingParams) error
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)

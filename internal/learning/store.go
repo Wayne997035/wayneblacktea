@@ -199,18 +199,6 @@ func (s *Store) ListForAIReview(ctx context.Context, minReviewCount int) ([]Conc
 	return out, nil
 }
 
-// UpdateConceptStatus sets the status column of the given concept.
-// Valid values are "active", "mastered", and "not_helpful".
-func (s *Store) UpdateConceptStatus(ctx context.Context, id uuid.UUID, status string) error {
-	if _, err := s.q.UpdateConceptStatus(ctx, db.UpdateConceptStatusParams{
-		ID:     id,
-		Status: status,
-	}); err != nil {
-		return fmt.Errorf("updating concept %s status to %q: %w", id, status, err)
-	}
-	return nil
-}
-
 // ApplySuggestedStatus moves an active concept to status, for an accepted
 // concept_status proposal, and returns the row as it is afterwards. A concept
 // that already has that status is returned unchanged; any other status is

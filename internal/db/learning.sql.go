@@ -353,39 +353,6 @@ func (q *Queries) SetActiveConceptStatus(ctx context.Context, arg SetActiveConce
 	return i, err
 }
 
-const updateConceptStatus = `-- name: UpdateConceptStatus :one
-UPDATE concepts
-SET status = $1, updated_at = NOW()
-WHERE id = $2
-RETURNING id, title, content, tags, created_at, updated_at, workspace_id, status, importance, recall_count, last_recalled_at, base_lambda, archived_at
-`
-
-type UpdateConceptStatusParams struct {
-	Status string    `json:"status"`
-	ID     uuid.UUID `json:"id"`
-}
-
-func (q *Queries) UpdateConceptStatus(ctx context.Context, arg UpdateConceptStatusParams) (Concept, error) {
-	row := q.db.QueryRow(ctx, updateConceptStatus, arg.Status, arg.ID)
-	var i Concept
-	err := row.Scan(
-		&i.ID,
-		&i.Title,
-		&i.Content,
-		&i.Tags,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.WorkspaceID,
-		&i.Status,
-		&i.Importance,
-		&i.RecallCount,
-		&i.LastRecalledAt,
-		&i.BaseLambda,
-		&i.ArchivedAt,
-	)
-	return i, err
-}
-
 const updateReviewSchedule = `-- name: UpdateReviewSchedule :one
 UPDATE review_schedule
 SET stability = $1, difficulty = $2, due_date = $3,
