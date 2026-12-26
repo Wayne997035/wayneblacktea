@@ -1,6 +1,9 @@
 package contextpack
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,5 +163,35 @@ func assertTypedProvenance(t *testing.T, it Item, wantType string, near time.Tim
 	}
 	if !skipLegacyRecent && it.Provenance["recent"] != provTrue {
 		t.Errorf("legacy Provenance[recent] = %q, want true (map must be unchanged)", it.Provenance["recent"])
+	}
+}
+
+// [F1224-658] A creation time that cannot be read means an unknown age: the
+// item is stale, carries no recent flag, and one warning names the session.
+func TestItemFromWorkSession_UnreadableCreatedAtIsStale(t *testing.T) {
+	// Not parallel: swaps slog.Default() for a capture logger.
+	for name, createdAt := range map[string]string{"empty": "", "word": "yesterday"} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			id := uuid.New()
+			it := itemFromWorkSession(&worksession.Session{ID: id, Title: "w", CreatedAt: createdAt})
+
+			if !it.ProvenanceInfo.Stale {
+				t.Error("Stale = false, want true")
+			}
+			if !it.ProvenanceInfo.CreatedAt.IsZero() {
+				t.Errorf("CreatedAt = %v, want the zero time", it.ProvenanceInfo.CreatedAt)
+			}
+			if v, ok := it.Provenance["recent"]; ok {
+				t.Errorf("Provenance[recent] = %q, want no key", v)
+			}
+			if n := strings.Count(buf.String(), "level=WARN"); n != 1 || !strings.Contains(buf.String(), id.String()) {
+				t.Errorf("want one warning naming %s, got %d: %s", id, n, buf.String())
+			}
+		})
 	}
 }
