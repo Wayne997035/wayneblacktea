@@ -14,7 +14,7 @@
  * rendered "3 / 5" count fails.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { GtdPage } from './GtdPage'
@@ -45,6 +45,7 @@ vi.mock('../hooks/useTasks', () => ({
   useTasksByProject: (projectId: string, status?: string) => useTasksByProjectMock(projectId, status),
   useCompleteTask: (projectId?: string) => useCompleteTaskMock(projectId),
   useDeleteTask: () => mutation(),
+  useCreateTask: () => mutation(),
 }))
 
 const goal: Goal = {
@@ -146,6 +147,42 @@ describe('GtdPage goal progress rollup', () => {
     // Fix: with status=all, both projects map to g1 -> "3 / 5".
     expect(screen.getByText('3 / 5')).toBeInTheDocument()
     expect(screen.queryByText('1 / 2')).not.toBeInTheDocument()
+  })
+})
+
+// [F1224-701] A closed dialog puts the focus back where it was opened from.
+describe('GtdPage focus after closing a dialog', () => {
+  const closeDialog = () => act(() => screen.getByRole<HTMLDialogElement>('dialog').close())
+
+  // [F1224-701]
+  it('closing an add dialog returns to the add button', async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderPage()
+    const add = screen.getByRole('button', { name: 'Add' })
+
+    // The menu item that opened the dialog is gone by then.
+    for (const item of ['Add Goal', 'Add Project', 'Add Task']) {
+      await user.click(add)
+      await user.click(screen.getByRole('menuitem', { name: item }))
+      closeDialog()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(add).toHaveFocus()
+    }
+
+    // Control: the edit dialog goes back to the card's own button.
+    const edit = screen.getByRole('button', { name: 'Edit goal' })
+    await user.click(edit)
+    closeDialog()
+    expect(edit).toHaveFocus()
+    unmount()
+
+    // Control: an opener that stays on the page keeps the focus.
+    useGoalsMock.mockReturnValue({ data: [], isLoading: false, isError: false })
+    renderPage()
+    const addGoal = screen.getByRole('button', { name: 'Add Goal' })
+    await user.click(addGoal)
+    closeDialog()
+    expect(addGoal).toHaveFocus()
   })
 })
 

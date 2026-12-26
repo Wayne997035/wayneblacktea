@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { Plus, Target, FolderKanban, CheckSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
@@ -25,6 +25,7 @@ export function GtdPage() {
   const [editGoal, setEditGoal] = useState<Goal | null>(null)
   const [editProject, setEditProject] = useState<Project | null>(null)
   const [fabOpen, setFabOpen] = useState(false)
+  const addButtonRef = useRef<HTMLButtonElement>(null)
   const goalsQuery = useGoals()
   // 'all' so goalTaskCounts below can map every task back to its project's
   // goal — a completed/archived project excluded here would silently drop
@@ -63,6 +64,16 @@ export function GtdPage() {
   const openModal = (type: ModalType) => {
     setFabOpen(false)
     setActiveModal(type)
+  }
+
+  // [F1224-701] An add dialog opened from the add menu has no opener to return to
+  // (the menu item is gone), so the focus is still in the dialog or on the body.
+  function closeAddModal() {
+    const active = document.activeElement
+    if (!active || active === document.body || active.closest('dialog')) {
+      addButtonRef.current?.focus({ preventScroll: true })
+    }
+    setActiveModal(null)
   }
 
   function handleModalClose() {
@@ -201,6 +212,7 @@ export function GtdPage() {
       )}
 
       <button
+        ref={addButtonRef}
         type="button"
         onClick={() => setFabOpen((v) => !v)}
         aria-label={t('common.add')}
@@ -235,16 +247,16 @@ export function GtdPage() {
       {activeModal === 'task' && (
         <QuickAddModal
           projects={projects}
-          onClose={() => setActiveModal(null)}
+          onClose={closeAddModal}
         />
       )}
       {activeModal === 'goal' && (
-        <GoalModal onClose={() => setActiveModal(null)} />
+        <GoalModal onClose={closeAddModal} />
       )}
       {activeModal === 'project' && (
         <ProjectModal
           goals={goals}
-          onClose={() => setActiveModal(null)}
+          onClose={closeAddModal}
         />
       )}
       {activeModal === 'editGoal' && editGoal && (
