@@ -884,6 +884,9 @@
   },
   "approvals": {
     "region": "等待你的核准",
+    "settledRegion": "已處理的請求",
+    "settledToggle": "過去 24 小時處理過的 {{count}} 筆",
+    "settledTitle": "{{name}}：{{title}}",
     "capability": {
       "create_task": "建立任務"
     },

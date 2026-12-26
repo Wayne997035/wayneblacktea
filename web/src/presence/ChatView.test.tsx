@@ -627,13 +627,14 @@ describe('ChatView approvals', () => {
   })
 
   it.each([
-    ['past its deadline', card({ expires_at: '2000-01-01T00:00:00Z' })],
-    ['already decided', card({ state: 'executed' })],
-  ])('does not wait for a card %s', async (_name, one) => {
+    ['past its deadline', card({ expires_at: '2000-01-01T00:00:00Z' }), () => screen.findByRole('article')],
+    // [F1224-743] a decided one is folded away
+    ['already decided', card({ state: 'executed' }), () => screen.findByRole('button', { name: /past 24 hours/ })],
+  ])('does not wait for a card %s', async (_name, one, shown) => {
     cards(one)
     const ws = await setup()
     frame(ws, 'presence.state', { state: 'READY' })
-    await screen.findByRole('article')
+    await shown()
     expect(visual()).toBe('READY')
   })
 

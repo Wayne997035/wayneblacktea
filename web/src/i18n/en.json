@@ -889,6 +889,9 @@
   },
   "approvals": {
     "region": "Waiting for your approval",
+    "settledRegion": "Handled requests",
+    "settledToggle": "{{count}} handled in the past 24 hours",
+    "settledTitle": "{{name}}: {{title}}",
     "capability": {
       "create_task": "Create task"
     },
