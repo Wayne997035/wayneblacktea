@@ -62,6 +62,7 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/runtime/actions` | Session cookie | — | Writes proposed in conversation, waiting for or decided by the user |
 | POST | `/api/runtime/actions/:id/approve` | Session cookie | 30/s | Approve one proposed write and run it |
 | POST | `/api/runtime/actions/:id/reject` | Session cookie | 30/s | Reject one proposed write |
+| GET | `/api/runtime/runs` | Session cookie or X-API-Key | — | What each conversation run did, how it ended and what it cost |
 | POST | `/api/presence/sessions` | Session cookie or X-API-Key | — | Start a chat session, or resume one |
 | GET | `/api/presence/sessions/:id/control` | Session cookie or X-API-Key | — | WebSocket of that session (`?client_id=` UUID of the page) |
 | GET/POST | `/mcp` | X-API-Key | — | HTTP MCP transport (streamable HTTP) |
@@ -230,6 +231,37 @@ All three endpoints need a browser login session. A request carrying only `X-API
 | 409 | `target_changed` | what would run is no longer what was shown; nothing ran |
 | 410 | `approval_expired` | older than 24 hours; nothing ran |
 | 503 | `approval_unavailable` | could not be processed; read the list again |
+
+### Run history: /api/runtime/runs
+
+`GET /api/runtime/runs?filter=<f>&cursor=<c>` returns `{"runs":[...],"next_cursor":"..."}`: finished conversation runs, at most 20 per page, newest first (`started_at` descending, then `id` descending). There is no page-size parameter. With nothing to show it returns `{"runs":[]}`. Runs are kept for 30 days. A request is bounded to 5 seconds. It never carries conversation text, tool arguments or error messages.
+
+- `filter`: absent or empty is every run; `failed` is a failed run; `awaiting` has an action waiting for the user that has not expired; `denied` has an action that was blocked or that the user rejected. Anything else is 400.
+- `cursor`: absent or empty is the first page; for the next one send `next_cursor` back unchanged. The key is there only when there is a next page.
+
+One entry:
+
+```json
+{"id":"7f0c2a52-8a53-4f0e-9d0e-0d6a3f6f3f11","trigger_type":"user_intent","status":"completed","finish_reason":"approval_required","started_at":"2026-12-26T01:02:03.456Z","step_count":1,"models":["claude-haiku-5-5"],"cost_micro_usd":873,"cost_complete":true,"actions":[{"capability":"create_task","status":"pending","approval":"awaiting"}],"steps":[{"type":"trigger","duration_ms":0},{"type":"context_compile","duration_ms":41,"status":"ok"},{"type":"model_call","duration_ms":1204,"turn":1,"status":"ok","model":"claude-haiku-5-5","finish_reason":"tool_use"},{"type":"capability","duration_ms":18,"turn":1,"status":"pending","capability":"create_task"},{"type":"result","duration_ms":0,"status":"completed","finish_reason":"approval_required"}]}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `id`, `trigger_type`, `status`, `started_at` | The run; `status` is `completed`, `failed` or `cancelled` |
+| `finish_reason`, `error_code` | Codes; absent when empty |
+| `step_count` | Number of model calls, failed ones included |
+| `models` | Models of those calls, in order, without repeats; `[]` when none |
+| `cost_micro_usd` | Recorded cost of those calls, in millionths of a US dollar |
+| `cost_complete` | `false` means some cost could not be counted and the real amount may be higher |
+| `actions[]` | `capability`, `status`, `error_code` (absent when empty), oldest first; `[]` when none |
+| `actions[].approval` | `awaiting`, `executed`, `rejected` or `expired`; absent when the action needed no approval |
+| `steps[]` | `type` (`trigger`, `context_compile`, `model_call`, `capability`, `result`) and `duration_ms`, in order; `[]` when none |
+| `steps[]` extras | `turn`, `status`, `model`, `capability`, `finish_reason`, `error_code`, each absent when empty |
+
+| Status | `error` | When |
+|--------|---------|------|
+| 400 | `invalid_request` | `filter` or `cursor` is not understood |
+| 500 | `runs_unavailable` | the history could not be read |
 
 ### Chat: re-answering with the stronger model
 
