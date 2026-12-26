@@ -52,7 +52,6 @@ describe('CalendarPage when a read fails', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
     expect(drawn()).toBeNull()
     expect(screen.queryByText(en.calendar.empty.noEvents)).toBeNull()
-    expect(screen.queryByText(en.calendar.errors.loadFailed)).toBeNull()
     const before = reads
     failing = false
     await user.click(screen.getByRole('button', { name: 'Retry' }))

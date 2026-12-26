@@ -32,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Discord: one message at nine in the morning, Taipei time, with what is due today, how many concepts wait for review and which scheduled jobs failed. No message when there is nothing to say.
 - Knowledge search compares Chinese by pairs of neighbouring characters, so a whole question finds the notes about it. Nothing is sent to a provider for this.
 
+### Fixed — wbt-3.0
+
+- Web: a list, card or calendar that could not be read says so and can be tried again. It used to look empty. What was read before stays on screen.
+- Web: a dialog with typed text asks before it closes, also when Escape is pressed more than once.
+- Web: the page header and the bars below it stay in place while a page scrolls, and nothing scrolls sideways on a phone. The calendar bar scrolls away there.
+- Web: the add menu on the GTD page works with the keyboard alone, and a key pressed on a button inside a card no longer opens the card.
+- Web: controls are at least 44 px high on a phone.
+- The AI cost card also works on SQLite, and cost rows are removed after their retention there too.
+- Finding completed tasks no longer needs a second database connection while it reads the first.
+
 ### Security — wbt-3.0
 
 - Browser sessions are stored as hashed tokens, can be revoked, and are checked again while a chat connection is open.

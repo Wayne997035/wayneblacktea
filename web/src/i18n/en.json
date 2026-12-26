@@ -651,9 +651,6 @@
       "filterByRepo": "Filter events by repo",
       "clearRepoFilter": "Clear repo filter"
     },
-    "errors": {
-      "loadFailed": "Failed to load timeline"
-    },
     "empty": {
       "noEvents": "No events",
       "noEventsOnDay": "No events on this day"

@@ -649,9 +649,6 @@
       "filterByRepo": "依 repo 篩選事件",
       "clearRepoFilter": "清除 repo 篩選"
     },
-    "errors": {
-      "loadFailed": "載入時間軸失敗"
-    },
     "empty": {
       "noEvents": "沒有事件",
       "noEventsOnDay": "這天沒有事件"
