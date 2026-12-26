@@ -378,6 +378,9 @@ func TestPresenceImages_RejectedCodes(t *testing.T) {
 		env := imageEnv(t, cfg, on)
 		conn, _ := env.mustConnect()
 		refuse(env, conn)
+		if n := env.hub.routes.images.adopted(); n != 0 { // [F1224-534]
+			t.Errorf("a refused message counted %d times against the day", n)
+		}
 		if n := starter.calls(); n != 0 {
 			t.Errorf("starter called %d times by a refused message, want 0", n)
 		}
@@ -436,6 +439,9 @@ func TestPresenceImages_RejectedCodes(t *testing.T) {
 			t.Fatalf("frame = %s, want REASONING", f.raw)
 		}
 		wantRefused(t, conn, "what is it?", imageID, "busy")
+		if n := env.hub.routes.images.adopted(); n != 0 {
+			t.Errorf("a refused message counted %d times against the day", n)
+		}
 		close(release)
 		readRun(t, conn)
 		if with, _ := starter.seen(); with != 0 {
@@ -530,4 +536,43 @@ func TestPresenceImages_StripsMetadata(t *testing.T) {
 	if b := img.Bounds(); b.Dx() != 16 || b.Dy() != 12 {
 		t.Errorf("size = %dx%d, want 16x12", b.Dx(), b.Dy())
 	}
+}
+
+func (s *imageStore) adopted() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.count
+}
+
+func (s *imageStore) setNow(t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now = func() time.Time { return t }
+}
+
+// [F1224-534] A hundred pictures a day, the day being Taipei's.
+func TestPresenceImages_DailyLimit(t *testing.T) {
+	taipei := time.FixedZone("Asia/Taipei", 8*60*60)
+	lateNight := time.Date(2026, 12, 26, 23, 59, 0, 0, taipei) // 15:59 UTC
+	morning := time.Date(2026, 12, 27, 0, 1, 0, 0, taipei)     // 16:01 UTC, the same UTC day
+
+	starter, strong := newImageRecorder(), newImageRecorder()
+	env := imageEnv(t, Config{Starter: starter, Retry: strong}, true)
+	store := env.hub.routes.images
+	store.setNow(lateNight)
+	conn, _ := env.mustConnect()
+	imageID := env.upload(jpegOf(t, 8, 8))
+
+	for i := 1; i <= 100; i++ {
+		if f := askImage(t, conn, "again", imageID); f.str("status") != "completed" {
+			t.Fatalf("question %d = %s", i, f.raw)
+		}
+	}
+	wantRefused(t, conn, "one too many", imageID, "image_daily_limit")
+	if with, plain := starter.seen(); with != 100 || plain != 0 {
+		t.Errorf("calls = %d with a picture, %d without, want 100 and 0", with, plain)
+	}
+
+	store.setNow(morning)
+	wantResult(t, askImage(t, conn, "next day", imageID), map[string]any{"status": "completed"})
 }

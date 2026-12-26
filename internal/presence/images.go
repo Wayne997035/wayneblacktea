@@ -20,6 +20,8 @@ import (
 	"github.com/labstack/echo/v4"
 	echomw "github.com/labstack/echo/v4/middleware"
 	"golang.org/x/time/rate"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 )
 
 const (
@@ -37,7 +39,14 @@ const (
 	maxStoreBytes = 32 << 20
 	// defaultImageTTL is how long an unused picture is kept.
 	defaultImageTTL = 30 * time.Minute
+	// dailyImageLimit is how many questions and re-answers may carry a picture
+	// in one day.
+	dailyImageLimit = 100
 )
+
+// taipeiZone is where the day of the limit starts; no daylight saving, so a
+// fixed offset is exact.
+var taipeiZone = time.FixedZone(today.Timezone, 8*60*60)
 
 // The codes of a refused upload or of a message with a picture.
 const (
@@ -46,11 +55,16 @@ const (
 	errCodeUnsupportedImage = "unsupported_image"
 	errCodeImageUnavailable = "image_unavailable"
 	errCodeImageExpired     = "image_expired"
+	errCodeImageDailyLimit  = "image_daily_limit"
 )
 
 // imageStore holds the uploaded pictures of this process. A picture goes ttl
 // after it was last used, and all of them together stay within maxStoreBytes,
 // the least recently used going first. [F1224-532]
+//
+// It also counts the pictures handed out per Taipei day and stops at
+// dailyImageLimit. The count is in memory, so a restart zeroes it: it stops a
+// runaway, the bill is in the cost ledger. [F1224-534]
 type imageStore struct {
 	mu      sync.Mutex
 	ttl     time.Duration
@@ -58,6 +72,8 @@ type imageStore struct {
 	entries map[uuid.UUID]*imageEntry
 	total   int    // bytes held
 	uses    uint64 // orders the entries by last use
+	day     string // the Taipei date count belongs to
+	count   int    // pictures handed out on day
 }
 
 type imageEntry struct {
@@ -102,6 +118,13 @@ func (s *imageStore) take(id uuid.UUID) ([]byte, string) {
 	if !ok || !s.now().Before(e.expires) {
 		return nil, errCodeImageExpired
 	}
+	if day := s.now().In(taipeiZone).Format(time.DateOnly); day != s.day {
+		s.day, s.count = day, 0
+	}
+	if s.count >= dailyImageLimit {
+		return nil, errCodeImageDailyLimit
+	}
+	s.count++
 	s.useLocked(e)
 	return e.data, ""
 }
