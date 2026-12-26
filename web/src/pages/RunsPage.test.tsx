@@ -161,4 +161,167 @@ describe('RunsPage', () => {
     expect(runCalls()).toEqual(['/api/runtime/runs?filter=failed'])
     expect(shown()).toEqual(['row-old', 'row-new'])
   })
+
+  // [F1224-572]
+  it('shows the thirty day total and what it covers', async () => {
+    for (const c of TEXT) {
+      await reset(c.lng)
+      respond = () => ok({ runs: [run('a'), run('b')], next_cursor: 'n' })
+      open()
+      await screen.findAllByRole('article')
+      const total = await screen.findByLabelText(i18next.t('dashboard.aiCost.totalCost', { cost: '$1.25' }))
+      const scope = screen.getByText(c.costScope, { exact: true })
+      const regions = screen.getAllByRole('region')
+      expect(regions).toHaveLength(1)
+      const region = regions[0]
+      expect(region).toHaveAccessibleName(c.region)
+
+      expect(total.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(scope.nextElementSibling).toBe(region)
+      expect(region).toContainElement(screen.getByLabelText(c.label))
+      expect(region).toContainElement(screen.getByRole('list'))
+
+      const toggle = c.lng === 'en' ? 'See what happened' : '看經過'
+      const more = c.lng === 'en' ? 'Load more' : '載入更多'
+      expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([toggle, toggle, more])
+    }
+  })
+
+  // [F1224-576]
+  it('loads more with the cursor it was given', async () => {
+    for (const [lng, more] of [['zh-TW', '載入更多'], ['en', 'Load more']]) {
+      for (const [entry, query] of [['/runs', '?'], ['/runs?filter=failed', '?filter=failed&']]) {
+        await reset(lng)
+        const next = held()
+        respond = (path) =>
+          path.includes('cursor=') ? next.promise : ok({ runs: [run('a')], next_cursor: 'a/1+b' })
+        const user = userEvent.setup()
+        open(entry)
+        const button = await screen.findByRole('button', { name: more })
+        await user.click(button)
+        expect(runCalls()[runCalls().length - 1]).toBe(`/api/runtime/runs${query}cursor=a%2F1%2Bb`)
+        expect(button).toBeDisabled()
+        expect(button).toHaveAttribute('aria-busy', 'true')
+        await next.release(ok({ runs: [run('b')] }))
+        await waitFor(() => expect(shown()).toEqual(['row-a', 'row-b']))
+        expect(screen.queryByRole('button', { name: more })).toBeNull()
+      }
+    }
+  })
+
+  // [F1224-576]
+  it('keeps the rows when the next page fails', async () => {
+    const cases = [
+      { lng: 'zh-TW', more: '載入更多', retry: '重試', failed: '載入更多失敗。', unreadable: '目前讀不到執行紀錄。' },
+      { lng: 'en', more: 'Load more', retry: 'Retry', failed: 'Could not load more.', unreadable: 'The run history is not available right now.' },
+    ]
+    for (const c of cases) {
+      await reset(c.lng)
+      let broken = true
+      respond = (path) => {
+        if (!path.includes('cursor=')) return ok({ runs: [run('a')], next_cursor: 'n' })
+        return broken ? new Response('boom', { status: 500 }) : ok({ runs: [run('b')] })
+      }
+      const user = userEvent.setup()
+      open()
+      await user.click(await screen.findByRole('button', { name: c.more }))
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toBe(`${c.failed}${c.retry}`)
+      expect(shown()).toEqual(['row-a'])
+      expect(screen.queryByText(c.unreadable)).toBeNull()
+
+      broken = false
+      await user.click(within(alert).getByRole('button', { name: c.retry }))
+      await waitFor(() => expect(shown()).toEqual(['row-a', 'row-b']))
+      expect(screen.queryByRole('alert')).toBeNull()
+    }
+  })
+
+  // [F1224-576]
+  it('tells loading, empty and unreadable apart', async () => {
+    const cases = [
+      {
+        lng: 'zh-TW', retry: '重試', unreadable: '目前讀不到執行紀錄。',
+        empty: '還沒有執行紀錄。到對話頁問一句，這裡就會多一筆。', filtered: '沒有符合的紀錄。',
+      },
+      {
+        lng: 'en', retry: 'Retry', unreadable: 'The run history is not available right now.',
+        empty: 'Nothing here yet. Ask something on the chat page and it will show up.', filtered: 'Nothing matches.',
+      },
+    ]
+    const region = () => within(screen.getByRole('region'))
+    for (const c of cases) {
+      await reset(c.lng)
+      const first = held()
+      respond = () => first.promise
+      open()
+      expect(region().getAllByRole('status')).toHaveLength(3)
+      expect(screen.queryByText(c.empty)).toBeNull()
+      await first.release(ok({ runs: [] }))
+      expect(await screen.findByText(c.empty)).toBeInTheDocument()
+      expect(region().queryByRole('status')).toBeNull()
+
+      await reset(c.lng)
+      respond = () => ok({ runs: [] })
+      open('/runs?filter=denied')
+      expect(await screen.findByText(c.filtered)).toBeInTheDocument()
+      expect(screen.queryByText(c.empty)).toBeNull()
+
+      for (const broken of [() => new Response('boom', { status: 500 }), () => ok({ runs: null })]) {
+        await reset(c.lng)
+        respond = broken
+        const user = userEvent.setup()
+        open()
+        const alert = await screen.findByRole('alert')
+        expect(alert.textContent).toBe(`${c.unreadable}${c.retry}`)
+        expect(screen.queryByText(c.empty)).toBeNull()
+        respond = () => ok({ runs: [run('a')] })
+        await user.click(within(alert).getByRole('button', { name: c.retry }))
+        await waitFor(() => expect(shown()).toEqual(['row-a']))
+        expect(screen.queryByRole('alert')).toBeNull()
+      }
+    }
+  })
+
+  // [F1224-576]
+  it('reads again on every visit', async () => {
+    const cases = [
+      { lng: 'zh-TW', label: '顯示', retry: '重試', failed: '更新失敗，下面是先前讀到的內容。' },
+      { lng: 'en', label: 'Show', retry: 'Retry', failed: 'Could not refresh. This is what was read earlier.' },
+    ]
+    const all = () => calls.filter((path) => path === '/api/runtime/runs').length
+    const comeBack = () => act(async () => void window.dispatchEvent(new Event('visibilitychange')))
+    for (const c of cases) {
+      await reset(c.lng)
+      respond = () => ok({ runs: [run('a')] })
+      const user = userEvent.setup()
+      const { view } = open()
+      await screen.findByRole('article')
+      expect(all()).toBe(1)
+
+      view.unmount()
+      open()
+      await waitFor(() => expect(all()).toBe(2))
+
+      await user.selectOptions(screen.getByLabelText(c.label), 'failed')
+      await waitFor(() => expect(calls).toContain('/api/runtime/runs?filter=failed'))
+      await screen.findByRole('article')
+      await user.selectOptions(screen.getByLabelText(c.label), '')
+      await waitFor(() => expect(all()).toBe(3))
+
+      await comeBack()
+      await waitFor(() => expect(all()).toBe(4))
+
+      respond = () => new Response('boom', { status: 500 })
+      await comeBack()
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toBe(`${c.failed}${c.retry}`)
+      expect(shown()).toEqual(['row-a'])
+
+      respond = () => ok({ runs: [run('a')] })
+      await user.click(within(alert).getByRole('button', { name: c.retry }))
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+      expect(shown()).toEqual(['row-a'])
+    }
+  })
 })

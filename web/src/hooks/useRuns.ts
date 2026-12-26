@@ -9,14 +9,20 @@ import type { RunsPageResponse } from '../types/api'
 export function useRuns(filter: string) {
   return useInfiniteQuery({
     queryKey: ['runtime', 'runs', filter],
-    queryFn: ({ pageParam }) => {
+    queryFn: async ({ pageParam }) => {
       const params = new URLSearchParams()
       if (filter) params.set('filter', filter)
       if (pageParam) params.set('cursor', pageParam)
       const query = params.toString()
-      return apiFetch<RunsPageResponse>(`/api/runtime/runs${query ? `?${query}` : ''}`)
+      const page = await apiFetch<RunsPageResponse>(`/api/runtime/runs${query ? `?${query}` : ''}`)
+      // [F1224-576] An unreadable answer must not look like "nothing yet".
+      if (!Array.isArray(page.runs)) throw new Error('runs is not a list')
+      return page
     },
     initialPageParam: '',
     getNextPageParam: (lastPage) => lastPage.next_cursor,
+    // [F1224-576] Every visit reads again; the app's defaults would not.
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   })
 }
