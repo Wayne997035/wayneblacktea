@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { uiLocale } from '../utils/locale'
@@ -140,7 +140,49 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
   const [whyBlocked, setWhyBlocked] = useState('')
   const [titleError, setTitleError] = useState(false)
   const [whyError, setWhyError] = useState(false)
-  const { mutate: create, isPending } = useCreateVision()
+  const { mutate: create, isPending, isError } = useCreateVision()
+  // [F1224-702] The same native dialog as GoalModal.
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  )
+  const isDirtyRef = useRef(false)
+  isDirtyRef.current = title.length > 0 || whyBlocked.length > 0
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    dialog.showModal()
+    const handleClose = () => {
+      const trigger = triggerRef.current
+      if (trigger && document.contains(trigger)) {
+        trigger.focus()
+      }
+      onClose()
+    }
+    const onCancel = (e: Event) => {
+      if (!isDirtyRef.current) return
+      e.preventDefault()
+      if (window.confirm(t('common.errors.unsavedChanges'))) {
+        dialog.close()
+      }
+    }
+    dialog.addEventListener('close', handleClose)
+    dialog.addEventListener('cancel', onCancel)
+    return () => {
+      dialog.removeEventListener('close', handleClose)
+      dialog.removeEventListener('cancel', onCancel)
+    }
+  }, [onClose, t])
+
+  function handleBackdropClick(e: React.MouseEvent<HTMLDialogElement>) {
+    if (e.target !== dialogRef.current) return
+    if (!isDirtyRef.current || window.confirm(t('common.errors.unsavedChanges'))) {
+      dialogRef.current.close()
+    }
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -164,7 +206,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
 
     create(
       { title: title.trim(), why_blocked: whyBlocked.trim() },
-      { onSuccess: onClose },
+      { onSuccess: () => dialogRef.current?.close() },
     )
   }
 
@@ -176,18 +218,26 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
 
   // [F0925-25]
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'var(--color-overlay-50)' }}
-      role="dialog"
+    <dialog
+      ref={dialogRef}
       aria-modal="true"
-      aria-label={t('vision.form.dialogLabel')}
+      aria-labelledby="vision-create-title"
+      onClick={handleBackdropClick}
+      style={{ background: 'transparent' }}
     >
       <div
         className="rounded-lg p-6 w-full max-w-md"
-        style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+        style={{
+          background: 'var(--color-bg-card)',
+          border: '1px solid var(--color-border)',
+          minWidth: 'min(400px, 90vw)',
+        }}
       >
-        <h2 className="text-page-title mb-4" style={{ color: 'var(--color-text-primary)' }}>
+        <h2
+          id="vision-create-title"
+          className="text-page-title mb-4"
+          style={{ color: 'var(--color-text-primary)' }}
+        >
           {t('vision.form.heading')}
         </h2>
 
@@ -247,10 +297,16 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
             )}
           </div>
 
+          {isError && (
+            <p role="alert" className="text-body-sm mb-4" style={{ color: 'var(--color-error)' }}>
+              {t('common.errors.saveFailed')}
+            </p>
+          )}
+
           <div className="flex justify-end gap-3">
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => dialogRef.current?.close()}
               className="px-4 py-2 rounded-md text-body-sm"
               style={{
                 background: 'var(--color-bg-input)',
@@ -278,7 +334,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   )
 }
 
