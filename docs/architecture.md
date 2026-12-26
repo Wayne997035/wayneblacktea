@@ -184,8 +184,8 @@ The table lists every job registered via `gocron.WithName` in `internal/schedule
 | `daily-session-handoff-prune` | Daily 04:45 | Deletes resolved `session_handoffs` rows older than 365 days (open handoffs are never pruned) |
 | `daily-runtime_run-prune` | Daily 04:55 | Deletes `trace_spans`, `runtime_actions`, `runtime_runs` and `runtime_turns` rows whose `started_at` is older than 30 days, and the spans of the deleted runs (Postgres; SQLite has its own job, `daily-runtime_run_sqlite-prune`, at 05:35) |
 | `daily-action_approval-prune` | Daily 05:05 | Deletes `action_approvals` rows whose `expires_at` is more than 30 days past (Postgres-only) |
-| `daily-review-reminder` | Daily 08:00 | Notifies Discord when spaced-repetition reviews are due |
 | `daily-notion-briefing` | Daily 08:00 | Posts active tasks + pending handoffs to the Notion morning briefing page |
+| `daily-review-reminder` | Daily 09:00 | Sends one Discord message with the tasks due today, the number of concepts due for review and the scheduled jobs that failed in the last 24 hours; sends nothing when there is nothing to say |
 | `cognitive-stuck-task-detection` | Daily 09:00 | Finds `in_progress` tasks not updated in 7 days and proposes a follow-up task per stuck task |
 | `daily-decay-prune` | Daily 23:00 | Runs the memory-decay pruner over stale rows |
 | `daily-discipline-prune` | Daily 23:00 | Deletes `discipline_events` rows older than 30 days |

@@ -318,6 +318,7 @@ type Scheduler struct {
 	s                     gocron.Scheduler
 	learning              learning.StoreIface
 	discord               DiscordSender
+	morning               MorningSource
 	notion                notionPageWriter
 	briefingStores        notion.BriefingStores
 	reviewer              ai.ConceptReviewerIface
@@ -713,10 +714,10 @@ func New(
 	return sc, nil
 }
 
-// registerDailyJobs adds the daily scheduled tasks (08:00 and 23:00).
+// registerDailyJobs adds the daily scheduled tasks (08:00, 09:00 and 23:00).
 func (sc *Scheduler) registerDailyJobs(s gocron.Scheduler) error {
 	_, err := s.NewJob(
-		gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(8, 0, 0))),
+		gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(9, 0, 0))),
 		gocron.NewTask(sc.sendDailyReviewReminder),
 		gocron.WithName(dailyReviewReminderJobName),
 	)
@@ -969,30 +970,6 @@ func (s *Scheduler) Start() {
 func (s *Scheduler) Stop() {
 	if err := s.s.Shutdown(); err != nil {
 		slog.Warn("scheduler shutdown error", "err", err)
-	}
-}
-
-func (s *Scheduler) sendDailyReviewReminder() {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	count, err := s.learning.CountDueReviews(ctx)
-	if err != nil {
-		slog.Warn("daily review reminder: counting due reviews failed", "err", err)
-		s.jobFailed(ctx, dailyReviewReminderJobName)
-		return
-	}
-
-	if s.discord == nil {
-		slog.Info("daily review reminder: discord client not configured, skipping notification",
-			"due_count", count)
-		return
-	}
-
-	msg := fmt.Sprintf("You have %d concepts due for review today", count)
-	if err := s.discord.Send(ctx, msg); err != nil {
-		slog.Warn("daily review reminder: sending discord notification failed", "err", err)
-		s.jobFailed(ctx, dailyReviewReminderJobName)
 	}
 }
 

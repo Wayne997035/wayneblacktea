@@ -393,3 +393,31 @@ func TestClient_F1207_66_OtherErrorPathsCarryNoURL(t *testing.T) {
 		assertNoWebhookSecret(t, err)
 	})
 }
+
+// [F1224-682] No message pings anyone, whatever a task title says.
+func TestClient_NeverMentions(t *testing.T) {
+	for name, send := range map[string]func(context.Context, *Client) error{
+		"send":  func(ctx context.Context, c *Client) error { return c.Send(ctx, "@everyone") },
+		"embed": func(ctx context.Context, c *Client) error { return c.SendEmbed(ctx, "@everyone", "@here", "0x1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var err error
+				if body, err = io.ReadAll(io.LimitReader(r.Body, 4096)); err != nil {
+					http.Error(w, "read error", http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer srv.Close()
+
+			if err := send(context.Background(), newTestClient(srv.URL)); err != nil {
+				t.Fatalf("send: %v", err)
+			}
+			if want := `"allowed_mentions":{"parse":[]}`; !strings.Contains(string(body), want) {
+				t.Errorf("body = %s, want it to contain %s", body, want)
+			}
+		})
+	}
+}
