@@ -377,13 +377,14 @@ type knowledgeWithStrength struct {
 	strength float64
 }
 
-// searchCore performs the FTS5 + Ebbinghaus-ranked search shared by Search
-// and SearchReadOnly: BM25-ranked inverted-index lookup (toFTS5Query appends
+// ftsSearch is the full-text part of textSearch: BM25-ranked inverted-index lookup (toFTS5Query appends
 // * to each term for prefix matching), then an app-side re-sort by strength
 // so fresh high-importance items appear first. It performs no writes. Falls
 // back to nil when the query produces no usable FTS5 terms (all-special-char
 // input).
-func (s *KnowledgeStore) searchCore(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
+func (s *KnowledgeStore) ftsSearch(
+	ctx context.Context, query string, limit int, rootsOnly bool,
+) ([]db.KnowledgeItem, error) {
 	ftsQuery := toFTS5Query(query)
 	if ftsQuery == "" {
 		return nil, nil
@@ -401,9 +402,10 @@ func (s *KnowledgeStore) searchCore(ctx context.Context, query string, limit int
 		WHERE knowledge_items_fts MATCH ?1
 		  AND ki.archived_at IS NULL
 		  AND (?2 IS NULL OR ki.workspace_id = ?2)
+		  AND (NOT ?4 OR (ki.parent_id IS NULL AND COALESCE(ki.heading_level, 0) = 0))
 		ORDER BY fts.rank
 		LIMIT ?3`
-	rows, err := s.db.conn.QueryContext(ctx, ftsQ, ftsQuery, s.db.workspaceArg(), fetchLimit)
+	rows, err := s.db.conn.QueryContext(ctx, ftsQ, ftsQuery, s.db.workspaceArg(), fetchLimit, rootsOnly)
 	if err != nil {
 		return nil, errWrap("SearchKnowledge", err)
 	}
@@ -447,11 +449,32 @@ func (s *KnowledgeStore) searchCore(ctx context.Context, query string, limit int
 	return out, nil
 }
 
-// Search performs FTS5 full-text search over title and content, sorted
-// app-side by Ebbinghaus strength. On each hit, recall_count is incremented
-// atomically.
+// Search searches title and content by text: full-text search, and pairs of
+// characters for Chinese. On each hit, recall_count is incremented atomically.
 func (s *KnowledgeStore) Search(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
-	items, err := s.searchCore(ctx, query, limit)
+	return s.searchAndRecall(ctx, query, limit, false)
+}
+
+// SearchReadOnly performs the identical search as Search but never mutates
+// knowledge_items — no recall_count/last_recalled_at bump. PG+SQLite parity:
+// mirrors internal/knowledge/store.go SearchReadOnly. Used by
+// contextpack.Assembler.retrieveKnowledge so assemble_context stays genuinely
+// read-only.
+func (s *KnowledgeStore) SearchReadOnly(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
+	return s.textSearch(ctx, query, limit, false)
+}
+
+// SearchCoarse searches only root-level rows (parent_id IS NULL,
+// COALESCE(heading_level, 0) = 0). Used by search_knowledge mode="coarse".
+func (s *KnowledgeStore) SearchCoarse(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
+	return s.searchAndRecall(ctx, query, limit, true)
+}
+
+// searchAndRecall is textSearch that counts a recall for every item found.
+func (s *KnowledgeStore) searchAndRecall(
+	ctx context.Context, query string, limit int, rootsOnly bool,
+) ([]db.KnowledgeItem, error) {
+	items, err := s.textSearch(ctx, query, limit, rootsOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -461,80 +484,6 @@ func (s *KnowledgeStore) Search(ctx context.Context, query string, limit int) ([
 	}
 	s.bumpRecall(ctx, ids)
 	return items, nil
-}
-
-// SearchReadOnly performs the identical FTS5+Ebbinghaus search as Search but
-// never mutates knowledge_items — no recall_count/last_recalled_at bump.
-// PG+SQLite parity: mirrors internal/knowledge/store.go SearchReadOnly. Used
-// by contextpack.Assembler.retrieveKnowledge so assemble_context stays
-// genuinely read-only.
-func (s *KnowledgeStore) SearchReadOnly(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
-	return s.searchCore(ctx, query, limit)
-}
-
-// SearchCoarse searches only root-level rows (parent_id IS NULL,
-// COALESCE(heading_level, 0) = 0) using FTS5. Used by search_knowledge mode="coarse".
-func (s *KnowledgeStore) SearchCoarse(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
-	ftsQuery := toFTS5Query(query)
-	if ftsQuery == "" {
-		return nil, nil
-	}
-	fetchLimit := limit * 3
-	if fetchLimit < 50 {
-		fetchLimit = 50
-	}
-	const ftsQ = `SELECT ` + knowledgeSelectColsKI + `, fts.rank
-		FROM knowledge_items_fts fts
-		JOIN knowledge_items ki ON ki.rowid = fts.rowid
-		WHERE knowledge_items_fts MATCH ?1
-		  AND ki.archived_at IS NULL
-		  AND ki.parent_id IS NULL
-		  AND COALESCE(ki.heading_level, 0) = 0
-		  AND (?2 IS NULL OR ki.workspace_id = ?2)
-		ORDER BY fts.rank
-		LIMIT ?3`
-	rows, err := s.db.conn.QueryContext(ctx, ftsQ, ftsQuery, s.db.workspaceArg(), fetchLimit)
-	if err != nil {
-		return nil, errWrap("SearchCoarse", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var items []db.KnowledgeItem
-	for rows.Next() {
-		var rank float64
-		item, scanErr := scanKnowledgeItem(func(dest ...any) error {
-			return rows.Scan(append(dest, &rank)...)
-		})
-		if scanErr != nil {
-			return nil, errWrap("SearchCoarse scan", scanErr)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, errWrap("SearchCoarse iter", err)
-	}
-
-	now := time.Now().UTC()
-	ranked := make([]knowledgeWithStrength, 0, len(items))
-	for _, item := range items {
-		ageDays := computeAgeDays(item, now)
-		str := decay.ComputeStrength(item.Importance, item.BaseLambda, ageDays, int(item.RecallCount))
-		ranked = append(ranked, knowledgeWithStrength{item: item, strength: str})
-	}
-	sort.Slice(ranked, func(i, j int) bool {
-		return ranked[i].strength > ranked[j].strength
-	})
-	if len(ranked) > limit {
-		ranked = ranked[:limit]
-	}
-
-	out := make([]db.KnowledgeItem, 0, len(ranked))
-	ids := make([]string, 0, len(ranked))
-	for _, r := range ranked {
-		out = append(out, r.item)
-		ids = append(ids, r.item.ID.String())
-	}
-	s.bumpRecall(ctx, ids)
-	return out, nil
 }
 
 // bumpRecall increments recall_count and sets last_recalled_at=NOW() atomically
