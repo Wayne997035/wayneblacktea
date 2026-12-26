@@ -211,7 +211,8 @@ export interface SearchResponse {
   results: SearchResult[];
 }
 
-export type ProposalType = 'goal' | 'project' | 'task' | 'concept' | 'knowledge' | 'decision' | 'playbook'
+// [F1224-698] 'concept_status' suggests marking an existing concept mastered or not helpful.
+export type ProposalType = 'goal' | 'project' | 'task' | 'concept' | 'concept_status' | 'knowledge' | 'decision' | 'playbook'
 export type ProposalStatus = 'pending' | 'accepted' | 'rejected'
 
 // [F1224-330] Model-written JSON: which fields exist depends on the proposal type.
@@ -226,6 +227,10 @@ export interface ProposalPayload {
   tags?: string[]
   source_item_id?: string
   source_item_type?: string
+  // [F1224-698] concept_status
+  source_entity_id?: string
+  new_status?: string
+  review_count?: number
 }
 
 export interface PendingProposal {

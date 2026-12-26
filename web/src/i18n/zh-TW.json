@@ -473,7 +473,7 @@
       },
       "batchAcceptTitle": "接受 {{count}} 筆提案？",
       "batchRejectTitle": "拒絕 {{count}} 筆提案？",
-      "batchAcceptDesc": "選取的提案會全部接受並建立資料。",
+      "batchAcceptDesc": "選取的提案會全部接受並生效。",
       "batchRejectDesc": "選取的提案會全部拒絕，無法復原。",
       "batchAcceptConfirm": "全部接受",
       "batchRejectConfirm": "全部拒絕",
@@ -702,6 +702,7 @@
       "project": "專案",
       "task": "任務",
       "concept": "概念",
+      "concept_status": "概念狀態",
       "knowledge": "知識",
       "decision": "決策",
       "playbook": "做事慣例",
@@ -712,10 +713,22 @@
       "project": "專案",
       "task": "任務",
       "concept": "概念",
+      "concept_status": "概念狀態",
       "knowledge": "知識",
       "decision": "決策",
       "playbook": "做事慣例",
       "other": "其他"
+    },
+    "conceptStatus": {
+      "change": {
+        "mastered": "建議改成「已熟練」，同意後不再排進複習。",
+        "not_helpful": "建議改成「沒幫助」，同意後不再排進複習。"
+      },
+      "why": {
+        "mastered": "AI 認為你已經學會這個概念。",
+        "not_helpful": "AI 認為這張卡太模糊或沒有幫助。"
+      },
+      "reviews": "提出建議時已複習 {{count}} 次。"
     }
   },
   "vision": {

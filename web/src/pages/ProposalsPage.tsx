@@ -65,7 +65,7 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
   }, [confirming])
 
   const title = proposalTitle(proposal)
-  const content = proposalBody(proposal)
+  const content = proposalBody(proposal, t)
 
   function handleAccept() {
     resolve({ id: proposal.id, action: 'accept' })

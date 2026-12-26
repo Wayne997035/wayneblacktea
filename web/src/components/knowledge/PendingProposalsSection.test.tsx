@@ -1,6 +1,6 @@
 // [F1224-164] A batch result updates each row with its own outcome.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -301,10 +301,10 @@ describe('PendingProposalsSection wording', () => {
 
   // [F1224-335]
   it.each([
-    ['en', 'Accept 5', 'Accept 5 proposals?', 'All selected proposals will be accepted and created.', 'Accept all'],
+    ['en', 'Accept 5', 'Accept 5 proposals?', 'All selected proposals will be accepted and take effect.', 'Accept all'],
     ['en', 'Reject 5', 'Reject 5 proposals?', 'All selected proposals will be permanently rejected.', 'Reject all'],
     // [F1224-645]
-    ['zh-TW', 'Accept 5', '接受 5 筆提案？', '選取的提案會全部接受並建立資料。', '全部接受'],
+    ['zh-TW', 'Accept 5', '接受 5 筆提案？', '選取的提案會全部接受並生效。', '全部接受'],
     ['zh-TW', 'Reject 5', '拒絕 5 筆提案？', '選取的提案會全部拒絕，無法復原。', '全部拒絕'],
   ])('batch dialog in %s after %s', async (lng, barButton, title, desc, confirm) => {
     await i18next.changeLanguage(lng)
@@ -394,5 +394,55 @@ describe('PendingProposalsSection batch failure reasons', () => {
     await acceptAll(2)
 
     await waitFor(() => expect(toasts()).toEqual([{ type: 'info', message: '2 already handled elsewhere.' }]))
+  })
+})
+
+const suggestion = (id: string, title: string, new_status = 'mastered') =>
+  row(id, 'concept_status', {
+    source_entity_id: '7f0c2a52-8a53-4f0e-9d0e-0d6a3f6f3f11',
+    title,
+    new_status,
+    review_count: 12,
+  })
+
+// A body is one paragraph; its line breaks are part of the text.
+const paragraph = (title: string, text: string) =>
+  card(title).getByText((_, el) => el?.tagName === 'P' && el.textContent === text)
+
+// [F1224-698] Status suggestions are a group of their own.
+describe('PendingProposalsSection concept status', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en')
+  })
+
+  // [F1224-698]
+  it('a status suggestion has its own group', async () => {
+    serve([
+      row('n1', 'knowledge', { title: 'a note' }),
+      suggestion('s1', 'forgetting curve'),
+      row('c1', 'concept', { title: 'a concept' }),
+    ])
+    renderSection()
+    await screen.findByRole('article', { name: 'forgetting curve' })
+
+    const headings = screen
+      .getAllByRole('button', { expanded: true })
+      .map((b) => b.textContent)
+      .filter(Boolean)
+    expect(headings).toEqual(['Concepts1', 'Concept status changes1', 'Knowledge1'])
+    paragraph(
+      'forgetting curve',
+      'Suggests marking it "Mastered". Accept and it leaves your reviews.\n' +
+        'The AI thinks you already know this concept.\n' +
+        'Reviewed 12 times when this was suggested.',
+    )
+
+    await act(async () => {
+      await i18next.changeLanguage('zh-TW')
+    })
+    paragraph(
+      'forgetting curve',
+      '建議改成「已熟練」，同意後不再排進複習。\nAI 認為你已經學會這個概念。\n提出建議時已複習 12 次。',
+    )
   })
 })

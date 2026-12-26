@@ -475,7 +475,7 @@
       },
       "batchAcceptTitle": "Accept {{count}} proposals?",
       "batchRejectTitle": "Reject {{count}} proposals?",
-      "batchAcceptDesc": "All selected proposals will be accepted and created.",
+      "batchAcceptDesc": "All selected proposals will be accepted and take effect.",
       "batchRejectDesc": "All selected proposals will be permanently rejected.",
       "batchAcceptConfirm": "Accept all",
       "batchRejectConfirm": "Reject all",
@@ -706,6 +706,7 @@
       "project": "Projects",
       "task": "Tasks",
       "concept": "Concepts",
+      "concept_status": "Concept status changes",
       "knowledge": "Knowledge",
       "decision": "Decisions",
       "playbook": "Playbooks",
@@ -716,10 +717,23 @@
       "project": "Project",
       "task": "Task",
       "concept": "Concept",
+      "concept_status": "Concept status",
       "knowledge": "Knowledge",
       "decision": "Decision",
       "playbook": "Playbook",
       "other": "Other"
+    },
+    "conceptStatus": {
+      "change": {
+        "mastered": "Suggests marking it \"Mastered\". Accept and it leaves your reviews.",
+        "not_helpful": "Suggests marking it \"Not helpful\". Accept and it leaves your reviews."
+      },
+      "why": {
+        "mastered": "The AI thinks you already know this concept.",
+        "not_helpful": "The AI thinks this card is too vague or not helpful."
+      },
+      "reviews": "Reviewed {{count}} times when this was suggested.",
+      "reviews_one": "Reviewed {{count}} time when this was suggested."
     }
   },
   "vision": {

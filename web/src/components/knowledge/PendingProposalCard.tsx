@@ -63,7 +63,7 @@ export function PendingProposalCard({
 
   // [F1224-332] Name, title and text per type; a title-less card is named by its type.
   const title = proposalTitle(proposal) || t(proposalTypeKey(proposal.type, 'single'))
-  const content = proposalBody(proposal)
+  const content = proposalBody(proposal, t)
   // The payload is model-written, so tags may be any JSON.
   const rawTags: unknown = proposal.payload.tags
   const tags = Array.isArray(rawTags) ? rawTags.filter((tag): tag is string => typeof tag === 'string') : []
