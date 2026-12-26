@@ -312,9 +312,9 @@ func TestSendDailyReviewReminder_CountError(t *testing.T) {
 	}
 }
 
-// TestSendDailyReviewReminder_ZeroDue verifies that when there are zero due
-// reviews the message is still sent (informational ping, not just when non-zero).
-func TestSendDailyReviewReminder_ZeroDue(t *testing.T) {
+// TestSendDailyReviewReminder_ZeroDueSendsNothing verifies that with no due
+// review and nothing else to say, no message is sent. [F1224-681]
+func TestSendDailyReviewReminder_ZeroDueSendsNothing(t *testing.T) {
 	store := &stubLearningStore{dueCount: 0}
 	dc := &stubDiscordSender{}
 
@@ -325,8 +325,8 @@ func TestSendDailyReviewReminder_ZeroDue(t *testing.T) {
 
 	sc.sendDailyReviewReminder()
 
-	if !dc.called {
-		t.Error("discord should be called even when due count is 0")
+	if dc.called {
+		t.Errorf("discord should not be called when there is nothing to say, got %q", dc.message)
 	}
 }
 

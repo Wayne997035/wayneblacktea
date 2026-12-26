@@ -179,7 +179,7 @@ func reviewReminderCases() []failureCase {
 			return &Scheduler{learning: &stubLearningStore{dueCountErr: errStoreFailure}}, run
 		}, job, 1},
 		{"reminder: send fails", func(*testing.T) (*Scheduler, func(*Scheduler)) {
-			return &Scheduler{learning: &stubLearningStore{}, discord: &stubDiscordSender{sendErr: errSecret}}, run
+			return &Scheduler{learning: &stubLearningStore{dueCount: 1}, discord: &stubDiscordSender{sendErr: errSecret}}, run
 		}, job, 1},
 	}
 }

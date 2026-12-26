@@ -1,11 +1,65 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 )
+
+// MorningSource collects what the morning message reports; *today.Service
+// satisfies it.
+type MorningSource interface {
+	Morning(ctx context.Context, now time.Time) (today.Morning, error)
+}
+
+// SetMorningSource sets where the due tasks and failed jobs come from; without
+// one the message only counts the concepts to review. Call it only before Start.
+func (s *Scheduler) SetMorningSource(src MorningSource) {
+	s.morning = src
+}
+
+// sendDailyReviewReminder sends the one message of the day, or none when there
+// is nothing to say. What can be read is sent even when something else cannot,
+// and one run records one failure at most. The job keeps its old name: mutes and
+// failure records are keyed by it. [F1224-681]
+func (s *Scheduler) sendDailyReviewReminder() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	failed := false
+	reviews, err := s.learning.CountDueReviews(ctx)
+	if err != nil {
+		slog.Warn("daily review reminder: counting due reviews failed", "err", err)
+		reviews, failed = 0, true
+	}
+	var m today.Morning
+	if s.morning != nil {
+		if m, err = s.morning.Morning(ctx, time.Now()); err != nil {
+			slog.Warn("daily review reminder: reading due tasks and failed jobs failed", "err", err)
+			failed = true
+		}
+	}
+
+	switch msg := morningMessage(m, reviews); {
+	case msg == "":
+		slog.Info("daily review reminder: nothing to say")
+	case s.discord == nil:
+		slog.Info("daily review reminder: discord client not configured, skipping notification",
+			"due_today", len(m.DueToday)+m.MoreDue, "due_reviews", reviews, "failed_jobs", len(m.FailedJobs))
+	default:
+		if err := s.discord.Send(ctx, msg); err != nil {
+			slog.Warn("daily review reminder: sending discord notification failed", "err", err)
+			failed = true
+		}
+	}
+	if failed {
+		s.jobFailed(ctx, dailyReviewReminderJobName)
+	}
+}
 
 // morningJobNames is what the message calls each watched job; an unknown one
 // keeps its own name.

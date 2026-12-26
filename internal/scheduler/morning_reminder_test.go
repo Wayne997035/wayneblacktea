@@ -1,8 +1,11 @@
 package scheduler
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
@@ -71,5 +74,106 @@ func TestMorningMessage_NamesEveryWatchedJob(t *testing.T) {
 		if strings.Contains(got, job) {
 			t.Errorf("%s has no Chinese name: %q", job, got)
 		}
+	}
+}
+
+type fakeMorning struct {
+	m   today.Morning
+	err error
+}
+
+func (f fakeMorning) Morning(context.Context, time.Time) (today.Morning, error) { return f.m, f.err }
+
+// [F1224-681] One message a day at most, none when there is nothing to say, and
+// one failure record however many things went wrong.
+func TestSendDailyReviewReminder_Morning(t *testing.T) {
+	const title = "renew the domain"
+	due := today.Morning{DueToday: []string{title}}
+	const dueText = "今天到期：\n• `" + title + "`"
+	for _, tc := range []struct {
+		name     string
+		store    stubLearningStore
+		morning  fakeMorning
+		sendErr  error
+		sent     []string
+		failures int
+	}{
+		{"content", stubLearningStore{dueCount: 2}, fakeMorning{m: due}, nil,
+			[]string{dueText + "\n有 2 個概念該複習了。"}, 0},
+		{"nothing", stubLearningStore{}, fakeMorning{}, nil, nil, 0},
+		{"count_fails", stubLearningStore{dueCount: 2, dueCountErr: errStoreFailure}, fakeMorning{m: due}, nil,
+			[]string{dueText}, 1},
+		{"morning_partly_fails", stubLearningStore{}, fakeMorning{m: due, err: errStoreFailure}, nil,
+			[]string{dueText}, 1},
+		{"everything_fails", stubLearningStore{dueCountErr: errStoreFailure},
+			fakeMorning{m: due, err: errStoreFailure}, errSecret, []string{dueText}, 1},
+		{"send_fails", stubLearningStore{}, fakeMorning{m: due}, errSecret, []string{dueText}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []string
+			dc := &stubDiscordSender{sendErr: tc.sendErr}
+			dc.onSendFn = func() { sent = append(sent, dc.message) }
+			rec := &fakeRecorder{}
+			s := &Scheduler{learning: &tc.store, discord: dc}
+			s.SetMorningSource(tc.morning)
+			s.SetFailureRecorder(rec)
+
+			s.sendDailyReviewReminder()
+
+			if !slices.Equal(sent, tc.sent) {
+				t.Errorf("sent = %q, want %q", sent, tc.sent)
+			}
+			want := slices.Repeat([]string{"job_failed:daily-review-reminder"}, tc.failures)
+			if !slices.Equal(rec.actions(), want) {
+				t.Errorf("records = %q, want %q", rec.actions(), want)
+			}
+		})
+	}
+	t.Run("no_discord", func(t *testing.T) {
+		buf := captureSlog(t)
+		rec := &fakeRecorder{}
+		s := &Scheduler{learning: &stubLearningStore{dueCount: 2}}
+		s.SetMorningSource(fakeMorning{m: due})
+		s.SetFailureRecorder(rec)
+
+		s.sendDailyReviewReminder()
+
+		if log := buf.String(); strings.Contains(log, title) || !strings.Contains(log, "due_today=1") {
+			t.Errorf("log must carry counts and no title:\n%s", log)
+		}
+		if len(rec.got) != 0 {
+			t.Errorf("records = %q, want none", rec.actions())
+		}
+	})
+}
+
+// [F1224-681] The reminder is one job, at nine in Taipei.
+func TestDailyReviewReminder_RunsAtNine(t *testing.T) {
+	sc, err := New(&stubLearningStore{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sc.Start()
+	defer sc.Stop()
+	loc, err := time.LoadLocation("Asia/Taipei")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	found := 0
+	for _, job := range sc.s.Jobs() {
+		if job.Name() != "daily-review-reminder" {
+			continue
+		}
+		found++
+		next, err := job.NextRun()
+		if err != nil {
+			t.Fatalf("NextRun: %v", err)
+		}
+		if h, m, _ := next.In(loc).Clock(); h != 9 || m != 0 {
+			t.Errorf("next run = %s, want 09:00 in Taipei", next.In(loc))
+		}
+	}
+	if found != 1 {
+		t.Errorf("jobs named daily-review-reminder = %d, want 1", found)
 	}
 }
