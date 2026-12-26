@@ -95,6 +95,30 @@ class TestMaskDsn(unittest.TestCase):
         out = _redact_dsn(f'could not translate host name "{PW}@h" to address', dsn)
         self.assertEqual(out, 'could not translate host name "***@h" to address')
 
+    def test_password_cut_by_psql_is_masked(self):
+        # psql cuts a DSN it cannot read as a URI at "=", at spaces and at the
+        # separators of a URI, and prints a percent-encoded piece decoded.
+        cases = (
+            (f'"postgres://u:{PW}==@h/db?sslmode=require"', f'invalid connection option ""postgres://u:{PW}"'),
+            (f"postgres://u:a@{PW}?x=1@h/db", f'could not translate host name "{PW}" to address'),
+            (f"postgres://u:p%40{PW}@h/db", f'could not translate host name "p@{PW}" to address'),
+            (f"postgres://h/db?password=first&{PW}&sslmode=require", f'missing key/value separator "=" in URI query parameter: "{PW}"'),
+            (f"postgres://h:5432/db?password=a%zz@{PW}", f'invalid percent-encoded token: "a%zz@{PW}"'),
+            (f"host=h password=first {PW} dbname=d", f'missing "=" after "{PW}" in connection info string'),
+            (f"host=h password='first {PW}' dbname=d", f'missing "=" after "{PW}\'" in connection info string'),
+        )
+        for dsn, message in cases:
+            with self.subTest(message=message.replace(PW, "<pw>")):
+                out = mask_dsn(_redact_dsn(message, dsn))
+                self.assertNotIn(PW, out)
+                self.assertIn("***", out)
+
+    def test_ordinary_messages_stay_readable(self):
+        dsn = f"postgres://h:5432/db?sslmode=require&password={PW}@x"
+        for message in ('password authentication failed for user "u"', 'invalid sslmode value: "requires"',
+                        'connection to server at "h", port 5432 failed: Connection refused'):
+            self.assertEqual(mask_dsn(_redact_dsn(message, dsn)), message)
+
     def test_short_password_does_not_garble_the_message(self):
         # a short value would also match ordinary words in the message
         self.assertEqual(_redact_dsn("psql: error", "postgres://u:sql@h/db"), "psql: error")

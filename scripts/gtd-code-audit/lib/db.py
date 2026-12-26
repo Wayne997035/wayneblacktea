@@ -19,6 +19,7 @@ import subprocess
 
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 CSV_COLUMNS = ["id", "status", "kind", "priority", "title", "description",
                "created_at", "updated_at"]
@@ -43,8 +44,15 @@ _DSN_CRED = (
 )
 
 
-# The password as written in a URI DSN: userinfo, or a query parameter.
-_DSN_PASSWORD = re.compile(r"(?is)://[^:/@]*:(.*)@|[?&](?:ssl)?password=([^&]*)")
+# The password as written in the DSN: URI userinfo, a URI query parameter, or
+# libpq keyword/value. An unencoded "&" or space does not end it unless what
+# follows looks like the next option (`name=`).
+_DSN_PASSWORD = re.compile(
+    r"""(?is)://(?![^@]*[?&](?:ssl)?password=)[^:/@]*:(.*)@"""
+    r"""|[?&](?:ssl)?password=([^&]*(?:&(?!\w+=)[^&]*)*)"""
+    r"""|(?:^|[\s'"])(?:ssl)?password\s*=\s*('(?:\\.|[^'\\])*'|\S+(?:\s+(?!\w+\s*=)\S+)*)""")
+# Where psql cuts a DSN it misreads: URI separators, "=" and white space.
+_PSQL_CUT = re.compile(r"[@/:=?&,\s]")
 # Anything shorter would also match ordinary words in the message.
 _MIN_SECRET_LEN = 6
 
@@ -58,18 +66,18 @@ def _redact_dsn(text: str, dsn: str) -> str:
     The password is then replaced on its own: for a bad percent-encoding psql
     prints only `invalid percent-encoded token: "<password>"`, which neither the
     whole-DSN match nor any pattern can recognise. Its pieces are replaced too:
-    after an unencoded "@", "/" or ":" libpq reads the rest as a host, port or
-    database name and prints that piece.
+    after an unencoded separator libpq reads the rest as a host, port, option or
+    database name and prints that piece, percent-decoded for a URI.
     """
     if not dsn:
         return text
     for spelling in (dsn, repr(dsn)[1:-1]):
         text = text.replace(spelling, "<DATABASE_URL redacted>")
-    for userinfo, query in _DSN_PASSWORD.findall(dsn):
-        password = userinfo or query
-        for secret in (password, *re.split(r"[@/:]", password)):
-            if len(secret) >= _MIN_SECRET_LEN:
-                text = text.replace(secret, "***")
+    for written in ("".join(groups) for groups in _DSN_PASSWORD.findall(dsn)):
+        for password in (written, unquote(written)):
+            for secret in (password, *_PSQL_CUT.split(password)):
+                if len(secret.strip("'")) >= _MIN_SECRET_LEN:
+                    text = text.replace(secret.strip("'"), "***")
     return text
 
 
