@@ -327,6 +327,27 @@ A refused message gets one `runtime.result` with `status` `rejected` and `error_
 
 A server without this feature ignores `image_id` and answers from the text alone, so deploy the server before a page that sends it.
 
+A `completed` `runtime.result` of a question with an image, and of its re-answer, has one more key, `perception`:
+
+```json
+{"codes":[{"format":"ean_13","value":"4710088412348"}],"text":["淨重 500 g"],"entities":[{"name":"燕麥片","basis":"label"}],"uncertainty":["有效日期反光,看不清楚"]}
+```
+
+All four keys are always there, as an empty array when there is nothing. Every other result has no `perception` key.
+
+| Key | Who says it | Content |
+|-----|-------------|---------|
+| `codes` | a decoder in the server | at most one QR code and one linear code. `format` is `qr_code`, `ean_13`, `upc_a`, `code_128` or `code_39`; `value` is one line of at most 1,000 characters, a longer one ending in `…` |
+| `text` | the model, copying | words in the image: at most 20 of 200 characters |
+| `entities` | the model, inferring | at most 10, `name` at most 120 characters, `basis` `code` (a code's own content names it), `label` (the name was read on it) or `appearance` (it only looks like it), in that order |
+| `uncertainty` | the model | what it could not make out: at most 5 of 200 characters |
+
+- `text` of the result is still the answer for a person. `perception` is held in memory only: it is not stored or logged and `context.updated` does not carry it, so it is gone after a reload.
+- EAN-8 and UPC-E are not read: they are so short that a decoder reads them out of other codes, and a made-up number is worse than none. Data Matrix, Aztec, ITF, Code 93, Codabar and RSS are not read either.
+- With a Code 39 label and an EAN-13 on the same package only the Code 39 is read.
+- Reading runs at upload time for at most 2 seconds; an upload with no readable code still answers 201.
+- A correct number does not say what the thing is, and Code 39 has no mandatory check digit: compare with the package.
+
 ### Chat: stopping a reply
 
 | Client frame | Payload | Effect |
