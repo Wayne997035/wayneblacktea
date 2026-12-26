@@ -80,8 +80,14 @@ export function GtdPage() {
       </div>
 
       {/* Goals Section */}
+      {/* [F1224-644] The headings are focus targets after a delete (tabIndex -1: not in Tab order) */}
       <section className="mb-8">
-        <h2 className="text-section mb-4" style={{ color: 'var(--color-text-primary)' }}>
+        <h2
+          id="gtd-goals-heading"
+          tabIndex={-1}
+          className="text-section mb-4 outline-none"
+          style={{ color: 'var(--color-text-primary)' }}
+        >
           {t('gtd.goals')}
         </h2>
         {goalsQuery.isLoading ? (
@@ -109,7 +115,12 @@ export function GtdPage() {
 
       {/* Projects Section */}
       <section className="mb-8">
-        <h2 className="text-section mb-4" style={{ color: 'var(--color-text-primary)' }}>
+        <h2
+          id="gtd-projects-heading"
+          tabIndex={-1}
+          className="text-section mb-4 outline-none"
+          style={{ color: 'var(--color-text-primary)' }}
+        >
           {t('gtd.projects')}
         </h2>
         {projectsQuery.isLoading ? (
@@ -128,7 +139,12 @@ export function GtdPage() {
 
       {/* Tasks Section */}
       <section>
-        <h2 className="text-section mb-4" style={{ color: 'var(--color-text-primary)' }}>
+        <h2
+          id="gtd-tasks-heading"
+          tabIndex={-1}
+          className="text-section mb-4 outline-none"
+          style={{ color: 'var(--color-text-primary)' }}
+        >
           {t('gtd.tasks')}
         </h2>
         <TaskList projects={projects} linkedTaskId={linkedTaskId ?? undefined} />

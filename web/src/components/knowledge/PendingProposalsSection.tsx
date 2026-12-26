@@ -9,6 +9,7 @@ import { useToastStore } from '../../stores/toastStore'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { PendingProposalCard } from './PendingProposalCard'
 import { PROPOSAL_TYPE_ORDER, isKnownProposalType, proposalTypeKey } from '../../utils/proposalDisplay'
+import { batchFailureKey } from '../../utils/batchFailure'
 import type { PendingProposal, ProposalType, ProposalStatus } from '../../types/api'
 
 // ----- types -----
@@ -25,6 +26,10 @@ interface OptimisticResolution {
 // ----- helpers -----
 
 const GROUP_ORDER: GroupKey[] = [...PROPOSAL_TYPE_ORDER, 'other']
+
+// [F1224-642] Order the reasons are listed in after a batch.
+const FAILURE_ORDER = ['projectNameTaken', 'goalMissing', 'alreadyResolved', 'other']
+  .map((reason) => `knowledge.proposals.batchFailure.${reason}`)
 
 const VALID_STATUSES = ['pending', 'accepted', 'rejected', 'all'] as const
 type TabStatus = typeof VALID_STATUSES[number]
@@ -274,14 +279,21 @@ export function PendingProposalsSection() {
               : t('knowledge.proposals.batchRejectedToast', { count, defaultValue: `${count} proposals rejected` })
             addToast({ type: action === 'accept' ? 'success' : 'info', message: msg })
           }
+          // [F1224-642] One toast with the total and every reason, then one for skipped rows.
           if (failed.length > 0) {
+            const reasons = failed.map((r) => batchFailureKey(r.error))
+            const lines = FAILURE_ORDER.flatMap((key) => {
+              const count = reasons.filter((reason) => reason === key).length
+              return count > 0 ? [t('knowledge.proposals.batchFailureLine', { reason: t(key), count })] : []
+            })
             addToast({
               type: 'error',
-              message: t('knowledge.proposals.batchFailedToast', {
-                count: failed.length,
-                error: failed[0].error || t('common.error'),
-              }),
+              message: [t('knowledge.proposals.batchFailedToast', { count: failed.length }), ...lines].join(' '),
             })
+          }
+          const skipped = results.filter((r) => r.skipped).length
+          if (skipped > 0) {
+            addToast({ type: 'info', message: t('knowledge.proposals.batchSkippedToast', { count: skipped }) })
           }
         },
         onError: () => {

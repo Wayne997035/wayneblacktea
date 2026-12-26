@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useCreateGoal, useDeleteGoal, useUpdateGoal } from '../../hooks/useGoals'
 import { useToastStore } from '../../stores/toastStore'
 import type { Goal, GoalStatus } from '../../types/api'
+import { focusHeading } from '../../utils/focusHeading'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, inputDateStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
 
@@ -203,7 +204,15 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
       await deleteGoal.mutateAsync(entity.id)
       addToast({ type: 'success', message: t('goals.modal.deletedToast') })
       dialogRef.current?.close()
+      focusHeading('gtd-goals-heading') // [F1224-644]
     } catch (err) {
+      // [F1224-643] 404: it is already gone, so there is nothing to retry.
+      if (err instanceof Error && err.message.startsWith('404')) {
+        addToast({ type: 'info', message: t('common.errors.alreadyGone') })
+        dialogRef.current?.close()
+        focusHeading('gtd-goals-heading')
+        return
+      }
       setGlobalError(mapDeleteError(err))
     }
   }

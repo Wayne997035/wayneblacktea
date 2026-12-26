@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useCreateProject, useDeleteProject, useUpdateProject } from '../../hooks/useProjects'
 import { useToastStore } from '../../stores/toastStore'
 import type { Goal, Project, ProjectStatus } from '../../types/api'
+import { focusHeading } from '../../utils/focusHeading'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
 
@@ -231,8 +232,17 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
       await deleteProject.mutateAsync(entity.id)
       addToast({ type: 'success', message: t('projects.modal.deletedToast') })
       dialogRef.current?.close()
+      focusHeading('gtd-projects-heading') // [F1224-644]
       onDeleted?.()
     } catch (err) {
+      // [F1224-643] 404: it is already gone, so leave as a successful delete would.
+      if (err instanceof Error && err.message.startsWith('404')) {
+        addToast({ type: 'info', message: t('common.errors.alreadyGone') })
+        dialogRef.current?.close()
+        focusHeading('gtd-projects-heading')
+        onDeleted?.()
+        return
+      }
       setGlobalError(mapDeleteError(err))
     }
   }

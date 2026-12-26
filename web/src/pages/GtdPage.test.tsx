@@ -14,19 +14,27 @@
  * rendered "3 / 5" count fails.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { GtdPage } from './GtdPage'
 import type { Goal, Project, Task } from '../types/api'
 
 const useGoalsMock = vi.fn()
+const mutation = () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false })
 vi.mock('../hooks/useGoals', () => ({
   useGoals: () => useGoalsMock(),
+  useCreateGoal: () => mutation(),
+  useUpdateGoal: () => mutation(),
+  useDeleteGoal: () => mutation(),
 }))
 
 const useProjectsMock = vi.fn()
 vi.mock('../hooks/useProjects', () => ({
   useProjects: (status?: string) => useProjectsMock(status),
+  useCreateProject: () => mutation(),
+  useUpdateProject: () => mutation(),
+  useDeleteProject: () => mutation(),
 }))
 
 const useAllTasksMock = vi.fn()
@@ -36,7 +44,7 @@ vi.mock('../hooks/useTasks', () => ({
   useAllTasks: (status?: string) => useAllTasksMock(status),
   useTasksByProject: (projectId: string, status?: string) => useTasksByProjectMock(projectId, status),
   useCompleteTask: (projectId?: string) => useCompleteTaskMock(projectId),
-  useDeleteTask: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteTask: () => mutation(),
 }))
 
 const goal: Goal = {
@@ -138,5 +146,35 @@ describe('GtdPage goal progress rollup', () => {
     // Fix: with status=all, both projects map to g1 -> "3 / 5".
     expect(screen.getByText('3 / 5')).toBeInTheDocument()
     expect(screen.queryByText('1 / 2')).not.toBeInTheDocument()
+  })
+})
+
+// [F1224-644] The deleted item takes its buttons with it; focus goes to the section heading.
+describe('GtdPage focus after a delete', () => {
+  // [F1224-644]
+  it('moves focus to the section after a delete', async () => {
+    // No project_id, so expanding the row does not load decisions.
+    useAllTasksMock.mockReturnValue({
+      data: [makeTask({ id: 't9', title: 'loose task' })],
+      isLoading: false,
+      isError: false,
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    renderPage()
+    const heading = (name: string) => screen.getByRole('heading', { level: 2, name })
+    const [tasks, goals, projects] = [heading('Tasks'), heading('Goals'), heading('Projects')]
+
+    await user.click(screen.getByText('loose task'))
+    await user.click(screen.getByRole('button', { name: 'Delete task' }))
+    await waitFor(() => expect(document.activeElement).toBe(tasks))
+
+    await user.click(screen.getByRole('button', { name: 'Edit goal' }))
+    await user.click(screen.getByRole('button', { name: 'Delete goal' }))
+    await waitFor(() => expect(document.activeElement).toBe(goals))
+
+    await user.click(screen.getAllByRole('button', { name: 'Edit project' })[0])
+    await user.click(screen.getByRole('button', { name: 'Delete project' }))
+    await waitFor(() => expect(document.activeElement).toBe(projects))
   })
 })

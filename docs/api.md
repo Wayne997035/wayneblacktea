@@ -15,50 +15,50 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | Method | Path | Auth | Rate limit | Description |
 |--------|------|------|-----------|-------------|
 | GET | `/health` | No | — | Server liveness: `{"status":"ok"}` |
-| POST | `/api/session` | X-API-Key | — | Issue browser session cookie |
+| POST | `/api/session` | X-API-Key | 10/min | Issue browser session cookie |
 | GET | `/api/context/today` | Yes | — | Goals + projects + weekly progress + handoff |
 | GET | `/api/today` | Yes | — | In progress, waiting on you, done today, and at most one reminder |
 | GET | `/api/attention/mutes` | Yes | — | Reminders currently muted |
 | POST | `/api/attention/mutes` | Yes | 30/s | Dismiss or postpone a reminder, or turn a kind off |
 | DELETE | `/api/attention/mutes/:key` | Yes | 30/s | Lift one mute |
 | GET | `/api/goals` | Yes | — | Active goals ordered by due date |
-| POST | `/api/goals` | Yes | — | Create goal |
+| POST | `/api/goals` | Yes | 30/s | Create goal |
 | DELETE | `/api/goals/:id` | Yes | 30/s | Delete a goal that has no projects |
 | DELETE | `/api/projects/:id` | Yes | 30/s | Delete a project that has no tasks |
 | DELETE | `/api/tasks/:id` | Yes | 30/s | Delete a task |
 | GET | `/api/projects` | Yes | — | Active projects |
-| POST | `/api/projects` | Yes | — | Create project |
+| POST | `/api/projects` | Yes | 30/s | Create project |
 | GET | `/api/projects/:id` | Yes | — | Project + recent decisions |
 | GET | `/api/projects/:id/tasks` | Yes | — | Tasks for a project |
-| POST | `/api/tasks` | Yes | — | Create task |
-| PATCH | `/api/tasks/:id/complete` | Yes | — | Complete task + record artifact |
+| POST | `/api/tasks` | Yes | 30/s | Create task |
+| PATCH | `/api/tasks/:id/complete` | Yes | 30/s | Complete task + record artifact |
 | GET | `/api/decisions` | Yes | — | List decisions (`repo_name`, `project_id`, `limit`, `offset`); returns `{"decisions":[...],"offset":N,"limit":N,"has_more":bool}` |
-| POST | `/api/decisions` | Yes | — | Log a decision |
+| POST | `/api/decisions` | Yes | 30/s | Log a decision |
 | GET | `/api/knowledge` | Yes | — | List knowledge (`limit`, `offset`) |
-| POST | `/api/knowledge` | Yes | — | Save knowledge item |
-| GET | `/api/knowledge/search` | Yes | — | Full-text + vector search (`q`, `limit`) |
-| GET | `/api/proposals` | Yes | — | List proposals, newest first (`status`=`pending` (default), `accepted`, `rejected`, `all`; `type` = `concept`, `goal`, `project`, `task`, `decision`, `knowledge` or `playbook`; omitting `type` returns all types) |
-| GET | `/api/proposals/pending` | Yes | 10/min | Pending proposals |
-| POST | `/api/proposals/:id/confirm` | Yes | 10/min | Accept or reject proposal |
-| GET | `/api/search` | Yes | 20/min | Cross-domain search (`q`) |
+| POST | `/api/knowledge` | Yes | 20/s | Save knowledge item |
+| GET | `/api/knowledge/search` | Yes | 20/s | Full-text + vector search (`q`, `limit`) |
+| GET | `/api/proposals` | Yes | 10/s | List proposals, newest first (`status`=`pending` (default), `accepted`, `rejected`, `all`; `type` = `concept`, `goal`, `project`, `task`, `decision`, `knowledge` or `playbook`; omitting `type` returns all types) |
+| GET | `/api/proposals/pending` | Yes | 10/s | Pending proposals |
+| POST | `/api/proposals/:id/confirm` | Yes | 10/s | Accept or reject proposal |
+| GET | `/api/search` | Yes | 20/s | Cross-domain search (`q`) |
 | GET | `/api/control/persona` | Yes | — | Conversation persona (the defaults when none is stored) |
 | PUT | `/api/control/persona` | Yes | 30/s | Replace the persona |
 | GET | `/api/voice` | Yes | — | Whether voice input is on: `{"enabled":bool}` |
 | POST | `/api/voice/transcriptions` | Yes | 1/s, burst 5 | Turn one recorded clip into text (`lang`=`zh` or `en`) |
-| GET | `/api/dashboard/stats` | Yes | 30/min | Aggregate counts |
-| GET | `/api/dashboard/recent-decisions` | Yes | 30/min | Recent decisions |
+| GET | `/api/dashboard/stats` | Yes | 30/s | Aggregate counts |
+| GET | `/api/dashboard/recent-decisions` | Yes | 30/s | Recent decisions |
 | GET | `/api/learning/reviews` | Yes | — | Concepts due for review |
-| POST | `/api/learning/reviews/:id/submit` | Yes | — | Submit FSRS review rating |
-| POST | `/api/learning/concepts` | Yes | — | Create concept + schedule |
+| POST | `/api/learning/reviews/:id/submit` | Yes | 30/s | Submit FSRS review rating |
+| POST | `/api/learning/concepts` | Yes | 30/s | Create concept + schedule |
 | GET | `/api/learning/suggestions` | Yes | — | Learning suggestions |
-| POST | `/api/learning/from-knowledge` | Yes | — | Create concept from knowledge item |
-| POST | `/api/activity` | Yes | 30/min | Log activity entry |
-| POST | `/api/auto-handoff` | Yes | 5/min | Create session handoff (for a Stop hook you write yourself; the bundled `wbt doctor` hook does not call it) |
+| POST | `/api/learning/from-knowledge` | Yes | 30/s | Create concept from knowledge item |
+| POST | `/api/activity` | Yes | 30/s | Log activity entry |
+| POST | `/api/auto-handoff` | Yes | 5/s | Create session handoff (for a Stop hook you write yourself; the bundled `wbt doctor` hook does not call it) |
 | GET | `/api/workspace/repos` | Yes | — | Tracked repositories |
-| POST | `/api/workspace/repos` | Yes | — | Create/update repository |
+| POST | `/api/workspace/repos` | Yes | 30/s | Create/update repository |
 | GET | `/api/vision` | Yes | — | List vision items (`?status=`, `?initiative=`) |
-| POST | `/api/vision` | Yes | — | Add vision item |
-| PATCH | `/api/vision/:id` | Yes | — | Update vision item |
+| POST | `/api/vision` | Yes | 30/s | Add vision item |
+| PATCH | `/api/vision/:id` | Yes | 30/s | Update vision item |
 | GET | `/api/runtime/actions` | Session cookie | — | Writes proposed in conversation, waiting for or decided by the user |
 | POST | `/api/runtime/actions/:id/approve` | Session cookie | 30/s | Approve one proposed write and run it |
 | POST | `/api/runtime/actions/:id/reject` | Session cookie | 30/s | Reject one proposed write |

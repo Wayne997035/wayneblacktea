@@ -339,7 +339,8 @@
       "invalidInput": "Some fields are invalid.",
       "rateLimited": "Too many requests. Try again in a moment.",
       "unsavedChanges": "Discard your changes?",
-      "deleteFailed": "Could not delete. Try again."
+      "deleteFailed": "Could not delete. Try again.",
+      "alreadyGone": "It no longer exists."
     },
     "today": "Today",
     "tomorrow": "Tomorrow",
@@ -462,7 +463,15 @@
       "collapse": "Collapse proposals section",
       "batchAcceptedToast": "{{count}} proposals accepted",
       "batchRejectedToast": "{{count}} proposals rejected",
-      "batchFailedToast": "{{count}} proposals failed: {{error}}",
+      "batchFailedToast": "{{count}} not processed and still selected.",
+      "batchSkippedToast": "{{count}} already handled elsewhere.",
+      "batchFailureLine": "{{reason}}: {{count}}.",
+      "batchFailure": {
+        "projectNameTaken": "Project name already in use",
+        "goalMissing": "Its goal no longer exists",
+        "alreadyResolved": "Already handled or removed",
+        "other": "Invalid content or a server problem"
+      },
       "batchAcceptTitle": "Accept {{count}} proposals?",
       "batchRejectTitle": "Reject {{count}} proposals?",
       "batchAcceptDesc": "All selected proposals will be accepted and created.",

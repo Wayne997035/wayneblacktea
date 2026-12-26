@@ -14,6 +14,7 @@ import { safeHref } from '../../lib/safeHref'
 import { isPastDue } from '../../utils/dueDate'
 // [F1224-342]
 import { formatDueDate } from '../../utils/dateFormat'
+import { focusHeading } from '../../utils/focusHeading'
 import type { Task, Project, ProjectStatus } from '../../types/api'
 
 interface TaskRowProps {
@@ -128,7 +129,14 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
     try {
       await deleteTask.mutateAsync(task.id)
       addToast({ type: 'success', message: t('gtd.taskDeletedToast') })
+      focusHeading('gtd-tasks-heading') // [F1224-644]
     } catch (err) {
+      // [F1224-643] 404: it is already gone, so there is nothing to retry.
+      if (err instanceof Error && err.message.startsWith('404')) {
+        addToast({ type: 'info', message: t('common.errors.alreadyGone') })
+        focusHeading('gtd-tasks-heading')
+        return
+      }
       const rateLimited = err instanceof Error && err.message.startsWith('429')
       addToast({
         type: 'error',
