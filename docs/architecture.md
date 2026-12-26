@@ -176,7 +176,7 @@ The four weekly model jobs that only create proposals are not scheduler jobs of 
 | `daily-discipline-event-m8-prune` | Daily 03:50 | Deletes `discipline_events_m8` rows older than 90 days |
 | `daily-behavior-rule-prune` | Daily 04:00 | Deletes rejected/deprecated `behavior_rules` rows older than 365 days (active/proposed rows are never auto-pruned) |
 | `cognitive-weekly-goal-review` | Weekly Sunday 04:00 | Creates one pending knowledge proposal per active goal for weekly review |
-| `daily-ai-cost-ledger-prune` | Daily 04:15 | Deletes `ai_cost_ledger` rows older than 30 days (Postgres-only) |
+| `daily-ai-cost-ledger-prune` | Daily 04:15 | Deletes `ai_cost_ledger` rows older than 30 days (on SQLite `daily-ai_cost_ledger_sqlite-prune`, daily 05:40) |
 | `weekly-behavior-governance` | Weekly Wednesday 04:15 | Applies recent outcomes to linked behavior rules (confidence up/down) and auto-deprecates active rules stuck below 0.10 confidence for 30+ days |
 | `weekly-atom-bridge` | Weekly Saturday 04:15 | Promotes consolidated memory atoms (content ≥80 chars, ≥2 tags) into pending knowledge proposals |
 | `daily-work-session-evidence-prune` | Daily 04:20 | Deletes `work_session_evidence` rows older than 90 days |

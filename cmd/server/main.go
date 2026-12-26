@@ -1060,6 +1060,8 @@ func wireHandlers(
 	}
 	if pool := stores.PgxPool(); pool != nil {
 		dashH.SetAICostStore(aicost.NewPgStore(pool, stores.WorkspaceID()))
+	} else if d := stores.SqliteDB(); d != nil { // [F1224-765]
+		dashH.SetAICostStore(wbtsqlite.NewAICostStore(d, stores.WorkspaceID()))
 	}
 	visionH := handler.NewVisionHandler(stores.Vision())
 	authSessH := handler.NewAuthSessionHandler(apiKey, stores.WebSession(), nil)
@@ -1231,9 +1233,9 @@ func registerPresenceSessionPruner(sched *scheduler.Scheduler, sessions presence
 }
 
 // registerApprovalPruners keeps proposals, which carry what the user wrote, for
-// 30 days on both backends. SQLite also gets the token prune and the run prune
-// here; on Postgres those are in pgPrunerSpecs. [F1224-314] [F1224-316]
-// [F1224-569]
+// 30 days on both backends. SQLite also gets the token prune, the run prune
+// and the cost ledger prune here; on Postgres those are in pgPrunerSpecs.
+// [F1224-314] [F1224-316] [F1224-569] [F1224-765]
 func registerApprovalPruners(sched *scheduler.Scheduler, stores storage.ServerStores) error {
 	const retention = 30 * 24 * time.Hour
 	var specs []scheduler.PrunerSpec
@@ -1247,6 +1249,8 @@ func registerApprovalPruners(sched *scheduler.Scheduler, stores storage.ServerSt
 			Name: "action_approval_sqlite", Store: wbtsqlite.NewApprovalStore(d, nil), Retention: retention, Hour: 5, Minute: 20,
 		}, scheduler.PrunerSpec{
 			Name: "runtime_run_sqlite", Store: wbtsqlite.NewRuntimeStore(d), Retention: retention, Hour: 5, Minute: 35,
+		}, scheduler.PrunerSpec{ // [F1224-765]
+			Name: "ai_cost_ledger_sqlite", Store: wbtsqlite.NewAICostStore(d, nil), Retention: retention, Hour: 5, Minute: 40,
 		})
 	}
 	for _, spec := range specs {
@@ -1278,8 +1282,9 @@ func registerSessionRoutes(e *echo.Echo, api *echo.Group, h *handler.AuthSession
 // dereferenced until a scheduled run fires.
 func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
 	return []scheduler.PrunerSpec{
-		// Wire ai_cost_ledger pruner — PG-only, 30-day TTL per §1.3. 04:15 avoids
-		// overlap with the 03:00-04:00 prune cluster.
+		// Wire ai_cost_ledger pruner, 30-day TTL per §1.3 (the SQLite job is in
+		// registerApprovalPruners). 04:15 avoids overlap with the 03:00-04:00
+		// prune cluster.
 		{
 			Name:      "ai_cost_ledger",
 			Store:     scheduler.NewAICostLedgerPrunerAdapter(pool),

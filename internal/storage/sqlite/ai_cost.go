@@ -90,3 +90,51 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	}
 	return nil
 }
+
+// AICostStore reads and prunes the ledger AICostRecorder writes: the twin of
+// aicost.PgStore. [F1224-765]
+type AICostStore struct {
+	db          *DB
+	workspaceID *uuid.UUID
+}
+
+// NewAICostStore returns an AICostStore of one workspace; nil means all.
+func NewAICostStore(d *DB, workspaceID *uuid.UUID) *AICostStore {
+	return &AICostStore{db: d, workspaceID: workspaceID}
+}
+
+// AICostLast30d returns the cost and tokens of each model over the last 30
+// days, the most expensive first, and their total in micro USD.
+func (s *AICostStore) AICostLast30d(ctx context.Context) ([]aicost.CostRow, int64, error) {
+	rows, err := s.db.SqlConn().QueryContext(ctx, `SELECT model, SUM(cost_usd_micro) AS cost, SUM(input_tokens), SUM(output_tokens)
+FROM ai_cost_ledger
+WHERE created_at >= ?1 AND (?2 IS NULL OR workspace_id = ?2)
+GROUP BY model ORDER BY cost DESC`, rtTime(time.Now().AddDate(0, 0, -30)), rtUUIDPtr(s.workspaceID))
+	if err != nil {
+		return nil, 0, errWrap("AICostStore.AICostLast30d", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []aicost.CostRow
+	var total int64
+	for rows.Next() {
+		var row aicost.CostRow
+		var micro int64
+		if err := rows.Scan(&row.Model, &micro, &row.InputTokens, &row.OutputTokens); err != nil {
+			return nil, 0, errWrap("AICostStore.AICostLast30d", err)
+		}
+		row.TotalCostUSD = float64(micro) / 1_000_000
+		out = append(out, row)
+		total += micro
+	}
+	return out, total, errWrap("AICostStore.AICostLast30d", rows.Err())
+}
+
+// PruneOlderThan deletes the rows of every workspace written before cutoff.
+func (s *AICostStore) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
+	res, err := s.db.SqlConn().ExecContext(ctx, `DELETE FROM ai_cost_ledger WHERE created_at < ?`, rtTime(cutoff))
+	if err != nil {
+		return 0, errWrap("AICostStore.PruneOlderThan", err)
+	}
+	n, err := res.RowsAffected()
+	return n, errWrap("AICostStore.PruneOlderThan", err)
+}

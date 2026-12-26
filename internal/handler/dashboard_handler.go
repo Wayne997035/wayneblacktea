@@ -482,8 +482,7 @@ type aiCostResponse struct {
 
 // GetAICost handles GET /api/dashboard/ai-cost.
 // Returns per-model token totals and computed USD costs for the last 30 days.
-// When the PG pool is unavailable (SQLite dev) the aiCost store is nil and
-// the endpoint returns an empty response (graceful degrade).
+// Without a store the endpoint returns an empty response.
 func (h *DashboardHandler) GetAICost(c echo.Context) error {
 	if h.aiCost == nil {
 		return c.JSON(http.StatusOK, aiCostResponse{
