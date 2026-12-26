@@ -99,6 +99,8 @@ beforeEach(() => {
       const path = String(input)
       calls.push(path)
       if (path === '/api/dashboard/ai-cost') return Promise.resolve(ok(AI_COST))
+      // [F1224-616] The operator panel stays loading here: no cards, lists or buttons of its own.
+      if (path === '/api/operators') return new Promise<Response>(() => {})
       return Promise.resolve(respond(path))
     }),
   )
@@ -172,18 +174,21 @@ describe('RunsPage', () => {
       const total = await screen.findByLabelText(i18next.t('dashboard.aiCost.totalCost', { cost: '$1.25' }))
       const scope = screen.getByText(c.costScope, { exact: true })
       const regions = screen.getAllByRole('region')
-      expect(regions).toHaveLength(1)
-      const region = regions[0]
+      // [F1224-616] The operator panel, then the run history.
+      expect(regions).toHaveLength(2)
+      const [operators, region] = regions
+      expect(operators).toHaveAccessibleName(c.lng === 'en' ? 'Operators' : '操作員')
       expect(region).toHaveAccessibleName(c.region)
 
       expect(total.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(scope.nextElementSibling).toBe(region)
+      expect(scope.nextElementSibling).toBe(operators)
+      expect(operators.nextElementSibling).toBe(region)
       expect(region).toContainElement(screen.getByLabelText(c.label))
-      expect(region).toContainElement(screen.getByRole('list'))
+      expect(region).toContainElement(within(region).getByRole('list'))
 
       const toggle = c.lng === 'en' ? 'See what happened' : '看經過'
       const more = c.lng === 'en' ? 'Load more' : '載入更多'
-      expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([toggle, toggle, more])
+      expect(within(region).getAllByRole('button').map((b) => b.textContent)).toEqual([toggle, toggle, more])
     }
   })
 
@@ -249,7 +254,7 @@ describe('RunsPage', () => {
         empty: 'Nothing here yet. Ask something on the chat page and it will show up.', filtered: 'Nothing matches.',
       },
     ]
-    const region = () => within(screen.getByRole('region'))
+    const region = () => within(screen.getByRole('region', { name: /^(執行紀錄|Run history)$/ }))
     for (const c of cases) {
       await reset(c.lng)
       const first = held()

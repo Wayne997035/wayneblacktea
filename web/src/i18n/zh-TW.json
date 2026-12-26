@@ -938,7 +938,9 @@
     "capability": {
       "get_progress": "查目前進度",
       "list_recent_decisions": "查最近的決策",
-      "create_task": "建立任務"
+      "create_task": "建立任務",
+      "propose_knowledge": "提出知識提案",
+      "propose_playbook": "提出做事慣例提案"
     },
     "state": {
       "awaiting": "等你同意",
@@ -961,7 +963,13 @@
       "max_cost_exceeded": "超過花費上限",
       "provider_deadline_exceeded": "模型太久沒有回應",
       "duplicate_call_guard": "模型一直重複同樣的回答",
-      "context_compiler_unavailable": "背景資料整理失敗"
+      "context_compiler_unavailable": "背景資料整理失敗",
+      "daily_budget_exceeded": "操作員今天的花費到上限了",
+      "unusable_reply": "模型的回答格式不對",
+      "read_failed": "讀不到要整理的資料",
+      "write_failed": "提案沒有存成功",
+      "state_unavailable": "讀寫操作員的狀態失敗",
+      "internal_error": "程式發生錯誤"
     },
     "noReason": "沒有留下原因",
     "timeline": {
@@ -981,6 +989,104 @@
     "loadMoreFailed": "載入更多失敗。",
     "loadFailed": "目前讀不到執行紀錄。",
     "refreshFailed": "更新失敗，下面是先前讀到的內容。"
+  },
+  "operators": {
+    "title": "操作員",
+    "hint": "定時替你整理資料的背景工作。它們只會提出提案，要你在提案頁同意才會存下來。",
+    "today": "今天全部操作員花了 {{spent}}，每天的上限是 {{limit}}。",
+    "name": {
+      "activity_review": "每週回顧",
+      "activity_digest": "活動彙整",
+      "knowledge_digest": "知識整併",
+      "playbook_review": "做法歸納"
+    },
+    "about": {
+      "activity_review": "把最近 7 天的活動與決策整理成 0 到 5 則知識提案。",
+      "activity_digest": "把最近 30 天的活動依來源合併成知識提案。",
+      "knowledge_digest": "把標籤重疊的知識合併成一則提案。",
+      "playbook_review": "從最近 30 天的決策歸納出做事慣例的提案。"
+    },
+    "status": {
+      "active": "開啟",
+      "running": "執行中",
+      "paused": "已暫停",
+      "degraded": "連續失敗，已停止排程",
+      "disabled": "已停用",
+      "not_configured": "未設定模型金鑰"
+    },
+    "stopping": "正在停止",
+    "day": {
+      "0": "週日",
+      "1": "週一",
+      "2": "週二",
+      "3": "週三",
+      "4": "週四",
+      "5": "週五",
+      "6": "週六"
+    },
+    "schedule": "每{{day}} {{time}}（台北時間）",
+    "next": "下次：{{time}}",
+    "backoff": "上次失敗，{{time}} 再試一次",
+    "last": "上次：{{detail}}",
+    "never": "還沒跑過",
+    "outcome": {
+      "succeeded": "完成",
+      "nothing_to_do": "資料不夠，沒有問模型",
+      "no_new_input": "沒有新資料，沒有問模型",
+      "failed": "失敗",
+      "cancelled": "已停止",
+      "interrupted": "被中斷，伺服器重新啟動了"
+    },
+    "proposals": "{{count}} 則提案",
+    "noProposals": "沒有提案",
+    "streak": "連續失敗 {{count}} 次",
+    "spentToday": "今天花了 {{cost}}",
+    "pause": "暫停",
+    "resume": "繼續",
+    "enable": "啟用",
+    "run": "跑一次",
+    "dryRun": "試跑",
+    "dryRunNote": "試跑會花少量費用，不會寫入。",
+    "disable": "停用",
+    "confirmDisable": "要停用「{{name}}」嗎？正在跑的那次會立刻停止，之後不會自動執行，也不能手動跑，直到你按「啟用」。",
+    "settings": "看設定",
+    "setting": {
+      "can": "能做的事",
+      "limits": "一次的上限",
+      "limitsText": "問模型 {{calls}} 次、花 {{cost}}、跑 {{minutes}} 分鐘，每次最多給模型 {{chars}} 個字",
+      "version": "版本"
+    },
+    "reason": {
+      "max_turns_exceeded": "問模型的次數到上限，還有資料沒整理完",
+      "max_cost_exceeded": "超過一次執行的花費上限",
+      "max_duration_exceeded": "超過時間上限",
+      "daily_budget_exceeded": "今天的花費到上限了",
+      "model_error": "模型沒有成功回答",
+      "unusable_reply": "模型的回答格式不對",
+      "read_failed": "讀不到要整理的資料",
+      "write_failed": "提案沒有存成功",
+      "state_unavailable": "讀寫操作員的狀態失敗",
+      "internal_error": "程式發生錯誤"
+    },
+    "dry": {
+      "title": "試跑結果：{{time}}，花費 {{cost}}",
+      "note": "這些只是預覽，沒有存下來。",
+      "succeeded": "模型這次沒有提出任何提案。",
+      "nothing_to_do": "資料不夠，現在跑也不會有提案。",
+      "no_new_input": "沒有新資料，現在跑也不會有新的提案。",
+      "failed": "試跑失敗。",
+      "cancelled": "試跑被停止了。",
+      "interrupted": "試跑被中斷，伺服器重新啟動了。"
+    },
+    "error": {
+      "already_running": "它正在跑，等這次結束再按。",
+      "operator_disabled": "它已經停用，先按「啟用」。",
+      "not_configured": "伺服器沒有設定模型金鑰，不能執行。",
+      "daily_budget_exceeded": "今天的花費到上限了，明天再試。",
+      "generic": "沒有成功，請再試一次。"
+    },
+    "loadFailed": "目前讀不到操作員。",
+    "refreshFailed": "更新失敗，下面是先前讀到的狀態。"
   },
   "persona": {
     "title": "助理風格",

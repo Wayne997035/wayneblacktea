@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { AiCostCard } from '../components/dashboard/AiCostCard'
+import { OperatorPanel } from '../components/runs/OperatorPanel'
 import { RunCard } from '../components/runs/RunCard'
 import { RUN_FILTERS } from '../components/runs/runText'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -83,6 +84,8 @@ export function RunsPage() {
       <p className="text-caption min-w-0 break-words" style={{ color: 'var(--color-text-muted)' }}>
         {t('runs.costScope')}
       </p>
+      {/* [F1224-616] Reads and fails on its own; the history below does not wait. */}
+      <OperatorPanel />
       <section aria-labelledby={headingId} className="flex flex-col gap-3 min-w-0">
         <h2 id={headingId} className="text-section min-w-0 break-words">
           {t('nav.runs')}

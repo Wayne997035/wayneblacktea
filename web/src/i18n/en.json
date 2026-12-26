@@ -944,7 +944,9 @@
     "capability": {
       "get_progress": "Check progress",
       "list_recent_decisions": "Look up recent decisions",
-      "create_task": "Create a task"
+      "create_task": "Create a task",
+      "propose_knowledge": "Propose knowledge",
+      "propose_playbook": "Propose a playbook"
     },
     "state": {
       "awaiting": "waiting for you",
@@ -967,7 +969,13 @@
       "max_cost_exceeded": "Cost more than allowed",
       "provider_deadline_exceeded": "The model took too long to respond",
       "duplicate_call_guard": "The model kept repeating the same answer",
-      "context_compiler_unavailable": "The background information could not be prepared"
+      "context_compiler_unavailable": "The background information could not be prepared",
+      "daily_budget_exceeded": "The operators reached today's spending limit",
+      "unusable_reply": "The model's answer was not in the expected format",
+      "read_failed": "The data to work on could not be read",
+      "write_failed": "A proposal could not be saved",
+      "state_unavailable": "The operator's state could not be read or saved",
+      "internal_error": "The program hit an error"
     },
     "noReason": "No reason was recorded",
     "timeline": {
@@ -987,6 +995,105 @@
     "loadMoreFailed": "Could not load more.",
     "loadFailed": "The run history is not available right now.",
     "refreshFailed": "Could not refresh. This is what was read earlier."
+  },
+  "operators": {
+    "title": "Operators",
+    "hint": "Background jobs that tidy up your data on a schedule. They only make proposals; nothing is saved until you accept it on the proposals page.",
+    "today": "All operators spent {{spent}} today. The daily limit is {{limit}}.",
+    "name": {
+      "activity_review": "Weekly review",
+      "activity_digest": "Activity digest",
+      "knowledge_digest": "Knowledge digest",
+      "playbook_review": "Playbook review"
+    },
+    "about": {
+      "activity_review": "Turns the last 7 days of activity and decisions into up to 5 knowledge proposals.",
+      "activity_digest": "Merges the last 30 days of activity into knowledge proposals, one source at a time.",
+      "knowledge_digest": "Merges knowledge items that share tags into one proposal.",
+      "playbook_review": "Drafts playbook proposals from the last 30 days of decisions."
+    },
+    "status": {
+      "active": "On",
+      "running": "Running",
+      "paused": "Paused",
+      "degraded": "Kept failing, schedule stopped",
+      "disabled": "Disabled",
+      "not_configured": "No model key set"
+    },
+    "stopping": "Stopping",
+    "day": {
+      "0": "Sunday",
+      "1": "Monday",
+      "2": "Tuesday",
+      "3": "Wednesday",
+      "4": "Thursday",
+      "5": "Friday",
+      "6": "Saturday"
+    },
+    "schedule": "Every {{day}} at {{time}} (Taipei time)",
+    "next": "Next: {{time}}",
+    "backoff": "The last run failed. Trying again at {{time}}",
+    "last": "Last: {{detail}}",
+    "never": "Has not run yet",
+    "outcome": {
+      "succeeded": "completed",
+      "nothing_to_do": "not enough data, the model was not asked",
+      "no_new_input": "nothing new, the model was not asked",
+      "failed": "failed",
+      "cancelled": "stopped",
+      "interrupted": "interrupted by a server restart"
+    },
+    "proposals": "{{count}} proposals",
+    "proposals_one": "{{count}} proposal",
+    "noProposals": "no proposals",
+    "streak": "Failures in a row: {{count}}",
+    "spentToday": "Spent today: {{cost}}",
+    "pause": "Pause",
+    "resume": "Resume",
+    "enable": "Enable",
+    "run": "Run once",
+    "dryRun": "Dry run",
+    "dryRunNote": "A dry run costs a little and saves nothing.",
+    "disable": "Disable",
+    "confirmDisable": "Disable \"{{name}}\"? A run in progress stops at once. It will not run on schedule or by hand until you press Enable.",
+    "settings": "Settings",
+    "setting": {
+      "can": "Can do",
+      "limits": "Limits per run",
+      "limitsText": "{{calls}} model calls, {{cost}}, {{minutes}} minutes, and {{chars}} characters sent per call",
+      "version": "Version"
+    },
+    "reason": {
+      "max_turns_exceeded": "Reached the limit of model calls with data left to process",
+      "max_cost_exceeded": "Cost more than one run is allowed to",
+      "max_duration_exceeded": "Took longer than allowed",
+      "daily_budget_exceeded": "Reached today's spending limit",
+      "model_error": "The model did not answer",
+      "unusable_reply": "The model's answer was not in the expected format",
+      "read_failed": "The data to work on could not be read",
+      "write_failed": "A proposal could not be saved",
+      "state_unavailable": "The operator's state could not be read or saved",
+      "internal_error": "The program hit an error"
+    },
+    "dry": {
+      "title": "Dry run: {{time}}, cost {{cost}}",
+      "note": "This is only a preview. Nothing was saved.",
+      "succeeded": "The model made no proposals this time.",
+      "nothing_to_do": "Not enough data. A run now would propose nothing.",
+      "no_new_input": "Nothing new. A run now would add no proposals.",
+      "failed": "The dry run failed.",
+      "cancelled": "The dry run was stopped.",
+      "interrupted": "The dry run was interrupted by a server restart."
+    },
+    "error": {
+      "already_running": "It is already running. Wait for this run to finish.",
+      "operator_disabled": "It is disabled. Press Enable first.",
+      "not_configured": "The server has no model key, so it cannot run.",
+      "daily_budget_exceeded": "Today's spending limit is reached. Try again tomorrow.",
+      "generic": "That did not work. Please try again."
+    },
+    "loadFailed": "The operators are not available right now.",
+    "refreshFailed": "Could not refresh. This is the state read earlier."
   },
   "persona": {
     "title": "Assistant style",
