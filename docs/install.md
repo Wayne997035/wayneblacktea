@@ -157,6 +157,7 @@ claude mcp get wayneblacktea    # should show ✔ Connected
 **Which key powers what**:
 
 - `CLAUDE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` — the provider chain behind the classifier, the decision drafter and the concept reviewer. `AI_FALLBACK_PROVIDERS` (for example `openrouter,groq`) sets the order; a provider without a key is skipped. Details: `docs/openrouter-fallback.md`.
+- Web chat only ever uses `CLAUDE_API_KEY` (first) and `GROQ_API_KEY` (backup); if both fail, the reply fails. `AI_FALLBACK_PROVIDERS` and `AI_PROVIDER` can narrow those two but never add another provider: with neither key, or a list that names neither, chat is off, and a list without `claude` (for example `openrouter,groq`) means chat does not use Claude.
 - `CLAUDE_API_KEY` also powers the weekly reflection and the summarizer, which are Claude-only for now.
 - `GEMINI_API_KEY` — knowledge embeddings (semantic vector search over knowledge).
 
