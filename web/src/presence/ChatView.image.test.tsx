@@ -216,6 +216,52 @@ describe('ChatView images', () => {
     expect(uploads()).toHaveLength(0)
   })
 
+  // [F1224-543]
+  it('replaces and removes', async () => {
+    const view = await setup()
+    const first = held()
+    upload = (n) => (n === 1 ? first.promise : Promise.resolve({ image_id: `img-${n}` }))
+    await drop([png('first.png')])
+    const signal = uploads()[0][1]?.signal as AbortSignal
+    expect(signal.aborted).toBe(false)
+
+    await drop([png('second.png')])
+    expect(signal.aborted).toBe(true)
+    const preview = thumbnail().getAttribute('src')
+    // the first answer comes late and is not used
+    first.resolve({ image_id: 'img-late' })
+    await tick()
+    expect(thumbnail()).toHaveAttribute('src', preview)
+    type('哪一張?')
+    await enter()
+    expect(sent()[0]).toEqual({ type: 'user.text', payload: { text: '哪一張?', image_id: 'img-2' } })
+    await reply()
+
+    await drop([png()])
+    fireEvent.click(screen.getByRole('button', { name: en.image.remove }))
+    expect(queryThumbnail()).toBeNull()
+    expect(screen.queryByRole('button', { name: en.image.remove })).toBeNull()
+    expect(attachButton()).toHaveFocus()
+    type('沒有圖')
+    await enter()
+    expect(sent()[1]).toEqual({ type: 'user.text', payload: { text: '沒有圖' } })
+    await reply()
+
+    // the same file twice: the field must have been emptied in between
+    vi.mocked(apiFetch).mockClear()
+    const again = png('again.png')
+    await pick(again)
+    await pick(again)
+    expect(uploads()).toHaveLength(2)
+
+    // leaving the page stops the upload
+    upload = () => held().promise
+    await drop([png()])
+    const last = uploads().at(-1)?.[1]?.signal as AbortSignal
+    view.unmount()
+    expect(last.aborted).toBe(true)
+  })
+
   // [F1224-544]
   it('sends the image with the question', async () => {
     await setup()

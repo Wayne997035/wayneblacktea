@@ -33,20 +33,30 @@ export function useImageAttachment() {
     setSlotState(next)
   }, [])
 
+  // [F1224-543] the upload in flight; aborted by the next image, removal and leaving
+  const inFlight = useRef<AbortController | null>(null)
+  useEffect(() => () => inFlight.current?.abort(), [])
+
   // [F1224-541] shrunk and uploaded at once, so that sending does not wait for it
   const attach = useCallback((files: ArrayLike<File>) => {
     if (files.length === 0) return
     const file = files[0]
+    inFlight.current?.abort()
+    const { signal } = (inFlight.current = new AbortController())
     setSlot({ status: 'preparing' })
     setOnlyOne(files.length > 1)
     void (async () => {
       const { blob, preview } = await prepareImage(file)
-      const id = await uploadImage(blob, new AbortController().signal)
+      if (signal.aborted) return
+      const id = await uploadImage(blob, signal)
+      // [F1224-543] a late answer for an image no longer wanted
+      if (signal.aborted) return
       setSlot({ status: 'ready', image: { id, preview } })
     })()
   }, [setSlot])
 
   const remove = useCallback(() => {
+    inFlight.current?.abort()
     setSlot({ status: 'none' })
     setOnlyOne(false)
   }, [setSlot])

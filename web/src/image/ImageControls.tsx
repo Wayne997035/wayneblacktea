@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { ImagePlus } from 'lucide-react'
+import { ImagePlus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ImageAttachmentState } from './useImageAttachment'
 
@@ -14,11 +14,13 @@ interface ImageRowProps {
 export function ImageRow({ images, disabled }: ImageRowProps) {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   if (!images.available) return null
   return (
     <div className="flex flex-wrap items-center gap-2">
       {/* [F1224-541] */}
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => inputRef.current?.click()}
         disabled={disabled}
@@ -42,8 +44,24 @@ export function ImageRow({ images, disabled }: ImageRowProps) {
           images.attach(files)
         }}
       />
+      {/* [F1224-543] */}
       {images.image !== null && (
-        <img src={images.image.preview} alt={t('image.previewAlt')} className="max-h-24 max-w-full rounded-md" />
+        <>
+          <img src={images.image.preview} alt={t('image.previewAlt')} className="max-h-24 max-w-full rounded-md" />
+          <button
+            type="button"
+            onClick={() => {
+              images.remove()
+              // this button goes away with the image
+              buttonRef.current?.focus()
+            }}
+            aria-label={t('image.remove')}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md"
+            style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
+          >
+            <X aria-hidden="true" size={20} />
+          </button>
+        </>
       )}
       {images.onlyOne && (
         <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
