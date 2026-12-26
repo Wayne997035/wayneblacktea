@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
@@ -47,10 +49,34 @@ func newRunnerStarter(r *wbtruntime.Runner) presence.RunStarter {
 	return runnerStarter{run: r}
 }
 
+var _ presence.ImageStarter = runnerStarter{}
+
+// seesImages reports whether a message with a picture can be answered: there is
+// a Runner and at least one of its candidates reads pictures. [F1224-530]
+func seesImages(runner *wbtruntime.Runner, cands []llm.GenerateClient) bool {
+	return runner != nil && slices.ContainsFunc(cands, func(c llm.GenerateClient) bool {
+		return c.Capabilities().ImageInput
+	})
+}
+
 // Run starts one conversation turn. Budget: MaxTurns 4, MaxDuration 60s unless
 // s says otherwise, MaxCostMicroUSD 0 (spec sprint-talk-c line 62). [F1209-32]
 func (s runnerStarter) Run(
 	ctx context.Context, sessionID uuid.UUID, text string, history []wbtruntime.ChatMessage,
+) (wbtruntime.Run, error) {
+	return s.start(ctx, sessionID, text, history, nil)
+}
+
+// RunWithImage is Run with the picture attached to the message. [F1224-533]
+func (s runnerStarter) RunWithImage(
+	ctx context.Context, sessionID uuid.UUID, text string, history []wbtruntime.ChatMessage, img llm.Image,
+) (wbtruntime.Run, error) {
+	return s.start(ctx, sessionID, text, history, &img)
+}
+
+// start builds the RunParams both entry points share.
+func (s runnerStarter) start(
+	ctx context.Context, sessionID uuid.UUID, text string, history []wbtruntime.ChatMessage, img *llm.Image,
 ) (wbtruntime.Run, error) {
 	maxDuration := s.maxDuration
 	if maxDuration <= 0 {
@@ -63,6 +89,7 @@ func (s runnerStarter) Run(
 		PresenceSessionID: &sessionID,
 		Objective:         text,
 		History:           history,
+		Image:             img,
 	})
 	if err != nil {
 		return run, fmt.Errorf("presence: runner: %w", err)
