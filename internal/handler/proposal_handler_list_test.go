@@ -99,7 +99,7 @@ func TestListProposals_PlaybookFilter(t *testing.T) {
 	e := newEcho()
 	e.GET("/api/proposals", handler.NewProposalHandler(store).ListProposals)
 	rec := performRequest(e, http.MethodGet, "/api/proposals?type=bogus", "")
-	const want = "type must be concept, goal, project, task, decision, knowledge, or playbook"
+	const want = "type must be concept, goal, project, task, decision, knowledge, playbook, or concept_status"
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
 		t.Errorf("bogus type: %d %s", rec.Code, rec.Body.String())
 	}

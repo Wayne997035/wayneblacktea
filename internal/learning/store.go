@@ -16,6 +16,10 @@ import (
 // ErrNotFound is returned when a requested entity does not exist.
 var ErrNotFound = errors.New("learning: not found")
 
+// ErrStatusChanged is returned when a concept already has a status other than
+// active and other than the one being applied. [F1224-695]
+var ErrStatusChanged = errors.New("learning: concept status changed")
+
 // Store handles all database operations for the Learning bounded context.
 type Store struct {
 	q           *db.Queries
@@ -205,6 +209,36 @@ func (s *Store) UpdateConceptStatus(ctx context.Context, id uuid.UUID, status st
 		return fmt.Errorf("updating concept %s status to %q: %w", id, status, err)
 	}
 	return nil
+}
+
+// ApplySuggestedStatus moves an active concept to status, for an accepted
+// concept_status proposal, and returns the row as it is afterwards. A concept
+// that already has that status is returned unchanged; any other status is
+// ErrStatusChanged; no row in this workspace is ErrNotFound. It uses s.q only,
+// so it runs inside the transaction of a WithTx store. [F1224-695]
+func (s *Store) ApplySuggestedStatus(ctx context.Context, id uuid.UUID, status string) (*db.Concept, error) {
+	updated, err := s.q.SetActiveConceptStatus(ctx, db.SetActiveConceptStatusParams{
+		ID:          id,
+		Status:      status,
+		WorkspaceID: s.workspaceID,
+	})
+	if err == nil {
+		return &updated, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("applying status to concept %s: %w", id, err)
+	}
+	current, err := s.q.GetConcept(ctx, db.GetConceptParams{ID: id, WorkspaceID: s.workspaceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading concept %s: %w", id, err)
+	}
+	if current.Status != status {
+		return nil, ErrStatusChanged
+	}
+	return &current, nil
 }
 
 // ReviewHistory returns all concepts joined with their review schedule,

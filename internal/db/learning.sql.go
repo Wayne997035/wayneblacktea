@@ -80,6 +80,38 @@ func (q *Queries) CreateReviewSchedule(ctx context.Context, arg CreateReviewSche
 	return i, err
 }
 
+const getConcept = `-- name: GetConcept :one
+SELECT id, title, content, tags, created_at, updated_at, workspace_id, status, importance, recall_count, last_recalled_at, base_lambda, archived_at FROM concepts
+WHERE id = $1
+  AND ($2::uuid IS NULL OR workspace_id = $2)
+`
+
+type GetConceptParams struct {
+	ID          uuid.UUID   `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) GetConcept(ctx context.Context, arg GetConceptParams) (Concept, error) {
+	row := q.db.QueryRow(ctx, getConcept, arg.ID, arg.WorkspaceID)
+	var i Concept
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Content,
+		&i.Tags,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WorkspaceID,
+		&i.Status,
+		&i.Importance,
+		&i.RecallCount,
+		&i.LastRecalledAt,
+		&i.BaseLambda,
+		&i.ArchivedAt,
+	)
+	return i, err
+}
+
 const listConcepts = `-- name: ListConcepts :many
 SELECT id, title, content, tags, created_at, updated_at, workspace_id, status, importance, recall_count, last_recalled_at, base_lambda, archived_at FROM concepts
 WHERE ($1::uuid IS NULL OR workspace_id = $1)
@@ -281,6 +313,44 @@ func (q *Queries) ReviewedSince(ctx context.Context, arg ReviewedSinceParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const setActiveConceptStatus = `-- name: SetActiveConceptStatus :one
+UPDATE concepts
+SET status = $1, updated_at = NOW()
+WHERE id = $2
+  AND status = 'active'
+  AND ($3::uuid IS NULL OR workspace_id = $3)
+RETURNING id, title, content, tags, created_at, updated_at, workspace_id, status, importance, recall_count, last_recalled_at, base_lambda, archived_at
+`
+
+type SetActiveConceptStatusParams struct {
+	Status      string      `json:"status"`
+	ID          uuid.UUID   `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// [F1224-695] Applies an accepted concept_status proposal. Only an active
+// concept of the caller's workspace changes.
+func (q *Queries) SetActiveConceptStatus(ctx context.Context, arg SetActiveConceptStatusParams) (Concept, error) {
+	row := q.db.QueryRow(ctx, setActiveConceptStatus, arg.Status, arg.ID, arg.WorkspaceID)
+	var i Concept
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Content,
+		&i.Tags,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WorkspaceID,
+		&i.Status,
+		&i.Importance,
+		&i.RecallCount,
+		&i.LastRecalledAt,
+		&i.BaseLambda,
+		&i.ArchivedAt,
+	)
+	return i, err
 }
 
 const updateConceptStatus = `-- name: UpdateConceptStatus :one

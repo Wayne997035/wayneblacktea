@@ -42,6 +42,21 @@ SET status = sqlc.arg('status'), updated_at = NOW()
 WHERE id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetActiveConceptStatus :one
+-- [F1224-695] Applies an accepted concept_status proposal. Only an active
+-- concept of the caller's workspace changes.
+UPDATE concepts
+SET status = sqlc.arg('status'), updated_at = NOW()
+WHERE id = sqlc.arg('id')
+  AND status = 'active'
+  AND (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'))
+RETURNING *;
+
+-- name: GetConcept :one
+SELECT * FROM concepts
+WHERE id = sqlc.arg('id')
+  AND (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'));
+
 -- name: ListConcepts :many
 SELECT * FROM concepts
 WHERE (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'))

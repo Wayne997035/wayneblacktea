@@ -286,6 +286,38 @@ func (s *LearningStore) UpdateConceptStatus(ctx context.Context, id uuid.UUID, s
 	return nil
 }
 
+// ApplySuggestedStatusTx moves an active concept to status inside tx, for an
+// accepted concept_status proposal, and returns the row as it is afterwards.
+// Same outcomes as learning.Store.ApplySuggestedStatus. The changed row comes
+// back from the UPDATE itself, so no later read can hide a missing condition.
+// Every statement goes through tx: the pool has one connection and tx holds it.
+// [F1224-695]
+func (s *LearningStore) ApplySuggestedStatusTx(
+	ctx context.Context, tx *sql.Tx, id uuid.UUID, status string,
+) (*db.Concept, error) {
+	const q = `UPDATE concepts
+		SET status = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE id = ?1
+		  AND status = 'active'
+		  AND (?3 IS NULL OR workspace_id = ?3)
+		RETURNING ` + conceptsSelectCols
+	updated, err := scanConcept(tx.QueryRowContext(ctx, q, id.String(), status, s.db.workspaceArg()).Scan)
+	if err == nil {
+		return &updated, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, errWrap("ApplySuggestedStatusTx", err)
+	}
+	current, err := s.conceptByIDTx(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if current.Status != status {
+		return nil, learning.ErrStatusChanged
+	}
+	return current, nil
+}
+
 // ReviewHistory returns all non-archived concepts joined with their review
 // schedule, sorted by last_review_at DESC NULLS LAST.
 // interval_days is approximated as stability * 9 (same FSRS formula as the

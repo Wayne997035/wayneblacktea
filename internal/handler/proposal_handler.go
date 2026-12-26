@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
@@ -78,8 +79,9 @@ type ProposalHandler struct {
 	// accept falls back to the legacy "Resolve only" branch (matches
 	// pre-A1-http behaviour, and keeps callers that don't wire
 	// WithGoalProjectAccept — e.g. existing unit tests — working unchanged).
-	// TypeDecision, TypeConcept and TypeTask do NOT fall back: they fail closed
-	// (500 / per-row "internal error", no resolve). Wire via WithGoalProjectAccept.
+	// TypeDecision, TypeConcept, TypeConceptStatus and TypeTask do NOT fall
+	// back: they fail closed (500 / per-row "internal error", no resolve). Wire
+	// via WithGoalProjectAccept.
 	goalProjectAdapter goalProjectAcceptAdapterFactory
 	// playbooks is where accepting a TypePlaybook proposal creates its row.
 	// nil fails that accept closed. Wire via WithPlaybookStore.
@@ -199,12 +201,14 @@ var allowedProposalTypes = map[string]bool{
 	"decision":  true,
 	"knowledge": true,
 	"playbook":  true, // [F1224-247]
+
+	"concept_status": true, // [F1224-696]
 }
 
 // listedProposalTypes is the order ListProposals reads the types in when ?type
 // is omitted. A slice, not a range over allowedProposalTypes, so the sequence
 // of store calls is fixed.
-var listedProposalTypes = []string{"concept", "goal", "project", "task", "decision", "knowledge", "playbook"}
+var listedProposalTypes = []string{"concept", "goal", "project", "task", "decision", "knowledge", "playbook", "concept_status"}
 
 // listProposalRows returns the rows of proposalType, or of every type when it
 // is empty. [F1224-150] Any one type failing fails the whole read, so a caller
@@ -249,7 +253,8 @@ func (h *ProposalHandler) ListProposals(c echo.Context) error {
 
 	proposalType := c.QueryParam("type")
 	if proposalType != "" && !allowedProposalTypes[proposalType] {
-		return c.JSON(http.StatusBadRequest, errResp("type must be concept, goal, project, task, decision, knowledge, or playbook"))
+		return c.JSON(http.StatusBadRequest,
+			errResp("type must be concept, goal, project, task, decision, knowledge, playbook, or concept_status"))
 	}
 
 	rows, err := h.listProposalRows(c.Request().Context(), proposalType)
@@ -341,7 +346,10 @@ func (h *ProposalHandler) handleAccept(c echo.Context, ctx context.Context, id u
 	}
 
 	switch proposal.Type(prop.Type) {
-	case proposal.TypeGoal, proposal.TypeProject, proposal.TypeKnowledge, proposal.TypeDecision, proposal.TypeConcept, proposal.TypeTask:
+	case proposal.TypeGoal, proposal.TypeProject, proposal.TypeKnowledge, proposal.TypeDecision,
+		proposal.TypeConcept, proposal.TypeConceptStatus, proposal.TypeTask:
+		// TypeConceptStatus changes an existing concept's status and resolves
+		// the proposal in one transaction. [F1224-696]
 		// TypeTask routes through the same atomic proposal.AcceptOrchestration
 		// seam: the tasks row and the proposal resolve commit together, so a
 		// lost race between two accepts rolls the task insert back (the former
@@ -439,6 +447,10 @@ func (h *ProposalHandler) acceptGoalOrProject(c echo.Context, ctx context.Contex
 			c.Logger().Errorf("ConfirmProposal accept %s: concept accept adapter not wired", id)
 			return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
 		}
+		if proposal.Type(prop.Type) == proposal.TypeConceptStatus { // [F1224-696] accepted must mean the status changed
+			c.Logger().Errorf("ConfirmProposal accept %s: concept_status accept adapter not wired", id)
+			return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
+		}
 		if proposal.Type(prop.Type) == proposal.TypeTask { // [F205-12] fail closed: no resolve-only fallback for tasks
 			c.Logger().Errorf("ConfirmProposal accept %s: task accept adapter not wired", id)
 			return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
@@ -474,11 +486,8 @@ func (h *ProposalHandler) acceptGoalOrProject(c echo.Context, ctx context.Contex
 		if errors.Is(err, proposal.ErrNotFound) || errors.Is(err, proposal.ErrAlreadyResolved) {
 			return c.JSON(http.StatusConflict, errResp("proposal already resolved"))
 		}
-		if errors.Is(err, gtd.ErrConflict) {
-			return c.JSON(http.StatusConflict, errResp("project name already exists"))
-		}
-		if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156] the proposal stays pending
-			return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
+		if code, text, ok := seamRefusal(err); ok {
+			return c.JSON(code, errResp(text))
 		}
 		c.Logger().Errorf("ConfirmProposal accept %s: %v", id, err)
 		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
@@ -490,6 +499,24 @@ func (h *ProposalHandler) acceptGoalOrProject(c echo.Context, ctx context.Contex
 		c.Logger().Errorf("ConfirmProposal accept %s: task adapter returned %T carrying no *db.Task", id, created)
 	}
 	return c.JSON(http.StatusOK, resp)
+}
+
+// seamRefusal maps an accept failure the caller can act on to its status code
+// and fixed text, for the single and the batch route alike. The proposal stays
+// pending in every one of these cases. ok is false for anything else.
+// [F1224-156] [F1224-696]
+func seamRefusal(err error) (code int, text string, ok bool) {
+	switch {
+	case errors.Is(err, gtd.ErrConflict):
+		return http.StatusConflict, "project name already exists", true
+	case errors.Is(err, gtd.ErrGoalNotFound):
+		return http.StatusBadRequest, errGoalNotFoundText, true
+	case errors.Is(err, learning.ErrNotFound):
+		return http.StatusConflict, "concept no longer exists", true
+	case errors.Is(err, learning.ErrStatusChanged):
+		return http.StatusConflict, "concept status already changed", true
+	}
+	return 0, "", false
 }
 
 // acceptPayloadGate is the pre-transaction payload gate of the seam accept
@@ -582,9 +609,9 @@ func seamAcceptResponse(t proposal.Type, resolved *db.PendingProposal, created a
 		if ok { // [F205-01] surface the created decision in the response
 			resp.Decision = dec
 		}
-	case proposal.TypeConcept:
+	case proposal.TypeConcept, proposal.TypeConceptStatus:
 		concept, ok := created.(*db.Concept)
-		if ok { // [F205-05] surface the created concept in the response
+		if ok { // [F205-05] [F1224-696] surface the created / changed concept
 			resp.Concept = concept
 		}
 	case proposal.TypeTask:
@@ -643,6 +670,10 @@ func validateGoalProjectPayload(t proposal.Type, payload []byte) string {
 		// (max 50)", ...) stay exactly what clients already see.
 		if _, errMsg := decodeConceptCandidatePayload(payload); errMsg != "" {
 			return errMsg
+		}
+	case proposal.TypeConceptStatus:
+		if _, _, err := proposal.DecodeConceptStatusPayload(payload); err != nil { // [F1224-696]
+			return publicDecodeErr(err)
 		}
 	default:
 		// Not reachable with a gated type: handleAccept's switch routes
@@ -804,22 +835,16 @@ func (h *ProposalHandler) batchProposalMeta(c echo.Context, ctx context.Context,
 // readable on its own (gocyclo).
 func (h *ProposalHandler) batchProposalMetaForType(prop *db.PendingProposal) proposalBatchMeta {
 	switch proposal.Type(prop.Type) {
-	case proposal.TypeGoal, proposal.TypeProject, proposal.TypeKnowledge, proposal.TypeDecision, proposal.TypeConcept, proposal.TypeTask:
+	case proposal.TypeGoal, proposal.TypeProject, proposal.TypeKnowledge, proposal.TypeDecision,
+		proposal.TypeConcept, proposal.TypeConceptStatus, proposal.TypeTask:
 		if h.goalProjectAdapter == nil {
-			if proposal.Type(prop.Type) == proposal.TypeDecision {
-				// [F205-03] No resolve-only fallback for TypeDecision: it would
-				// flip the proposal to accepted with no decisions row. Fail
-				// closed in batchResolveOne instead (notWired).
-				return proposalBatchMeta{notWired: true}
-			}
-			if proposal.Type(prop.Type) == proposal.TypeConcept {
-				// Same reasoning for TypeConcept: a resolve-only fallback would
-				// accept the proposal with no concepts row behind it.
-				return proposalBatchMeta{notWired: true}
-			}
-			if proposal.Type(prop.Type) == proposal.TypeTask { // [F205-13] fail closed: no resolve-only fallback for tasks
-				// Same reasoning for TypeTask: a resolve-only fallback would
-				// accept the proposal with no tasks row behind it.
+			// [F205-03] [F205-13] [F1224-696] No resolve-only fallback for these:
+			// it would flip the proposal to accepted with no decisions /
+			// concepts / tasks row behind it, or with the concept's status
+			// unchanged. Fail closed in batchResolveOne instead (notWired).
+			if slices.Contains([]proposal.Type{
+				proposal.TypeDecision, proposal.TypeConcept, proposal.TypeConceptStatus, proposal.TypeTask,
+			}, proposal.Type(prop.Type)) {
 				return proposalBatchMeta{notWired: true}
 			}
 			// Legacy fallback: resolve-only, matches pre-A1-http behaviour and
@@ -946,12 +971,8 @@ func (h *ProposalHandler) batchResolveOne(
 				entry.Error = errBatchRowResolved
 				return entry
 			}
-			if errors.Is(err, gtd.ErrConflict) {
-				entry.Error = "project name already exists"
-				return entry
-			}
-			if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
-				entry.Error = errGoalNotFoundText
+			if _, text, ok := seamRefusal(err); ok {
+				entry.Error = text
 				return entry
 			}
 			c.Logger().Errorf("ConfirmBatch accept via seam %s: %v", id, err)

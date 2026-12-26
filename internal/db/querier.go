@@ -83,6 +83,7 @@ type Querier interface {
 	// [F1224-47]
 	GetActionApproval(ctx context.Context, id uuid.UUID) (ActionApproval, error)
 	GetAllPendingTasks(ctx context.Context, workspaceID pgtype.UUID) ([]Task, error)
+	GetConcept(ctx context.Context, arg GetConceptParams) (Concept, error)
 	GetPendingProposal(ctx context.Context, arg GetPendingProposalParams) (PendingProposal, error)
 	GetProjectByID(ctx context.Context, arg GetProjectByIDParams) (Project, error)
 	GetProjectByName(ctx context.Context, arg GetProjectByNameParams) (Project, error)
@@ -157,6 +158,9 @@ type Querier interface {
 	ResolveHandoff(ctx context.Context, arg ResolveHandoffParams) (int64, error)
 	ResolvePendingProposal(ctx context.Context, arg ResolvePendingProposalParams) (PendingProposal, error)
 	ReviewedSince(ctx context.Context, arg ReviewedSinceParams) ([]ReviewedSinceRow, error)
+	// [F1224-695] Applies an accepted concept_status proposal. Only an active
+	// concept of the caller's workspace changes.
+	SetActiveConceptStatus(ctx context.Context, arg SetActiveConceptStatusParams) (Concept, error)
 	UpdateConceptStatus(ctx context.Context, arg UpdateConceptStatusParams) (Concept, error)
 	UpdateGoal(ctx context.Context, arg UpdateGoalParams) (Goal, error)
 	UpdateKnowledgeEmbedding(ctx context.Context, arg UpdateKnowledgeEmbeddingParams) error
