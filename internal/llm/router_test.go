@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -444,5 +445,19 @@ func TestRouter_CostBudget_GroqDefaultModelEligible(t *testing.T) {
 	}
 	if got.Name() != provGroq {
 		t.Errorf("Select = %q, want %q", got.Name(), provGroq)
+	}
+}
+
+// [F1224-653] Two candidates with one name cannot be told apart by health,
+// exclude or priority, so the router is not built.
+func TestNewRouter_RejectsDuplicateProviderNames(t *testing.T) {
+	r, err := NewRouter(RouterConfig{Healthy: allHealthy, Candidates: []GenerateClient{
+		fc(claudeProviderName, true, 1000), fc(provGroq, true, 1000), fc(claudeProviderName, true, 1000),
+	}})
+	if err == nil || r != nil {
+		t.Fatalf("want error and nil router, got %v %v", r, err)
+	}
+	if !strings.Contains(err.Error(), claudeProviderName) || strings.Contains(err.Error(), provGroq) {
+		t.Errorf("error %q must name the duplicate only", err)
 	}
 }

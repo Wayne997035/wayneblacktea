@@ -2,6 +2,7 @@ package llm
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -38,6 +39,8 @@ const (
 //
 // A candidate absent from a class's list sorts after the listed ones, in
 // Candidates slice order. An empty or unknown TaskClass uses Candidates order.
+// This table only orders candidates; who can be one is decided by
+// runtimeProviders. [F1224-650]
 var taskClassPriority = map[TaskClass][]string{
 	"chat":           {"groq", "claude", "openrouter", "openai-compatible"},
 	"classify":       {"groq", "openrouter", "openai-compatible", "claude"},
@@ -98,10 +101,17 @@ func NewRouter(cfg RouterConfig) (*Router, error) {
 	if len(cfg.Candidates) == 0 {
 		return nil, errors.New("llm router: at least one candidate is required")
 	}
+	seen := make(map[string]struct{}, len(cfg.Candidates))
 	for _, c := range cfg.Candidates {
 		if c == nil {
 			return nil, errors.New("llm router: nil candidate")
 		}
+		// [F1224-653] health, exclude and priority all go by name.
+		name := c.Name()
+		if _, dup := seen[name]; dup {
+			return nil, fmt.Errorf("llm router: duplicate candidate %q", name)
+		}
+		seen[name] = struct{}{}
 	}
 	priv := make(map[string]struct{}, len(cfg.PrivateProviders))
 	for _, n := range cfg.PrivateProviders {

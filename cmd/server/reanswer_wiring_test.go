@@ -49,7 +49,7 @@ func (s *claudeStub) requests() []map[string]any {
 }
 
 // useClaudeStub points the SDK at a stub with a fake key, under a fallback list
-// that does not name claude.
+// that does not name claude. [F1224-651]
 func useClaudeStub(t *testing.T, status int, respBody string) *claudeStub {
 	t.Helper()
 	stub := &claudeStub{}
@@ -69,7 +69,7 @@ func useClaudeStub(t *testing.T, status int, respBody string) *claudeStub {
 	t.Cleanup(srv.Close)
 	t.Setenv("ANTHROPIC_BASE_URL", srv.URL)
 	t.Setenv("CLAUDE_API_KEY", "test-key")
-	t.Setenv("LLM_FALLBACK_PROVIDERS", "groq")
+	t.Setenv("AI_FALLBACK_PROVIDERS", "groq")
 	return stub
 }
 

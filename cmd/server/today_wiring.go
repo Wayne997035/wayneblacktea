@@ -18,9 +18,10 @@ func todaySetup(
 ) func(context.Context) []today.SetupItem {
 	return func(context.Context) []today.SetupItem {
 		var items []today.SetupItem
-		if cands == 0 {
+		if cands == 0 { // [F1224-650] only claude and groq can chat
 			items = append(items, today.SetupItem{
-				ID: "conversation_unconfigured", Title: "No LLM provider is configured, so chat is off",
+				ID:    "conversation_unconfigured",
+				Title: "Chat is off: set a Claude or Groq key, and keep one of them in AI_FALLBACK_PROVIDERS",
 			})
 		}
 		if allSustained(chain()) {

@@ -540,6 +540,8 @@ func (s *Server) MCPServer() *server.MCPServer {
 			"Personal OS / GTD MCP server — single-tenant workspace exposing GTD tasks/projects/goals, " +
 				"session handoffs, decisions, and knowledge over MCP tools and resources.",
 		),
+		// [F1224-656] first = outermost, so it also catches a middleware's panic.
+		server.WithToolHandlerMiddleware(recoverMiddleware()),
 		server.WithToolHandlerMiddleware(s.watchdog.Middleware()),
 		server.WithToolHandlerMiddleware(s.autoLogMiddleware()),
 		server.WithToolHandlerMiddleware(s.disciplineMiddleware()),

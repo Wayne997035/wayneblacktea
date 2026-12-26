@@ -7,6 +7,8 @@ AI analysis features. It is not required for core MCP memory features.
 
 ## Status
 
+- OpenRouter serves background analysis only. It never receives web chat: chat
+  goes to Claude and Groq alone, whatever the fallback list says.
 - Phases 1-4 shipped: `internal/llm` provider abstraction + chain, OpenRouter
   client, migration of Discord `/analyze`, ActivityClassifier, and
   ConceptReviewer onto the abstraction. Backward compat preserved when only

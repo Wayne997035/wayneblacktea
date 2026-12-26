@@ -3,6 +3,7 @@ package ai_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -143,4 +144,35 @@ func TestSE01_Reflector_Propose_NoRawSDKError(t *testing.T) {
 		t.Fatal("err = <nil>, want API error")
 	}
 	se01AssertClean(t, "propose err", err.Error())
+}
+
+// [F1224-657] Sanitising a provider error keeps the cancellation identity.
+func TestSE01_ErrorsKeepCancelIdentity(t *testing.T) {
+	t.Setenv("CLAUDE_API_KEY", "k")
+	se01FailServer(t)
+	a := ai.NewAtomizer()
+	if a == nil {
+		t.Fatal("NewAtomizer = nil with CLAUDE_API_KEY set")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cases := []struct {
+		name string
+		call func() error
+	}{
+		{"Atomize", func() error { _, err := a.Atomize(ctx, "x"); return err }},
+		{"Consolidate", func() error { _, err := a.Consolidate(ctx, "x"); return err }},
+		{"Propose", func() error { _, err := ai.NewReflector("k").Propose(ctx, "p"); return err }},
+		{"SummarizeSession", func() error {
+			_, err := ai.New("k").SummarizeSession(ctx, []ai.Message{{Role: "user", Content: "hi"}})
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.call(); !errors.Is(err, context.Canceled) {
+				t.Errorf("err = %v, want errors.Is context.Canceled", err)
+			}
+		})
+	}
 }

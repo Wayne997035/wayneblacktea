@@ -23,6 +23,10 @@ func TestClipRunes(t *testing.T) {
 		{name: "exactly at cap is untouched", in: "abc", max: 3, want: "abc"},
 		{name: "empty stays empty", in: "", max: 3, want: ""},
 		{name: "CJK over cap", in: long, max: 20000, wantRunes: 20001},
+		// [F1224-655] a negative cap counts as 0.
+		{name: "negative cap", in: "abc", max: -1, want: "…"},
+		{name: "zero cap", in: "abc", max: 0, want: "…"},
+		{name: "negative cap on empty", in: "", max: -1, want: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
