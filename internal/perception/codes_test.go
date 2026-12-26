@@ -7,8 +7,13 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"log/slog"
 	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/oned"
@@ -147,5 +152,101 @@ func TestReadCodes_NeverGuessesShortCodes(t *testing.T) {
 			barcode(t, gozxing.BarcodeFormat_EAN_13, "471008841234"),
 			barcode(t, gozxing.BarcodeFormat_CODE_39, "ABC-1234"))
 		wantCodes(t, img, Code{Format: "code_39", Value: "ABC-1234"})
+	})
+}
+
+// logBuffer is a log sink safe for the reader goroutine.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func captureLog(t *testing.T) *logBuffer {
+	t.Helper()
+	buf := &logBuffer{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return buf
+}
+
+// readWithin is Read, failing the test when it does not come back.
+func readWithin(t *testing.T, d *Decoder) []Code {
+	t.Helper()
+	out := make(chan []Code, 1)
+	go func() { out <- d.Read(context.Background(), image.NewGray(image.Rect(0, 0, 1, 1))) }()
+	select {
+	case codes := <-out:
+		return codes
+	case <-time.After(3 * time.Second):
+		t.Fatal("Read did not come back")
+		return nil
+	}
+}
+
+// [F1224-579] A reader that panics or hangs costs the codes, never the process
+// or the caller's time, and at most one goroutine is left behind.
+func TestReadCodes_CannotHangOrCrash(t *testing.T) {
+	want := []Code{{Format: "qr_code", Value: "ok"}}
+	t.Run("panic", func(t *testing.T) {
+		logs := captureLog(t)
+		d := NewDecoder()
+		d.scan = func(image.Image) []Code { panic("SENTINEL-PANIC") }
+		if got := readWithin(t, d); len(got) != 0 {
+			t.Errorf("codes = %+v, want none", got)
+		}
+		if out := logs.String(); !strings.Contains(out, "panicked") || strings.Contains(out, "SENTINEL-PANIC") {
+			t.Errorf("log = %q, want the fixed warning without the panic value", out)
+		}
+		d.scan = func(image.Image) []Code { return want }
+		if got := readWithin(t, d); !slices.Equal(got, want) {
+			t.Errorf("after a panic codes = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("hang", func(t *testing.T) {
+		logs := captureLog(t)
+		d := NewDecoder()
+		d.timeout = 100 * time.Millisecond
+		release := make(chan struct{})
+		var calls atomic.Int32
+		d.scan = func(image.Image) []Code {
+			if calls.Add(1) == 1 {
+				<-release
+			}
+			return want
+		}
+		start := time.Now()
+		if got := readWithin(t, d); len(got) != 0 {
+			t.Errorf("codes of a hung read = %+v, want none", got)
+		}
+		if got := readWithin(t, d); len(got) != 0 {
+			t.Errorf("codes while one is stuck = %+v, want none", got)
+		}
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("two reads took %s, want about two timeouts", took)
+		}
+		if n := calls.Load(); n != 1 {
+			t.Errorf("the reader ran %d times while one was stuck, want 1", n)
+		}
+		if out := logs.String(); !strings.Contains(out, "gave up") {
+			t.Errorf("log = %q, want the timeout warning", out)
+		}
+		close(release)
+		d.timeout = 2 * time.Second
+		if got := readWithin(t, d); !slices.Equal(got, want) {
+			t.Errorf("after the release codes = %+v, want %+v", got, want)
+		}
 	})
 }
