@@ -71,7 +71,7 @@ git worktree add /tmp/wbt-rollback <要退回的 tag>
 cd /tmp/wbt-rollback && railway link && railway up
 ```
 
-部署完讀 `wayneblacktea://system/build-info` 確認版號與 commit,log 要有 `auto-migrate disabled via WBT_AUTO_MIGRATE`。新版的表與資料原封不動留著,舊版不會去讀。
+部署完讀 `wayneblacktea://system/build-info` 確認版號(`railway up` 沒有 commit 資訊,`commit` 會是 `none`),log 要有 `auto-migrate disabled via WBT_AUTO_MIGRATE`。新版的表與資料原封不動留著,舊版不會去讀。
 
 再升回新版之前 MUST 先 `railway variable set 'WBT_AUTO_MIGRATE=true' --skip-deploys`:沒改回來,之後每一版的新 migration 都不會跑,而且啟動時不會報錯。NEVER 用 `railway variable delete`:它沒有 `--skip-deploys`,會先讓舊版在沒有這個變數的狀態下重新部署。
 
