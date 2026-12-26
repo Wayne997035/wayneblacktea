@@ -139,9 +139,9 @@ func newReanswerConfig(apiKey string) reanswerConfig {
 // newReanswerStarter builds the starter of answer.retry: a second Runner whose
 // only provider is the strong Claude model, sharing the gateway, so a proposal
 // it makes waits in the same ledger. It uses CLAUDE_API_KEY only, whatever
-// LLM_FALLBACK_PROVIDERS says, and does not depend on the chat Runner. Without
+// AI_FALLBACK_PROVIDERS says, and does not depend on the chat Runner. Without
 // a key, or when it cannot be built, it returns an untyped nil and nothing is
-// offered for re-answering. [F1224-357]
+// offered for re-answering. [F1224-357] [F1224-651]
 func newReanswerStarter(stores storage.ServerStores, gateway *capability.Gateway) presence.RunStarter {
 	cfg := newReanswerConfig(os.Getenv("CLAUDE_API_KEY"))
 	client, err := llm.NewClaudeClient(cfg.claude)
