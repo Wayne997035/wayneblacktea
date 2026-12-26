@@ -43,6 +43,10 @@ const (
 	reanswerRunTimeout = 90 * time.Second
 )
 
+// runCostCapMicroUSD is what one run may cost, US$0.20: a run that has cost
+// more asks no model again. An answer already received is kept. [F1224-661]
+const runCostCapMicroUSD = 200_000
+
 // newRunnerStarter returns the starter for r. For r == nil it returns an
 // untyped nil interface (NOT an interface wrapping a nil pointer), so presence
 // sees "no starter" and answers runtime_unavailable instead of panicking on a
@@ -66,7 +70,7 @@ func seesImages(runner *wbtruntime.Runner, cands []llm.GenerateClient) bool {
 }
 
 // Run starts one conversation turn. Budget: MaxTurns 4, MaxDuration 60s unless
-// s says otherwise, MaxCostMicroUSD 0 (spec sprint-talk-c line 62). [F1209-32]
+// s says otherwise, MaxCostMicroUSD runCostCapMicroUSD. [F1209-32] [F1224-661]
 func (s runnerStarter) Run(
 	ctx context.Context, sessionID uuid.UUID, text string, history []wbtruntime.ChatMessage,
 ) (wbtruntime.Run, error) {
@@ -89,9 +93,11 @@ func (s runnerStarter) start(
 		maxDuration = chatRunTimeout
 	}
 	run, err := s.run.Run(ctx, wbtruntime.RunParams{
-		Trigger:           wbtruntime.Trigger{Type: "user_intent"},
-		Principal:         wbtruntime.Principal{Kind: policy.KindHuman, ID: "web"}, // [F1224-290]
-		Budget:            wbtruntime.Budget{MaxTurns: 4, MaxDuration: maxDuration},
+		Trigger:   wbtruntime.Trigger{Type: "user_intent"},
+		Principal: wbtruntime.Principal{Kind: policy.KindHuman, ID: "web"}, // [F1224-290]
+		Budget: wbtruntime.Budget{
+			MaxTurns: 4, MaxDuration: maxDuration, MaxCostMicroUSD: runCostCapMicroUSD,
+		},
 		PresenceSessionID: &sessionID,
 		Objective:         text,
 		History:           history,
