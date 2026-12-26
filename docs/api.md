@@ -64,6 +64,8 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | POST | `/api/runtime/actions/:id/reject` | Session cookie | 30/s | Reject one proposed write |
 | POST | `/api/presence/sessions` | Session cookie or X-API-Key | — | Start a chat session, or resume one |
 | GET | `/api/presence/sessions/:id/control` | Session cookie or X-API-Key | — | WebSocket of that session (`?client_id=` UUID of the page) |
+| GET | `/api/presence/images` | Session cookie or X-API-Key | — | Whether a chat message can carry an image: `{"enabled":bool}` |
+| POST | `/api/presence/images` | Session cookie or X-API-Key | 1/s, burst 5 | Upload one JPEG and get the id a message refers to |
 | GET/POST | `/mcp` | X-API-Key | — | HTTP MCP transport (streamable HTTP) |
 
 ---
@@ -237,7 +239,7 @@ Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The full conve
 
 | Client frame | Payload | Effect |
 |--------------|---------|--------|
-| `user.text` | `{"text": "..."}` | ask a question |
+| `user.text` | `{"text": "...", "image_id": "UUID"}` | ask a question; `image_id` is optional (absent or `""` means no image), `text` must not be blank |
 | `answer.retry` | `{"turn_id": "..."}` | answer that turn again with Claude Sonnet 5.6, from the history before it |
 | `answer.select` | `{"turn_id": "...", "version": 1}` | the version (1 or 2) later turns read; no reply, unknown ids and versions are ignored |
 | `user.new_conversation` | none | deletes this session's stored summary and stops further writes; no reply, close the socket afterwards |
@@ -255,6 +257,43 @@ Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The full conve
 | `retry` | true when the result answers `answer.retry` |
 
 Re-answering needs `CLAUDE_API_KEY`; `LLM_FALLBACK_PROVIDERS` does not affect it, and each press is a paid request. A turn can be re-answered once, only among the newest 20, and not when it or a later turn proposed a write. A failed attempt keeps the first answer and can be repeated. `error_code` adds `reanswer_unavailable` (no stronger model, unknown or old turn, two versions already, or a proposal) and `model_refused`; `busy` applies while another answer is running.
+
+### Chat: asking about an image
+
+Upload first, then name the image in a message; a WebSocket frame is too small for the image itself.
+
+`GET /api/presence/images` answers 200 `{"enabled":true}` or `{"enabled":false}`. It is true only when a model that reads images (Claude, `CLAUDE_API_KEY`) is among the chat candidates.
+
+`POST /api/presence/images` takes the raw JPEG bytes with `Content-Type: image/jpeg` and answers 201 `{"image_id":"UUID"}`. A cookie-authenticated upload needs a matching `Origin`.
+
+| Limit | Value |
+|-------|-------|
+| request body | 1,000,000 bytes |
+| width and height | 1568 pixels each |
+| images per message | 1 |
+| looks per day (Asia/Taipei) | 100; each question or re-answer that carries an image is one |
+| uploads | 1/s, burst 5 |
+| lifetime | 30 minutes after the last use |
+
+| Status | `error` | When |
+|--------|---------|------|
+| 400 | `invalid_request` | empty body |
+| 401 | `unauthorized` | no valid key or session |
+| 403 | `bad_origin` | cookie upload from another origin |
+| 413 | `image_too_large` | over the byte or pixel limit. When the declared `Content-Length` is already over, the body is the server-wide 413 one |
+| 415 | `unsupported_image` | not `image/jpeg`, or the content does not decode |
+| 429 | — | uploading too fast |
+| 503 | `image_unavailable` | no model that reads images |
+
+A refused message gets one `runtime.result` with `status` `rejected` and `error_code` `image_unavailable` (no model that reads images), `image_expired` (the image is gone or the id is wrong) or `image_daily_limit`. `answer.retry` of a question with an image gives the same three, with `retry: true`; it is never answered from the text alone. A failed model call is `failed` with `model_error` or `model_refused`, and no other provider takes over.
+
+- The image is held in memory only: no table, file or log has it or its id. It is not tied to a conversation, so an image uploaded before `user.new_conversation` or a reconnect can still be sent. A restart loses it, and its id then gives `image_expired`. At most 32 MiB of images are held; the least recently used go first.
+- The server re-encodes the JPEG, which drops position data and every other metadata, the orientation tag included: **turn the image upright before uploading it.**
+- The daily count is in memory too and starts from zero after a restart. It stops a runaway; the spend is in the cost ledger.
+- The image is sent to Anthropic, and how long Anthropic keeps it follows Anthropic's policy; this server cannot delete it there.
+- A reply to a message with an image has no tools: nothing can be read or changed by it. Later turns do not see the image again; attach it again to ask about details.
+
+A server without this feature ignores `image_id` and answers from the text alone, so deploy the server before a page that sends it.
 
 ### Chat: stopping a reply
 
@@ -297,8 +336,10 @@ It answers 201 `{"id": "UUID", "resumed": true|false}`. A session that does not 
 A resumed session sends `presence.state` `RECONNECTING`, then `context.updated`, then `READY`:
 
 ```json
-{"summary": [{"user": "...", "assistant": "...", "proposal": false}], "recent_runs": [{"run_id": "...", "status": "completed", "finished_at": "RFC3339"}]}
+{"summary": [{"user": "...", "assistant": "...", "proposal": false, "image": true}], "recent_runs": [{"run_id": "...", "status": "completed", "finished_at": "RFC3339"}]}
 ```
+
+`image` is present, and `true`, only on a turn whose question had an image.
 
 ### Persona: /api/control/persona
 
