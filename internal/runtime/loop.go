@@ -227,7 +227,13 @@ func sha256Digest(s string) string {
 func compileContext(
 	ctx context.Context, assembler *contextpack.Assembler, p RunParams,
 ) (*contextpack.Pack, string, error) {
+	// [F1224-557] A deep analysis run is full whatever the caller asked for.
+	profile := p.ContextProfile
+	if p.Trigger.Type == triggerDeepAnalysis {
+		profile = contextpack.ProfileFull
+	}
 	pack, err := assembler.Assemble(ctx, contextpack.Request{
+		Profile:      profile,
 		Objective:    p.Objective,
 		RepoName:     p.RepoName,
 		ProjectID:    p.ProjectID,

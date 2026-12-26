@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 )
 
 // Trigger records what started a run. Type is one of "user_intent",
@@ -92,4 +94,12 @@ type RunParams struct {
 	// History is prior conversation messages, oldest first. RunLoop
 	// normalises it (normalizeHistory) and hands it to every call. [F1209-16]
 	History []ChatMessage
+	// ContextProfile selects how much context is compiled; the zero value is
+	// the full pack. A deep analysis run is full whatever this says.
+	// [F1224-557]
+	ContextProfile contextpack.Profile
 }
+
+// triggerDeepAnalysis is the Trigger.Type that always compiles the full
+// context. [F1224-557]
+const triggerDeepAnalysis = "deep_analysis_delegation"

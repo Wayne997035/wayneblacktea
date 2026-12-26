@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
@@ -27,6 +28,10 @@ type presenceRunner interface {
 type runnerStarter struct {
 	run         presenceRunner
 	maxDuration time.Duration // of one run; zero means chatRunTimeout
+	// profile is the context each turn compiles; the zero value is the full
+	// pack. The re-answer shares this type, so Run must not choose it.
+	// [F1224-557]
+	profile contextpack.Profile
 }
 
 // The whole-run limits: a chat message, and a re-answer by the stronger model,
@@ -44,7 +49,8 @@ func newRunnerStarter(r *wbtruntime.Runner) presence.RunStarter {
 	if r == nil {
 		return nil
 	}
-	return runnerStarter{run: r}
+	// [F1224-557] Every conversation turn, typed or spoken, is compact.
+	return runnerStarter{run: r, profile: contextpack.ProfileCompact}
 }
 
 // Run starts one conversation turn. Budget: MaxTurns 4, MaxDuration 60s unless
@@ -63,6 +69,7 @@ func (s runnerStarter) Run(
 		PresenceSessionID: &sessionID,
 		Objective:         text,
 		History:           history,
+		ContextProfile:    s.profile,
 	})
 	if err != nil {
 		return run, fmt.Errorf("presence: runner: %w", err)
