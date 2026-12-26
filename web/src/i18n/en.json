@@ -58,7 +58,7 @@
     "others": " (and {{count}} more)",
     "jobFailed": "{{job}} failed in the last 24 hours",
     "job": {
-      "daily-review-reminder": "The daily review reminder",
+      "daily-review-reminder": "The morning reminder",
       "daily-notion-briefing": "The Notion morning briefing",
       "daily-pending-proposals-prune": "The daily proposal cleanup",
       "weekly-ai-concept-review": "The weekly concept review"
@@ -802,12 +802,14 @@
     "send": "Send",
     "stop": "Stop",
     "stopped": "Stopped",
+    "tryAgain": "Try again",
+    "tooLong": "Over 4,000 characters, so it cannot be sent. Shorten it or split it in two.",
+    "tooLongCount": "(now {{count}})",
     "reloadHint": "Reloading restores a short summary of this conversation (kept 30 days)",
     "degraded": "Connection lost. Reload the page to reconnect.",
     "reconnecting": "Reconnecting…",
     "unfinished": "Not finished",
     "resumeFailed": "The earlier conversation could not be restored (it may be older than 30 days or cleared elsewhere). A new one has started.",
-    "connecting": "Connecting…",
     "stepLine": "Working… step {{turn}}",
     "toolTimeout": "A tool timed out, so this reply may be incomplete.",
     "transcript": "Conversation",
@@ -832,6 +834,7 @@
       "previous": "Previous answer",
       "next": "Next answer",
       "imageExpired": "The image has expired, so this cannot be asked again. The original is kept.",
+      "tooFast": "Too many requests at once. Wait a few seconds and try again. The original is kept.",
       "imageDailyLimit": "Today's image limit has been reached. The original is kept."
     },
     "error": {
@@ -839,6 +842,9 @@
       "invalid_text": "That message could not be sent. Check its length and try again.",
       "model_error": "The model failed to answer. Please try again.",
       "runtime_unavailable": "The assistant is not available right now.",
+      "runtime_error": "This answer did not finish. It may have taken too long or too many steps. Try again, or split the question.",
+      "model_refused": "The model declined to answer this.",
+      "rate_limited": "Too many messages at once. Wait a few seconds and send again.",
       "generic": "Something went wrong. Please try again.",
       "image_expired": "The image has expired. Please attach it again.",
       "image_unavailable": "No model that can read images is available. Please use text.",

@@ -124,7 +124,6 @@ describe('ChatView', () => {
   it('renders the generic error sentence for error codes outside the table', async () => {
     const ws = await setup()
     for (const payload of [
-      { status: 'failed', error_code: 'runtime_error' },
       { status: 'failed', error_code: 'totally_unknown' },
       { status: 'failed' },
     ]) {
@@ -132,7 +131,7 @@ describe('ChatView', () => {
       fireEvent.click(sendBtn())
       frame(ws, 'runtime.result', payload)
     }
-    expect(screen.getAllByText(en.presence.error.generic)).toHaveLength(3)
+    expect(screen.getAllByText(en.presence.error.generic)).toHaveLength(2)
     expect(document.body.textContent).not.toContain('presence.error.')
   })
 
@@ -172,7 +171,7 @@ describe('ChatView', () => {
   })
 
   // [F1209-34]
-  it('drives CoreState from presence.state and shows ERROR after a failed result until the next state', async () => {
+  it('drives CoreState from presence.state and shows ERROR after a failed result until the next question', async () => {
     renderChat()
     expect(visual()).toBe('CONNECTING')
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
@@ -186,7 +185,11 @@ describe('ChatView', () => {
     expect(visual()).toBe('REASONING')
     frame(ws, 'runtime.result', { status: 'failed', error_code: 'model_error' })
     expect(visual()).toBe('ERROR')
+    // [F1224-671]
     frame(ws, 'presence.state', { state: 'READY' })
+    expect(visual()).toBe('ERROR')
+    type('again')
+    fireEvent.click(sendBtn())
     expect(visual()).toBe('READY')
   })
 

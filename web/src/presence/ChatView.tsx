@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
@@ -6,7 +6,7 @@ import { ComposerAction } from './ComposerAction'
 import { TodayMeta, TodayPanel } from './TodayPanel'
 import { NoticeLine } from './NoticeLine'
 import { ApprovalCards } from './ApprovalCards'
-import { ReplyFooter } from './ReplyFooter'
+import { ReplyFooter, TryAgainButton } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
 import { PersonaPanel } from '../components/persona/PersonaPanel'
 import type { ReanswerNotice } from './ReplyFooter'
@@ -34,6 +34,10 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
   'invalid_text',
   'model_error',
   'runtime_unavailable',
+  // [F1224-673]
+  'runtime_error',
+  'model_refused',
+  'rate_limited',
   // [F1224-546]
   'image_expired',
   'image_unavailable',
@@ -85,7 +89,27 @@ interface PendingQuestion {
   image: AttachedImage | null
 }
 
-type Entry = Question | { id: number; role: 'error'; code: string } | Turn
+/** [F1224-674] questionId: the question this line answers, if one was waiting */
+type Entry = Question | { id: number; role: 'error'; code: string; questionId?: number } | Turn
+
+// [F1224-674] The summary cuts a question after 200 characters and marks the cut.
+function summaryHolds(summary: unknown, text: string): boolean {
+  const last: unknown = Array.isArray(summary) ? summary[summary.length - 1] : undefined
+  const user = (last as { user?: unknown } | null | undefined)?.user
+  if (typeof user !== 'string') return false
+  return user === text || (user.endsWith('…') && Array.from(user).length > 200 && text.startsWith(user.slice(0, -1)))
+}
+
+// [F1224-674] What a resumed conversation must not lose: the last question, if it
+// got no answer, with its error lines.
+function unanswered(entries: Entry[], summary: unknown): Entry[] {
+  const question = entries.filter((e): e is Question => e.role === 'user').pop()
+  if (!question) return []
+  const errors = entries.filter((e) => e.role === 'error' && e.questionId === question.id)
+  // a question that got an error back was not answered; only a cut-off one may have been
+  if (question.unfinished) return summaryHolds(summary, question.text) ? [] : [question, ...errors]
+  return errors.length > 0 ? [question, ...errors] : []
+}
 
 type ResultPayload = Partial<Record<keyof RuntimeResultPayload, unknown>>
 
@@ -103,6 +127,8 @@ function noticeFor(code: unknown): ReanswerNotice {
   // [F1224-548]
   if (code === 'image_expired') return 'imageExpired'
   if (code === 'image_daily_limit') return 'imageDailyLimit'
+  // [F1224-673]
+  if (code === 'rate_limited') return 'tooFast'
   if (code === 'reanswer_unavailable' || code === 'image_unavailable') return 'unavailable'
   return code === 'busy' ? 'busy' : 'failed'
 }
@@ -117,7 +143,8 @@ function errorKey(code: unknown): string {
 }
 
 export function ChatView({ webSocketCtor }: ChatViewProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const tooLongId = useId()
   const [entries, setEntries] = useState<Entry[]>([])
   const [draft, setDraft] = useState('')
   const [running, setRunning] = useState(false)
@@ -141,6 +168,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   /** [F1224-509] What each unanswered stop hit, oldest first: a question's entry id or a turn id. */
   const stoppedRef = useRef<(number | string)[]>([])
   const hasContentRef = useRef(false)
+  const logRef = useRef<HTMLDivElement>(null)
+  /** [F1224-670] whether the reader is at the newest entry; scrolled up, they stay put */
+  const atBottomRef = useRef(true)
   /** [F1224-491] of the run now reporting its steps; step 1 starts it over */
   const toolTimedOutRef = useRef(false)
   const runningRef = useRef(false)
@@ -158,8 +188,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   }, [])
 
   // Empties the transcript and everything that belonged to it. The draft stays.
-  const clearTranscript = useCallback(() => {
-    setEntries([])
+  // [F1224-674] `keep` picks the lines that outlive it; by default none.
+  const clearTranscript = useCallback((keep: (prev: Entry[]) => Entry[] = () => []) => {
+    setEntries(keep)
     setSummary(null)
     setStep(null)
     runningRef.current = false
@@ -208,6 +239,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     setRunning(false)
     setStep(null)
     setAskingTurn(null)
+    // [F1224-671] a dropped line is the next thing that happened
+    setFailed(false)
     if (pending === null) return
     setEntries((prev) => prev.map((e) => (e.id === pending.id && e.role === 'user' ? { ...e, unfinished: true } : e)))
     giveBack(pending)
@@ -215,8 +248,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
 
   const onFrame = useCallback((frame: ServerFrame) => {
     if (frame.type === 'presence.state') {
+      // [F1224-671] not the lamp: the server says READY right after a failure
       if (typeof frame.payload.state === 'string') setServerState(frame.payload.state)
-      setFailed(false)
       return
     }
     if (frame.type === 'runtime.step') {
@@ -227,7 +260,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
     // [F1224-415] the summary replaces the transcript, it is never appended
     if (frame.type === 'context.updated') {
-      clearTranscript()
+      // [F1224-674] the summary has no unanswered question: that one stays under it
+      clearTranscript((prev) => unanswered(prev, frame.payload.summary))
       setSummary(frame.payload)
       refreshToday()
       void refreshApprovals()
@@ -294,7 +328,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       return
     }
     // failed / cancelled / rejected / anything else: localized line only, never payload text.
-    setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '' }])
+    setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '', questionId: asked?.id }])
     if (status === 'failed') setFailed(true)
     // [F1224-546]
     if (asked) giveBack(asked, code)
@@ -313,6 +347,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       return
     }
     retriedRef.current = turnId
+    setFailed(false)
     setAskingTurn(turnId)
     patchTurn(turnId, () => ({ notice: null }))
   }
@@ -355,13 +390,15 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   )
 
   const runeCount = Array.from(draft).length
+  // [F1224-672]
+  const tooLong = runeCount > MAX_TEXT_RUNES
   // [F1224-544] an image alone is enough to send, one still uploading is not
   const canSend =
     status === 'open' &&
     !running &&
     !images.preparing &&
     (draft.trim() !== '' || images.image !== null) &&
-    runeCount <= MAX_TEXT_RUNES
+    !tooLong
 
   const attached = (): AttachedImage | null => {
     const slot = images.peek()
@@ -381,14 +418,35 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
     const id = nextId.current++
     pendingRef.current = { id, text, image }
+    // [F1224-670] what the user just said is brought into view wherever they were reading
+    atBottomRef.current = true
     setEntries((prev) => [...prev, { id, role: 'user', text, preview: image?.preview }])
     if (image) images.remove()
     setRestoreFailed(false)
+    setFailed(false)
     return true
   }
 
   const submit = () => {
     if (canSend && sendText(draft.trim() === '' ? t('image.defaultQuestion') : draft)) setDraft('')
+  }
+
+  // [F1224-674] Only under the newest line, and only for a question without an
+  // image: one with an image is already back in the composer.
+  const tryAgain = (className: string, index: number, questionId?: number, code?: string) => {
+    if (index !== entries.length - 1 || code === 'invalid_text' || code === 'model_refused') return null
+    const question = entries.find((e): e is Question => e.role === 'user' && e.id === questionId)
+    if (!question || question.preview) return null
+    return (
+      <TryAgainButton
+        className={className}
+        disabled={running || status !== 'open' || images.preparing}
+        onPress={(byKeyboard) => {
+          // null: the draft and an image attached since stay where they are
+          if (sendText(question.text, null) && byKeyboard) inputRef.current?.focus()
+        }}
+      />
+    )
   }
 
   // [F1224-510]
@@ -454,6 +512,13 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       window.removeEventListener('drop', onDrop)
     }
   }, [imagesAvailable, attachImage, status])
+
+  // [F1224-670] set outright: smooth scrolling would report "not at the bottom" halfway
+  const followNewest = () => {
+    const box = logRef.current
+    if (box && atBottomRef.current) box.scrollTop = box.scrollHeight
+  }
+  useLayoutEffect(followNewest, [entries, summary, step, running])
 
   // [F1224-323] Order: disconnected, error, connecting, waiting for approval, server state.
   const awaitingApproval = !running && (approvals ?? []).some((a) => isActionable(a, now))
@@ -527,18 +592,30 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       )}
 
       <div
+        ref={logRef}
         role="log"
         aria-label={t('presence.transcript')}
-        className="flex flex-col gap-3 min-h-64 rounded-md p-4"
+        // [F1224-670] it scrolls on its own, by keyboard too, so the composer stays in sight
+        tabIndex={0}
+        onScroll={(e) => {
+          const box = e.currentTarget
+          atBottomRef.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40
+        }}
+        // a thumbnail that loads makes the content taller
+        onLoadCapture={followNewest}
+        className="flex flex-col gap-3 min-h-64 max-h-[60vh] overflow-y-auto rounded-md p-4"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
         {summary !== null && <ConversationSummary payload={summary} />}
         {entries.map((entry, index) => {
           if (entry.role === 'error') {
             return (
-              <p key={entry.id} className="text-sm" style={{ color: 'var(--color-error)' }}>
-                {t(errorKey(entry.code))}
-              </p>
+              <Fragment key={entry.id}>
+                <p className="text-sm" style={{ color: 'var(--color-error)' }}>
+                  {t(errorKey(entry.code))}
+                </p>
+                {tryAgain('self-start -mt-2', index, entry.questionId, entry.code)}
+              </Fragment>
             )
           }
           const answer = entry.role === 'assistant' ? entry.versions[entry.selected - 1] : null
@@ -589,6 +666,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                   {t('presence.unfinished')}
                 </p>
               )}
+              {entry.role === 'user' && entry.unfinished && tryAgain('self-end -mt-2', index, entry.id)}
               {/* [F1224-505] */}
               {entry.role === 'user' && entry.stopped && (
                 <p className="self-end -mt-2 text-xs" style={{ color: 'var(--color-text-muted)' }}>
@@ -621,6 +699,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={tooLong ? tooLongId : undefined}
           className="flex-1 rounded-md px-3 py-2 text-sm"
           style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
         />
@@ -638,6 +718,16 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
             if (byKeyboard) inputRef.current?.focus()
           }}
         />
+      </div>
+      {/* [F1224-672] Always mounted, so that the sentence is announced when it appears; -mt-4
+          cancels the column gap. The count changes per keystroke and is not announced. */}
+      <div className="-mt-4 text-sm" style={{ color: 'var(--color-error)' }}>
+        <p id={tooLongId} role="status">
+          {tooLong ? t('presence.tooLong') : ''}
+        </p>
+        {tooLong && (
+          <span aria-hidden="true">{t('presence.tooLongCount', { count: runeCount.toLocaleString(i18n.language) })}</span>
+        )}
       </div>
       <VoiceBar voice={voice} />
       <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>

@@ -9,12 +9,16 @@ import { readSessionPointer, removeSessionPointerIf, writeSessionPointer } from 
 
 export type ChannelStatus = 'connecting' | 'reconnecting' | 'open' | 'degraded'
 
-export type ServerFrameType =
-  | 'presence.state'
-  | 'runtime.step'
-  | 'runtime.result'
-  | 'context.updated'
-  | 'runtime.interrupted'
+// [F1224-676] the one list: the type and the check on arrival both come from it
+const SERVER_FRAME_TYPES = [
+  'presence.state',
+  'runtime.step',
+  'runtime.result',
+  'context.updated',
+  'runtime.interrupted',
+] as const
+
+export type ServerFrameType = (typeof SERVER_FRAME_TYPES)[number]
 
 export interface ServerFrame {
   type: ServerFrameType
@@ -53,13 +57,7 @@ interface ControlChannel {
 
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? ''
 
-const KNOWN_TYPES: ReadonlySet<string> = new Set([
-  'presence.state',
-  'runtime.step',
-  'runtime.result',
-  'context.updated',
-  'runtime.interrupted',
-])
+const KNOWN_TYPES: ReadonlySet<string> = new Set(SERVER_FRAME_TYPES)
 
 // [F1224-411] waits before reconnect attempts 1..5, and how long a line must
 // stay open before the count starts over (else a line that is closed right after
@@ -230,6 +228,8 @@ export function useControlChannel({
       const sent = body.resume_id
       apiFetch<SessionResponse>('/api/presence/sessions', { method: 'POST', body: JSON.stringify(body) })
         .then(({ id, resumed }) => {
+          // [F1224-676] the session never connected to is reaped by the server
+          // (internal/presence/session.go, reapAfter)
           if (disposed) return
           conflicts = 0
           // [F1224-413] another session numbers its frames from the start again

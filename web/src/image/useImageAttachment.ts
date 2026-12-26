@@ -93,7 +93,11 @@ export function useImageAttachment() {
    */
   const put = useCallback(
     (image: AttachedImage) => {
-      if (slotRef.current.status === 'none') setSlot({ status: 'ready', image })
+      if (slotRef.current.status !== 'none') return
+      setSlot({ status: 'ready', image })
+      // [F1224-675] what was said about a newer image does not apply to this one
+      setError(null)
+      setOnlyOne(false)
     },
     [setSlot],
   )
