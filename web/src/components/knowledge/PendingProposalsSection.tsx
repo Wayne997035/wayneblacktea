@@ -9,7 +9,7 @@ import { useToastStore } from '../../stores/toastStore'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { PendingProposalCard } from './PendingProposalCard'
 import { PROPOSAL_TYPE_ORDER, isKnownProposalType, proposalTypeKey } from '../../utils/proposalDisplay'
-import { batchFailureKey } from '../../utils/batchFailure'
+import { batchFailureKey, confirmFailureKey } from '../../utils/batchFailure'
 import type { PendingProposal, ProposalType, ProposalStatus } from '../../types/api'
 
 // ----- types -----
@@ -28,7 +28,10 @@ interface OptimisticResolution {
 const GROUP_ORDER: GroupKey[] = [...PROPOSAL_TYPE_ORDER, 'other']
 
 // [F1224-642] Order the reasons are listed in after a batch.
-const FAILURE_ORDER = ['projectNameTaken', 'goalMissing', 'alreadyResolved', 'other']
+// [F1224-699] with the two concept reasons.
+const FAILURE_ORDER = [
+  'projectNameTaken', 'goalMissing', 'conceptMissing', 'conceptChanged', 'alreadyResolved', 'other',
+]
   .map((reason) => `knowledge.proposals.batchFailure.${reason}`)
 
 const VALID_STATUSES = ['pending', 'accepted', 'rejected', 'all'] as const
@@ -82,7 +85,8 @@ export function PendingProposalsSection() {
 
   // Single-item pending state
   const [pendingId, setPendingId] = useState<string | null>(null)
-  const [errorId, setErrorId] = useState<string | null>(null)
+  // [F1224-699] The card that failed, with the reason's i18n key when it is a known one.
+  const [failure, setFailure] = useState<{ id: string; key?: string } | null>(null)
 
   // Optimistic resolutions: id -> { status, resolvedAt } for cards acted on in pending tab
   const [optimisticResolutions, setOptimisticResolutions] = useState<
@@ -194,7 +198,7 @@ export function PendingProposalsSection() {
 
   function handleAccept(id: string) {
     setPendingId(id)
-    setErrorId(null)
+    setFailure(null)
     resolveMutation.mutate(
       { id, action: 'accept' },
       {
@@ -213,9 +217,9 @@ export function PendingProposalsSection() {
             addToast({ type: 'info', message: t('proposals.movedToAccepted') })
           }, 3000)
         },
-        onError: () => {
+        onError: (error) => {
           setPendingId(null)
-          setErrorId(id)
+          setFailure({ id, key: confirmFailureKey(error) })
         },
       },
     )
@@ -223,7 +227,7 @@ export function PendingProposalsSection() {
 
   function handleReject(id: string) {
     setPendingId(id)
-    setErrorId(null)
+    setFailure(null)
     resolveMutation.mutate(
       { id, action: 'reject' },
       {
@@ -242,9 +246,9 @@ export function PendingProposalsSection() {
             addToast({ type: 'info', message: t('proposals.movedToRejected') })
           }, 3000)
         },
-        onError: () => {
+        onError: (error) => {
           setPendingId(null)
-          setErrorId(id)
+          setFailure({ id, key: confirmFailureKey(error) })
         },
       },
     )
@@ -598,7 +602,8 @@ export function PendingProposalsSection() {
                           onAccept={handleAccept}
                           onReject={handleReject}
                           isPending={pendingId === p.id}
-                          error={errorId === p.id}
+                          error={failure?.id === p.id}
+                          errorKey={failure?.id === p.id ? failure.key : undefined}
                           selected={selectedIds.has(p.id)}
                           onSelectChange={toggleSelect}
                           optimisticStatus={optimistic?.status ?? null}

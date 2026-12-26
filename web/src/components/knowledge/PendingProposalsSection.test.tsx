@@ -446,3 +446,94 @@ describe('PendingProposalsSection concept status', () => {
     )
   })
 })
+
+// Answers the list with `rows` and each single confirm with what `replies` holds for that id.
+function serveConfirm(rows: unknown[], replies: Map<string, { status: number; error?: string }>) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return Promise.resolve(new Response(JSON.stringify(rows), { status: 200 }))
+      const { status, error } = replies.get(url.split('/').slice(-2)[0]) ?? { status: 200 }
+      return Promise.resolve(new Response(JSON.stringify(error ? { error } : {}), { status }))
+    }),
+  )
+}
+
+// [F1224-699] A refused accept or reject says why, in the interface language.
+describe('PendingProposalsSection single failure reasons', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en')
+  })
+
+  // [F1224-699]
+  it.each([
+    [
+      'en',
+      'Not processed: Its concept no longer exists.',
+      'Not processed: Already handled or removed.',
+      'Failed to load — Retry',
+    ],
+    ['zh-TW', '沒有處理：對應的概念已經不存在。', '沒有處理：已經處理過或不存在。', undefined],
+  ])('says why a single accept was refused (%s)', async (lng, missing, handled, fallback) => {
+    await i18next.changeLanguage(lng)
+    const plain = fallback ?? `${i18next.t('error.loadFailed')} — ${i18next.t('common.retry')}`
+    serveConfirm(
+      [suggestion('s1', 'first'), suggestion('s2', 'second'), suggestion('s3', 'third')],
+      new Map([
+        ['s1', { status: 409, error: 'concept no longer exists' }],
+        ['s2', { status: 500, error: 'internal error' }],
+        ['s3', { status: 409, error: 'proposal not found or already resolved' }],
+      ]),
+    )
+    renderSection()
+    const user = userEvent.setup()
+    await screen.findByRole('article', { name: 'first' })
+    const accept = (title: string) =>
+      user.click(card(title).getByRole('button', { name: i18next.t('knowledge.proposals.accept') }))
+    const alertOf = async (title: string) => (await card(title).findByRole('alert')).textContent
+
+    await accept('first')
+    expect(await alertOf('first')).toBe(missing)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(document.body.textContent).not.toMatch(/409|"error"/)
+
+    await accept('second')
+    expect(await alertOf('second')).toBe(plain)
+    expect(card('first').queryByRole('alert')).toBeNull()
+    expect(document.body.textContent).not.toContain('internal error')
+
+    const reject = i18next.t('knowledge.proposals.reject')
+    await user.click(card('third').getByRole('button', { name: reject }))
+    await user.click(within(card('third').getByRole('dialog')).getByRole('button', { name: reject }))
+    expect(await alertOf('third')).toBe(handled)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(document.body.textContent).not.toContain('proposal not found')
+
+    await accept('first')
+    expect(await alertOf('first')).toBe(missing)
+    expect(card('third').queryByRole('alert')).toBeNull()
+  })
+
+  // [F1224-699]
+  it('tells why status suggestions were not applied', async () => {
+    serveBatch([suggestion('f1', 'task 1'), suggestion('f2', 'task 2')], {
+      results: [
+        { id: 'f1', ok: false, error: 'concept status already changed' },
+        { id: 'f2', ok: false, error: 'concept no longer exists' },
+      ],
+    })
+    await acceptAll(2)
+
+    await waitFor(() =>
+      expect(toasts()).toEqual([
+        {
+          type: 'error',
+          message:
+            "2 not processed and still selected. Its concept no longer exists: 1. The concept's status was already changed: 1.",
+        },
+      ]),
+    )
+    expect(checkbox('task 1')).toBeChecked()
+    expect(checkbox('task 2')).toBeChecked()
+  })
+})

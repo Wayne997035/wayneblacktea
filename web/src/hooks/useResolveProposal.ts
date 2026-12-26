@@ -38,6 +38,11 @@ export function useResolveProposal() {
       // [F1003-15] accepting a decision-type proposal creates a Decision row
       // server-side — keep both decision list caches in sync too.
       invalidateDecisionLists(qc)
+      // [F1224-699] accepting a status suggestion takes a concept out of the due
+      // list; the dashboard card keeps its own copy of that list.
+      void qc.invalidateQueries({ queryKey: ['reviews'] })
+      void qc.invalidateQueries({ queryKey: ['learning'] })
+      void qc.invalidateQueries({ queryKey: ['dashboard', 'due-reviews'] })
     },
     onError: (error: Error) => {
       // Error state is surfaced via mutation.isError in the calling component.

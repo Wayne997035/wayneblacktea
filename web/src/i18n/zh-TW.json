@@ -468,9 +468,12 @@
       "batchFailure": {
         "projectNameTaken": "專案名稱已經有人用",
         "goalMissing": "對應的目標已經不存在",
+        "conceptMissing": "對應的概念已經不存在",
+        "conceptChanged": "概念的狀態已經改過了",
         "alreadyResolved": "已經處理過或不存在",
         "other": "內容不合格或系統忙碌"
       },
+      "notProcessed": "沒有處理：{{reason}}。",
       "batchAcceptTitle": "接受 {{count}} 筆提案？",
       "batchRejectTitle": "拒絕 {{count}} 筆提案？",
       "batchAcceptDesc": "選取的提案會全部接受並生效。",

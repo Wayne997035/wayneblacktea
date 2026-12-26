@@ -36,6 +36,11 @@ export function useConfirmBatchProposals() {
       // [F1003-15] batch-accepting decision-type proposals creates Decision
       // rows server-side — keep both decision list caches in sync too.
       invalidateDecisionLists(qc)
+      // [F1224-699] batch-accepting status suggestions takes concepts out of the
+      // due list; the dashboard card keeps its own copy of that list.
+      void qc.invalidateQueries({ queryKey: ['reviews'] })
+      void qc.invalidateQueries({ queryKey: ['learning'] })
+      void qc.invalidateQueries({ queryKey: ['dashboard', 'due-reviews'] })
     },
   })
 }
