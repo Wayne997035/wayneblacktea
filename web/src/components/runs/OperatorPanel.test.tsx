@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import i18next from 'i18next'
 import { OperatorPanel } from './OperatorPanel'
 import { RunCard } from './RunCard'
+import { RunsPage } from '../../pages/RunsPage'
 import type { OperatorsResponse, OperatorView, RunSummary } from '../../types/api'
 
 // The example from the HTTP contract.
@@ -678,6 +679,96 @@ describe('OperatorPanel', () => {
 
       card = await cardFor({ dry_run: undefined })
       expect(within(card).queryByRole('region')).toBeNull()
+    }
+  })
+
+  // [F1224-616]
+  it('failure stays local', async () => {
+    const run: RunSummary = {
+      id: 'r1',
+      trigger_type: 'user_intent',
+      status: 'completed',
+      started_at: '2026-12-26T01:02:03.456Z',
+      step_count: 1,
+      models: ['row-r1'],
+      cost_micro_usd: 873,
+      cost_complete: true,
+      actions: [],
+      steps: [],
+    }
+    const four = ['activity_review', 'activity_digest', 'knowledge_digest', 'playbook_review'].map((key) => op({ key }))
+    let operators: () => Response | Promise<Response> = () => ok(list(four))
+    respond = (_method, path) => {
+      if (path === '/api/operators') return operators()
+      if (path === '/api/dashboard/ai-cost') return ok({ total_cost_usd: 0, by_model: [] })
+      return ok({ runs: [run] })
+    }
+    const page = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <RunsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+    const cases = [
+      {
+        lng: 'zh-TW', panel: '操作員', history: '執行紀錄', retry: '重試',
+        unreadable: '目前讀不到操作員。', stale: '更新失敗，下面是先前讀到的狀態。',
+      },
+      {
+        lng: 'en', panel: 'Operators', history: 'Run history', retry: 'Retry',
+        unreadable: 'The operators are not available right now.',
+        stale: 'Could not refresh. This is the state read earlier.',
+      },
+    ]
+    const broken: (() => Response | Promise<Response>)[] = [
+      () => new Response('boom', { status: 500 }),
+      () => ok({ operators: null }),
+      () => Promise.reject(new TypeError('offline')),
+    ]
+    const user = userEvent.setup()
+    for (const c of cases) {
+      await i18next.changeLanguage(c.lng)
+      const panel = () => within(screen.getByRole('region', { name: c.panel }))
+      const history = () => within(screen.getByRole('region', { name: c.history }))
+
+      // While the first read is out: two placeholders and no alert.
+      cleanup()
+      client = newClient()
+      operators = () => new Promise<Response>(() => {})
+      page()
+      expect(panel().getAllByRole('status')).toHaveLength(2)
+      expect(panel().queryByRole('alert')).toBeNull()
+
+      for (const failure of broken) {
+        cleanup()
+        client = newClient()
+        operators = failure
+        page()
+        const alert = await panel().findByRole('alert')
+        expect(alert.textContent).toBe(`${c.unreadable}${c.retry}`)
+        expect(panel().queryByRole('article')).toBeNull()
+        expect(panel().queryByRole('status')).toBeNull()
+        expect(await history().findByRole('article')).toHaveTextContent('row-r1')
+
+        operators = () => ok(list(four))
+        await user.click(within(alert).getByRole('button', { name: c.retry }))
+        await waitFor(() => expect(panel().getAllByRole('article')).toHaveLength(4))
+        expect(screen.queryByRole('alert')).toBeNull()
+      }
+
+      // Read once, then a failed refresh: the four cards stay.
+      operators = () => new Response('boom', { status: 500 })
+      await act(async () => void (await client.invalidateQueries({ queryKey: ['operators'] })))
+      const alert = await panel().findByRole('alert')
+      expect(alert.textContent).toBe(`${c.stale}${c.retry}`)
+      expect(panel().getAllByRole('article')).toHaveLength(4)
+      const firstCard = panel().getAllByRole('article')[0]
+      expect(alert.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      operators = () => ok(list(four))
+      await user.click(within(alert).getByRole('button', { name: c.retry }))
+      await waitFor(() => expect(panel().queryByRole('alert')).toBeNull())
     }
   })
 
