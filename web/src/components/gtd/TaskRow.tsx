@@ -15,6 +15,7 @@ import { isPastDue } from '../../utils/dueDate'
 // [F1224-342]
 import { formatDueDate } from '../../utils/dateFormat'
 import { focusHeading } from '../../utils/focusHeading'
+import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import type { Task, Project, ProjectStatus } from '../../types/api'
 
 interface TaskRowProps {
@@ -121,6 +122,7 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
   const panelId = `task-detail-${task.id}`
   const importance = task.importance ?? toImportance(task.priority)
   const deleteTask = useDeleteTask()
+  const deleteRef = useRefocusOnFailure(deleteTask.isError) // [F1224-646]
   const addToast = useToastStore((s) => s.addToast)
 
   // [F1224-168] mutateAsync, not mutate callbacks: the row unmounts when the list refetches.
@@ -360,6 +362,7 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
           {/* [F1224-168] In the panel, outside the clickable row, so it cannot toggle it */}
           <div className="flex justify-end">
             <button
+              ref={deleteRef}
               type="button"
               onClick={() => { void handleDelete() }}
               disabled={deleteTask.isPending}

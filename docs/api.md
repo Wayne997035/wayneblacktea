@@ -67,7 +67,7 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/presence/sessions/:id/control` | Session cookie or X-API-Key | — | WebSocket of that session (`?client_id=` UUID of the page) |
 | GET | `/api/presence/images` | Session cookie or X-API-Key | — | Whether a chat message can carry an image: `{"enabled":bool}` |
 | POST | `/api/presence/images` | Session cookie or X-API-Key | 1/s, burst 5 | Upload one JPEG and get the id a message refers to |
-| GET/POST | `/mcp` | X-API-Key | — | HTTP MCP transport (streamable HTTP) |
+| GET/POST | `/mcp` | X-API-Key | 120/s | HTTP MCP transport (streamable HTTP) |
 
 ---
 

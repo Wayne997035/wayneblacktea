@@ -288,7 +288,7 @@ export function PendingProposalsSection() {
             })
             addToast({
               type: 'error',
-              message: [t('knowledge.proposals.batchFailedToast', { count: failed.length }), ...lines].join(' '),
+              message: [t('knowledge.proposals.batchFailedToast', { count: failed.length }), ...lines].join(''),
             })
           }
           const skipped = results.filter((r) => r.skipped).length

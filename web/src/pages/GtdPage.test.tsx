@@ -164,6 +164,7 @@ describe('GtdPage focus after a delete', () => {
     renderPage()
     const heading = (name: string) => screen.getByRole('heading', { level: 2, name })
     const [tasks, goals, projects] = [heading('Tasks'), heading('Goals'), heading('Projects')]
+    const focused = [tasks, goals, projects].map((h) => vi.spyOn(h, 'focus'))
 
     await user.click(screen.getByText('loose task'))
     await user.click(screen.getByRole('button', { name: 'Delete task' }))
@@ -176,5 +177,7 @@ describe('GtdPage focus after a delete', () => {
     await user.click(screen.getAllByRole('button', { name: 'Edit project' })[0])
     await user.click(screen.getByRole('button', { name: 'Delete project' }))
     await waitFor(() => expect(document.activeElement).toBe(projects))
+    // Deleting far down a long list must not jump back up to the heading.
+    for (const focus of focused) expect(focus.mock.calls).toEqual([[{ preventScroll: true }]])
   })
 })
