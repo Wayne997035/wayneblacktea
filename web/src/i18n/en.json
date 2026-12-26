@@ -1019,5 +1019,30 @@
     "failed": "The image was not uploaded. Please attach it again.",
     "defaultQuestion": "What is in this image?",
     "attachedBefore": "An image was attached"
+  },
+  "perception": {
+    "codesTitle": "Codes in the image",
+    "check": "Read by software. Check it against the item before relying on it.",
+    "copy": "Copy the {{format}} content",
+    "copied": "Copied",
+    "copyFailed": "Could not copy. Select the text instead.",
+    "truncated": "Too long. Only the first part is shown and copied.",
+    "format": {
+      "qr_code": "QR Code",
+      "ean_13": "EAN-13",
+      "upc_a": "UPC-A",
+      "code_128": "Code 128",
+      "code_39": "Code 39",
+      "other": "Code"
+    },
+    "details": "What was read from the image",
+    "text": "Text in the image",
+    "entities": "Looks like",
+    "basis": {
+      "code": "Named by the code",
+      "label": "Named on the label",
+      "appearance": "A guess from its looks"
+    },
+    "uncertainty": "Could not be made out"
   }
 }

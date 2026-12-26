@@ -10,7 +10,7 @@ import { ReplyFooter } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
 import { PersonaPanel } from '../components/persona/PersonaPanel'
 import type { ReanswerNotice } from './ReplyFooter'
-import type { AnswerVersion, InterruptedPayload, RuntimeResultPayload } from '../types/presence'
+import type { AnswerVersion, InterruptedPayload, Perception, RuntimeResultPayload } from '../types/presence'
 import { isActionable, useApprovalClock, useApprovals, useRefreshApprovals } from '../hooks/useApprovals'
 import { useRefreshToday } from '../hooks/useToday'
 import { useControlChannel } from './useControlChannel'
@@ -19,6 +19,8 @@ import { useVoiceChat, type VoiceChat } from '../voice/useVoiceChat'
 import { VoiceBar, VoiceButton } from '../voice/VoiceControls'
 import { ImageRow } from '../image/ImageControls'
 import { useImageAttachment, type AttachedImage } from '../image/useImageAttachment'
+import { readPerception } from '../image/perception'
+import { PerceptionDetails } from '../image/PerceptionDetails'
 
 // [F1209-34] Presence chat page. TASTE-DEFERRED: layout/colors use existing theme vars.
 // The transcript lives in component state. A reload or a dropped line resumes the
@@ -45,6 +47,8 @@ interface Answer {
   model: string
   /** [F1224-491] a tool of this run timed out */
   toolTimedOut: boolean
+  /** [F1224-588] what was seen in the image, for this version */
+  perception: Perception | null
 }
 
 // [F1224-362] One reply bubble per turn; asking again adds a version to it.
@@ -89,7 +93,8 @@ const asString = (value: unknown): string => (typeof value === 'string' ? value 
 
 function toAnswer(payload: ResultPayload, toolTimedOut: boolean): Answer {
   const proposal = payload.finish_reason === 'approval_required'
-  return { text: proposal ? '' : asString(payload.text), proposal, model: asString(payload.model), toolTimedOut }
+  const perception = readPerception(payload.perception)
+  return { text: proposal ? '' : asString(payload.text), proposal, model: asString(payload.model), toolTimedOut, perception }
 }
 
 // [F1224-363]
@@ -558,6 +563,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                   <img src={entry.preview} alt={t('image.sentAlt')} className="mb-2 block max-h-24 max-w-full rounded-md" />
                 )}
                 {entry.role === 'user' ? entry.text : answer?.proposal ? t('approvals.chatProposed') : answer?.text}
+                {/* [F1224-585] [F1224-588] keyed: nothing of the other version's state stays */}
+                {entry.role === 'assistant' && answer?.perception && (
+                  <PerceptionDetails key={entry.selected} perception={answer.perception} />
+                )}
                 {entry.role === 'assistant' && (
                   <ReplyFooter
                     model={answer?.model ?? ''}

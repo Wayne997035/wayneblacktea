@@ -1014,5 +1014,30 @@
     "failed": "圖片沒有傳成功,請再附一次。",
     "defaultQuestion": "這張圖片裡有什麼?",
     "attachedBefore": "附了一張圖片"
+  },
+  "perception": {
+    "codesTitle": "讀到的條碼",
+    "check": "由程式讀出，重要用途請對照實物。",
+    "copy": "複製 {{format}} 的內容",
+    "copied": "已複製",
+    "copyFailed": "沒有複製成功，請自己選取文字。",
+    "truncated": "內容太長，只顯示並複製前面一部分。",
+    "format": {
+      "qr_code": "QR Code",
+      "ean_13": "EAN-13",
+      "upc_a": "UPC-A",
+      "code_128": "Code 128",
+      "code_39": "Code 39",
+      "other": "條碼"
+    },
+    "details": "圖片判讀細節",
+    "text": "圖裡的文字",
+    "entities": "看起來是",
+    "basis": {
+      "code": "條碼內容有寫",
+      "label": "標示上有寫",
+      "appearance": "只憑外觀推測"
+    },
+    "uncertainty": "看不清楚的地方"
   }
 }
