@@ -74,7 +74,7 @@ func mergeNote(turns []store.Turn, note string) []store.Turn {
 // empty when the selected answer is the proposal; the proposal sentence is kept
 // whichever answer is selected. [F1224-427]
 func turnSummary(e historyEntry) store.Turn {
-	t := store.Turn{User: e.question, Proposal: e.pinned}
+	t := store.Turn{User: e.question, Proposal: e.pinned, Image: e.hasImage} // [F1224-536]
 	if v := e.versions[e.selected-1]; !v.proposal {
 		t.Assistant = v.text
 	}
@@ -127,7 +127,7 @@ func restoreHistory(turns []store.Turn) []historyEntry {
 		if t.User != "" || t.Assistant != "" || t.Proposal != "" {
 			out = append(out, historyEntry{
 				turnID: uuid.New(), question: t.User, versions: []answerVersion{{text: t.Assistant}},
-				selected: 1, restored: true, pinned: t.Proposal,
+				selected: 1, restored: true, pinned: t.Proposal, hasImage: t.Image,
 			})
 		}
 		for _, n := range t.Notes {

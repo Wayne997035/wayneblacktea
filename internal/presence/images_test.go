@@ -638,3 +638,73 @@ func TestPresenceImages_RetryCarriesImage(t *testing.T) {
 		}
 	})
 }
+
+// heldImages holds every run with a picture until it is stopped.
+type heldImages struct {
+	*imageRecorder
+
+	h *held
+}
+
+func (s heldImages) RunWithImage(
+	ctx context.Context, _ uuid.UUID, _ string, _ []runtime.ChatMessage, _ llm.Image,
+) (runtime.Run, error) {
+	return s.h.stoppable(ctx)
+}
+
+// [F1224-536] Later turns, the stored summary and a reload know a question had
+// a picture, without pretending it can still be seen.
+func TestPresenceImages_HistoryAndSummary(t *testing.T) {
+	const note = "(This message had an image you can no longer see. " +
+		"If the answer depends on it, ask for it again.) "
+
+	t.Run("history and reload", func(t *testing.T) {
+		starter := newImageRecorder()
+		env := imageEnv(t, Config{Starter: starter, Retry: newImageRecorder(), Store: newStore(t)}, true)
+		conn, id := env.mustConnect()
+		first := askImage(t, conn, "total?", env.upload(jpegOf(t, 8, 8)))
+		ask(t, conn, "and the date?")
+		wantHistory(t, starter.history(2), userMsg(note+"total?"), botMsg("a1"))
+		ask(t, conn, "third")
+		wantHistory(t, starter.history(3),
+			userMsg(note+"total?"), botMsg("a1"), userMsg("and the date?"), botMsg("a2"))
+
+		env.leave(conn, id)
+		conn, frames := env.resume(id)
+		summary := summaryOf(t, frames)
+		if len(summary) != 3 {
+			t.Fatalf("summary = %+v, want 3 turns", summary)
+		}
+		one, _ := summary[0].(map[string]any)
+		two, _ := summary[1].(map[string]any)
+		if one["image"] != true || one["user"] != "total?" {
+			t.Errorf("first turn = %+v, want image true and the question unchanged", one)
+		}
+		if _, ok := two["image"]; ok {
+			t.Errorf("second turn = %+v, want no image key", two)
+		}
+		ask(t, conn, "after reload")
+		if hist := starter.history(4); len(hist) == 0 || hist[0] != userMsg(note+"total?") {
+			t.Errorf("history after reload = %+v, want the note on the first question", hist)
+		}
+		refused(t, conn, first.str("turn_id"), errCodeReanswerUnavailable)
+	})
+	t.Run("stopped question is forgotten", func(t *testing.T) {
+		starter := heldImages{imageRecorder: newImageRecorder(), h: newHeld()}
+		st := newStore(t)
+		env := imageEnv(t, Config{Starter: starter, Store: st}, true)
+		conn, id := env.mustConnect()
+		imageID := env.upload(jpegOf(t, 8, 8))
+		startRun(t, conn, starter.h, func() { sendImageText(t, conn, "never mind", imageID) })
+		sendInterrupt(t, conn)
+		stopped(t, conn, false)
+		ask(t, conn, "next")
+		if hist := starter.history(1); len(hist) != 0 {
+			t.Errorf("history = %+v, want empty", hist)
+		}
+		rec, ok := row(t, st, id)
+		if !ok || len(rec.Turns) != 1 || rec.Turns[0].User != "next" || rec.Turns[0].Image {
+			t.Errorf("row = %v %+v, want only the later turn", ok, rec.Turns)
+		}
+	})
+}

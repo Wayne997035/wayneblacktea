@@ -46,6 +46,11 @@ func (e historyEntry) hasProposal() bool {
 	return e.pinned != "" || slices.ContainsFunc(e.versions, func(v answerVersion) bool { return v.proposal })
 }
 
+// imageNote precedes a question that had a picture: the model no longer gets
+// it, and must not answer as if it did. [F1224-536]
+const imageNote = "(This message had an image you can no longer see. " +
+	"If the answer depends on it, ask for it again.) "
+
 // flattenHistory is the conversation as a model reads it: each question with
 // the selected answer, then any proposal made by the other answer, and the
 // notes in place; the newest runtime.MaxHistoryMessages. The result is a new
@@ -63,7 +68,11 @@ func flattenHistory(entries []historyEntry) []runtime.ChatMessage {
 		// A restored turn may have no question or answer text left; an empty
 		// message is not sent.
 		if !e.restored || e.question != "" {
-			say("user", e.question)
+			question := e.question
+			if e.hasImage {
+				question = imageNote + question
+			}
+			say("user", question)
 		}
 		if answer := e.versions[e.selected-1].text; !e.restored || answer != "" {
 			say("assistant", answer)
