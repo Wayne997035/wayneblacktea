@@ -759,6 +759,7 @@ func sourceFunc(t *testing.T, file, name string) (top []string, calls map[string
 func TestWiring_ApprovalRunWiresRoutes(t *testing.T) {
 	top, calls := sourceFunc(t, "main.go", "run")
 	for _, want := range []string{
+		"runtimeCands := llm.BuildGenerateClientsFromEnv()", // [F1224-668]
 		"gateway, runner := wireConversation(stores, runtimeCands, progress)",
 		"hub := registerPresence(api, newRunnerStarter(runner), allowedOrigins, apiKey, stores.WebSession(), presenceTiming{})",
 		"mutationRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))",
@@ -771,6 +772,7 @@ func TestWiring_ApprovalRunWiresRoutes(t *testing.T) {
 	for name, want := range map[string]int{
 		"registerApprovalRoutes": 1, "wireConversation": 1, "wireCapabilities": 0, "wireRuntime": 0,
 		"set gateway": 1, "set hub": 1, "set mutationRL": 1,
+		"llm.BuildGenerateClientsFromEnv": 1, "set runtimeCands": 1,
 	} {
 		if calls[name] != want {
 			t.Errorf("run(): %s appears %d times, want %d", name, calls[name], want)
