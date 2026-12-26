@@ -213,4 +213,134 @@ describe('ChatView camera', () => {
     expect(dialog()).toBeNull()
     view.unmount()
   })
+
+  // [F1224-553]
+  it('turns the camera off on every way out', async () => {
+    const closeButton = () => screen.getByRole('button', { name: en.camera.close })
+    // focus starts inside the dialog, so that its return to the camera button shows
+    const pressClose = () => {
+      closeButton().focus()
+      fireEvent.click(closeButton())
+    }
+    // where Esc ends up
+    const escape = () => {
+      closeButton().focus()
+      act(() => (dialog() as HTMLDialogElement).close())
+    }
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      fireEvent(document, new Event('visibilitychange'))
+    }
+    const hide = () => {
+      closeButton().focus()
+      setVisibility('hidden')
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+    const fresh = () => {
+      camera.restore()
+      camera = installFakeCamera()
+      vi.mocked(apiFetch).mockClear()
+    }
+    const expectOff = (name: string) => {
+      for (const track of camera.tracks) {
+        expect(track.stops, name).toBeGreaterThan(0)
+        expect(track.readyState, name).toBe('ended')
+      }
+      expect(lamp(), name).toBeNull()
+      expect(uploads(), name).toHaveLength(0)
+    }
+    const expectClosed = (name: string) => {
+      expect(dialog(), name).toBeNull()
+      expect(cameraButton(), name).toHaveFocus()
+    }
+    const opensAgain = async (name: string) => {
+      const asked = camera.requests.length
+      camera.answer = 'grant'
+      await openCamera()
+      expect(camera.requests, name).toHaveLength(asked + 1)
+      expect(lamp(), name).toBeInTheDocument()
+    }
+
+    for (const [name, leave] of [
+      ['close button', pressClose],
+      ['dialog close event', escape],
+      ['tab hidden', hide],
+    ] as const) {
+      for (const waiting of [false, true]) {
+        const label = waiting ? `${name} while asking` : name
+        fresh()
+        const view = await setup()
+        camera.answer = waiting ? 'hold' : 'grant'
+        await openCamera()
+        leave()
+        await tick()
+        expectClosed(label)
+        await act(async () => camera.grant())
+        expect(camera.tracks, label).toHaveLength(1)
+        expectOff(label)
+        await opensAgain(label)
+        view.unmount()
+      }
+    }
+
+    for (const waiting of [false, true]) {
+      const label = waiting ? 'page left while asking' : 'page left'
+      fresh()
+      let view = await setup()
+      camera.answer = waiting ? 'hold' : 'grant'
+      await openCamera()
+      view.unmount()
+      await act(async () => camera.grant())
+      expect(camera.tracks, label).toHaveLength(1)
+      expectOff(label)
+      view = await setup()
+      await opensAgain(label)
+      view.unmount()
+    }
+
+    // left while the photo is still being made: it is thrown away
+    for (const [name, leave] of [
+      ['close button', pressClose],
+      ['tab hidden', hide],
+      ['page left', null],
+    ] as const) {
+      const label = `${name} while taking`
+      fresh()
+      const view = await setup()
+      await openCamera()
+      showPicture()
+      camera.holdPng = true
+      await capture()
+      if (leave) leave()
+      else view.unmount()
+      await act(async () => camera.releasePng())
+      await tick()
+      expectOff(label)
+      if (leave) {
+        expectClosed(label)
+        view.unmount()
+      }
+    }
+
+    // the app runs in StrictMode, which mounts everything twice
+    fresh()
+    const view = await setup(true)
+    camera.answer = 'hold'
+    await openCamera()
+    await act(async () => camera.grant())
+    expect(lamp()).toBeInTheDocument()
+    const live = camera.tracks.filter((track) => track.readyState === 'live')
+    expect(live).toHaveLength(1)
+    for (const track of camera.tracks) {
+      if (track !== live[0]) expect(track.stops).toBeGreaterThan(0)
+    }
+    expect(video().srcObject).toBe(camera.streams[camera.tracks.indexOf(live[0])])
+    showPicture()
+    await capture()
+    expect(uploads()).toHaveLength(1)
+    expect(queryThumbnail()).toBeInTheDocument()
+    expect(dialog()).toBeNull()
+    for (const track of camera.tracks) expect(track.readyState).toBe('ended')
+    view.unmount()
+  })
 })

@@ -19,14 +19,22 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
   const titleId = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const { track, stream, stop } = useCamera()
+  const { track, stream, stop } = useCamera(() => finish())
   const [hasPicture, setHasPicture] = useState(false)
   const [failed, setFailed] = useState(false)
   // [F1224-552] a ref, so that a second press is refused before any redraw
   const takingRef = useRef(false)
 
+  // [F1224-553] closed or unmounted: a photo that arrives now is thrown away
+  const goneRef = useRef(false)
+
   useEffect(() => {
+    // set here, since StrictMode runs the cleanup once before the real life starts
+    goneRef.current = false
     dialogRef.current?.showModal()
+    return () => {
+      goneRef.current = true
+    }
   }, [])
 
   useEffect(() => {
@@ -35,6 +43,9 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
 
   // [F1224-553] the camera first, then the dialog; focus goes back after both
   const finish = useCallback(() => {
+    // close() below fires the close event, which comes back here
+    if (goneRef.current) return
+    goneRef.current = true
     stop()
     dialogRef.current?.close()
     onClose()
@@ -57,6 +68,7 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
     if (!context) return giveUp()
     context.drawImage(video, 0, 0, canvas.width, canvas.height)
     canvas.toBlob((blob) => {
+      if (goneRef.current) return
       if (blob === null) return giveUp()
       attach([new File([blob], 'photo.png', { type: 'image/png' })])
       finish()
@@ -64,7 +76,8 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
   }
 
   return (
-    <dialog ref={dialogRef} aria-labelledby={titleId}>
+    // Esc closes the dialog by itself and ends up in onClose
+    <dialog ref={dialogRef} aria-labelledby={titleId} onClose={finish}>
       <div
         className="flex w-[min(90vw,40rem)] flex-col items-start gap-3 rounded-xl p-4"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
@@ -94,6 +107,9 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
         )}
         <button type="button" onClick={capture} disabled={!hasPicture} className={BUTTON} style={BUTTON_STYLE}>
           {t('camera.capture')}
+        </button>
+        <button type="button" onClick={finish} className={BUTTON} style={BUTTON_STYLE}>
+          {t('camera.close')}
         </button>
       </div>
     </dialog>
