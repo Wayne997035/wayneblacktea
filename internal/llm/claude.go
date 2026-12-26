@@ -12,6 +12,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
@@ -182,6 +183,11 @@ func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage 
 	return text, nil
 }
 
+// reasonSchemaEnforcement is both the stop_reason of a reply that could not be
+// made to follow its schema and the Retryable.Reason of it; the SDK has no
+// constant for it. [F1224-581]
+const reasonSchemaEnforcement = "schema_enforcement_failed"
+
 // ReasonRefusal is the Retryable.Reason of a reply the model refused to give.
 // [F1224-355]
 const ReasonRefusal = "refusal"
@@ -318,6 +324,10 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	if len(tools) > 0 {
 		params.Tools = tools
 	}
+	if err := setReplySchema(&params, req.JSONSchema); err != nil {
+		res.ErrorClass = reasonInvalidRequest
+		return res, err
+	}
 	// [F1213-01] Same as completeJSON: a model that thinks by default must not
 	// spend the output cap on thinking before it answers.
 	ApplyThinkingOff(&params, c.model)
@@ -334,11 +344,10 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	// Filled before any failure below: those tokens were spent.
 	res.StopReason = string(resp.StopReason)
 	res.Usage = Usage{InputTokens: int(resp.Usage.InputTokens), OutputTokens: int(resp.Usage.OutputTokens)}
-	// A refusal is an HTTP 200 whose partial output must be discarded. It is
-	// judged before the empty-content case. [F1224-355]
-	if resp.StopReason == anthropic.StopReasonRefusal {
-		res.ErrorClass = ReasonRefusal
-		return res, &Retryable{Provider: c.Name(), Reason: ReasonRefusal, Err: errors.New("model refused")}
+	// Judged before the empty-content case. [F1224-355] [F1224-581]
+	if reason, discard := discardedReply(resp.StopReason); discard != nil {
+		res.ErrorClass = reason
+		return res, &Retryable{Provider: c.Name(), Reason: reason, Err: discard}
 	}
 	if len(resp.Content) == 0 {
 		res.ErrorClass = reasonEmptyContent
@@ -364,6 +373,37 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	return res, nil
 }
 
+// discardedReply says why the output of an HTTP 200 reply must be thrown away:
+// a refusal, or a reply that could not be made to follow its schema. A nil error
+// means it is kept. [F1224-355] [F1224-581]
+func discardedReply(stop anthropic.StopReason) (string, error) {
+	if stop == anthropic.StopReasonRefusal {
+		return ReasonRefusal, errors.New("model refused")
+	}
+	if stop == reasonSchemaEnforcement {
+		return reasonSchemaEnforcement, errors.New("reply broke the schema")
+	}
+	return "", nil
+}
+
+// setReplySchema asks for a reply following schema, when there is one. The SDK
+// type holds the schema as a map, which would send its keys sorted, so the bytes
+// are sent as they are. [F1224-581]
+func setReplySchema(params *anthropic.MessageNewParams, schema json.RawMessage) error {
+	if len(schema) == 0 {
+		return nil
+	}
+	body, err := json.Marshal(struct {
+		Type   string          `json:"type"`
+		Schema json.RawMessage `json:"schema"`
+	}{Type: "json_schema", Schema: schema})
+	if err != nil {
+		return fmt.Errorf("llm: invalid reply schema: %w", err)
+	}
+	params.OutputConfig.Format = param.Override[anthropic.JSONOutputFormatParam](json.RawMessage(body))
+	return nil
+}
+
 // userBlocks is the content of the user message. A picture goes before the
 // question, between the two fence markers, so words visible in it are read as
 // data. [F1224-537]
@@ -374,8 +414,18 @@ func userBlocks(req GenerateRequest) []anthropic.ContentBlockParamUnion {
 	return []anthropic.ContentBlockParamUnion{
 		anthropic.NewTextBlock(safetext.AttachedImageMarkerStart),
 		anthropic.NewImageBlockBase64(req.Image.MediaType, base64.StdEncoding.EncodeToString(req.Image.Data)),
-		anthropic.NewTextBlock(safetext.AttachedImageMarkerEnd + "\n\n" + req.User),
+		anthropic.NewTextBlock(afterImage(req)),
 	}
+}
+
+// afterImage is the block after the picture: the note, still inside the fence,
+// the closing marker and the question. [F1224-580]
+func afterImage(req GenerateRequest) string {
+	text := safetext.AttachedImageMarkerEnd + "\n\n" + req.User
+	if req.Image.Note != "" {
+		text = req.Image.Note + "\n" + text
+	}
+	return text
 }
 
 // toClaudeTools converts ToolDefs to SDK params. Any invalid schema fails the

@@ -55,6 +55,9 @@ type Usage struct {
 type Image struct {
 	MediaType string
 	Data      []byte
+	// Note is what a program read in the picture, sent inside its fence; ""
+	// sends nothing. [F1224-580]
+	Note string
 }
 
 // GenerateRequest is the provider-neutral input to Generate. Text, plus at most
@@ -67,6 +70,9 @@ type GenerateRequest struct {
 	Temperature float64
 	Tools       []ToolDef // optional; populated only when the caller needs tool-calling
 	Image       *Image    // optional; nil means a text-only request [F1224-537]
+	// JSONSchema, when set, is the JSON schema the reply must follow. It is
+	// bytes so the order of its keys is sent as written. [F1224-581]
+	JSONSchema json.RawMessage
 }
 
 // GenerateResult is the normalised outcome of a Generate call. [F1123-51]

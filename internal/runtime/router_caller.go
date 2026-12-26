@@ -14,6 +14,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 )
@@ -38,6 +39,20 @@ const chatSystemImageSentence = " One image is attached to the current message. 
 	"read as read, say when you are inferring, and say so when something is unreadable instead of guessing. " +
 	"You cannot add or change anything in this reply; if the user asks for that, list what you see and tell " +
 	"them to ask again in a message without an image."
+
+// chatSystemPerceptionSentence follows chatSystemImageSentence: the reply is
+// the fixed fields of perception.Schema. [F1224-581]
+const chatSystemPerceptionSentence = " Reply only with the agreed JSON. Put the whole reply to the user in " +
+	"\"answer\", following every style rule. In \"text\" copy words you can actually read, exactly. In " +
+	"\"entities\" name things you recognise: basis \"code\" when a code's own content names it, \"label\" when " +
+	"you read the name on it, \"appearance\" when you only go by looks. In \"uncertainty\" list what you cannot " +
+	"make out. Codes listed by the decoder are exact: quote them character by character, and never name a " +
+	"product from a barcode number alone. When no code was decoded and the user asks for one, say it could " +
+	"not be read and suggest a closer, sharper, level photo; never read the digits yourself."
+
+// imageMaxTokens is the least output cap of a call with a picture: the fields
+// come on top of the answer. [F1224-581]
+const imageMaxTokens = 2048
 
 // upcomingDays is how many dates after today the prompt lists: small models get
 // weekday arithmetic wrong.
@@ -171,6 +186,10 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 		MaxTokens: c.maxTokens,
 		Image:     req.Image,
 	}
+	if req.Image != nil {
+		gen.JSONSchema = perception.Schema()
+		gen.MaxTokens = max(c.maxTokens, imageMaxTokens)
+	}
 	// [F1224-538] With a picture only a provider that reads it is eligible; a
 	// failure there is never answered from the text alone.
 	route := llm.RoutingRequest{
@@ -185,7 +204,10 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 	if len(req.Tools) > 0 {
 		resp, done, err := c.generateWithTools(ctx, gen, route, req.Tools, justFailed, req.Persona)
 		if done {
-			return resp, err
+			if err != nil {
+				return resp, err
+			}
+			return readImageReply(resp, req.Image)
 		}
 		failed, lastErr = resp, err
 	}
@@ -201,7 +223,7 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 		}
 		res, err := c.call(ctx, client, gen, req.Persona)
 		if err == nil {
-			return mapResult(res, false), nil
+			return readImageReply(mapResult(res, false), req.Image)
 		}
 		lastErr = fmt.Errorf("runtime: provider %s: %w", client.Name(), err)
 		failed = failedResponse(client)
@@ -211,6 +233,22 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 		}
 		tried[client.Name()] = struct{}{}
 	}
+}
+
+// readImageReply splits the reply to a picture into Output, the answer, and
+// Perception; the reply to anything else is returned as it is. A reply that
+// cannot be read is a failed call: the ledger already has its row. [F1224-582]
+func readImageReply(resp GenerateResponse, image *llm.Image) (GenerateResponse, error) {
+	if image == nil {
+		return resp, nil
+	}
+	answer, report, err := perception.Parse(resp.Output)
+	if err != nil {
+		return GenerateResponse{Provider: resp.Provider, Model: resp.Model},
+			fmt.Errorf("runtime: provider %s: %w", resp.Provider, err)
+	}
+	resp.Output, resp.Perception = answer, &report
+	return resp, nil
 }
 
 // selectDeferring picks a provider outside tried, preferring one that is not in
@@ -272,7 +310,7 @@ func (c *RouterModelCaller) call(
 ) (llm.GenerateResult, error) {
 	base := chatSystemPrompt(gen.Tools, c.now())
 	if gen.Image != nil {
-		base += chatSystemImageSentence
+		base += chatSystemImageSentence + chatSystemPerceptionSentence
 	}
 	gen.System = BuildSystemPrompt(base, persona, len(gen.Tools) > 0)
 	res, err := client.Generate(ctx, gen)

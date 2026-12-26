@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"image/jpeg"
 	"io"
 	"math"
@@ -21,6 +22,7 @@ import (
 	echomw "github.com/labstack/echo/v4/middleware"
 	"golang.org/x/time/rate"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
 )
 
@@ -74,10 +76,13 @@ type imageStore struct {
 	uses    uint64 // orders the entries by last use
 	day     string // the Taipei date count belongs to
 	count   int    // pictures handed out on day
+
+	reader *perception.Decoder // reads the codes of an upload [F1224-580]
 }
 
 type imageEntry struct {
 	data    []byte // never changed after put
+	codes   []perception.Code
 	expires time.Time
 	used    uint64
 	timer   *time.Timer
@@ -88,19 +93,26 @@ func newImageStore(ttl time.Duration) *imageStore {
 	if ttl <= 0 {
 		ttl = defaultImageTTL
 	}
-	return &imageStore{ttl: ttl, now: time.Now, entries: make(map[uuid.UUID]*imageEntry)}
+	return &imageStore{
+		ttl: ttl, now: time.Now, entries: make(map[uuid.UUID]*imageEntry), reader: perception.NewDecoder(),
+	}
 }
 
 // put keeps data, which the caller must not change afterwards, and returns its
 // new id.
 func (s *imageStore) put(data []byte) uuid.UUID {
+	return s.putRead(data, nil)
+}
+
+// putRead is put for a picture whose codes were read. [F1224-580]
+func (s *imageStore) putRead(data []byte, codes []perception.Code) uuid.UUID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for s.total+len(data) > maxStoreBytes && len(s.entries) > 0 {
 		s.dropLocked(s.leastUsedLocked())
 	}
 	id := uuid.New()
-	e := &imageEntry{data: data}
+	e := &imageEntry{data: data, codes: codes}
 	s.entries[id] = e
 	s.total += len(data)
 	s.useLocked(e)
@@ -112,21 +124,27 @@ func (s *imageStore) put(data []byte) uuid.UUID {
 // code is why it cannot be had; nothing changes then. The bytes stay valid
 // after the store drops the picture.
 func (s *imageStore) take(id uuid.UUID) ([]byte, string) {
+	data, _, code := s.takeRead(id)
+	return data, code
+}
+
+// takeRead is take that also hands out the codes of the picture. [F1224-580]
+func (s *imageStore) takeRead(id uuid.UUID) ([]byte, []perception.Code, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.entries[id]
 	if !ok || !s.now().Before(e.expires) {
-		return nil, errCodeImageExpired
+		return nil, nil, errCodeImageExpired
 	}
 	if day := s.now().In(taipeiZone).Format(time.DateOnly); day != s.day {
 		s.day, s.count = day, 0
 	}
 	if s.count >= dailyImageLimit {
-		return nil, errCodeImageDailyLimit
+		return nil, nil, errCodeImageDailyLimit
 	}
 	s.count++
 	s.useLocked(e)
-	return e.data, ""
+	return e.data, e.codes, ""
 }
 
 func (s *imageStore) useLocked(e *imageEntry) {
@@ -216,14 +234,19 @@ func (h *handler) uploadImage(c echo.Context) error {
 	if len(data) == 0 {
 		return failImage(c, http.StatusBadRequest, errCodeInvalidRequest)
 	}
-	clean, err := reencodeJPEG(data)
+	// The codes are read from the picture as uploaded; finding none, or running
+	// out of time, is not a failed upload. [F1224-580]
+	var codes []perception.Code
+	clean, err := reencodeJPEG(data, func(img image.Image) {
+		codes = h.images.reader.Read(c.Request().Context(), img)
+	})
 	switch {
 	case errors.Is(err, errImageDimensions):
 		return failImage(c, http.StatusRequestEntityTooLarge, errCodeImageTooLarge)
 	case err != nil:
 		return failImage(c, http.StatusUnsupportedMediaType, errCodeUnsupportedImage)
 	}
-	return c.JSON(http.StatusCreated, map[string]string{"image_id": h.images.put(clean).String()})
+	return c.JSON(http.StatusCreated, map[string]string{"image_id": h.images.putRead(clean, codes).String()})
 }
 
 var errImageDimensions = errors.New("presence: image dimensions over the limit")
@@ -233,7 +256,7 @@ var errImageDimensions = errors.New("presence: image dimensions over the limit")
 // to the file. The size is read from the header BEFORE the full decode, which
 // is what allocates the pixels. Only image/jpeg is used: image.Decode would
 // accept whatever other formats some package registered. [F1224-531]
-func reencodeJPEG(data []byte) ([]byte, error) {
+func reencodeJPEG(data []byte, look func(image.Image)) ([]byte, error) {
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("presence: read image header: %w", err)
@@ -245,6 +268,7 @@ func reencodeJPEG(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("presence: decode image: %w", err)
 	}
+	look(img)
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
 		return nil, fmt.Errorf("presence: encode image: %w", err)
