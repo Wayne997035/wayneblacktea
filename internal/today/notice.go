@@ -95,15 +95,23 @@ func (s *Service) silenced(ctx context.Context, now time.Time) (silencer, bool) 
 // noticeTasks is the pending and in-progress tasks, nil when unreadable: the
 // rules built on them then have nothing to say. [F1224-445]
 func (s *Service) noticeTasks(ctx context.Context) []db.Task {
-	rows, full, err := s.queryTasks(ctx, gtd.TaskFilter{Status: "active"})
+	rows, err := s.activeTasks(ctx)
 	if err != nil {
 		slog.Warn("today: notice source failed", "rule", "tasks", "error", err)
-		return nil
+	}
+	return rows
+}
+
+// activeTasks is the pending and in-progress tasks.
+func (s *Service) activeTasks(ctx context.Context) ([]db.Task, error) {
+	rows, full, err := s.queryTasks(ctx, gtd.TaskFilter{Status: "active"})
+	if err != nil {
+		return nil, err
 	}
 	if full {
 		slog.Warn("today: notice may miss tasks beyond the query limit", "limit", queryLimit)
 	}
-	return rows
+	return rows, nil
 }
 
 func (s *Service) setupNotice(ctx context.Context, muted silencer) *Notice {
@@ -190,19 +198,29 @@ func dueNotice(due []dueTask, whens ...string) *Notice {
 // hours. [F1224-443]
 func (s *Service) jobNotice(ctx context.Context, now time.Time, muted silencer) *Notice {
 	for _, job := range WatchedJobs {
-		at, err := s.clock.LatestActionAt(ctx, JobFailedAction+job)
+		key, failed, err := s.jobFailure(ctx, job, now, muted)
 		if err != nil {
 			slog.Warn("today: notice source failed", "rule", kindJobFailed, "error", err)
 			return nil
 		}
-		if at == nil || now.Sub(*at) > failureWindow {
-			continue
-		}
-		if key := jobKey(job, at.In(zone).Format(time.DateOnly)); !muted(kindJobFailed, key) {
+		if failed {
 			return &Notice{Key: key, Kind: kindJobFailed, Ref: job}
 		}
 	}
 	return nil
+}
+
+// jobFailure reports whether job failed in the last 24 hours and that failure is
+// not muted; key is the mute key of the failure.
+func (s *Service) jobFailure(
+	ctx context.Context, job string, now time.Time, muted silencer,
+) (key string, failed bool, err error) {
+	at, err := s.clock.LatestActionAt(ctx, JobFailedAction+job)
+	if err != nil || at == nil || now.Sub(*at) > failureWindow {
+		return "", false, err
+	}
+	key = jobKey(job, at.In(zone).Format(time.DateOnly))
+	return key, !muted(kindJobFailed, key), nil
 }
 
 // proposalNotice sums up the proposals that have waited more than three days,
