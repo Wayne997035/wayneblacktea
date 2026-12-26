@@ -6,7 +6,7 @@ import { ComposerAction } from './ComposerAction'
 import { TodayMeta, TodayPanel } from './TodayPanel'
 import { NoticeLine } from './NoticeLine'
 import { ApprovalCards } from './ApprovalCards'
-import { ReplyFooter } from './ReplyFooter'
+import { ReplyFooter, TryAgainButton } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
 import { PersonaPanel } from '../components/persona/PersonaPanel'
 import type { ReanswerNotice } from './ReplyFooter'
@@ -85,7 +85,27 @@ interface PendingQuestion {
   image: AttachedImage | null
 }
 
-type Entry = Question | { id: number; role: 'error'; code: string } | Turn
+/** [F1224-674] questionId: the question this line answers, if one was waiting */
+type Entry = Question | { id: number; role: 'error'; code: string; questionId?: number } | Turn
+
+// [F1224-674] The summary cuts a question after 200 characters and marks the cut.
+function summaryHolds(summary: unknown, text: string): boolean {
+  const last: unknown = Array.isArray(summary) ? summary[summary.length - 1] : undefined
+  const user = (last as { user?: unknown } | null | undefined)?.user
+  if (typeof user !== 'string') return false
+  return user === text || (user.endsWith('…') && Array.from(user).length > 200 && text.startsWith(user.slice(0, -1)))
+}
+
+// [F1224-674] What a resumed conversation must not lose: the last question, if it
+// got no answer, with its error lines.
+function unanswered(entries: Entry[], summary: unknown): Entry[] {
+  const question = entries.filter((e): e is Question => e.role === 'user').pop()
+  if (!question) return []
+  const errors = entries.filter((e) => e.role === 'error' && e.questionId === question.id)
+  // a question that got an error back was not answered; only a cut-off one may have been
+  if (question.unfinished) return summaryHolds(summary, question.text) ? [] : [question, ...errors]
+  return errors.length > 0 ? [question, ...errors] : []
+}
 
 type ResultPayload = Partial<Record<keyof RuntimeResultPayload, unknown>>
 
@@ -163,8 +183,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   }, [])
 
   // Empties the transcript and everything that belonged to it. The draft stays.
-  const clearTranscript = useCallback(() => {
-    setEntries([])
+  // [F1224-674] `keep` picks the lines that outlive it; by default none.
+  const clearTranscript = useCallback((keep: (prev: Entry[]) => Entry[] = () => []) => {
+    setEntries(keep)
     setSummary(null)
     setStep(null)
     runningRef.current = false
@@ -234,7 +255,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
     // [F1224-415] the summary replaces the transcript, it is never appended
     if (frame.type === 'context.updated') {
-      clearTranscript()
+      // [F1224-674] the summary has no unanswered question: that one stays under it
+      clearTranscript((prev) => unanswered(prev, frame.payload.summary))
       setSummary(frame.payload)
       refreshToday()
       void refreshApprovals()
@@ -301,7 +323,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       return
     }
     // failed / cancelled / rejected / anything else: localized line only, never payload text.
-    setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '' }])
+    setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '', questionId: asked?.id }])
     if (status === 'failed') setFailed(true)
     // [F1224-546]
     if (asked) giveBack(asked, code)
@@ -402,6 +424,24 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
 
   const submit = () => {
     if (canSend && sendText(draft.trim() === '' ? t('image.defaultQuestion') : draft)) setDraft('')
+  }
+
+  // [F1224-674] Only under the newest line, and only for a question without an
+  // image: one with an image is already back in the composer.
+  const tryAgain = (className: string, index: number, questionId?: number, code?: string) => {
+    if (index !== entries.length - 1 || code === 'invalid_text' || code === 'model_refused') return null
+    const question = entries.find((e): e is Question => e.role === 'user' && e.id === questionId)
+    if (!question || question.preview) return null
+    return (
+      <TryAgainButton
+        className={className}
+        disabled={running || status !== 'open' || images.preparing}
+        onPress={(byKeyboard) => {
+          // null: the draft and an image attached since stay where they are
+          if (sendText(question.text, null) && byKeyboard) inputRef.current?.focus()
+        }}
+      />
+    )
   }
 
   // [F1224-510]
@@ -565,9 +605,12 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         {entries.map((entry, index) => {
           if (entry.role === 'error') {
             return (
-              <p key={entry.id} className="text-sm" style={{ color: 'var(--color-error)' }}>
-                {t(errorKey(entry.code))}
-              </p>
+              <Fragment key={entry.id}>
+                <p className="text-sm" style={{ color: 'var(--color-error)' }}>
+                  {t(errorKey(entry.code))}
+                </p>
+                {tryAgain('self-start -mt-2', index, entry.questionId, entry.code)}
+              </Fragment>
             )
           }
           const answer = entry.role === 'assistant' ? entry.versions[entry.selected - 1] : null
@@ -614,6 +657,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                   {t('presence.unfinished')}
                 </p>
               )}
+              {entry.role === 'user' && entry.unfinished && tryAgain('self-end -mt-2', index, entry.id)}
               {/* [F1224-505] */}
               {entry.role === 'user' && entry.stopped && (
                 <p className="self-end -mt-2 text-xs" style={{ color: 'var(--color-text-muted)' }}>

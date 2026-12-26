@@ -798,6 +798,7 @@
     "send": "送出",
     "stop": "停止",
     "stopped": "已停止",
+    "tryAgain": "再試一次",
     "tooLong": "超過 4,000 字，送不出去。請刪短，或分成兩句送。",
     "tooLongCount": "（目前 {{count}} 字）",
     "reloadHint": "重新整理可接回最近的對話摘要(保留 30 天)",

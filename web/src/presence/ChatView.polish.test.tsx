@@ -56,7 +56,9 @@ const completed = (text: string, over: Record<string, unknown> = {}) =>
 
 const textbox = () => screen.getByRole<HTMLTextAreaElement>('textbox')
 const type = (text: string) => fireEvent.change(textbox(), { target: { value: text } })
-const sendButton = (copy: typeof en = en) => screen.getByRole('button', { name: copy.presence.send })
+/** The part of a locale file these tests read through; either language. */
+type Copy = Pick<typeof en, 'presence'>
+const sendButton = (copy: Copy = en) =>screen.getByRole('button', { name: copy.presence.send })
 const send = (text: string) => {
   type(text)
   fireEvent.click(sendButton())
@@ -215,7 +217,7 @@ describe('ChatView polish', () => {
 
   // [F1224-672]
   it('says why an over-long message cannot be sent', async () => {
-    const locales: [string, typeof en][] = [
+    const locales: [string, Copy][] = [
       ['en', en],
       ['zh-TW', zhTW],
     ]
@@ -265,7 +267,7 @@ describe('ChatView polish', () => {
     expect(zhTW.notice.job['daily-review-reminder']).toBe('早上的提醒')
     expect(en.notice.job['daily-review-reminder']).toBe('The morning reminder')
 
-    const locales: [string, typeof en][] = [
+    const locales: [string, Copy][] = [
       ['en', en],
       ['zh-TW', zhTW],
     ]
@@ -333,5 +335,171 @@ describe('ChatView polish', () => {
     fail()
     expect(thumbnail()).toHaveAttribute('src', newer)
     expect(screen.getByText(en.image.onlyOne)).toBeInTheDocument()
+  })
+
+  // [F1224-674]
+  it('sends the failed question again', async () => {
+    const tryAgain = () => screen.queryByRole('button', { name: en.presence.tryAgain })
+    const button = () => screen.getByRole('button', { name: en.presence.tryAgain })
+    const sent = () => lastSocket().sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
+    const lastSent = () => sent()[sent().length - 1]
+    const asText = (text: string) => ({ type: 'user.text', payload: { text } })
+    const fail = (code = 'model_error') => frame('runtime.result', { status: 'failed', error_code: code })
+    const shown = (text: string) => within(log()).queryAllByText(text)
+    /** A fresh page, left mounted until the next one. */
+    let view: Awaited<ReturnType<typeof setup>> | undefined
+    const open = async () => {
+      view?.unmount()
+      localStorage.clear()
+      FakeWebSocket.reset()
+      session = () => Promise.resolve({ id: 'sess-1' })
+      view = await setup()
+    }
+
+    // after a failure: the question goes out as it was, the draft and the attached image stay
+    await open()
+    await pick(png())
+    send('what failed')
+    fail()
+    // it had an image, which is back in the composer: nothing to press
+    expect(tryAgain()).toBeNull()
+
+    await open()
+    send('what failed')
+    fail()
+    type('half typed')
+    await pick(png())
+    fireEvent.click(button(), { detail: 1 })
+    expect(lastSent()).toEqual(asText('what failed'))
+    expect(sent()).toHaveLength(2)
+    expect(tryAgain()).toBeNull()
+    expect(textbox()).toHaveValue('half typed')
+    expect(screen.getByRole('img', { name: en.image.previewAlt })).toBeInTheDocument()
+    // a pointer does not pull the focus into the message box
+    expect(textbox()).not.toHaveFocus()
+    fail()
+    // only the newest line offers it
+    expect(screen.getAllByRole('button', { name: en.presence.tryAgain })).toHaveLength(1)
+    fireEvent.click(button(), { detail: 0 })
+    expect(textbox()).toHaveFocus()
+
+    // a newer question takes the button off the older line
+    fail()
+    send('something else')
+    expect(tryAgain()).toBeNull()
+    completed('A')
+    expect(tryAgain()).toBeNull()
+
+    // not while another answer is being asked again
+    await open()
+    send('q1')
+    completed('A1', { turn_id: 't1', can_reanswer: true })
+    send('q2')
+    fail()
+    expect(button()).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.button }))
+    expect(button()).toBeDisabled()
+
+    // codes where sending the same words again cannot help
+    for (const code of ['invalid_text', 'model_refused']) {
+      await open()
+      send('no way')
+      fail(code)
+      expect(tryAgain()).toBeNull()
+    }
+    // the user stopped it themselves
+    await open()
+    // by Enter: the button ignores a second click that follows too closely
+    type('never mind')
+    fireEvent.keyDown(textbox(), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: en.presence.stop }))
+    expect(shown(en.presence.stopped)).toHaveLength(1)
+    expect(tryAgain()).toBeNull()
+
+    // not while an image is on its way
+    await open()
+    send('wait for it')
+    fail()
+    let uploaded!: () => void
+    upload = () => new Promise((resolve) => (uploaded = () => resolve({ image_id: 'img-late' })))
+    await pick(png())
+    expect(button()).toBeDisabled()
+    await act(async () => uploaded())
+    await tick()
+    expect(button()).toBeEnabled()
+    fireEvent.click(button())
+    expect(lastSent()).toEqual(asText('wait for it'))
+    upload = (n) => Promise.resolve({ image_id: `img-${n}` })
+
+    vi.useFakeTimers()
+    const drop = () => act(() => lastSocket().serverClose())
+    const comeBack = async () => {
+      await tick(1000)
+      act(() => lastSocket().open())
+    }
+
+    // a dropped line: it can be sent once the line is back
+    await open()
+    send('cut off')
+    drop()
+    expect(shown(en.presence.unfinished)).toHaveLength(1)
+    expect(button()).toBeDisabled()
+    await comeBack()
+    fireEvent.click(button())
+    expect(lastSent()).toEqual(asText('cut off'))
+
+    /** One turn answered, a second in flight or failed; the line drops and the conversation is resumed. */
+    const resume = async (question: string, lastSummarized: string, failFirst = false) => {
+      await open()
+      send('first')
+      completed('A1')
+      send(question)
+      if (failFirst) fail()
+      session = () => Promise.resolve({ id: 'sess-1', resumed: true })
+      drop()
+      await comeBack()
+      frame('context.updated', { summary: [{ user: lastSummarized, assistant: 'earlier' }] })
+    }
+
+    await resume('second', 'first')
+    expect(shown(en.presence.summaryTitle)).toHaveLength(1)
+    expect(shown('first')).toHaveLength(1)
+    expect(shown('second')).toHaveLength(1)
+    expect(shown(en.presence.unfinished)).toHaveLength(1)
+    // the server repeating itself changes nothing
+    frame('context.updated', { summary: [{ user: 'first', assistant: 'earlier' }] })
+    expect(shown('second')).toHaveLength(1)
+    fireEvent.click(button())
+    expect(lastSent()).toEqual(asText('second'))
+
+    // the summary says it was answered after all: word for word, or cut off at 200
+    await resume('second', 'second')
+    expect(shown('second')).toHaveLength(1)
+    expect(tryAgain()).toBeNull()
+    const long = 'x'.repeat(199) + 'yz and the rest of it'
+    await resume(long, `${long.slice(0, 200)}…`)
+    expect(shown(long)).toHaveLength(0)
+    expect(shown(`${long.slice(0, 200)}…`)).toHaveLength(1)
+    expect(tryAgain()).toBeNull()
+
+    // an earlier question that merely begins the same way is not this one
+    for (const earlier of ['add a task', 'add a task…']) {
+      await resume('add a task: buy milk', earlier)
+      expect(shown('add a task: buy milk')).toHaveLength(1)
+      expect(button()).toBeEnabled()
+    }
+
+    // a question that came back as an error was not answered, whatever the summary says
+    await resume('what is due', 'what is due', true)
+    expect(shown('what is due')).toHaveLength(2)
+    expect(shown(en.presence.error.model_error)).toHaveLength(1)
+    fireEvent.click(button())
+    expect(lastSent()).toEqual(asText('what is due'))
+
+    // a new conversation empties everything
+    await resume('second', 'first')
+    fireEvent.click(screen.getByRole('button', { name: en.presence.newConversation }))
+    expect(shown('second')).toHaveLength(0)
+    expect(tryAgain()).toBeNull()
   })
 })

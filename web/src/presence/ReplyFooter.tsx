@@ -42,6 +42,26 @@ const mutedStyle = { color: 'var(--color-text-muted)' }
 const buttonStyle = { color: 'var(--color-accent-blue)', border: '1px solid var(--color-border)' }
 const buttonClass = 'rounded-md px-3 min-h-11 min-w-11 disabled:opacity-50'
 
+/** [F1224-674] Sends a question that got no answer once more. byKeyboard: not by pointer. */
+export function TryAgainButton(props: {
+  className: string
+  disabled: boolean
+  onPress: (byKeyboard: boolean) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <button
+      type="button"
+      onClick={(e) => props.onPress(e.detail === 0)}
+      disabled={props.disabled}
+      className={`${buttonClass} text-xs ${props.className}`}
+      style={buttonStyle}
+    >
+      {t('presence.tryAgain')}
+    </button>
+  )
+}
+
 export function ReplyFooter(props: ReplyFooterProps) {
   const { model, offerRetry, retryDisabled, asking, selected, total, notice, onRetry, onSelect } = props
   const { switchDisabled = false } = props
