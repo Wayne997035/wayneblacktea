@@ -5,6 +5,7 @@ package presence
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -140,4 +141,40 @@ func TestHistory_FailedQuestionsKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// [F1224-723] An unanswered question is in neither the stored row, the
+// context.updated of a resume, nor the history of a resumed conversation.
+func TestPresenceSummary_LeavesOutFailedQuestion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "presence.db")
+	st := openStore(t, path)
+	before := newEnv(t, Config{Store: st, Starter: &recorder{fn: func(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
+		if n == 2 {
+			return completedRun("a2", 1), nil
+		}
+		return runtime.Run{Status: runtime.StatusFailed, ErrorCode: "model_error"}, nil
+	}}})
+	conn, id := before.chat("q1")
+	if got, ok := row(t, st, id); !ok || len(got.Turns) != 0 {
+		t.Fatalf("row after a failed question = %v %+v, want no group", ok, got.Turns)
+	}
+
+	ask(t, conn, "q2")
+	ask(t, conn, "q3")
+	before.hub.AppendHistory(uuid.MustParse(id), "Approved.")
+	got, _ := row(t, st, id)
+	if len(got.Turns) != 1 || got.Turns[0].User != "q2" || got.Turns[0].Assistant != "a2" ||
+		!slices.Equal(got.Turns[0].Notes, []string{"Approved."}) {
+		t.Fatalf("row = %+v, want one group: q2 with the sentence", got.Turns)
+	}
+	before.leave(conn, id)
+
+	after := recording("b")
+	env := newEnv(t, Config{Store: openStore(t, path), Starter: after})
+	conn, frames := env.resume(id)
+	if summary := summaryOf(t, frames); len(summary) != 1 {
+		t.Fatalf("context.updated summary = %+v, want one group", summary)
+	}
+	ask(t, conn, "q4")
+	wantHistory(t, after.history(1), userMsg("q2"), botMsg("a2"), botMsg("Approved."))
 }
