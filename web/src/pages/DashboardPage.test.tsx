@@ -26,6 +26,8 @@ const EMPTY: Record<string, unknown> = {
   '/api/proposals/pending': [],
   '/api/learning/reviews': [],
   '/api/knowledge': [],
+  '/api/dashboard/automation-feed': { feed: [], fetched_at: AT },
+  '/api/dashboard/ai-cost': { by_model: [], total_cost_usd: 0, period: '30d' },
 }
 
 const FILLED: Record<string, unknown> = {
@@ -60,6 +62,12 @@ const FILLED: Record<string, unknown> = {
   '/api/knowledge': [
     { id: 'k1', type: 'til', title: 'Knowledge row', content: '', url: null, tags: [], created_at: AT, updated_at: AT, source: 'manual', learning_value: null },
   ],
+  '/api/dashboard/automation-feed': { feed: [{ id: 'f1', action: 'Feed row', kind: 'activity', occurred_at: AT }], fetched_at: AT },
+  '/api/dashboard/ai-cost': {
+    by_model: [{ model: 'Cost row', total_cost_usd: 1, input_tokens: 1, output_tokens: 1 }],
+    total_cost_usd: 1,
+    period: '30d',
+  },
 }
 
 // Where each card sits on the page, and the one endpoint it reads.
@@ -71,6 +79,8 @@ const CARDS = [
   { title: en.dashboard.widgets.pendingProposals, path: '/api/proposals/pending', row: en.dashboard.widgets.pendingProposals },
   { title: en.dashboard.widgets.dueReviews, path: '/api/learning/reviews', row: 'Review row' },
   { title: en.dashboard.widgets.recentKnowledge, path: '/api/knowledge', row: 'Knowledge row' },
+  { title: en.dashboard.automationFeed, path: '/api/dashboard/automation-feed', row: 'Feed row' },
+  { title: en.dashboard.aiCost.title, path: '/api/dashboard/ai-cost', row: 'Cost row' },
 ]
 
 const BLANKS = [
@@ -84,6 +94,8 @@ const BLANKS = [
   en.decisions.noDecisions,
   en.knowledge.noItems,
   en.reviews.noDue,
+  en.dashboard.noMcpActions,
+  en.dashboard.aiCost.empty,
 ]
 
 const PAGE_SECTIONS = [
@@ -121,7 +133,7 @@ afterEach(() => {
 const count = (path: string) => calls.filter((c) => c === path).length
 
 function renderPage() {
-  // The automation badge and the cost card are not part of these seven; no retry keeps a failure quick.
+  // no retry keeps a failure quick
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
