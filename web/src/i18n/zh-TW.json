@@ -97,7 +97,7 @@
     "commits": "Commits",
     "projectsTablistLabel": "專案狀態篩選",
     "deleteTask": "刪除任務",
-    "deleteTaskConfirm": "確定要刪除任務「{{title}}」?無法在網頁上復原。",
+    "deleteTaskConfirm": "確定要刪除任務「{{title}}」？無法在網頁上復原。",
     "taskDeletedToast": "任務已刪除"
   },
   "project": {
@@ -212,7 +212,7 @@
       "invalidInput": "部分欄位有誤。",
       "rateLimited": "請求過於頻繁，請稍後再試。",
       "unsavedChanges": "確定要捨棄修改？",
-      "deleteFailed": "刪除失敗,請重試。"
+      "deleteFailed": "刪除失敗，請重試。"
     },
     "today": "今天",
     "tomorrow": "明天",
@@ -242,10 +242,10 @@
         "areaTooLong": "領域不可超過 80 個字元",
         "descriptionTooLong": "描述不可超過 2000 個字元",
         "dateInvalid": "無效的日期",
-        "hasProjects": "這個目標底下還有專案,請先把專案改掛其他目標(或清除關聯)再刪。"
+        "hasProjects": "這個目標底下還有專案，請先把專案改掛其他目標（或清除關聯）再刪。"
       },
       "delete": "刪除目標",
-      "deleteConfirm": "確定要刪除目標「{{title}}」?無法在網頁上復原。",
+      "deleteConfirm": "確定要刪除目標「{{title}}」？無法在網頁上復原。",
       "deletedToast": "目標已刪除"
     },
     "status": {
@@ -289,10 +289,10 @@
         "nameExists": "已有同名 Slug 的專案",
         "areaTooLong": "領域不可超過 80 個字元",
         "descriptionTooLong": "描述不可超過 2000 個字元",
-        "hasTasks": "這個專案底下還有任務(含已完成),請先刪除任務;若只是結束專案,請把狀態改為封存。"
+        "hasTasks": "這個專案底下還有任務（含已完成），請先刪除任務；若只是結束專案，請把狀態改為封存。"
       },
       "delete": "刪除專案",
-      "deleteConfirm": "確定要刪除專案「{{title}}」?無法在網頁上復原。",
+      "deleteConfirm": "確定要刪除專案「{{title}}」？無法在網頁上復原。",
       "deletedToast": "專案已刪除"
     },
     "card": {
@@ -302,7 +302,7 @@
   "error": {
     "loadFailed": "載入失敗",
     "fieldRequired": "此欄位為必填",
-    "pageCrashed": "這個頁面出了問題,其他頁面仍可使用。",
+    "pageCrashed": "這個頁面出了問題，其他頁面仍可使用。",
     "reload": "重新載入",
     "backHome": "回首頁"
   },
@@ -334,10 +334,10 @@
         "alreadyResolved": "已經處理過或不存在",
         "other": "內容不合格或系統忙碌"
       },
-      "batchAcceptTitle": "接受 {{count}} 筆提案?",
-      "batchRejectTitle": "拒絕 {{count}} 筆提案?",
+      "batchAcceptTitle": "接受 {{count}} 筆提案？",
+      "batchRejectTitle": "拒絕 {{count}} 筆提案？",
       "batchAcceptDesc": "選取的提案會全部接受並建立資料。",
-      "batchRejectDesc": "選取的提案會全部拒絕,無法復原。",
+      "batchRejectDesc": "選取的提案會全部拒絕，無法復原。",
       "batchAcceptConfirm": "全部接受",
       "batchRejectConfirm": "全部拒絕"
     },
@@ -553,8 +553,8 @@
     },
     "filterLabel": "願景狀態篩選",
     "loadFailed": "願景項目載入失敗。",
-    "initiative": "所屬計畫:{{name}}",
-    "statusFieldLabel": "狀態:",
+    "initiative": "所屬計畫：{{name}}",
+    "statusFieldLabel": "狀態：",
     "changeStatusAria": "變更「{{title}}」的狀態",
     "form": {
       "dialogLabel": "建立願景項目",
@@ -563,7 +563,7 @@
       "whyLabel": "卡住原因",
       "titleRequired": "標題為必填",
       "whyRequired": "卡住原因為必填",
-      "whyPlaceholder": "目前是什麼讓它還不能開始做?",
+      "whyPlaceholder": "目前是什麼讓它還不能開始做？",
       "create": "建立",
       "creating": "建立中…"
     }

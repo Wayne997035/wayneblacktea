@@ -291,8 +291,9 @@ describe('PendingProposalsSection wording', () => {
   it.each([
     ['en', 'Accept 5', 'Accept 5 proposals?', 'All selected proposals will be accepted and created.', 'Accept all'],
     ['en', 'Reject 5', 'Reject 5 proposals?', 'All selected proposals will be permanently rejected.', 'Reject all'],
-    ['zh-TW', 'Accept 5', '接受 5 筆提案?', '選取的提案會全部接受並建立資料。', '全部接受'],
-    ['zh-TW', 'Reject 5', '拒絕 5 筆提案?', '選取的提案會全部拒絕,無法復原。', '全部拒絕'],
+    // [F1224-645]
+    ['zh-TW', 'Accept 5', '接受 5 筆提案？', '選取的提案會全部接受並建立資料。', '全部接受'],
+    ['zh-TW', 'Reject 5', '拒絕 5 筆提案？', '選取的提案會全部拒絕，無法復原。', '全部拒絕'],
   ])('batch dialog in %s after %s', async (lng, barButton, title, desc, confirm) => {
     await i18next.changeLanguage(lng)
     serve(five)

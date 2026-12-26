@@ -398,7 +398,7 @@ describe('ProjectModal — delete', () => {
     await user.click(screen.getByRole('button', { name: '刪除專案' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '這個專案底下還有任務(含已完成),請先刪除任務;若只是結束專案,請把狀態改為封存。',
+      '這個專案底下還有任務（含已完成），請先刪除任務；若只是結束專案，請把狀態改為封存。', // [F1224-645]
     )
     expect(screen.getByRole('dialog')).toHaveAttribute('open')
     expect(onClose).not.toHaveBeenCalled()
@@ -465,7 +465,7 @@ describe('ProjectModal — delete', () => {
 
     await user.click(screen.getByRole('button', { name: '刪除專案' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('刪除失敗,請重試。')
+    expect(await screen.findByRole('alert')).toHaveTextContent('刪除失敗，請重試。')
     await waitFor(() => expect(reads(calls, '/api/projects')).toBe(2))
   })
 })

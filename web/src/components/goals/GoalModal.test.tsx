@@ -370,7 +370,7 @@ describe('GoalModal — delete', () => {
     await user.click(screen.getByRole('button', { name: '刪除目標' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '這個目標底下還有專案,請先把專案改掛其他目標(或清除關聯)再刪。',
+      '這個目標底下還有專案，請先把專案改掛其他目標（或清除關聯）再刪。', // [F1224-645]
     )
     expect(screen.getByRole('dialog')).toHaveAttribute('open')
     expect(onClose).not.toHaveBeenCalled()
@@ -421,7 +421,7 @@ describe('GoalModal — delete', () => {
 
     await user.click(screen.getByRole('button', { name: '刪除目標' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('刪除失敗,請重試。')
+    expect(await screen.findByRole('alert')).toHaveTextContent('刪除失敗，請重試。')
     await waitFor(() => expect(listReads(calls)).toBe(2))
   })
 })
