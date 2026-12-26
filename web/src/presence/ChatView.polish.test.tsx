@@ -72,6 +72,12 @@ async function pick(...files: File[]) {
   await tick()
 }
 
+/** Lets files go on the page: the only way to hand it more than one at once. */
+async function drop(...files: File[]) {
+  fireEvent.drop(document.body, { dataTransfer: { files, types: ['Files'] } })
+  await tick()
+}
+
 beforeEach(() => {
   localStorage.clear()
   FakeWebSocket.reset()
@@ -294,5 +300,38 @@ describe('ChatView polish', () => {
       expect(document.body.textContent).not.toContain('sk-SECRET')
       view.unmount()
     }
+  })
+
+  // [F1224-675]
+  it('drops the message about a newer image when the older one comes back', async () => {
+    const fail = () => frame('runtime.result', { status: 'failed', error_code: 'model_error' })
+    const thumbnail = () => screen.getByRole('img', { name: en.image.previewAlt })
+
+    upload = (n) => (n === 2 ? Promise.reject(new Error('down')) : Promise.resolve({ image_id: `img-${n}` }))
+    const first = await setup()
+    await pick(png())
+    const sentFirst = thumbnail().getAttribute('src')
+    send('about A')
+    await drop(png('b.png'), png('b2.png'))
+    expect(screen.getByText(en.image.failed)).toBeInTheDocument()
+    expect(screen.getByText(en.image.onlyOne)).toBeInTheDocument()
+    fail()
+    expect(thumbnail()).toHaveAttribute('src', sentFirst)
+    expect(screen.queryByText(en.image.failed)).toBeNull()
+    expect(screen.queryByText(en.image.onlyOne)).toBeNull()
+    first.unmount()
+
+    // a newer image that did upload stays, and so does what was said about it
+    FakeWebSocket.reset()
+    await setup()
+    await pick(png())
+    const older = thumbnail().getAttribute('src')
+    send('about A again')
+    await drop(png('c.png'), png('c2.png'))
+    const newer = thumbnail().getAttribute('src')
+    expect(newer).not.toBe(older)
+    fail()
+    expect(thumbnail()).toHaveAttribute('src', newer)
+    expect(screen.getByText(en.image.onlyOne)).toBeInTheDocument()
   })
 })
