@@ -288,7 +288,15 @@ Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The full conve
 | `can_reanswer` | true only on a version 1 that can be answered again |
 | `retry` | true when the result answers `answer.retry` |
 
-Re-answering needs `CLAUDE_API_KEY`; `LLM_FALLBACK_PROVIDERS` does not affect it, and each press is a paid request. A turn can be re-answered once, only among the newest 20, and not when it or a later turn proposed a write. A failed attempt keeps the first answer and can be repeated. `error_code` adds `reanswer_unavailable` (no stronger model, unknown or old turn, two versions already, or a proposal) and `model_refused`; `busy` applies while another answer is running.
+Re-answering needs `CLAUDE_API_KEY`; `AI_FALLBACK_PROVIDERS` does not affect it, and each press is a paid request. A turn can be re-answered once, only among the newest 20, and not when it or a later turn proposed a write. A failed attempt keeps the first answer and can be repeated. `error_code` adds `reanswer_unavailable` (no stronger model, unknown or old turn, two versions already, or a proposal) and `model_refused`; `busy` applies while another answer is running.
+
+### Chat: limits
+
+All sessions share one budget of messages that reach a model: 6 at once, then 12 a minute (one every 5 seconds). `user.text` and `answer.retry` both count. A request over the budget gets one `runtime.result` with `status` `rejected` and `error_code` `rate_limited` (for `user.text`: empty `text` and `turn_id`, `retry: false`; for `answer.retry`: the requested `turn_id`, `retry: true`). No `presence.state` frame is sent, no model is called, nothing is added to the history, and the server does not send the request again: keep the text and let the user resend it.
+
+A request refused as `invalid_text`, `busy` or `reanswer_unavailable` does not count. One that passes the budget and is then refused for its image does. Image uploads have their own limits (see below) and do not count.
+
+One run may cost US$0.20. A run that has cost more asks no model again: it ends as `failed` with `error_code` `runtime_error` and `finish_reason` `max_cost_exceeded`. An answer already received is kept.
 
 ### Chat: asking about an image
 

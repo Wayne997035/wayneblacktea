@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 	echomw "github.com/labstack/echo/v4/middleware"
+	"golang.org/x/time/rate"
 
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -115,6 +117,9 @@ func newEnv(t *testing.T, cfg Config) *testEnv {
 	e.Use(echomw.Recover())
 	api := e.Group("/api", apimw.APIKeyMiddleware(testAPIKey, cookieSessions{}, cfg.AllowedOrigins, nil))
 	hub := RegisterRoutes(api, cfg)
+	// Tests send far more than the production budget; the ones about the budget
+	// put a real one back with useMessageLimit. [F1224-660]
+	hub.routes.limit = &messageLimit{limiter: rate.NewLimiter(rate.Inf, 0), now: time.Now}
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
 	return &testEnv{t: t, srv: srv, hub: hub}
@@ -963,5 +968,329 @@ func TestPresenceChannel_RetryAndSelectRequireVerify(t *testing.T) {
 		if n := cred.touched(); n != 0 || strong.Load() != 0 {
 			t.Fatalf("touches = %d, strong = %d, want 0", n, strong.Load())
 		}
+	})
+}
+
+// fakeClock is the clock of a message budget under test.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// useMessageLimit puts the production budget, on a clock that only the test
+// moves, in place of the unlimited one of newEnv. Call it before connecting.
+func useMessageLimit(env *testEnv) *fakeClock {
+	clock := &fakeClock{t: time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)}
+	env.hub.routes.limit = newMessageLimit(clock.now)
+	return clock
+}
+
+// wantLimited sends text and reads the single frame that refuses it for being
+// over the budget.
+func wantLimited(t *testing.T, conn *websocket.Conn, text string) {
+	t.Helper()
+	sendText(t, conn, text)
+	f := readFrame(t, conn)
+	if f.Type != frameResult {
+		t.Fatalf("frame = %s, want the rejection", f.raw)
+	}
+	wantResult(t, f, map[string]any{
+		"status": statusRejected, "error_code": "rate_limited", "text": "", "turn_id": "", "retry": false,
+	})
+}
+
+// wantAnswered sends text and requires a completed run.
+func wantAnswered(t *testing.T, conn *websocket.Conn, text string) rframe {
+	t.Helper()
+	f := ask(t, conn, text)
+	if f.str("status") != string(runtime.StatusCompleted) {
+		t.Fatalf("%q = %s, want completed", text, f.raw)
+	}
+	return f
+}
+
+// [F1224-660] All sessions share one budget of 12 messages a minute, 6 at
+// once, re-answers included; a refused message reaches no model and no history.
+func TestPresenceChannel_RateLimitedMessageRejected(t *testing.T) {
+	setup := func(t *testing.T) (normal, strong *recorder, env *testEnv, clock *fakeClock) {
+		t.Helper()
+		normal, strong = &recorder{fn: echoAnswers}, &recorder{fn: echoAnswers}
+		env = newEnv(t, Config{Starter: normal, Retry: strong})
+		return normal, strong, env, useMessageLimit(env)
+	}
+
+	t.Run("shared by sessions, refills one every 5s", func(t *testing.T) {
+		normal, strong, env, clock := setup(t)
+		one, _ := env.mustConnect()
+		two, _ := env.mustConnect()
+		var turnOfTwo string
+		for i := range 3 {
+			wantAnswered(t, one, fmt.Sprintf("one-%d", i))
+			turnOfTwo = wantAnswered(t, two, fmt.Sprintf("two-%d", i)).str("turn_id")
+		}
+		wantLimited(t, one, "over the budget")
+		// The next frame is the answer to this one: no state frame came with the refusal.
+		sendText(t, one, " ")
+		wantResult(t, readFrame(t, one), map[string]any{"error_code": errCodeInvalidText})
+		sendRetry(t, two, turnOfTwo)
+		wantResult(t, readFrame(t, two), map[string]any{
+			"status": statusRejected, "error_code": "rate_limited", "turn_id": turnOfTwo, "retry": true,
+		})
+		if n, s := normal.calls(), strong.calls(); n != 6 || s != 0 {
+			t.Fatalf("calls = %d and %d, want 6 and 0", n, s)
+		}
+
+		clock.advance(4999 * time.Millisecond)
+		wantLimited(t, one, "over the budget")
+		clock.advance(time.Millisecond)
+		wantAnswered(t, one, "over the budget")
+		for _, m := range normal.history(7) {
+			if m.Content == "over the budget" {
+				t.Fatalf("history holds the refused message: %+v", normal.history(7))
+			}
+		}
+		wantLimited(t, one, "again")
+	})
+
+	t.Run("saves up no more than 6", func(t *testing.T) {
+		normal, _, env, clock := setup(t)
+		conn, _ := env.mustConnect()
+		clock.advance(time.Hour)
+		send := func() {
+			sendText(t, conn, "q")
+			f := readFrame(t, conn)
+			if f.Type == frameResult {
+				wantResult(t, f, map[string]any{"error_code": "rate_limited"})
+				return
+			}
+			readRun(t, conn)
+		}
+		for range 10 {
+			send()
+		}
+		for range 60 {
+			clock.advance(time.Second)
+			send()
+		}
+		if n := normal.calls(); n != 18 {
+			t.Fatalf("answered = %d, want 18", n)
+		}
+	})
+
+	t.Run("a re-answer counts", func(t *testing.T) {
+		_, _, env, _ := setup(t)
+		conn, _ := env.mustConnect()
+		var turn string
+		for range 5 {
+			turn = wantAnswered(t, conn, "q").str("turn_id")
+		}
+		wantResult(t, retryTurn(t, conn, turn), map[string]any{"status": string(runtime.StatusCompleted)})
+		wantLimited(t, conn, "q")
+	})
+
+	t.Run("what is refused earlier costs nothing", refusedEarlierCostsNothing)
+}
+
+func refusedEarlierCostsNothing(t *testing.T) {
+	release := make(chan struct{})
+	normal := &recorder{fn: func(n int, hist []runtime.ChatMessage) (runtime.Run, error) {
+		if n == 1 {
+			<-release
+		}
+		return echoAnswers(n, hist)
+	}}
+	env := newEnv(t, Config{Starter: normal, Retry: &recorder{fn: echoAnswers}})
+	useMessageLimit(env)
+	conn, _ := env.mustConnect()
+	for range 10 {
+		sendText(t, conn, "  ")
+		wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeInvalidText})
+		refused(t, conn, uuid.NewString(), errCodeReanswerUnavailable)
+	}
+	sendText(t, conn, "slow")
+	if f := readFrame(t, conn); f.state() != StateReasoning {
+		t.Fatalf("frame = %s", f.raw)
+	}
+	for range 10 {
+		sendText(t, conn, "meanwhile")
+		wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeBusy})
+	}
+	close(release)
+	readRun(t, conn)
+	for range 5 {
+		wantAnswered(t, conn, "q")
+	}
+	wantLimited(t, conn, "q")
+}
+
+// [F1224-660] A message over the budget is not use of the credential.
+func TestPresenceChannel_RateLimitedIsNotUse(t *testing.T) {
+	cred := &fakeCredential{}
+	env := newEnv(t, Config{Starter: &recorder{fn: echoAnswers}, PingInterval: time.Hour, Credential: cred.source})
+	useMessageLimit(env)
+	conn, _ := env.mustConnect()
+	for range 6 {
+		wantAnswered(t, conn, "q")
+	}
+	wantLimited(t, conn, "q")
+	wantLimited(t, conn, "q")
+	sendText(t, conn, "")
+	readFrame(t, conn) // by now the two before it were dispatched in full
+	if n := cred.touched(); n != 6 {
+		t.Fatalf("touches = %d, want 6", n)
+	}
+}
+
+// blockedHandshake is a credential whose first check waits until release is
+// called and then answers valid.
+func blockedHandshake(t *testing.T, valid bool) (cred *fakeCredential, entered <-chan struct{}, release func()) {
+	t.Helper()
+	in, out := make(chan struct{}), make(chan struct{})
+	release = sync.OnceFunc(func() { close(out) })
+	cred = &fakeCredential{verify: func(n int) (bool, error) {
+		if n > 1 {
+			return true, nil
+		}
+		close(in)
+		<-out
+		return valid, nil
+	}}
+	return cred, in, release
+}
+
+// dialInBackground starts a handshake that is going to block.
+func dialInBackground(env *testEnv, id string) <-chan *websocket.Conn {
+	url := "ws" + strings.TrimPrefix(env.srv.URL, "http") + "/api/presence/sessions/" + id + "/control"
+	h := apiKeyHeader()
+	h.Set("Origin", testOrigin)
+	done := make(chan *websocket.Conn, 1)
+	go func() {
+		conn, resp, err := websocket.DefaultDialer.Dial(url, h)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil {
+			conn = nil
+		}
+		done <- conn
+	}()
+	return done
+}
+
+// [F1224-664] A session that is in its handshake when its reaper fires is
+// looked at again later: it keeps its slot until the handshake ends, and gives
+// it back if the handshake fails.
+func TestPresenceChannel_HandshakeAcrossReapIsReapedLater(t *testing.T) {
+	const reapAfter = 200 * time.Millisecond
+	setup := func(t *testing.T, valid bool) (*testEnv, <-chan *websocket.Conn, func()) {
+		t.Helper()
+		cred, entered, release := blockedHandshake(t, valid)
+		env := newEnv(t, Config{
+			ReapAfter: reapAfter, MaxSessions: 1, PingInterval: time.Hour, Credential: cred.source,
+			Starter: &recorder{fn: echoAnswers},
+		})
+		// Without it a failed assertion would leave srv.Close waiting forever.
+		t.Cleanup(release)
+		done := dialInBackground(env, env.mustCreate())
+		<-entered
+		time.Sleep(2 * reapAfter) // past the first reaper
+		if code, _ := env.createSession(apiKeyHeader()); code != http.StatusTooManyRequests {
+			t.Fatalf("create during the handshake = %d, want 429", code)
+		}
+		return env, done, release
+	}
+
+	t.Run("refused: the slot comes back", func(t *testing.T) {
+		env, done, release := setup(t, false)
+		release()
+		if conn := <-done; conn != nil {
+			t.Fatal("the handshake was accepted")
+		}
+		waitFor(t, "the slot", func() bool {
+			code, _ := env.createSession(apiKeyHeader())
+			return code == http.StatusCreated
+		})
+	})
+
+	t.Run("accepted: the session stays", func(t *testing.T) {
+		_, done, release := setup(t, true)
+		release()
+		conn := <-done
+		if conn == nil {
+			t.Fatal("the handshake was refused")
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		readFrame(t, conn) // READY
+		time.Sleep(3 * reapAfter)
+		wantAnswered(t, conn, "still here")
+	})
+}
+
+// [F1224-665] A refused handshake gives the session back: the same id connects
+// afterwards.
+func TestPresenceChannel_RefusedHandshakeFreesSession(t *testing.T) {
+	for name, tc := range map[string]struct {
+		valid  bool
+		err    error
+		origin string
+		want   int
+	}{
+		"invalid credential": {false, nil, testOrigin, http.StatusUnauthorized},
+		"check failed":       {false, errors.New("database down"), testOrigin, http.StatusServiceUnavailable},
+		"foreign origin":     {true, nil, "http://evil.example", http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cred := &fakeCredential{verify: func(n int) (bool, error) {
+				if n == 1 {
+					return tc.valid, tc.err
+				}
+				return true, nil
+			}}
+			env := newEnv(t, Config{PingInterval: time.Hour, Credential: cred.source})
+			id := env.mustCreate()
+			h := apiKeyHeader()
+			h.Set("Origin", tc.origin)
+			if conn, status := env.dial(id, h); conn != nil || status != tc.want {
+				t.Fatalf("first dial: conn=%v status=%d, want %d", conn != nil, status, tc.want)
+			}
+			h.Set("Origin", testOrigin)
+			conn, status := env.dial(id, h)
+			if conn == nil {
+				t.Fatalf("second dial = %d, want connected", status)
+			}
+			readFrame(t, conn)
+		})
+	}
+}
+
+// [F1224-666] A socket is closed once it is MaxConnAge old, and its slot comes
+// back.
+func TestPresenceChannel_MaxConnAgeCloses(t *testing.T) {
+	const age = 200 * time.Millisecond
+	env := newEnv(t, Config{MaxConnAge: age, PingInterval: time.Hour, MaxSessions: 1})
+	start := time.Now()
+	conn, _ := env.mustConnect()
+	ce := readClose(t, conn, 3*time.Second)
+	if ce.Code != websocket.ClosePolicyViolation || ce.Text != "session expired" {
+		t.Fatalf("close = %d %q, want 1008 session expired", ce.Code, ce.Text)
+	}
+	if d := time.Since(start); d < age {
+		t.Fatalf("closed after %v, want not before %v", d, age)
+	}
+	waitFor(t, "the slot", func() bool {
+		code, _ := env.createSession(apiKeyHeader())
+		return code == http.StatusCreated
 	})
 }

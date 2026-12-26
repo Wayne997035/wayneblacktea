@@ -37,7 +37,8 @@ type ToolDef struct {
 }
 
 // ToolCallResult is one tool_use intent returned by the model. It is only
-// parsed, never executed, by this package.
+// parsed, never executed, by this package. Name and Input are untrusted model
+// output.
 type ToolCallResult struct {
 	ID    string
 	Name  string

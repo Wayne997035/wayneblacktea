@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -364,5 +366,40 @@ func TestConversationKnowledge_NeverEmbeds(t *testing.T) {
 	}
 	if assemblerKnowledgeWrapped(t, bare) {
 		t.Error("the check does not notice an unwrapped knowledge store")
+	}
+}
+
+// [F1224-662] A candidate the router leaves out of a capped run, because one of
+// its models has no price, gets one warning at startup.
+func TestWireRuntime_WarnsUnpricedModel(t *testing.T) {
+	for name, tc := range map[string]struct {
+		model string
+		want  int
+	}{
+		"priced":                       {"claude-haiku-5-5", 0},
+		"list, all priced":             {"claude-haiku-5-5|openai/gpt-oss-120b", 0},
+		"unpriced":                     {"mystery-1", 1},
+		"no model name":                {"", 1},
+		"list, unpriced before a free": {"mystery-1|x:free", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stores := newRuntimeWiringStores(t)
+			var buf bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			cand := &fakeRuntimeCand{name: "groq", model: tc.model}
+			if wireRuntime(stores, []llm.GenerateClient{cand}, wiringGateway(stores)) == nil {
+				t.Fatal("wireRuntime returned nil")
+			}
+			out := buf.String()
+			if n := strings.Count(out, "conversation will not use it"); n != tc.want {
+				t.Fatalf("warnings = %d, want %d: %s", n, tc.want, out)
+			}
+			if tc.want == 1 && !strings.Contains(out, "provider=groq model=") {
+				t.Errorf("warning lacks provider and model: %s", out)
+			}
+		})
 	}
 }

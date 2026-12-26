@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ func buildRuntime(
 		slog.Warn("runtime: router not built, conversation runtime disabled", "error", err)
 		return nil, nil
 	}
+	warnUnpriced(cands) // after NewRouter, which refuses a nil candidate
 	assembler, err := newContextAssembler(stores)
 	if err != nil {
 		slog.Warn("runtime: context assembler not built, conversation runtime disabled", "error", err)
@@ -75,6 +77,24 @@ func buildRuntime(
 		WorkSessionStore: stores.WorkSession(),
 		Capabilities:     capabilityInvoker(gateway), // [F1224-232]
 	}, store).WithPersonaStore(stores.Persona()), sqliteRecorder // [F1224-377]
+}
+
+// warnUnpriced names the candidates the conversation will not use. Every run has
+// a cost cap, so the router leaves out a model the price table does not know:
+// the same test as rateKnown in internal/llm/router.go, where "a|b" is a list
+// of models and each part needs a price. [F1224-662]
+func warnUnpriced(cands []llm.GenerateClient) {
+	for _, c := range cands {
+		model := ""
+		if m, ok := c.(interface{ Model() string }); ok {
+			model = m.Model()
+		}
+		unpriced := func(part string) bool { return !aicost.RateKnown(part) }
+		if model == "" || slices.ContainsFunc(strings.Split(model, "|"), unpriced) {
+			slog.Warn("runtime: model has no price, the conversation will not use it",
+				"provider", c.Name(), "model", model)
+		}
+	}
 }
 
 // newContextAssembler is the context pack compiler over stores.

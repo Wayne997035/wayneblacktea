@@ -115,6 +115,8 @@ type handler struct {
 	reg      *registry
 	upgrader websocket.Upgrader
 	images   *imageStore
+	// limit is shared by every session of these routes. [F1224-660]
+	limit *messageLimit
 }
 
 // RegisterRoutes mounts the presence endpoints on g, so the group's middleware
@@ -130,6 +132,7 @@ func RegisterRoutes(g *echo.Group, cfg Config) *Hub {
 		cfg:    cfg,
 		reg:    newRegistry(cfg.MaxSessions, cfg.ReapAfter),
 		images: newImageStore(cfg.ImageTTL),
+		limit:  newMessageLimit(time.Now),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
@@ -300,7 +303,7 @@ func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok b
 			return nil, false
 		}
 		return func(ctx context.Context, wg *sync.WaitGroup) bool {
-			return s.handleText(ctx, wg, h.cfg.Starter, h.pictures(), p.Text, p.ImageID)
+			return s.handleText(ctx, wg, h.cfg.Starter, h.pictures(), h.limit, p.Text, p.ImageID)
 		}, true
 	case frameAnswerRetry:
 		var p answerRetryPayload
@@ -308,7 +311,7 @@ func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok b
 			return nil, false
 		}
 		return func(ctx context.Context, wg *sync.WaitGroup) bool {
-			return s.handleRetry(ctx, wg, h.cfg.Retry, h.pictures(), p.TurnID)
+			return s.handleRetry(ctx, wg, h.cfg.Retry, h.pictures(), h.limit, p.TurnID)
 		}, true
 	case frameAnswerSelect:
 		var p answerSelectPayload

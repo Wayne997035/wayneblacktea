@@ -14,6 +14,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -68,7 +69,7 @@ func TestRunnerStarter_PassesParamsAndHistory(t *testing.T) { // [F1209-32]
 			if p.Principal != (wbtruntime.Principal{Kind: "human", ID: "web"}) {
 				t.Errorf("Principal = %+v", p.Principal)
 			}
-			if p.Budget.MaxTurns != 4 || p.Budget.MaxDuration != 60*time.Second || p.Budget.MaxCostMicroUSD != 0 {
+			if p.Budget.MaxTurns != 4 || p.Budget.MaxDuration != 60*time.Second || p.Budget.MaxCostMicroUSD != 200000 { // [F1224-661]
 				t.Errorf("Budget = %+v", p.Budget)
 			}
 			if p.PresenceSessionID == nil || *p.PresenceSessionID != sid {
@@ -203,5 +204,89 @@ func TestRegisterPresence_SocketClosesWithSessionCookie(t *testing.T) {
 	}
 	if conn, status := a.dial(t, token); conn != nil || status != http.StatusUnauthorized {
 		t.Fatalf("expired cookie: conn=%v status=%d, want 401", conn != nil, status)
+	}
+}
+
+// [F1224-660] The routes wired as run() does have the message budget: of 12
+// messages sent in a row, the 6 saved up are answered, plus one for every 5s
+// the sending took.
+func TestWiring_MessageLimitIsOn(t *testing.T) {
+	a := newRealApp(t, wiringStores(t), []llm.GenerateClient{&toolCand{}})
+	conn := dialReanswer(t, a, a.login(t))
+	start := time.Now()
+	answered := 0
+	for i := range 12 {
+		got := frameResultOf(t, conn, "user.text", map[string]any{"text": "hello"})
+		switch {
+		case got["status"] == string(wbtruntime.StatusCompleted):
+			answered++
+		case got["error_code"] != "rate_limited":
+			t.Fatalf("message %d = %v", i+1, got)
+		}
+	}
+	if most := 6 + int(time.Since(start)/(5*time.Second)) + 1; answered < 6 || answered > most {
+		t.Fatalf("answered = %d, want 6 to %d", answered, most)
+	}
+}
+
+// costCand is a priced model that asks for a read only tool on its first call
+// and reports inputTokens for every call.
+type costCand struct {
+	toolCand
+	inputTokens int
+}
+
+func (c *costCand) Model() string { return "claude-sonnet-5-6" } // US$2 per million input tokens
+
+func (c *costCand) Generate(ctx context.Context, req llm.GenerateRequest) (llm.GenerateResult, error) {
+	res, err := c.toolCand.Generate(ctx, req)
+	res.Model, res.Usage = c.Model(), llm.Usage{InputTokens: c.inputTokens}
+	return res, err
+}
+
+// [F1224-661] A run that has cost exactly US$0.20 goes on; one that has cost
+// more asks no model again.
+func TestWiring_RunCostCap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inputTokens int
+		calls       int
+		status      wbtruntime.Status
+		finish      wbtruntime.FinishReason
+	}{
+		"US$0.20 goes on": {100_000, 2, wbtruntime.StatusCompleted, "stop"},
+		"more stops":      {100_001, 1, wbtruntime.StatusFailed, "max_cost_exceeded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stores := wiringStores(t)
+			cand := &costCand{inputTokens: tc.inputTokens}
+			starter := newRunnerStarter(wireRuntime(stores, []llm.GenerateClient{cand}, wiringGateway(stores)))
+			run, err := starter.Run(context.Background(), uuid.New(), "list decisions", nil)
+			if stopped := errors.Is(err, wbtruntime.ErrBudgetExceeded); stopped != (tc.status == wbtruntime.StatusFailed) ||
+				(err != nil && !stopped) {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(cand.prompts) != tc.calls || run.Status != tc.status || run.FinishReason != tc.finish {
+				t.Fatalf("calls = %d, status = %s, finish_reason = %s, want %d %s %s",
+					len(cand.prompts), run.Status, run.FinishReason, tc.calls, tc.status, tc.finish)
+			}
+		})
+	}
+}
+
+// [F1224-661] A re-answer has the same cap as a chat message.
+func TestWiring_ReanswerCostCap(t *testing.T) {
+	stores := wiringStores(t)
+	t.Setenv("CLAUDE_API_KEY", "test-key")
+	starter, ok := newReanswerStarter(stores, wiringGateway(stores)).(runnerStarter)
+	if !ok {
+		t.Fatal("the re-answer starter is not a runnerStarter")
+	}
+	capture := &captureRunner{}
+	starter.run = capture
+	if _, err := starter.Run(context.Background(), uuid.New(), "hello", nil); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := capture.got.Budget.MaxCostMicroUSD; got != 200000 {
+		t.Errorf("MaxCostMicroUSD = %d, want 200000", got)
 	}
 }

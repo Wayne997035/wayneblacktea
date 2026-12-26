@@ -201,11 +201,13 @@ func (s *Session) attach(conn *websocket.Conn, holder uuid.UUID) {
 }
 
 // markClosed flags the session as DEGRADED and unusable. No frame is sent: the
-// connection is already gone.
+// connection is already gone, and forgetting it keeps a run that ends later
+// from writing to it. [F1224-663]
 func (s *Session) markClosed() {
 	s.mu.Lock()
 	s.closed = true
 	s.state = StateDegraded
+	s.conn = nil
 	s.mu.Unlock()
 }
 
@@ -230,6 +232,7 @@ func (s *Session) failWriteLocked(err error) {
 	if cerr := s.conn.Close(); cerr != nil {
 		slog.Debug("presence: close after write failure", "session", s.id, "err", cerr)
 	}
+	s.conn = nil // the frames after this one are dropped, not tried [F1224-663]
 }
 
 func (s *Session) setStateLocked(st string) {
@@ -267,11 +270,12 @@ func (s *Session) rejectRetryLocked(turnID, code string) {
 }
 
 // handleText processes one user.text; imageID is "" for a message without a
-// picture. Admission (in-flight check, picture, history copy, REASONING
+// picture. Admission (in-flight check, message budget, picture, history copy, REASONING
 // transition) happens under s.mu; the run itself executes in a goroutine
 // tracked by wg. It reports whether the message was admitted. [F1209-29]
 func (s *Session) handleText(
-	ctx context.Context, wg *sync.WaitGroup, starter RunStarter, images *imageStore, text, imageID string,
+	ctx context.Context, wg *sync.WaitGroup, starter RunStarter, images *imageStore, limit *messageLimit,
+	text, imageID string,
 ) bool {
 	trimmed := strings.TrimSpace(text)
 
@@ -286,6 +290,11 @@ func (s *Session) handleText(
 	}
 	if s.inFlight {
 		s.rejectLocked(errCodeBusy)
+		return false
+	}
+	// Before the picture: a refused message must not use up a look at it. [F1224-660]
+	if !limit.allow() {
+		s.rejectLocked(errCodeRateLimited)
 		return false
 	}
 	var picture uuid.UUID
@@ -317,7 +326,8 @@ func (s *Session) handleText(
 // not at all. A refused request calls no model. It reports whether the request
 // was admitted. [F1224-351] [F1224-352] [F1224-535]
 func (s *Session) handleRetry(
-	ctx context.Context, wg *sync.WaitGroup, starter RunStarter, images *imageStore, rawID string,
+	ctx context.Context, wg *sync.WaitGroup, starter RunStarter, images *imageStore, limit *messageLimit,
+	rawID string,
 ) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -333,6 +343,10 @@ func (s *Session) handleRetry(
 	at, ok := s.retryIndexLocked(id)
 	if starter == nil || !ok {
 		s.rejectRetryLocked(rawID, errCodeReanswerUnavailable)
+		return false
+	}
+	if !limit.allow() { // [F1224-660]
+		s.rejectRetryLocked(rawID, errCodeRateLimited)
 		return false
 	}
 	var picture uuid.UUID
@@ -670,15 +684,25 @@ func (r *registry) add(s *Session) error {
 	r.sessions[s.id] = s
 	r.mu.Unlock()
 
-	time.AfterFunc(r.reapAfter, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !s.connected && !s.closed {
-			s.closed = true
-			r.remove(s.id)
-		}
-	})
+	time.AfterFunc(r.reapAfter, func() { r.reap(s) })
 	return nil
+}
+
+// reap is the timer of s. A session nobody holds is removed. One that is held
+// but has no connection is in its handshake, which may still fail, so it is
+// looked at again. closed is checked first: a closed session has no connection
+// either, and its id may belong to a resumed session by now. [F1224-664]
+func (r *registry) reap(s *Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.closed:
+	case !s.connected:
+		s.closed = true
+		r.remove(s.id)
+	case s.conn == nil:
+		time.AfterFunc(r.reapAfter, func() { r.reap(s) })
+	}
 }
 
 func (r *registry) get(id uuid.UUID) (*Session, bool) {
