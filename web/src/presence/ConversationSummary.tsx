@@ -9,6 +9,8 @@ interface SummaryTurn {
   user: string
   assistant: string
   proposal: boolean
+  /** [F1224-548] the question had an image; the image itself is not kept */
+  image: boolean
 }
 
 type RunStatus = 'completed' | 'failed' | 'cancelled'
@@ -29,9 +31,14 @@ function toTurns(value: unknown): SummaryTurn[] {
   return asList(value)
     .map((item) => {
       const raw = asRecord(item)
-      return { user: asString(raw.user), assistant: asString(raw.assistant), proposal: raw.proposal === true }
+      return {
+        user: asString(raw.user),
+        assistant: asString(raw.assistant),
+        proposal: raw.proposal === true,
+        image: raw.image === true,
+      }
     })
-    .filter((turn) => turn.user !== '' || turn.assistant !== '' || turn.proposal)
+    .filter((turn) => turn.user !== '' || turn.assistant !== '' || turn.proposal || turn.image)
 }
 
 function toRuns(value: unknown): RecentRun[] {
@@ -62,13 +69,19 @@ export function ConversationSummary({ payload }: ConversationSummaryProps) {
       </p>
       {turns.map((turn, index) => (
         <div key={index} className="flex flex-col gap-3">
-          {turn.user !== '' && (
+          {(turn.user !== '' || turn.image) && (
             <div
               data-role="user"
               className={`${bubbleClass} self-end`}
               style={{ background: 'var(--color-bg-hover)', border: '1px solid var(--color-border)' }}
             >
               <span className="sr-only">{t('presence.you')}: </span>
+              {/* [F1224-548] */}
+              {turn.image && (
+                <span className="block text-xs" style={mutedStyle}>
+                  {t('image.attachedBefore')}
+                </span>
+              )}
               {turn.user}
             </div>
           )}

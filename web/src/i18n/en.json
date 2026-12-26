@@ -820,7 +820,9 @@
       "unavailable": "This reply cannot be asked again.",
       "busy": "Another answer is still running. Try again when it finishes.",
       "previous": "Previous answer",
-      "next": "Next answer"
+      "next": "Next answer",
+      "imageExpired": "The image has expired, so this cannot be asked again. The original is kept.",
+      "imageDailyLimit": "Today's image limit has been reached. The original is kept."
     },
     "error": {
       "busy": "A reply is still in progress. Please wait.",

@@ -95,7 +95,10 @@ function toAnswer(payload: ResultPayload, toolTimedOut: boolean): Answer {
 // [F1224-363]
 function noticeFor(code: unknown): ReanswerNotice {
   if (code === 'model_refused') return 'refused'
-  if (code === 'reanswer_unavailable') return 'unavailable'
+  // [F1224-548]
+  if (code === 'image_expired') return 'imageExpired'
+  if (code === 'image_daily_limit') return 'imageDailyLimit'
+  if (code === 'reanswer_unavailable' || code === 'image_unavailable') return 'unavailable'
   return code === 'busy' ? 'busy' : 'failed'
 }
 

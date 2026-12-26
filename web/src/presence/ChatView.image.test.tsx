@@ -393,6 +393,52 @@ describe('ChatView images', () => {
     view.unmount()
   })
 
+  // [F1224-548]
+  it('shows that an earlier question had an image', async () => {
+    await setup()
+    act(() =>
+      lastSocket().emit({
+        type: 'context.updated',
+        seq: ++seq,
+        payload: {
+          summary: [
+            { user: '收據', assistant: 'A1', image: true },
+            { user: '沒有圖', assistant: 'A2' },
+            { user: '', assistant: 'A3', image: true },
+          ],
+        },
+      }),
+    )
+    await tick()
+    const questions = Array.from(document.querySelectorAll('[data-role="user"]'))
+    expect(questions.map((q) => q.textContent)).toEqual([
+      `${en.presence.you}: ${en.image.attachedBefore}收據`,
+      `${en.presence.you}: 沒有圖`,
+      `${en.presence.you}: ${en.image.attachedBefore}`,
+    ])
+  })
+
+  // [F1224-548]
+  it('explains a re-answer that cannot see the image', async () => {
+    for (const [code, message] of [
+      ['image_expired', en.presence.reanswer.imageExpired],
+      ['image_daily_limit', en.presence.reanswer.imageDailyLimit],
+      ['image_unavailable', en.presence.reanswer.unavailable],
+    ]) {
+      FakeWebSocket.reset()
+      localStorage.clear()
+      const view = await setup()
+      type('問題')
+      await enter()
+      await reply()
+      fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.button }))
+      await reply({ status: 'rejected', error_code: code, retry: true })
+      expect(screen.getByText(message), code).toBeInTheDocument()
+      expect(screen.getByText('A1'), code).toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
   // [F1224-546]
   it('gives the question back when there is no answer', async () => {
     const fail = () => reply({ status: 'failed', error_code: 'model_error' })

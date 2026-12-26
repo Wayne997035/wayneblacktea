@@ -5,7 +5,14 @@ import type { AnswerVersion } from '../types/presence'
 // the version switch, and what happened to the last re-answer. The model id is a
 // server string and is only ever rendered as a React text node.
 
-export type ReanswerNotice = 'refused' | 'failed' | 'unavailable' | 'busy'
+export type ReanswerNotice =
+  | 'refused'
+  | 'failed'
+  | 'unavailable'
+  | 'busy'
+  // [F1224-548]
+  | 'imageExpired'
+  | 'imageDailyLimit'
 
 interface ReplyFooterProps {
   /** Model id of the answer on screen; "" when the server did not say. */
