@@ -79,7 +79,6 @@ type StoreIface interface {
 	SubmitReview(ctx context.Context, scheduleID uuid.UUID, currentState CardState, rating Rating) error
 	CountDueReviews(ctx context.Context) (int, error)
 	ListForAIReview(ctx context.Context, minReviewCount int) ([]ConceptForReview, error)
-	UpdateConceptStatus(ctx context.Context, id uuid.UUID, status string) error
 	// ReviewHistory returns all concepts with their review summary, sorted by
 	// last_reviewed_at DESC NULLS LAST (new concepts appear last).
 	ReviewHistory(ctx context.Context) ([]ConceptHistoryRow, error)

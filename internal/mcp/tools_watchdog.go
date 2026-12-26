@@ -331,6 +331,7 @@ func (s *Server) detectProposalFail(ctx context.Context, wsID *uuid.UUID) []agen
 		proposalpkg.TypeKnowledge,
 		proposalpkg.TypePlaybook,
 		proposalpkg.TypeDecision,
+		proposalpkg.TypeConceptStatus, // [F1224-697]
 	}
 	var proposals []db.PendingProposal
 	for _, typ := range proposalTypes {

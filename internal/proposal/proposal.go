@@ -25,6 +25,10 @@ const (
 	// session_id, trigger_tool}. confirm_proposal materialises an accepted
 	// row into the `decisions` table.
 	TypeDecision Type = "decision"
+	// TypeConceptStatus is created by the weekly concept review
+	// (internal/scheduler/concept_review.go). Accepting it changes an existing
+	// concept's status; it never creates a concept. [F1224-691]
+	TypeConceptStatus Type = "concept_status"
 )
 
 // Status is the lifecycle of a proposal record.

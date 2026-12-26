@@ -221,17 +221,19 @@ func conceptReviewCases() []failureCase {
 	const job = "weekly-ai-concept-review"
 	return []failureCase{
 		{"review: list fails", func(*testing.T) (*Scheduler, func(*Scheduler)) {
-			return &Scheduler{learning: &stubLearningStore{forAIReviewErr: errStoreFailure}}, run
+			store := &stubLearningStore{forAIReviewErr: errStoreFailure}
+			return &Scheduler{learning: store, proposals: &stubProposalStore{}}, run
 		}, job, 1},
 		{"review: the model gave nothing", func(*testing.T) (*Scheduler, func(*Scheduler)) {
 			store := &stubLearningStore{forAIReviewConcepts: reviewableConcepts()}
-			return &Scheduler{learning: store, reviewer: &stubReviewer{}}, run
+			return &Scheduler{learning: store, reviewer: &stubReviewer{}, proposals: &stubProposalStore{}}, run
 		}, job, 1},
-		{"review: status update fails", func(*testing.T) (*Scheduler, func(*Scheduler)) {
+		{"review: proposal create fails", func(*testing.T) (*Scheduler, func(*Scheduler)) {
 			concepts := reviewableConcepts()
-			store := &stubLearningStore{forAIReviewConcepts: concepts, updateErr: errStoreFailure}
+			store := &stubLearningStore{forAIReviewConcepts: concepts}
 			reviewer := &stubReviewer{results: []ai.ReviewResult{{ID: concepts[0].ID, NewStatus: "mastered"}}}
-			return &Scheduler{learning: store, reviewer: reviewer}, run
+			proposals := &stubProposalStore{createErr: errStoreFailure}
+			return &Scheduler{learning: store, reviewer: reviewer, proposals: proposals}, run
 		}, job, 1},
 	}
 }
@@ -334,8 +336,9 @@ func TestJobFailure_SkipIsNotFailure(t *testing.T) {
 		{
 			"review: nothing to change",
 			&Scheduler{
-				learning: &stubLearningStore{forAIReviewConcepts: reviewableConcepts()},
-				reviewer: &stubReviewer{results: []ai.ReviewResult{}},
+				learning:  &stubLearningStore{forAIReviewConcepts: reviewableConcepts()},
+				reviewer:  &stubReviewer{results: []ai.ReviewResult{}},
+				proposals: &stubProposalStore{},
 			},
 			(*Scheduler).weeklyAIConceptReview,
 		},

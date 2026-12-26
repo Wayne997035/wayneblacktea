@@ -43,7 +43,7 @@ type AcceptAdapter interface {
 	// transaction — currently only TypeKnowledge's embedding generation
 	// (external network call) plus its cosine-similarity dedup check (see
 	// ADR 0003's G1 "先算後寫": compute before write, so a transaction never
-	// wraps an external network call). Called BEFORE BeginTx. The other 6
+	// wraps an external network call). Called BEFORE BeginTx. The other
 	// proposal types are no-ops — see BaseAcceptAdapter, embedded by both
 	// production adapters so they don't each write an empty override. On
 	// success, prepared is an opaque adapter-private value handed back to
@@ -76,8 +76,8 @@ type AcceptAdapter interface {
 	Rollback(ctx context.Context)
 }
 
-// BaseAcceptAdapter provides the no-op PrepareOutOfBand default shared by 6
-// of the 7 proposal types, which have no out-of-band work to run before
+// BaseAcceptAdapter provides the no-op PrepareOutOfBand default shared by the
+// proposal types that have no out-of-band work to run before
 // BeginTx. Embed this value in a concrete AcceptAdapter and override
 // PrepareOutOfBand only for the type(s) that need it (currently only
 // TypeKnowledge, on both production adapters) instead of every adapter

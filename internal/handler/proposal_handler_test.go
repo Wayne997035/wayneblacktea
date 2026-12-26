@@ -132,10 +132,6 @@ func (f *fakeProposalLearningStore) ListForAIReview(_ context.Context, _ int) ([
 	return nil, nil
 }
 
-func (f *fakeProposalLearningStore) UpdateConceptStatus(_ context.Context, _ uuid.UUID, _ string) error {
-	return nil
-}
-
 func (f *fakeProposalLearningStore) ReviewHistory(_ context.Context) ([]learning.ConceptHistoryRow, error) {
 	return nil, nil
 }

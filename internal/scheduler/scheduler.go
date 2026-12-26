@@ -321,7 +321,8 @@ type Scheduler struct {
 	notion                notionPageWriter
 	briefingStores        notion.BriefingStores
 	reviewer              ai.ConceptReviewerIface
-	failures              FailureRecorder // nil: failures are only logged
+	proposals             proposal.StoreIface // where the concept review raises its proposals
+	failures              FailureRecorder     // nil: failures are only logged
 	reflectionDeps        *reflectionDeps
 	consolidDeps          *consolidationDeps
 	knowledgeConsolidDeps *knowledgeConsolidationDeps
@@ -687,6 +688,7 @@ func New(
 		discord:               dc,
 		briefingStores:        briefingStores,
 		reviewer:              reviewer,
+		proposals:             propStore,
 		reflectionDeps:        rDeps,
 		consolidDeps:          cDeps,
 		knowledgeConsolidDeps: kcDeps,
@@ -1436,9 +1438,10 @@ func (s *Scheduler) markStaleGoalFamilyProposalsSQLite(ctx context.Context) {
 }
 
 // weeklyAIConceptReview fetches active concepts with sufficient review history,
-// asks Claude to evaluate them, and updates the status of any concept that has
-// been mastered or found to be not helpful. All errors are logged at warn level
-// so the scheduler keeps running other jobs.
+// asks Claude to evaluate them, and raises a pending concept_status proposal for
+// each one it would mark mastered or not helpful. No concept changes until the
+// user accepts. All errors are logged at warn level so the scheduler keeps
+// running other jobs. [F1224-692]
 func (s *Scheduler) weeklyAIConceptReview() {
 	// Independent timeout — MUST NOT inherit a request context.
 	ctx, cancel := context.WithTimeout(context.Background(), weeklyAIReviewTimeout)
@@ -1453,6 +1456,22 @@ func (s *Scheduler) weeklyAIConceptReview() {
 
 	if len(concepts) == 0 {
 		slog.Info("weekly AI concept review: no concepts eligible for review")
+		return
+	}
+
+	// Nowhere to put a proposal: do not pay for the model. [F1224-694]
+	if s.proposals == nil {
+		slog.Warn("weekly AI concept review: no proposal store")
+		s.jobFailed(ctx, weeklyAIConceptReviewJobName)
+		return
+	}
+	concepts, ok := s.conceptsToReview(ctx, concepts)
+	if !ok {
+		s.jobFailed(ctx, weeklyAIConceptReviewJobName)
+		return
+	}
+	if len(concepts) == 0 {
+		slog.Info("weekly AI concept review: every eligible concept was already proposed or turned down")
 		return
 	}
 
@@ -1477,33 +1496,12 @@ func (s *Scheduler) weeklyAIConceptReview() {
 		return
 	}
 
-	updated := 0
-	for _, res := range results {
-		if res.NewStatus == "active" {
-			continue
-		}
-		if err := s.learning.UpdateConceptStatus(ctx, res.ID, res.NewStatus); err != nil {
-			slog.Warn(
-				"weekly AI concept review: updating concept status failed",
-				"concept_id", res.ID,
-				"new_status", res.NewStatus,
-				"err", err,
-			)
-			s.jobFailed(ctx, weeklyAIConceptReviewJobName)
-			continue
-		}
-		updated++
-		slog.Info(
-			"weekly AI concept review: concept status updated",
-			"concept_id", res.ID,
-			"new_status", res.NewStatus,
-		)
-	}
+	proposed := s.proposeConceptStatuses(ctx, concepts, results)
 
 	slog.Info(
 		"weekly AI concept review: completed",
 		"eligible_concepts", len(concepts),
 		"ai_results", len(results),
-		"updated", updated,
+		"proposed", proposed,
 	)
 }
