@@ -659,3 +659,64 @@ export interface RunsPageResponse {
   runs: RunSummary[]
   next_cursor?: string
 }
+
+/** [F1224-610] What an operator is built to do; a constant of the server. */
+export interface OperatorManifest {
+  objective: string
+  /** `weekday` 0 is Sunday; the time is the one of `timezone`. */
+  schedule: { weekday: number; hour: number; minute: number; timezone: string }
+  capabilities: string[]
+  budget: {
+    max_input_chars: number
+    max_calls: number
+    max_cost_micro_usd: number
+    max_duration_seconds: number
+  }
+}
+
+/** [F1224-610] The last run that was not a dry run. */
+export interface OperatorLastRun {
+  started_at: string
+  finished_at: string
+  outcome: string
+  error_code?: string
+  proposals: number
+  cost_micro_usd: number
+  run_id?: string
+}
+
+export interface OperatorPreviewItem {
+  type: string
+  title: string
+  content: string
+}
+
+/** [F1224-615] The latest dry run; nothing in it was saved. */
+export interface OperatorDryRun {
+  finished_at: string
+  outcome: string
+  error_code?: string
+  cost_micro_usd: number
+  items: OperatorPreviewItem[]
+}
+
+/** [F1224-610] `status` is what it is doing now; `lifecycle` is what it was set to. */
+export interface OperatorView {
+  key: string
+  version: number
+  manifest: OperatorManifest
+  status: string
+  lifecycle: string
+  failure_streak: number
+  next_run_at?: string
+  backoff_until?: string
+  last_run?: OperatorLastRun
+  today_spent_micro_usd: number
+  dry_run?: OperatorDryRun
+}
+
+export interface OperatorsResponse {
+  operators: OperatorView[]
+  daily_spent_micro_usd: number
+  daily_limit_micro_usd: number
+}
