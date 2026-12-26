@@ -153,6 +153,12 @@ func (noopGTDStore) ListActivityLogsSince(context.Context, time.Time, int32) ([]
 	return nil, nil
 }
 func (noopGTDStore) ActiveGoals(context.Context) ([]db.Goal, error) { return nil, nil }
+func (noopGTDStore) GetGoalByID(context.Context, uuid.UUID) (*db.Goal, error) {
+	return nil, gtd.ErrNotFound
+}
+
+func (noopGTDStore) DeleteGoal(context.Context, uuid.UUID, string) error { return nil }
+
 func (noopGTDStore) CreateGoal(context.Context, gtd.CreateGoalParams) (*db.Goal, error) {
 	return nil, nil
 }

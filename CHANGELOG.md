@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — wbt-2.0 close-out (breaking for some callers)
+
+- `add_vision_item` always returns `{"item": …, "warnings": […]}`; it used to return the bare item when there were no warnings.
+- MCP integer arguments with a fraction or outside the integer range are now refused with an error instead of being truncated.
+- `POST /api/projects` and `PATCH /api/projects/:id` answer 400 `goal not found` when `goal_id` names no goal. The MCP project tools refuse the same way.
+- `GET /api/proposals` without `type` returns every type; it used to return concepts only.
+- `list_tasks` full rows no longer carry `checklist`; read it with `get_task`, which now returns it as a JSON array instead of a base64 string.
+- Three MCP arguments now have an upper bound and are lowered to it without an error: `list_reflections` `limit` 100, `analyze_recent_patterns` `days` 365, `system_health` `stuck_threshold_hours` 168.
+
+### Added — wbt-2.0 close-out
+
+- `update_goal` and `delete_goal` MCP tools. A goal that still has projects is not deleted.
+- `complete_task` takes an optional `result` (`success`, `partial`, `failure`) and stores it as the task's real outcome. Reconciling a merged PR records its result too.
+- Goals, projects and tasks can be deleted from the web UI after a confirmation.
+- `DELETE /api/goals/:id`, `/api/projects/:id` and `/api/tasks/:id`. A goal with projects and a project with tasks answer 409 and nothing is deleted.
+
+### Removed — wbt-2.0 close-out
+
+- The daily job that proposed "Record outcome for decision …" tasks.
+
+### Fixed — wbt-2.0 close-out
+
+- Background classification is capped at 50 calls per UTC day for MCP activity, and separately at 50 for `POST /api/activity`.
+- The default Groq model has a price, so its spend shows up in the AI cost report.
+- `openai-compatible` API keys are not sent to another origin when the provider redirects.
+- URL redaction covers URLs without a host, spaces after a quote, split schemes and every DSN password spelling.
+- A task created or moved while its project is being deleted no longer ends up pointing at the missing project.
+- On SQLite, a task promoted from a vision item keeps the link to that item.
+- Skill outcomes are recorded in one transaction, and decision read-backs stay inside the workspace.
+- Accepting a playbook proposal over HTTP (`POST /api/proposals/:id/confirm` and `/confirm-batch`) creates the playbook. It used to mark the proposal accepted and create nothing.
+- `GET /api/proposals` lists playbook proposals and accepts `type=playbook`.
+- Web UI: the proposals page no longer crashes on a playbook proposal or an unknown type, shows the text of task, decision and playbook proposals in full on request, and a page that crashes keeps the menu.
+- Web UI: dialogs are centred, pending tasks read as pending, long proposal tags are clipped, and each result of a batch proposal action lands on its own row.
+- Web UI: after a batch of proposals, the notice gives every reason a row failed, in the interface language, and says how many rows were already handled.
+- Web UI: deleting a goal, project or task that is already gone says so and closes the dialog, and on the GTD page keyboard focus moves to the section heading after a delete. When a slow delete or save fails, focus goes back to the button.
+- Web UI: the task list falls back to all projects when the selected project is deleted, and long proposal titles wrap inside their cards.
+- Discord shutdown is bounded in time.
+
+### Internal — wbt-2.0 close-out
+
+- `cmd/server` is linted locally and in CI, and the frontend gate reruns when the embedded `dist` no longer matches its sources.
+- Local files such as `.env*` stay out of the Docker build context.
+- `docs/mcp-tool-retention-matrix.md` records why each of the 97 MCP tools stays; tests keep it and `docs/mcp-tools.md` in step with the registered tools.
+
 ### Added — Full-repo audit
 
 - Dead code removal: unused SQL queries, orphan files, and duplicated helpers consolidated across several commits; `internal/storage/sqlite/schema.sql`'s exported `Schema()` accessor removed (zero remaining callers).

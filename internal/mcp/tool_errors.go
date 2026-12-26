@@ -18,6 +18,11 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
+// callerEchoMaxRunes bounds a caller-supplied value quoted back in a tool
+// error; it goes through clipSafe, which also neutralises forged boundary
+// markers. [F1224-130]
+const callerEchoMaxRunes = 64
+
 // Error-message hygiene for the MCP tool surface — U14
 // (root cause F15).
 //

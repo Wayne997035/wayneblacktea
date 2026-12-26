@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../lib/api'
-import type { Goal, GoalStatus } from '../types/api'
+import type { DeleteResponse, Goal, GoalStatus } from '../types/api'
 
 export function useGoals() {
   return useQuery<Goal[]>({
@@ -52,6 +52,20 @@ export function useUpdateGoal() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['goals'] })
       void queryClient.invalidateQueries({ queryKey: ['context', 'today'] })
+    },
+  })
+}
+
+// [F1224-166] onSettled, not onSuccess: a 404 means the row is already gone, so
+// the lists must be refetched then too.
+export function useDeleteGoal() {
+  const queryClient = useQueryClient()
+  return useMutation<DeleteResponse, Error, string>({
+    mutationFn: (id) => apiFetch<DeleteResponse>(`/api/goals/${id}`, { method: 'DELETE' }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['goals'] })
+      void queryClient.invalidateQueries({ queryKey: ['context', 'today'] })
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
   })
 }

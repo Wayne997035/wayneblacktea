@@ -61,7 +61,8 @@
       "recentKnowledge": "最近知識",
       "moreItems": "+ {{count}} 筆",
       "upcomingTasks": "即將到來的任務"
-    }
+    },
+    "lastRefreshed": "上次更新 {{time}}"
   },
   "gtd": {
     "title": "GTD",
@@ -94,7 +95,10 @@
     "branch": "分支",
     "pullRequest": "Pull Request",
     "commits": "Commits",
-    "projectsTablistLabel": "專案狀態篩選"
+    "projectsTablistLabel": "專案狀態篩選",
+    "deleteTask": "刪除任務",
+    "deleteTaskConfirm": "確定要刪除任務「{{title}}」？無法在網頁上復原。",
+    "taskDeletedToast": "任務已刪除"
   },
   "project": {
     "back": "返回",
@@ -207,8 +211,15 @@
       "saveFailed": "儲存失敗，請重試。",
       "invalidInput": "部分欄位有誤。",
       "rateLimited": "請求過於頻繁，請稍後再試。",
-      "unsavedChanges": "確定要捨棄修改？"
-    }
+      "unsavedChanges": "確定要捨棄修改？",
+      "deleteFailed": "刪除失敗，請重試。",
+      "alreadyGone": "這筆資料已經不存在。"
+    },
+    "today": "今天",
+    "tomorrow": "明天",
+    "yesterday": "昨天",
+    "justNow": "剛剛",
+    "delete": "刪除"
   },
   "goals": {
     "modal": {
@@ -231,13 +242,21 @@
         "titleTooLong": "標題不可超過 200 個字元",
         "areaTooLong": "領域不可超過 80 個字元",
         "descriptionTooLong": "描述不可超過 2000 個字元",
-        "dateInvalid": "無效的日期"
-      }
+        "dateInvalid": "無效的日期",
+        "hasProjects": "這個目標底下還有專案，請先把專案改掛其他目標（或清除關聯）再刪。"
+      },
+      "delete": "刪除目標",
+      "deleteConfirm": "確定要刪除目標「{{title}}」？無法在網頁上復原。",
+      "deletedToast": "目標已刪除"
     },
     "status": {
       "active": "進行中",
       "completed": "已完成",
       "archived": "封存"
+    },
+    "card": {
+      "daysLeft": "剩 {{days}} 天",
+      "daysOverdue": "逾期 {{days}} 天"
     }
   },
   "projects": {
@@ -270,13 +289,23 @@
         "nameTooLong": "Slug 不可超過 64 個字元",
         "nameExists": "已有同名 Slug 的專案",
         "areaTooLong": "領域不可超過 80 個字元",
-        "descriptionTooLong": "描述不可超過 2000 個字元"
-      }
+        "descriptionTooLong": "描述不可超過 2000 個字元",
+        "hasTasks": "這個專案底下還有任務（含已完成），請先刪除任務；若只是結束專案，請把狀態改為封存。"
+      },
+      "delete": "刪除專案",
+      "deleteConfirm": "確定要刪除專案「{{title}}」？無法在網頁上復原。",
+      "deletedToast": "專案已刪除"
+    },
+    "card": {
+      "updated": "更新於 {{time}}"
     }
   },
   "error": {
     "loadFailed": "載入失敗",
-    "fieldRequired": "此欄位為必填"
+    "fieldRequired": "此欄位為必填",
+    "pageCrashed": "這個頁面出了問題，其他頁面仍可使用。",
+    "reload": "重新載入",
+    "backHome": "回首頁"
   },
   "knowledge": {
     "title": "知識庫",
@@ -286,17 +315,32 @@
     "pendingConcepts": "待確認概念提案",
     "newConcept": "新增",
     "proposals": {
-      "sectionTitle": "待確認概念提案",
+      "sectionTitle": "待審提案",
       "awaiting": "{{count}} 筆待審",
       "accept": "接受",
       "reject": "拒絕",
-      "acceptedToast": "概念已接受，已加入學習佇列",
+      "acceptedToast": "提案已接受",
       "rejectedToast": "提案已拒絕",
       "confirmReject": "確認拒絕此提案？",
       "expand": "展開提案區塊",
       "collapse": "收起提案區塊",
       "batchAcceptedToast": "{{count}} 筆提案已接受",
-      "batchRejectedToast": "{{count}} 筆提案已拒絕"
+      "batchRejectedToast": "{{count}} 筆提案已拒絕",
+      "batchFailedToast": "{{count}} 筆沒有處理，仍保持勾選。",
+      "batchSkippedToast": "{{count}} 筆已經在別處處理過。",
+      "batchFailureLine": "{{reason}}：{{count}} 筆。",
+      "batchFailure": {
+        "projectNameTaken": "專案名稱已經有人用",
+        "goalMissing": "對應的目標已經不存在",
+        "alreadyResolved": "已經處理過或不存在",
+        "other": "內容不合格或系統忙碌"
+      },
+      "batchAcceptTitle": "接受 {{count}} 筆提案？",
+      "batchRejectTitle": "拒絕 {{count}} 筆提案？",
+      "batchAcceptDesc": "選取的提案會全部接受並建立資料。",
+      "batchRejectDesc": "選取的提案會全部拒絕，無法復原。",
+      "batchAcceptConfirm": "全部接受",
+      "batchRejectConfirm": "全部拒絕"
     },
     "form": {
       "type": "類型",
@@ -382,7 +426,8 @@
     "active": "進行中",
     "on_hold": "暫停",
     "completed": "已完成",
-    "archived": "封存"
+    "archived": "封存",
+    "pending": "待辦"
   },
   "api": {
     "connected": "API 已連線",
@@ -413,7 +458,8 @@
     "conceptReviewCount": "{{count}} 次複習",
     "conceptNextReview": "下次：{{date}}",
     "conceptDaysLearning": "學習 {{days}} 天",
-    "noItems": "尚無學習紀錄"
+    "noItems": "尚無學習紀錄",
+    "streakDays": "{{days}} 天"
   },
   "calendar": {
     "controls": {
@@ -467,10 +513,61 @@
       "rejected": "已拒絕",
       "pending": "待處理"
     },
-    "resolvedAgo": "{{time}} 前"
+    "resolvedAgo": "{{time}} 前",
+    "showMore": "顯示全部",
+    "showLess": "收合",
+    "types": {
+      "goal": "目標",
+      "project": "專案",
+      "task": "任務",
+      "concept": "概念",
+      "knowledge": "知識",
+      "decision": "決策",
+      "playbook": "做事慣例",
+      "other": "其他"
+    },
+    "typeSingle": {
+      "goal": "目標",
+      "project": "專案",
+      "task": "任務",
+      "concept": "概念",
+      "knowledge": "知識",
+      "decision": "決策",
+      "playbook": "做事慣例",
+      "other": "其他"
+    }
   },
   "vision": {
-    "empty": "目前沒有願景項目"
+    "empty": "目前沒有願景項目",
+    "title": "願景",
+    "new": "新增願景",
+    "newAria": "建立新的願景項目",
+    "tabs": {
+      "all": "全部"
+    },
+    "status": {
+      "open": "開放中",
+      "discussing": "討論中",
+      "maturing": "成熟中",
+      "promoted": "已升級",
+      "dismissed": "已捨棄"
+    },
+    "filterLabel": "願景狀態篩選",
+    "loadFailed": "願景項目載入失敗。",
+    "initiative": "所屬計畫：{{name}}",
+    "statusFieldLabel": "狀態：",
+    "changeStatusAria": "變更「{{title}}」的狀態",
+    "form": {
+      "dialogLabel": "建立願景項目",
+      "heading": "新增願景項目",
+      "titleLabel": "標題",
+      "whyLabel": "卡住原因",
+      "titleRequired": "標題為必填",
+      "whyRequired": "卡住原因為必填",
+      "whyPlaceholder": "目前是什麼讓它還不能開始做？",
+      "create": "建立",
+      "creating": "建立中…"
+    }
   },
   "candidates": {
     "title": "完工候選清單",

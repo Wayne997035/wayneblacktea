@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
@@ -38,7 +39,6 @@ const (
 	maxActorLen                 = 200
 	maxActionLen                = 200
 	maxNotesLen                 = 2000
-	maxTaskTitle                = 500
 	maxAutoHandoffMessageBytes  = 8 * 1024
 	untrustedTranscriptBeginFmt = "[BEGIN UNTRUSTED message %d]\n"
 	untrustedTranscriptEnd      = "\n[END UNTRUSTED]"
@@ -47,6 +47,34 @@ const (
 // classifySem caps concurrent classifier goroutines to prevent goroutine accumulation
 // when /api/activity receives bursts of requests.
 var classifySem = make(chan struct{}, 20)
+
+// classifyMaxPerDay caps the classifier calls /api/activity starts per UTC
+// calendar day, so a client that keeps sending activity cannot drain the
+// provider's daily quota. [F1224-220] The count lives in memory and a restart
+// clears it.
+const classifyMaxPerDay = 50
+
+var classifyDaily struct {
+	mu    sync.Mutex
+	day   string // UTC date (2006-01-02) that count belongs to
+	count int    // calls admitted on day
+}
+
+// tryAcquireDailyClassify takes one of the calls left for now's UTC day and
+// reports whether there was one. Concurrency-safe.
+func tryAcquireDailyClassify(now time.Time) bool {
+	classifyDaily.mu.Lock()
+	defer classifyDaily.mu.Unlock()
+	if today := now.UTC().Format(time.DateOnly); classifyDaily.day != today {
+		classifyDaily.day = today
+		classifyDaily.count = 0
+	}
+	if classifyDaily.count >= classifyMaxPerDay {
+		return false
+	}
+	classifyDaily.count++
+	return true
+}
 
 // maxTranscriptMessages caps the number of messages accepted from callers.
 const maxTranscriptMessages = 100
@@ -173,10 +201,18 @@ func (h *AutologHandler) LogActivity(c echo.Context) error {
 
 // maybeClassifyAsync tries to acquire classifySem and, if successful, spawns a goroutine
 // that classifies the activity and proposes or creates any follow-up task.
-// When the semaphore is full it logs a warning and returns immediately without blocking.
+// When the semaphore is full or the day's cap is used up it logs a warning and
+// returns immediately without blocking.
 func (h *AutologHandler) maybeClassifyAsync(actor, action, notes string) {
 	select {
 	case classifySem <- struct{}{}:
+		// [F1224-220] Counted after the slot is taken, so a call refused for
+		// lack of a slot does not use up the day.
+		if !tryAcquireDailyClassify(time.Now()) {
+			<-classifySem
+			slog.Warn("auto-classify: daily limit reached, skipping", "actor_len", len(actor))
+			return
+		}
 		go func() {
 			defer func() { <-classifySem }()
 			// Redact credential-shape patterns from `notes` BEFORE the classifier
@@ -356,13 +392,8 @@ func (h *AutologHandler) enrichSummary(ctx context.Context, c echo.Context, mech
 // autoCreateTaskFromClassifier instead so it goes via the proposal queue when
 // proposalStore is wired.
 func (h *AutologHandler) autoCreateTask(ctx context.Context, title string) error {
-	if len(title) > maxTaskTitle {
-		runes := []rune(title)
-		if len(runes) > maxTaskTitle {
-			title = string(runes[:maxTaskTitle])
-		}
-	}
-	title = strings.TrimSpace(title)
+	// [F1224-123] Cut to the same cap, in the same unit, as the accept side.
+	title = truncateAndTrimTitle(title, proposal.TaskTitleMaxLen)
 	if title == "" {
 		return nil
 	}
@@ -427,7 +458,7 @@ func (h *AutologHandler) autoCreateTaskFromClassifier(
 		return h.autoCreateTask(ctx, title)
 	}
 
-	title = truncateAndTrimTitle(title, maxTaskTitle)
+	title = truncateAndTrimTitle(title, proposal.TaskTitleMaxLen) // [F1224-123]
 	// Redact credential-shape patterns from `title` before any persistence.
 	// The classifier may echo a prompt-injected token from `notes` into
 	// `task_title`; without redaction, the auto-accept path persists the raw

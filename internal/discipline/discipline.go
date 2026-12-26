@@ -1,5 +1,6 @@
-// Package discipline implements the meta-rule drift-detection store: every
-// successful mutating MCP tool call is recorded as a discipline_events row,
+// Package discipline implements the meta-rule drift-detection store: every MCP
+// tool call, read-only and failed ones included, is recorded as a
+// discipline_events row (is_mutating and ok tell them apart),
 // and the system_health tool surfaces "drift signals" (mutating events that
 // happened without a recent log_decision / confirm_plan in the same session).
 //
@@ -31,6 +32,8 @@ var MutatingTools = map[string]bool{
 	"update_task":     true,
 	"complete_task":   true,
 	"delete_task":     true,
+	"update_goal":     true, // tools_gtd.go — UpdateGoal [F1224-159]
+	"delete_goal":     true, // tools_gtd.go — DeleteGoal: hard delete [F1224-159]
 	"delete_project":  true, // tools_gtd.go — DeleteProject: deletes the project AND every task under it
 	"restore_project": true, // tools_gtd_restore.go — RestoreProject: writes project + task rows back from deletion_tombstones
 	"set_task_status": true,

@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import i18n from 'i18next'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import type { DueReview } from '../../types/api'
 import { useSubmitReview } from '../../hooks/useReviews'
 
@@ -27,10 +29,11 @@ function formatDueDate(iso: string): string {
   const diffMs = now.getTime() - date.getTime()
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24))
 
-  if (diffDays < 0) return date.toLocaleDateString()
-  if (diffDays === 0) return 'Today'
-  if (diffDays === 1) return 'Yesterday'
-  return `${diffDays}d ago`
+  // [F1224-163]
+  if (diffDays < 0) return date.toLocaleDateString(uiLocale())
+  if (diffDays === 0) return i18n.t('common.today')
+  if (diffDays === 1) return i18n.t('common.yesterday')
+  return new Intl.RelativeTimeFormat(uiLocale(), { numeric: 'always', style: 'narrow' }).format(-diffDays, 'day')
 }
 
 function estimateNextDays(rating: 1 | 2 | 3 | 4, reviewCount: number): number {

@@ -11,6 +11,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
@@ -319,7 +320,7 @@ func (s *Server) handleResourceDashboardUpcoming(
 // toResourceUpcomingItems converts a db.Task slice to resource-friendly items.
 // Title goes through clipSafe (bound + boundary-marker-neutralise) — U13 —
 // the same treatment get_upcoming_work's renderUpcomingBuckets (tools_gtd.go)
-// already applies to the identical underlying data via neutralizeBoundaryMarkers;
+// already applies to the identical underlying data via safetext.NeutralizeBoundaryMarkers;
 // this resource reads the exact same stored, attacker-influenced field.
 //
 // [F160-03] Guarantees a non-nil return, same contract as wrapUntrustedGoals
@@ -770,7 +771,7 @@ func (s *Server) handleResourceHandoffLatest(
 	out := handoffResource{
 		HandoffPresent:   true,
 		ID:               &id,
-		StoredDataNotice: storedDataNotice,
+		StoredDataNotice: safetext.StoredDataNotice,
 		Resolved:         h.ResolvedAt.Valid,
 		// clipSafe, not textValue: repo_name is rendered in the SAME payload
 		// as the fenced intent/context_summary, so an un-neutralised marker

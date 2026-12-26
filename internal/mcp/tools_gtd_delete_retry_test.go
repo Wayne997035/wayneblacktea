@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// testDeadlockCode is spelled out and not taken from deadlockSQLState: a test that reads the constant
+	// testDeadlockCode is spelled out and not taken from the constant in internal/gtd: a test that reads the constant
 	// under test stays green when someone changes it.
 	testDeadlockCode        = "40P01"
 	testLockUnavailableCode = "55P03"

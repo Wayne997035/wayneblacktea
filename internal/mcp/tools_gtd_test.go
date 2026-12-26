@@ -676,7 +676,11 @@ func TestListTasks_DefaultSummary_OmitsHeavyFields(t *testing.T) {
 	// fields — proves the absence above reflects real data, not a seeding bug.
 	r2 := callListTasks(t, s, map[string]any{"status": "all", "summary": false})
 	fullTask := firstListedTask(t, r2, "summary=false")
-	assertKeyPresence(t, fullTask, heavyFieldKeys, true, "summary=false")
+	// checklist is the one heavy field a list row never carries; get_task is
+	// its full-content path. [F1224-102]
+	fullRowKeys := []string{"description", "context", "commit_shas", "pr_url", "artifact"}
+	assertKeyPresence(t, fullTask, fullRowKeys, true, "summary=false")
+	assertKeyPresence(t, fullTask, []string{"checklist"}, false, "summary=false")
 }
 
 // TestListTasks_SummaryDropsUpdatedAtAndTrimsDueDate pins the R4 summary row

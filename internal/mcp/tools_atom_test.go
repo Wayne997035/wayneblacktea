@@ -17,6 +17,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
 	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
 	"github.com/google/uuid"
@@ -387,13 +388,13 @@ func TestClipSafeSlice_NilInYieldsNilOut(t *testing.T) {
 // a rune boundary (delegates to clipSafe per-element, tools_context.go:200),
 // matching the pre-merge clipSafeSlice's own behaviour-freeze contract —
 // F981-04. "héllo" (5 runes) exceeds maxRunes=3 so clipSafe truncates to its
-// first 3 runes and appends clipMarker (U+2026, tools_context.go:166); "x"
+// first 3 runes and appends safetext.ClipMarker (U+2026, tools_context.go:166); "x"
 // (1 rune) is under the cap and passes through unchanged — this is clipSafe's
 // documented contract, not something this merge changes.
 func TestClipSafeSlice_RuneSafeClip(t *testing.T) {
 	t.Parallel()
 	got := clipSafeSlice([]string{"héllo", "x"}, 3)
-	want := []string{"hél" + clipMarker, "x"}
+	want := []string{"hél" + safetext.ClipMarker, "x"}
 	if len(got) != len(want) {
 		t.Fatalf("clipSafeSlice length = %d, want %d", len(got), len(want))
 	}
@@ -454,7 +455,7 @@ func TestF1207_04_SearchAtomsClipsContent(t *testing.T) {
 	if n := utf8.RuneCountInString(out[0].Content); n > 801 {
 		t.Errorf("content is %d runes, want <= 801 (800 + 1 clip marker)", n)
 	}
-	if !strings.HasSuffix(out[0].Content, clipMarker) {
+	if !strings.HasSuffix(out[0].Content, safetext.ClipMarker) {
 		t.Error("clipped atom content has no visible clip marker")
 	}
 	if out[1].Content != "short" {

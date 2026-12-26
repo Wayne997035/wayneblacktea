@@ -221,7 +221,7 @@ func parseTaskIDsFromField(args map[string]any, field string) ([]uuid.UUID, *mcp
 	for _, rawID := range rawIDs {
 		id, err := uuid.Parse(rawID)
 		if err != nil {
-			return nil, inputErrorResultf(err, "invalid UUID in %s %q", field, rawID)
+			return nil, inputErrorResultf(err, "invalid UUID in %s %q", field, clipSafe(rawID, callerEchoMaxRunes)) // [F1224-130]
 		}
 		ids = append(ids, id)
 	}
@@ -326,7 +326,9 @@ func validateStartWorkArgs(args map[string]any) (startWorkArgs, *mcp.CallToolRes
 	}
 	if !validWorkSessionSources[source] {
 		return startWorkArgs{}, mcp.NewToolResultError(
-			fmt.Sprintf("invalid source %q: must be one of manual, confirm_plan, hook, other", source),
+			// [F1224-130]
+			fmt.Sprintf("invalid source %q: must be one of manual, confirm_plan, hook, other",
+				clipSafe(source, callerEchoMaxRunes)),
 		)
 	}
 	return startWorkArgs{repoName: repoName, title: title, goal: goal, source: source}, nil
@@ -514,7 +516,7 @@ func parseFinishWorkEvidenceParams(args map[string]any) (finishWorkEvidenceParam
 	if v := stringArg(args, "verification_status"); v != "" {
 		if !worksession.AllowedVerificationStatuses[v] {
 			return p, mcp.NewToolResultError(fmt.Sprintf(
-				"invalid verification_status %q: must be one of not_run, passed, failed, unknown", v,
+				"invalid verification_status %q: must be one of not_run, passed, failed, unknown", clipSafe(v, callerEchoMaxRunes), // [F1224-130]
 			))
 		}
 		p.verificationStatus = &v
@@ -538,7 +540,7 @@ func parseFinishWorkEvidenceParams(args map[string]any) (finishWorkEvidenceParam
 	if v := stringArg(args, "final_result"); v != "" {
 		if !worksession.AllowedFinalResults[v] {
 			return p, mcp.NewToolResultError(fmt.Sprintf(
-				"invalid final_result %q: must be one of success, failure, partial, unknown, regressed", v,
+				"invalid final_result %q: must be one of success, failure, partial, unknown, regressed", clipSafe(v, callerEchoMaxRunes), // [F1224-130]
 			))
 		}
 		p.finalResult = &v
@@ -595,12 +597,14 @@ func parseFinishWorkEvidence(args map[string]any) ([]worksession.EvidenceInput, 
 	for i, item := range items {
 		if !worksession.AllowedEvidenceTypes[item.EvidenceType] {
 			return nil, mcp.NewToolResultError(fmt.Sprintf(
-				"evidence[%d]: invalid evidence_type %q: must be one of command, pr, ci, railway, manual_note", i, item.EvidenceType,
+				"evidence[%d]: invalid evidence_type %q: must be one of command, pr, ci, railway, manual_note",
+				i, clipSafe(item.EvidenceType, callerEchoMaxRunes), // [F1224-130]
 			))
 		}
 		if !worksession.AllowedEvidenceStatuses[item.Status] {
 			return nil, mcp.NewToolResultError(fmt.Sprintf(
-				"evidence[%d]: invalid status %q: must be one of passed, failed, unknown", i, item.Status,
+				"evidence[%d]: invalid status %q: must be one of passed, failed, unknown",
+				i, clipSafe(item.Status, callerEchoMaxRunes), // [F1224-130]
 			))
 		}
 		if item.Command != nil {
@@ -893,7 +897,11 @@ func (s *Server) handleListRecentWorkSessions(ctx context.Context, req mcp.CallT
 	args := req.GetArguments()
 
 	repoName := stringArg(args, "repo_name")
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 20
 	}
@@ -950,29 +958,19 @@ type workSessionTrace struct {
 	Evidence []worksession.Evidence `json:"evidence"`
 }
 
-// evidenceOutputExcerptMarkerStart / evidenceOutputExcerptMarkerEnd are the
-// bare boundary marker strings (no surrounding whitespace) used both to build
-// the wrapping fence below and to detect+neutralise forged occurrences of the
-// same text inside untrusted evidence content — see
-// neutralizeBoundaryMarkers.
-const (
-	evidenceOutputExcerptMarkerStart = safetext.EvidenceOutputExcerptMarkerStart
-	evidenceOutputExcerptMarkerEnd   = safetext.EvidenceOutputExcerptMarkerEnd
-)
-
 // evidenceOutputExcerptBoundaryStart / evidenceOutputExcerptBoundaryEnd wrap
 // evidence.output_excerpt so a payload recorded via finish_work's evidence
 // array (LLM-controlled free text, redacted/capped but not otherwise
 // sanitised) cannot be mistaken for
 // instructions when this trace is read back into an LLM context. One instance
-// of the package-wide fence pattern registered in boundary_markers.go.
+// of the fence pattern registered in internal/safetext/boundary_markers.go.
 const (
-	evidenceOutputExcerptBoundaryStart = evidenceOutputExcerptMarkerStart + "\n"
-	evidenceOutputExcerptBoundaryEnd   = "\n" + evidenceOutputExcerptMarkerEnd
+	evidenceOutputExcerptBoundaryStart = safetext.EvidenceOutputExcerptMarkerStart + "\n"
+	evidenceOutputExcerptBoundaryEnd   = "\n" + safetext.EvidenceOutputExcerptMarkerEnd
 )
 
-// verificationOutputMarkerStart / verificationOutputMarkerEnd are the bare
-// boundary marker strings for session.verification_output_excerpt — the
+// verificationOutputBoundaryStart / verificationOutputBoundaryEnd fence
+// session.verification_output_excerpt — the
 // sibling of evidence.output_excerpt above. finish_work accepts this as a
 // separate multi-line free-text field (up to maxVerificationOutputExcerptLen
 // chars, redacted via worksession.RedactAndCapOutputExcerpt but otherwise
@@ -984,21 +982,12 @@ const (
 // (vs evidence's "EVIDENCE OUTPUT") lets a reader tell which finish_work
 // field produced a given fenced block instead of both looking identical.
 const (
-	verificationOutputMarkerStart = safetext.VerificationOutputMarkerStart
-	verificationOutputMarkerEnd   = safetext.VerificationOutputMarkerEnd
+	verificationOutputBoundaryStart = safetext.VerificationOutputMarkerStart + "\n"
+	verificationOutputBoundaryEnd   = "\n" + safetext.VerificationOutputMarkerEnd
 )
 
-// verificationOutputBoundaryStart / verificationOutputBoundaryEnd wrap
-// session.verification_output_excerpt the same way
-// evidenceOutputExcerptBoundaryStart/End wrap each evidence row's
-// output_excerpt.
-const (
-	verificationOutputBoundaryStart = verificationOutputMarkerStart + "\n"
-	verificationOutputBoundaryEnd   = "\n" + verificationOutputMarkerEnd
-)
-
-// sessionSummaryMarkerStart / sessionSummaryMarkerEnd are the bare boundary
-// marker strings for session.final_summary — the finish_work `summary`
+// sessionSummaryBoundaryStart / sessionSummaryBoundaryEnd fence
+// session.final_summary — the finish_work `summary`
 // argument (LLM-controlled free text, up to 5000 bytes, no CheckControlChars
 // applied anywhere in the write path, so multi-line content is possible —
 // same shape as evidence's OutputExcerpt and verification_output_excerpt
@@ -1008,21 +997,13 @@ const (
 // OUTPUT" / "VERIFICATION OUTPUT") lets a reader tell which finish_work
 // field produced a given fenced block.
 const (
-	sessionSummaryMarkerStart = safetext.SessionSummaryMarkerStart
-	sessionSummaryMarkerEnd   = safetext.SessionSummaryMarkerEnd
-)
-
-// sessionSummaryBoundaryStart / sessionSummaryBoundaryEnd wrap
-// session.final_summary the same way evidenceOutputExcerptBoundaryStart/End
-// and verificationOutputBoundaryStart/End wrap their respective fields.
-const (
-	sessionSummaryBoundaryStart = sessionSummaryMarkerStart + "\n"
-	sessionSummaryBoundaryEnd   = "\n" + sessionSummaryMarkerEnd
+	sessionSummaryBoundaryStart = safetext.SessionSummaryMarkerStart + "\n"
+	sessionSummaryBoundaryEnd   = "\n" + safetext.SessionSummaryMarkerEnd
 )
 
 // The neutralisation these fields rely on — replacing ANY marker text in the
 // package-wide set, not just the pair belonging to the field being processed —
-// lives in boundary_markers.go as neutralizeBoundaryMarkers. It is shared
+// is safetext.NeutralizeBoundaryMarkers. It is shared
 // because get_work_session_trace renders session and evidence together in one
 // response: a payload placed in, say, verification_output_excerpt that forges
 // a SESSION SUMMARY or EVIDENCE OUTPUT marker would otherwise survive and
@@ -1032,7 +1013,7 @@ const (
 
 // wrapUntrustedOutputExcerpts returns a copy of items with each evidence
 // row's free-text fields neutralised against forged boundary markers (see
-// neutralizeBoundaryMarkers):
+// safetext.NeutralizeBoundaryMarkers):
 //   - OutputExcerpt (multi-line, the strongest injection surface) is
 //     neutralised AND wrapped in the untrusted-content boundary markers
 //     above, same as before.
@@ -1054,15 +1035,15 @@ func wrapUntrustedOutputExcerpts(items []worksession.Evidence) []worksession.Evi
 	for i, ev := range items {
 		out[i] = ev
 		if ev.Command != nil && *ev.Command != "" {
-			neutralized := neutralizeBoundaryMarkers(*ev.Command)
+			neutralized := safetext.NeutralizeBoundaryMarkers(*ev.Command)
 			out[i].Command = &neutralized
 		}
 		if ev.Artifact != nil && *ev.Artifact != "" {
-			neutralized := neutralizeBoundaryMarkers(*ev.Artifact)
+			neutralized := safetext.NeutralizeBoundaryMarkers(*ev.Artifact)
 			out[i].Artifact = &neutralized
 		}
 		if ev.OutputExcerpt != nil && *ev.OutputExcerpt != "" {
-			neutralized := neutralizeBoundaryMarkers(*ev.OutputExcerpt)
+			neutralized := safetext.NeutralizeBoundaryMarkers(*ev.OutputExcerpt)
 			wrapped := evidenceOutputExcerptBoundaryStart + neutralized + evidenceOutputExcerptBoundaryEnd
 			out[i].OutputExcerpt = &wrapped
 		}
@@ -1071,7 +1052,7 @@ func wrapUntrustedOutputExcerpts(items []worksession.Evidence) []worksession.Evi
 }
 
 // wrapUntrustedVerificationOutputExcerpt returns a copy of sess with
-// VerificationOutputExcerpt neutralised (see neutralizeBoundaryMarkers)
+// VerificationOutputExcerpt neutralised (see safetext.NeutralizeBoundaryMarkers)
 // and wrapped in the VERIFICATION OUTPUT boundary markers above — the
 // session-level sibling of wrapUntrustedOutputExcerpts. The original sess is
 // left untouched (matches wrapUntrustedOutputExcerpts' copy-not-mutate
@@ -1082,14 +1063,14 @@ func wrapUntrustedVerificationOutputExcerpt(sess *worksession.Session) *worksess
 		return sess
 	}
 	out := *sess
-	neutralized := neutralizeBoundaryMarkers(*sess.VerificationOutputExcerpt)
+	neutralized := safetext.NeutralizeBoundaryMarkers(*sess.VerificationOutputExcerpt)
 	wrapped := verificationOutputBoundaryStart + neutralized + verificationOutputBoundaryEnd
 	out.VerificationOutputExcerpt = &wrapped
 	return &out
 }
 
 // wrapUntrustedFinalSummary returns a copy of sess with FinalSummary
-// neutralised (see neutralizeBoundaryMarkers) and wrapped in the
+// neutralised (see safetext.NeutralizeBoundaryMarkers) and wrapped in the
 // SESSION SUMMARY boundary markers above — the finish_work-summary sibling
 // of wrapUntrustedVerificationOutputExcerpt. finish_work's summary argument
 // is LLM-controlled free text (up to 5000 bytes) with no CheckControlChars
@@ -1105,7 +1086,7 @@ func wrapUntrustedFinalSummary(sess *worksession.Session) *worksession.Session {
 		return sess
 	}
 	out := *sess
-	neutralized := neutralizeBoundaryMarkers(*sess.FinalSummary)
+	neutralized := safetext.NeutralizeBoundaryMarkers(*sess.FinalSummary)
 	wrapped := sessionSummaryBoundaryStart + neutralized + sessionSummaryBoundaryEnd
 	out.FinalSummary = &wrapped
 	return &out
@@ -1114,7 +1095,7 @@ func wrapUntrustedFinalSummary(sess *worksession.Session) *worksession.Session {
 // neutralizeSessionMetadataFields returns a copy of sess with every
 // remaining free-text Session string field — Title, Goal, RepoName,
 // VerificationCommand, BranchName — neutralised against forged boundary
-// markers (see neutralizeBoundaryMarkers) but intentionally NOT
+// markers (see safetext.NeutralizeBoundaryMarkers) but intentionally NOT
 // wrapped in a boundary fence, unlike FinalSummary / VerificationOutputExcerpt
 // / evidence.OutputExcerpt above.
 //
@@ -1195,20 +1176,20 @@ func neutralizeSessionMetadataFields(sess *worksession.Session) *worksession.Ses
 	}
 	out := *sess
 	if sess.Title != "" {
-		out.Title = neutralizeBoundaryMarkers(sess.Title)
+		out.Title = safetext.NeutralizeBoundaryMarkers(sess.Title)
 	}
 	if sess.Goal != "" {
-		out.Goal = neutralizeBoundaryMarkers(sess.Goal)
+		out.Goal = safetext.NeutralizeBoundaryMarkers(sess.Goal)
 	}
 	if sess.RepoName != "" {
-		out.RepoName = neutralizeBoundaryMarkers(sess.RepoName)
+		out.RepoName = safetext.NeutralizeBoundaryMarkers(sess.RepoName)
 	}
 	if sess.VerificationCommand != nil && *sess.VerificationCommand != "" {
-		neutralized := neutralizeBoundaryMarkers(*sess.VerificationCommand)
+		neutralized := safetext.NeutralizeBoundaryMarkers(*sess.VerificationCommand)
 		out.VerificationCommand = &neutralized
 	}
 	if sess.BranchName != nil && *sess.BranchName != "" {
-		neutralized := neutralizeBoundaryMarkers(*sess.BranchName)
+		neutralized := safetext.NeutralizeBoundaryMarkers(*sess.BranchName)
 		out.BranchName = &neutralized
 	}
 	return &out

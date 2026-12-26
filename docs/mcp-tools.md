@@ -6,13 +6,13 @@ The MCP server (`wbt mcp` stdio, or the HTTP transport at `/mcp`) connects Claud
 
 ## Tool-list visibility (progressive disclosure)
 
-`tools/list` advertises only a 17-tool **core set** (17 456 serialized bytes, ~5 300 tokens,
-budgeted by `TestCoreToolSet_SerializedBytesWithinBudget`); the other 75 tools are revealed
+`tools/list` advertises only a 17-tool **core set** (18 124 serialized bytes, ~5 500 tokens,
+budgeted by `TestCoreToolSet_SerializedBytesWithinBudget`); the other 80 tools are revealed
 on demand by `expand_tools`.
 
 **Hiding a tool never makes it uncallable.** mcp-go applies tool filters only inside
 `handleListTools` (`server/server.go:1523-1530`); `handleToolCall` (`:1556-1605`) looks the
-name up in the global registry and never consults a filter. Every one of the 92 registered
+name up in the global registry and never consults a filter. Every one of the 97 registered
 tools can be invoked by name at any time, expanded or not — pinned by
 `TestAllTools_CallableWhenHidden` (`internal/mcp/tools_expand_test.go`).
 
@@ -30,8 +30,14 @@ tools can be invoked by name at any time, expanded or not — pinned by
 - **Fail open** — a connection with no client session (stdio before session registration,
   in-process callers) gets the full list, exactly as before the feature.
 - **Kill switch** — `WBT_DISABLE_PROGRESSIVE_DISCLOSURE=1` (also `true`/`yes`/`on`) skips the
-  filter entirely; `tools/list` then returns all 92 tools. `expand_tools` stays registered
+  filter entirely; `tools/list` then returns every tool. `expand_tools` stays registered
   either way.
+
+---
+
+## Integer arguments
+
+Integer arguments must be whole numbers within the 32-bit range. A fractional value is rejected with "<name> must be a whole number" and an out-of-range one with "<name> is out of range"; nothing is truncated or wrapped. A non-numeric value (for example the string "5") gets "<name> must be a number"; an omitted or null value uses the default.
 
 ---
 
@@ -49,6 +55,8 @@ tools can be invoked by name at any time, expanded or not — pinned by
 | `create_project` | GTD | W | No | No |
 | `get_project` | GTD | R | No | No |
 | `update_project_status` | GTD | W | Yes | No |
+| `delete_project` | GTD | W | No | No |
+| `restore_project` | GTD | W | No | No |
 | `list_tasks` | GTD | R | No | No |
 | `add_task` | GTD | W | No | No |
 | `update_task` | GTD | W | No | No |
@@ -58,6 +66,8 @@ tools can be invoked by name at any time, expanded or not — pinned by
 | `set_task_status` | GTD | W | No | No |
 | `list_goals` | GTD | R | No | No |
 | `create_goal` | GTD | W | No | No |
+| `update_goal` | GTD | W | No | No |
+| `delete_goal` | GTD | W | No | No |
 | `log_activity` | GTD | W | No | No |
 | `log_decision` | Decision | W | No | No |
 | `list_decisions` | Decision | R | No | No |
@@ -133,7 +143,7 @@ tools can be invoked by name at any time, expanded or not — pinned by
 | `mark_procedural_used` | Procedural | W | No | No |
 | `recall` | Procedural | R | No | No |
 
-**Significant:** triggers background classify middleware (auto-propose follow-up tasks, rate-limited to 60/window).
+**Significant:** triggers background classify middleware (auto-propose follow-up tasks, rate-limited to 60 per minute and 50 per UTC day).
 **Confirm gate:** `propose_*` creates a pending proposal not materialised until `confirm_proposal(action=accept)`.
 
 ---
@@ -192,7 +202,7 @@ Read-only. Optional: `limit` (default 50, max 200), `offset` (default 0).
 
 Return an **object**, not a bare array: `projects` / `goals`, plus `returned`, `limit`, `offset`, `has_more`, `truncated_by_budget`.
 
-`description` is projected down to 500 runes on the list view, with `description_truncated: true` on any row that was cut. `list_goals` has no single-goal read tool today, so a truncated `description` there is NOT recoverable in full elsewhere; `list_projects`' full text is available via `get_project`. Never write a truncated list-view `description` back through `update_project` — it REPLACES the stored value entirely.
+`description` is projected down to 500 runes on the list view, with `description_truncated: true` on any row that was cut. `list_goals` has no single-goal read tool today, so a truncated `description` there is NOT recoverable in full elsewhere; `list_projects`' full text is available via `get_project`. Never write a truncated list-view `description` back through `update_project` or `update_goal` — each REPLACES the stored value entirely.
 
 ### `list_tasks`
 Optional `project_id` (UUID) filter. `limit` default 10, max 100. With `summary=true` (default) each row omits `updated_at` and `due_date` is `YYYY-MM-DD`; use `summary=false` or `get_task` for full timestamps. `truncated_by_budget` (see below). Optional `q`: case-insensitive substring match on task title (2-200 chars); omit for no filter.
@@ -223,7 +233,7 @@ Returns an **object**, not a bare array: `proposals`, `returned`, `limit`, `offs
 No args. Returns up to 50 due concepts with FSRS state fields.
 
 ### `system_health`
-Optional: `recent_calls` (default 20), `stuck_threshold_hours` (default 4). Returns counts, stuck tasks, forgotten signals.
+Optional: `recent_calls` (default 20), `stuck_threshold_hours` (default 4, values above 168 are treated as 168). Returns counts, stuck tasks, forgotten signals.
 
 Read-only: causes zero DB writes. In `discipline.DeliberatelyExcludedTools` — does not count toward `discipline.drift_count_24h`.
 
@@ -294,7 +304,7 @@ Updates one or more mutable fields of a task. All params except `task_id` are op
 
 ### `complete_task`
 
-`task_id` (UUID, or an 8+ char unique prefix of one) required. Optional `artifact` (PR URL / SHA). Not significant: a pure status update triggers no classifier or decision-draft LLM call.
+`task_id` (UUID, or an 8+ char unique prefix of one) required. Optional `artifact` (PR URL / SHA). Optional result (success/partial/failure): the task's real outcome, written to its outcome row; omit it when unknown and a result="unknown" draft is seeded instead. Not significant: a pure status update triggers no classifier or decision-draft LLM call.
 
 > "Call `complete_task` with task_id=TASK_UUID, artifact='https://github.com/.../pull/42'."
 
@@ -312,6 +322,17 @@ Permanently deletes a task. TWO-STEP: first call with only `task_id` returns `{d
 ### `create_goal`
 
 `title` and `area` required. Optional `description`, `due_date` (RFC3339).
+
+### `update_goal`
+
+`goal_id` required. Optional `title` (max 500 characters), `area`, `description` (max 5000), `status`
+(`active`, `completed`, `archived`), `due_date` (RFC3339). Omitted fields are kept; an empty
+`description` or `due_date` clears it.
+
+### `delete_goal`
+
+Hard delete of a goal with no projects. First call with `goal_id` returns a `deletion_token`; call
+again with `confirm=true` and that token within 60s. A goal that still has projects is refused.
 
 ### `log_activity`
 
@@ -429,6 +450,8 @@ Call when user describes something conceptually important but currently blocked.
 | `context_md` | No — additional markdown notes |
 | `repo_name` | No — repository or project slug |
 
+Returns `{"item": {…}, "warnings": ["…"]}`; `warnings` is `[]` when there are none.
+
 ### `list_vision_items`
 
 Optional `status` filter (`open` `discussing` `maturing` `promoted` `dismissed`; default: all non-dismissed).
@@ -487,6 +510,23 @@ Updates mutable fields of a project. All params except project_id are optional. 
 | `project_id` | Yes — Project UUID |
 | `title` (max 500) `description` (max 5000) `area` `priority` (1-5) `status` (`active`/`completed`/`archived`/`on_hold`) `goal_id` (empty string clears the link) `repo_name` (empty string clears the link) | No |
 
+### `delete_project`
+
+Permanently deletes a project and every task under it. TWO-STEP: the first call with only `project_id` returns `{deletion_token, expires_at, tasks_to_delete}`; the second call MUST include `confirm=true` and `deletion_token`. Tokens expire after 60s and are bound to the MCP session that issued them. If the project's tasks changed since the preview, the delete is refused; preview again. References from the activity log, decisions, knowledge items, session handoffs and work sessions are cleared, not deleted. `restore_project` undoes it for 30 days.
+
+| Arg | Required |
+|-----|----------|
+| `project_id` | Yes — Project UUID |
+| `confirm` `deletion_token` | No — required together on the second (confirming) call |
+
+### `restore_project`
+
+Restores a project and its tasks removed by `delete_project` within the last 30 days. Single-step. Returns `{restored_project_id, name, tasks_restored}`. Fails if the id or name is already in use, or if no deletion is found within the window. References cleared by the delete are not restored.
+
+| Arg | Required |
+|-----|----------|
+| `project_id` | Yes — UUID of the deleted project |
+
 ### `begin_task`
 
 Atomically marks a task in_progress, logs a `work_session_started` activity, and returns the task with a `branch_name_suggestion` and `work_session_id`. Call this INSTEAD of `update_task` when starting work on a task. Optionally pass `branch_name` and/or `pr_url` to persist the linkage so `reconcile_merged_prs` can auto-close the task on PR merge.
@@ -528,6 +568,8 @@ Shorthand for marking a checklist item `done=true` and recording `completed_at=n
 Returns a single task by UUID. Status-agnostic — retrieves pending, in_progress, completed, and cancelled tasks. Use `list_tasks` for filtered bulk retrieval.
 
 `task_id` (UUID, or an 8+ char unique prefix of one) required.
+
+`checklist` is a JSON array of item objects (`id`, `title`, `done`, `created_at` and the optional item fields); a task with no items, or a stored value that is not an array, gives `[]`.
 
 ### `set_task_status`
 
@@ -602,7 +644,7 @@ Persists an AI-generated reflection record. Does NOT call an LLM — the caller 
 
 Lists persisted reflection records, ordered by creation time descending.
 
-Optional `type` filter (same enum as `generate_reflection`). Optional `limit` (default 20).
+Optional `type` filter (same enum as `generate_reflection`). Optional `limit` (default 20, values above 100 are treated as 100).
 
 ### `get_latest_reflection`
 
@@ -614,7 +656,7 @@ Returns the most recently created reflection of a given type, or null when none 
 
 Returns recent reflection records that contain detected patterns. Useful for surfacing recurring themes across the last N days.
 
-Optional `days` (default 7).
+Optional `days` (default 7, values above 365 are treated as 365).
 
 ---
 
@@ -816,7 +858,7 @@ Search memory atoms by keyword across content, keywords, and tags. Returns atoms
 
 ### `reconcile_merged_prs`
 
-Accepts a Claude-supplied list of recently-merged PRs and matches them against pending/in_progress tasks by `pr_url` or `branch_name`. TWO-STEP: the first call (`confirm` absent/false) only PREVIEWS matches — returns `{matches, ambiguous, no_match, reconcile_token, expires_at}` — and does NOT complete any tasks. The second call MUST include `confirm=true` and the `reconcile_token` from the first call to actually apply the completions computed during preview; on the second call any resent `payload` is ignored entirely — only the exact match-set computed during preview is applied. Tokens expire after 60s. Idempotent: a preview for an already-applied batch shows those tasks in `no_match`. Ambiguous branch_name matches (>1 task on same branch) auto-apply the most-recent task; siblings are surfaced ONLY in this call's own `ambiguous` response field for manual resolution — they are NOT persisted as completion_candidates rows, so a client that needs to act on them later must capture this response.
+Accepts a Claude-supplied list of recently-merged PRs and matches them against pending/in_progress tasks by `pr_url` or `branch_name`. TWO-STEP: the first call (`confirm` absent/false) only PREVIEWS matches — returns `{matches, ambiguous, no_match, reconcile_token, expires_at}` — and does NOT complete any tasks. The second call MUST include `confirm=true` and the `reconcile_token` from the first call to actually apply the completions computed during preview; on the second call any resent `payload` is ignored entirely — only the exact match-set computed during preview is applied. Tokens expire after 60s. Idempotent: a preview for an already-applied batch shows those tasks in `no_match`. Ambiguous branch_name matches (>1 task on same branch) auto-apply the most-recent task; siblings are surfaced ONLY in this call's own `ambiguous` response field for manual resolution — they are NOT persisted as completion_candidates rows, so a client that needs to act on them later must capture this response. Every task it closes (this tool or POST /api/tasks/reconcile-merged-prs) gets a success outcome.
 
 | Arg | Required |
 |-----|----------|
@@ -866,7 +908,7 @@ The whole response is capped at 8000 runes. The response always carries `truncat
 
 ## Automatic trigger mechanisms
 
-**Classify middleware:** After each significant tool call, a background goroutine may auto-create or propose follow-up tasks only (AI-powered, rate-limited to 60 calls/rolling window).
+**Classify middleware:** After each significant tool call, a background goroutine may auto-create or propose follow-up tasks only (AI-powered, rate-limited to 60 calls per rolling one-minute window and 50 calls per UTC day).
 
 **Stop hook:** `wbt doctor` (or the `wbt-doctor` shim) run as a Claude Code Stop hook writes a health snapshot and, when given the transcript, a ≤500-char summary into the latest unresolved handoff's `summary_text` plus a searchable knowledge item. It does not call `POST /api/auto-handoff` or `POST /api/activity` and does not create a handoff; those endpoints remain for a hook you write yourself.
 

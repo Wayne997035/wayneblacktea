@@ -357,8 +357,8 @@ func TestSchemaValidation_AllRegisteredToolsCovered(t *testing.T) {
 			t.Errorf("%s %s: not blocked (isError=%v, handler calls=%d, text=%q)", name, argsJSON, isErr, calls, text)
 		}
 	}
-	if covered != 86 || len(vacuous) != 9 || covered+len(vacuous) != 95 || len(tools) != 95 {
-		t.Errorf("counts: covered=%d vacuous=%d registered=%d, want 86 + 9 == 95 == registered", covered, len(vacuous), len(tools))
+	if covered != 88 || len(vacuous) != 9 || covered+len(vacuous) != 97 || len(tools) != 97 {
+		t.Errorf("counts: covered=%d vacuous=%d registered=%d, want 88 + 9 == 97 == registered", covered, len(vacuous), len(tools))
 	}
 
 	schemaValAssertOptionalOnlyToolDetected(t)
@@ -454,13 +454,13 @@ func TestSchemaValidation_BlankRequiredRejected(t *testing.T) {
 	schemaValWantReaches(t, ms, st["complete_task"], "complete_task", `{"task_id":"   "}`)
 }
 
-// schemaValSeamTools are the 23 seam tools (spec Inventory, route = seam).
+// schemaValSeamTools are the 25 seam tools (spec Inventory, route = seam).
 var schemaValSeamTools = []string{
 	"add_task", "begin_task", "complete_task", "create_goal", "create_project",
-	"delete_project", "delete_task", "expand_tools", "get_project", "get_task",
+	"delete_goal", "delete_project", "delete_task", "expand_tools", "get_project", "get_task",
 	"get_upcoming_work", "list_goals", "list_projects", "list_tasks", "log_activity",
 	"restore_project", "set_task_status", "task_checklist_add_item",
-	"task_checklist_complete", "task_checklist_toggle", "update_project",
+	"task_checklist_complete", "task_checklist_toggle", "update_goal", "update_project",
 	"update_project_status", "update_task",
 }
 
@@ -572,12 +572,12 @@ func schemaValSeamProbes(tool mcpmsg.Tool) []schemaValProbe {
 	return probes
 }
 
-// TestSchemaValidation_SeamParity [F1127-07] AC-11: for the 23 seam tools the
+// TestSchemaValidation_SeamParity [F1127-07] AC-11: for the 25 seam tools the
 // middleware path and the seam's own handler give the same error text (or, when
 // either succeeds, the same isError flag). Handlers are the REAL ones here.
 func TestSchemaValidation_SeamParity(t *testing.T) {
-	if len(schemaValSeamTools) != 23 {
-		t.Fatalf("seam list has %d names, want 23", len(schemaValSeamTools))
+	if len(schemaValSeamTools) != 25 {
+		t.Fatalf("seam list has %d names, want 25", len(schemaValSeamTools))
 	}
 	_, ms := newTestMCPServer(t)
 	for _, name := range schemaValSeamTools {

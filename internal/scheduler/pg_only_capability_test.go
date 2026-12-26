@@ -38,15 +38,14 @@ func TestIsPGOnlyJob_KnownJobs(t *testing.T) {
 	}
 }
 
-// TestIsPGOnlyJob_DualBackendJobsAreNotListed asserts the 4 cognitive jobs
-// with SQLite parity (job 2/3/4/5) AND daily-pending-proposals-prune (GTD
+// TestIsPGOnlyJob_DualBackendJobsAreNotListed asserts the 3 cognitive jobs
+// with SQLite parity (jobs 2/4/5) AND daily-pending-proposals-prune (GTD
 // 80cf80b6, PR #152 2nd-army finding — gained SQLite parity via
 // PendingProposalsPruneStore) are NOT in the PG-only set — a regression here
 // would mean a genuinely dual-backend job got miscategorised as unsupported.
 func TestIsPGOnlyJob_DualBackendJobsAreNotListed(t *testing.T) {
 	for _, name := range []string{
 		"cognitive-stuck-task-detection",
-		"cognitive-decision-outcome-review",
 		"cognitive-knowledge-to-skill-candidate",
 		"cognitive-proposal-cleanup",
 		dailyPendingProposalsPruneJobName,

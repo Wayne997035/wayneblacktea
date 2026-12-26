@@ -22,9 +22,9 @@ var vaguenessMarkers = []string{
 	"AUTO-CAPTURED FROM ACTIVITY LOG",
 }
 
-// vaguenessPhrasesLower is the phrase set (checked case-insensitively via
-// strings.Contains on a lower-cased copy of the input). Each entry triggers
-// a warning when found anywhere in the text.
+// vaguenessPhrasesLower is the phrase set (checked case-insensitively by
+// hasPhrase on a lower-cased copy of the input). Each entry triggers a warning
+// when at least one occurrence is not exempted by phraseExempt.
 //
 // The lower-cased "auto-captured from ..." variants are explicit defence in
 // depth: even if upstream code drops the uppercase form for some encoding /
@@ -50,6 +50,54 @@ var vaguenessPhrasesLower = []string{
 	"等等",
 	"auto-captured from mcp",
 	"auto-captured from activity log",
+}
+
+// The neighbouring runes that turn a phrase match into part of an ordinary
+// word. [F1224-111]
+const (
+	// 中等等級, 高等等級, 平等等於: both sides must match.
+	dengPrevRunes = "中高初同平"
+	dengNextRunes = "級於"
+	// 看不見對話框, 意見上面: the rune before 見 makes it part of another word.
+	seeZhPrevRunes = "看不意聽遇碰常罕少偏預再會洞遠主成"
+)
+
+// phraseExempt reports whether an occurrence of phrase between the runes prev
+// and next is part of an ordinary word. prev / next are utf8.RuneError at the
+// string boundaries. Phrases not listed here have no exemption. [F1224-111]
+func phraseExempt(phrase string, prev, next rune) bool {
+	switch phrase {
+	case "as discussed", "see audit", "see above":
+		// "was discussed", "oversee audit": the match starts inside a word.
+		return prev >= 'a' && prev <= 'z'
+	case "等等":
+		return strings.ContainsRune(dengPrevRunes, prev) && strings.ContainsRune(dengNextRunes, next)
+	case "見對話", "見上面":
+		return strings.ContainsRune(seeZhPrevRunes, prev)
+	default:
+		return false
+	}
+}
+
+// hasPhrase reports whether lower holds at least one non-exempt occurrence of
+// phrase. It scans with strings.Index (no regex), resuming after the first rune
+// of each exempt match. [F1224-111]
+func hasPhrase(lower, phrase string) bool {
+	from := 0
+	for {
+		rel := strings.Index(lower[from:], phrase)
+		if rel < 0 {
+			return false
+		}
+		pos := from + rel
+		prev, _ := utf8.DecodeLastRuneInString(lower[:pos])
+		next, _ := utf8.DecodeRuneInString(lower[pos+len(phrase):])
+		if !phraseExempt(phrase, prev, next) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(lower[pos:])
+		from = pos + size
+	}
 }
 
 // minDescriptionRunes is the minimum rune count below which a text that also
@@ -248,7 +296,7 @@ func CheckVagueness(field, text, kind string) []string {
 
 	// Phrase check (case-insensitive).
 	for _, phrase := range vaguenessPhrasesLower {
-		if strings.Contains(lower, phrase) {
+		if hasPhrase(lower, phrase) {
 			warnings = append(warnings, field+": contains vague phrase \""+phrase+"\"")
 		}
 	}

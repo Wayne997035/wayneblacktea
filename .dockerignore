@@ -1,6 +1,8 @@
+# [F1224-201] bin/ .claude/ docs/ .github/ .reviews/ .worktrees/ .implement/
+# web/node_modules/ *.md .git/ are anchored at the context root on purpose.
 **/.env*
 **/local.yaml
-configs/*.local.*
+**/configs/*.local.*
 **/*.local
 bin/
 .claude/
@@ -28,3 +30,5 @@ web/node_modules/
 .reviews/
 .worktrees/
 .implement/
+# [F1224-201] Audit reports quote ticket text; they are local output.
+scripts/*/reports/

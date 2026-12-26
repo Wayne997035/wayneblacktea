@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { useCreateProject, useUpdateProject } from '../../hooks/useProjects'
+import { useCreateProject, useDeleteProject, useUpdateProject } from '../../hooks/useProjects'
 import { useToastStore } from '../../stores/toastStore'
 import type { Goal, Project, ProjectStatus } from '../../types/api'
+import { focusHeading } from '../../utils/focusHeading'
+import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
 
@@ -12,6 +14,8 @@ interface ProjectModalProps {
   /** When provided, renders in Edit mode pre-filled with entity values. */
   entity?: Project;
   onClose: () => void;
+  /** [F1224-167] Called after the project was deleted, for pages that must leave it. */
+  onDeleted?: () => void
 }
 
 interface FieldErrors {
@@ -40,7 +44,7 @@ function slugify(input: string): string {
     .slice(0, NAME_MAX)
 }
 
-export function ProjectModal({ goals, entity, onClose }: ProjectModalProps) {
+export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModalProps) {
   const { t } = useTranslation()
   const isEdit = entity !== undefined
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -53,6 +57,9 @@ export function ProjectModal({ goals, entity, onClose }: ProjectModalProps) {
   const { addToast } = useToastStore()
   const createProject = useCreateProject()
   const updateProject = useUpdateProject()
+  const deleteProject = useDeleteProject()
+  const isDeleting = deleteProject.isPending
+  const deleteRef = useRefocusOnFailure(deleteProject.isError) // [F1224-646]
 
   // Initial values derived from entity (Edit) or defaults (Create)
   const initial = useMemo(
@@ -98,6 +105,7 @@ export function ProjectModal({ goals, entity, onClose }: ProjectModalProps) {
   isDirtyRef.current = isDirty
 
   const isPending = isEdit ? updateProject.isPending : createProject.isPending
+  const saveRef = useRefocusOnFailure(isEdit ? updateProject.isError : createProject.isError)
 
   const suggestedSlug = useMemo(() => slugify(title), [title])
   const showSuggestion =
@@ -216,6 +224,38 @@ export function ProjectModal({ goals, entity, onClose }: ProjectModalProps) {
     } catch (err) {
       setGlobalError(mapServerError(err))
     }
+  }
+
+  // [F1224-167] Hard delete: always confirmed, and the dialog stays open when refused.
+  async function handleDelete() {
+    if (!entity) return
+    if (!window.confirm(t('projects.modal.deleteConfirm', { title: entity.title }))) return
+    setGlobalError('')
+    try {
+      await deleteProject.mutateAsync(entity.id)
+      addToast({ type: 'success', message: t('projects.modal.deletedToast') })
+      dialogRef.current?.close()
+      focusHeading('gtd-projects-heading') // [F1224-644]
+      onDeleted?.()
+    } catch (err) {
+      // [F1224-643] 404: it is already gone, so leave as a successful delete would.
+      if (err instanceof Error && err.message.startsWith('404')) {
+        addToast({ type: 'info', message: t('common.errors.alreadyGone') })
+        dialogRef.current?.close()
+        focusHeading('gtd-projects-heading')
+        onDeleted?.()
+        return
+      }
+      setGlobalError(mapDeleteError(err))
+    }
+  }
+
+  function mapDeleteError(err: unknown): string {
+    if (err instanceof Error) {
+      if (err.message.startsWith('409')) return t('projects.modal.errors.hasTasks')
+      if (err.message.startsWith('429')) return t('common.errors.rateLimited')
+    }
+    return t('common.errors.deleteFailed')
   }
 
   function handleBackdropClick(e: React.MouseEvent<HTMLDialogElement>) {
@@ -498,15 +538,16 @@ export function ProjectModal({ goals, entity, onClose }: ProjectModalProps) {
               {t('common.cancel')}
             </button>
             <button
+              ref={saveRef}
               type="submit"
-              disabled={isPending || (isEdit && !isDirty)}
+              disabled={isPending || isDeleting || (isEdit && !isDirty)}
               className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
-                cursor: (isPending || (isEdit && !isDirty)) ? 'not-allowed' : 'pointer',
-                opacity: (isPending || (isEdit && !isDirty)) ? 0.7 : 1,
+                cursor: (isPending || isDeleting || (isEdit && !isDirty)) ? 'not-allowed' : 'pointer',
+                opacity: (isPending || isDeleting || (isEdit && !isDirty)) ? 0.7 : 1,
               }}
             >
               {isPending
@@ -516,6 +557,28 @@ export function ProjectModal({ goals, entity, onClose }: ProjectModalProps) {
                   : t('projects.modal.submitCreate')}
             </button>
           </div>
+
+          {isEdit && (
+            <div className="flex justify-center">
+              <button
+                ref={deleteRef}
+                type="button"
+                onClick={() => { void handleDelete() }}
+                disabled={isDeleting || isPending}
+                className="px-3 rounded-md text-body-sm"
+                style={{
+                  minHeight: '44px',
+                  color: 'var(--color-error)',
+                  background: 'transparent',
+                  border: 'none',
+                  cursor: isDeleting || isPending ? 'not-allowed' : 'pointer',
+                  opacity: isDeleting || isPending ? 0.6 : 1,
+                }}
+              >
+                {t('projects.modal.delete')}
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </dialog>

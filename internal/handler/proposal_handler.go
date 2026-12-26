@@ -1,16 +1,19 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
@@ -34,6 +37,8 @@ const (
 	// all through the same constant a caller could someday key off
 	// consistently.
 	errInternalGeneric = "internal error"
+	// errBatchRowResolved is the per-row text of a skipped batch entry.
+	errBatchRowResolved = "not found or already resolved"
 )
 
 // proposalListStore covers the operations needed to list and resolve proposals.
@@ -76,6 +81,9 @@ type ProposalHandler struct {
 	// TypeDecision, TypeConcept and TypeTask do NOT fall back: they fail closed
 	// (500 / per-row "internal error", no resolve). Wire via WithGoalProjectAccept.
 	goalProjectAdapter goalProjectAcceptAdapterFactory
+	// playbooks is where accepting a TypePlaybook proposal creates its row.
+	// nil fails that accept closed. Wire via WithPlaybookStore.
+	playbooks playbook.StoreIface
 }
 
 // NewProposalHandler creates a ProposalHandler over the list/resolve store p.
@@ -97,6 +105,13 @@ func NewProposalHandler(p proposalListStore) *ProposalHandler {
 // TypeDecision, TypeConcept and TypeTask.
 func (h *ProposalHandler) WithGoalProjectAccept(f goalProjectAcceptAdapterFactory) *ProposalHandler {
 	h.goalProjectAdapter = f
+	return h
+}
+
+// WithPlaybookStore wires the store that accepting a TypePlaybook proposal
+// creates its row in, and returns the handler for chaining. [F1224-248]
+func (h *ProposalHandler) WithPlaybookStore(s playbook.StoreIface) *ProposalHandler {
+	h.playbooks = s
 	return h
 }
 
@@ -183,11 +198,47 @@ var allowedProposalTypes = map[string]bool{
 	"task":      true,
 	"decision":  true,
 	"knowledge": true,
+	"playbook":  true, // [F1224-247]
+}
+
+// listedProposalTypes is the order ListProposals reads the types in when ?type
+// is omitted. A slice, not a range over allowedProposalTypes, so the sequence
+// of store calls is fixed.
+var listedProposalTypes = []string{"concept", "goal", "project", "task", "decision", "knowledge", "playbook"}
+
+// listProposalRows returns the rows of proposalType, or of every type when it
+// is empty. [F1224-150] Any one type failing fails the whole read, so a caller
+// never sees a partial list; the merged rows are newest first (id descending on
+// a tie) and not truncated again.
+func (h *ProposalHandler) listProposalRows(ctx context.Context, proposalType string) ([]db.PendingProposal, error) {
+	const perTypeLimit = 200
+	if proposalType != "" {
+		rows, err := h.proposal.ListAll(ctx, proposalType, perTypeLimit)
+		if err != nil {
+			return nil, fmt.Errorf("listing %s proposals: %w", proposalType, err)
+		}
+		return rows, nil
+	}
+	var all []db.PendingProposal
+	for _, t := range listedProposalTypes {
+		rows, err := h.proposal.ListAll(ctx, t, perTypeLimit)
+		if err != nil {
+			return nil, fmt.Errorf("listing %s proposals: %w", t, err)
+		}
+		all = append(all, rows...)
+	}
+	slices.SortFunc(all, func(a, b db.PendingProposal) int {
+		if c := b.CreatedAt.Time.Compare(a.CreatedAt.Time); c != 0 {
+			return c
+		}
+		return bytes.Compare(b.ID[:], a.ID[:])
+	})
+	return all, nil
 }
 
 // ListProposals handles GET /api/proposals?status=pending|accepted|rejected|all.
 // Omitting ?status defaults to "pending" for backward compat with the old endpoint.
-// The ?type= param is also supported to filter by proposal type.
+// The ?type= param filters by proposal type; omitting it returns all types.
 func (h *ProposalHandler) ListProposals(c echo.Context) error {
 	status := c.QueryParam("status")
 	if status == "" {
@@ -197,13 +248,11 @@ func (h *ProposalHandler) ListProposals(c echo.Context) error {
 	}
 
 	proposalType := c.QueryParam("type")
-	if proposalType == "" {
-		proposalType = "concept"
-	} else if !allowedProposalTypes[proposalType] {
-		return c.JSON(http.StatusBadRequest, errResp("type must be concept, goal, project, task, decision, or knowledge"))
+	if proposalType != "" && !allowedProposalTypes[proposalType] {
+		return c.JSON(http.StatusBadRequest, errResp("type must be concept, goal, project, task, decision, knowledge, or playbook"))
 	}
 
-	rows, err := h.proposal.ListAll(c.Request().Context(), proposalType, 200)
+	rows, err := h.listProposalRows(c.Request().Context(), proposalType)
 	if err != nil {
 		c.Logger().Errorf("ListProposals: %v", err)
 		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
@@ -276,7 +325,8 @@ func (h *ProposalHandler) ConfirmProposal(c echo.Context) error {
 // go through proposal.AcceptOrchestration, which materialises and resolves
 // inside ONE transaction, so a failed resolve (including a concurrent accept
 // that wins the race) rolls the materialised row back and leaves no orphan.
-// Every other type resolves only.
+// TypePlaybook goes through acceptPlaybook, which writes twice. A type unknown
+// to this handler is not resolved.
 func (h *ProposalHandler) handleAccept(c echo.Context, ctx context.Context, id uuid.UUID) error {
 	prop, err := h.proposal.Get(ctx, id)
 	if errors.Is(err, proposal.ErrNotFound) {
@@ -318,23 +368,38 @@ func (h *ProposalHandler) handleAccept(c echo.Context, ctx context.Context, id u
 		// non-tx acceptKnowledge (h.knowledge.AddItem + separate
 		// h.proposal.Resolve call).
 		return h.acceptGoalOrProject(c, ctx, id, prop)
+	case proposal.TypePlaybook:
+		return h.acceptPlaybook(c, ctx, id, prop)
 	default:
-		// playbook (and any unrecognised future type) is accepted in the MCP
-		// path or is not yet wired through HTTP. Resolve only — preserves
-		// prior behaviour for non-materialised rows. NEVER route playbook
-		// through h.goalProjectAdapter: both AcceptAdapter implementations
-		// return an "A1-seam TODO" error for TypePlaybook (see
-		// accept_pg.go / accept_proposal.go's Materialize switches).
-		resolved, err := h.proposal.Resolve(ctx, id, proposal.StatusAccepted)
-		if errors.Is(err, proposal.ErrNotFound) {
-			return c.JSON(http.StatusConflict, errResp("proposal already resolved"))
-		}
-		if err != nil {
-			c.Logger().Errorf("ConfirmProposal resolve %s: %v", id, err)
-			return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
-		}
-		return c.JSON(http.StatusOK, confirmResponse{Proposal: toResponse(*resolved)})
+		// [F1224-246] Marking it accepted would create nothing and, since only a
+		// pending row can be resolved, lose it.
+		c.Logger().Errorf("ConfirmProposal accept %s: unsupported proposal type %q", id, prop.Type)
+		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
 	}
+}
+
+// acceptPlaybook creates the playbooks row and then resolves the proposal
+// through proposal.AcceptPlaybook, the same code the MCP path runs. The two
+// writes are not atomic: if the resolve fails the row already exists and the
+// proposal stays pending. [F1224-243] [F1224-245]
+func (h *ProposalHandler) acceptPlaybook(c echo.Context, ctx context.Context, id uuid.UUID, prop *db.PendingProposal) error {
+	if h.playbooks == nil {
+		c.Logger().Errorf("ConfirmProposal accept %s: playbook store not wired", id)
+		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
+	}
+	params, err := proposal.DecodePlaybookParams(prop)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errResp(publicDecodeErr(err)))
+	}
+	resolved, _, err := proposal.AcceptPlaybook(ctx, id, params, h.playbooks, h.proposal)
+	if errors.Is(err, proposal.ErrNotFound) {
+		return c.JSON(http.StatusConflict, errResp("proposal already resolved"))
+	}
+	if err != nil {
+		c.Logger().Errorf("ConfirmProposal accept %s: %v", id, err)
+		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
+	}
+	return c.JSON(http.StatusOK, confirmResponse{Proposal: toResponse(*resolved)})
 }
 
 // acceptGoalOrProject materialises a TypeGoal, TypeProject, [F184-03]
@@ -359,8 +424,8 @@ func (h *ProposalHandler) handleAccept(c echo.Context, ctx context.Context, id u
 // proposal to accepted with no decisions / concepts / tasks row behind it
 // (permanent data loss: Resolve only matches status='pending').
 // TypeGoal/TypeProject/TypeKnowledge keep the legacy resolve-only fallback
-// (matches the prior default-branch behaviour, and keeps existing callers that
-// don't wire WithGoalProjectAccept working unchanged); for TypeKnowledge that
+// (keeps existing callers that don't wire WithGoalProjectAccept working
+// unchanged); for TypeKnowledge that
 // means no knowledge_items row is materialised when unwired. Production always
 // wires WithGoalProjectAccept (cmd/server/main.go), so the unwired branch is
 // only reachable from a handler built without it (e.g. a test).
@@ -411,6 +476,9 @@ func (h *ProposalHandler) acceptGoalOrProject(c echo.Context, ctx context.Contex
 		}
 		if errors.Is(err, gtd.ErrConflict) {
 			return c.JSON(http.StatusConflict, errResp("project name already exists"))
+		}
+		if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156] the proposal stays pending
+			return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
 		}
 		c.Logger().Errorf("ConfirmProposal accept %s: %v", id, err)
 		return c.JSON(http.StatusInternalServerError, errResp(errInternalGeneric))
@@ -668,6 +736,12 @@ type proposalBatchMeta struct {
 	// accepted with no decisions / concepts / tasks row behind it (the M2
 	// data-loss class lookupFailed documents below).
 	notWired bool
+	// isPlaybook marks a TypePlaybook proposal with the playbook store wired;
+	// batchResolveOne hands it to batchAcceptPlaybook. [F1224-244]
+	isPlaybook bool
+	// unsupported marks a type this handler does not know: it is never
+	// resolved as accepted. [F1224-246]
+	unsupported bool
 	// warnings carries a TypeTask proposal's non-strict vagueness warnings from
 	// the pre-fetch gate to batchResolveOne, which copies them onto the
 	// success entry (batchConfirmResultEntry.Warnings). nil for every other type.
@@ -766,8 +840,13 @@ func (h *ProposalHandler) batchProposalMetaForType(prop *db.PendingProposal) pro
 			return proposalBatchMeta{isGoalOrProject: true, payloadErr: errMsg}
 		}
 		return proposalBatchMeta{isGoalOrProject: true}
+	case proposal.TypePlaybook:
+		if h.playbooks == nil {
+			return proposalBatchMeta{notWired: true}
+		}
+		return proposalBatchMeta{isPlaybook: true}
 	default:
-		return proposalBatchMeta{}
+		return proposalBatchMeta{unsupported: true}
 	}
 }
 
@@ -793,8 +872,9 @@ func batchTaskMeta(payload []byte) proposalBatchMeta {
 // task route through the atomic proposal.AcceptOrchestration seam below
 // (materialise + resolve happen inside one transaction, so a Resolve failure
 // never leaves an "accepted" proposal with no backing row and never leaves an
-// orphan row either); every other accept falls through to the generic Resolve
-// at the tail.
+// orphan row either); playbook goes through batchAcceptPlaybook and an unknown
+// type is refused. Every reject, and the unwired goal/project/knowledge accept,
+// falls through to the generic Resolve at the tail.
 //
 //nolint:gocyclo // per-type materialisation branches are inherently complex; each branch calls extracted helpers
 func (h *ProposalHandler) batchResolveOne(
@@ -830,6 +910,16 @@ func (h *ProposalHandler) batchResolveOne(
 		return entry
 	}
 
+	if status == proposal.StatusAccepted && hasMeta && m.unsupported { // [F1224-246]
+		c.Logger().Errorf("ConfirmBatch accept %s: unsupported proposal type", id)
+		entry.Error = errInternalGeneric
+		return entry
+	}
+
+	if status == proposal.StatusAccepted && hasMeta && m.isPlaybook {
+		return h.batchAcceptPlaybook(c, ctx, id)
+	}
+
 	// Goal/project/knowledge [F184-03], decision [F205-01], concept and task
 	// route through the same atomic proposal.AcceptOrchestration flow
 	// acceptGoalOrProject uses (ReadPending → PrepareOutOfBand → BeginTx →
@@ -853,11 +943,15 @@ func (h *ProposalHandler) batchResolveOne(
 		if _, _, err := proposal.AcceptOrchestration(ctx, id, adapter); err != nil {
 			if errors.Is(err, proposal.ErrNotFound) || errors.Is(err, proposal.ErrAlreadyResolved) {
 				entry.Skipped = true
-				entry.Error = "not found or already resolved"
+				entry.Error = errBatchRowResolved
 				return entry
 			}
 			if errors.Is(err, gtd.ErrConflict) {
 				entry.Error = "project name already exists"
+				return entry
+			}
+			if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+				entry.Error = errGoalNotFoundText
 				return entry
 			}
 			c.Logger().Errorf("ConfirmBatch accept via seam %s: %v", id, err)
@@ -872,12 +966,55 @@ func (h *ProposalHandler) batchResolveOne(
 	if _, err := h.proposal.Resolve(ctx, id, status); err != nil {
 		if errors.Is(err, proposal.ErrNotFound) {
 			entry.Skipped = true
-			entry.Error = "not found or already resolved"
+			entry.Error = errBatchRowResolved
 		} else {
 			c.Logger().Errorf("ConfirmBatch resolve %s: %v", id, err)
 			entry.Error = errInternalGeneric
 		}
 		return entry
+	}
+	entry.OK = true
+	return entry
+}
+
+// batchAcceptPlaybook is the batch twin of acceptPlaybook. It reads the
+// proposal again rather than using the pre-fetch: the playbook is created
+// before the resolve, so an id already resolved (before this request, or
+// earlier in the same batch) would otherwise create one more row. [F1224-244]
+func (h *ProposalHandler) batchAcceptPlaybook(c echo.Context, ctx context.Context, id uuid.UUID) batchConfirmResultEntry {
+	entry := batchConfirmResultEntry{ID: id.String()}
+	skipped := func() batchConfirmResultEntry {
+		entry.Skipped = true
+		entry.Error = errBatchRowResolved
+		return entry
+	}
+	failed := func(err error) batchConfirmResultEntry {
+		c.Logger().Errorf("ConfirmBatch accept playbook %s: %v", id, err)
+		entry.Error = errInternalGeneric
+		return entry
+	}
+
+	prop, err := h.proposal.Get(ctx, id)
+	if errors.Is(err, proposal.ErrNotFound) {
+		return skipped()
+	}
+	if err != nil {
+		return failed(err)
+	}
+	if prop.Status != string(proposal.StatusPending) {
+		return skipped()
+	}
+	params, err := proposal.DecodePlaybookParams(prop)
+	if err != nil {
+		entry.Error = publicDecodeErr(err)
+		return entry
+	}
+	_, _, err = proposal.AcceptPlaybook(ctx, id, params, h.playbooks, h.proposal)
+	if errors.Is(err, proposal.ErrNotFound) {
+		return skipped()
+	}
+	if err != nil {
+		return failed(err)
 	}
 	entry.OK = true
 	return entry

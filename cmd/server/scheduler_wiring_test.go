@@ -156,29 +156,22 @@ func TestWireDiscordSender_NonNilClient_PassesThrough(t *testing.T) {
 	}
 }
 
-// TestWireScheduler_RegistersEveryPgPrunerSpec is a source-level guard: it
-// asserts wireScheduler ranges over pgPrunerSpecs(...) and passes the loop
-// variable to WithPruner. Dropping the loop, the WithPruner call, or swapping
-// in a different list turns it red, with no database needed.
-func TestWireScheduler_RegistersEveryPgPrunerSpec(t *testing.T) {
-	// [F1203-03] wireScheduler must register every pgPrunerSpecs entry via WithPruner.
-	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse main.go: %v", err)
-	}
-	var fn *ast.FuncDecl
+// findFuncDecl returns the receiver-less function called name, or nil when the
+// file has none (or it has no body).
+func findFuncDecl(file *ast.File, name string) *ast.FuncDecl {
 	for _, d := range file.Decls {
-		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "wireScheduler" {
-			fn = fd
-			break
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == name && fd.Body != nil {
+			return fd
 		}
 	}
-	if fn == nil || fn.Body == nil {
-		t.Fatal("func wireScheduler not found in main.go -- test is stale, update it")
-	}
+	return nil
+}
 
+// rangeRegistersSpecs reports whether body ranges over listFunc(...) and passes
+// the loop variable to WithPruner.
+func rangeRegistersSpecs(body ast.Node, listFunc string) bool {
 	registered := false
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
+	ast.Inspect(body, func(n ast.Node) bool {
 		rs, ok := n.(*ast.RangeStmt)
 		if !ok {
 			return true
@@ -187,7 +180,7 @@ func TestWireScheduler_RegistersEveryPgPrunerSpec(t *testing.T) {
 		if !ok {
 			return true
 		}
-		if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "pgPrunerSpecs" {
+		if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != listFunc {
 			return true
 		}
 		v, ok := rs.Value.(*ast.Ident)
@@ -210,7 +203,24 @@ func TestWireScheduler_RegistersEveryPgPrunerSpec(t *testing.T) {
 		})
 		return true
 	})
-	if !registered {
+	return registered
+}
+
+// TestWireScheduler_RegistersEveryPgPrunerSpec is a source-level guard: it
+// asserts wireScheduler ranges over pgPrunerSpecs(...) and passes the loop
+// variable to WithPruner. Dropping the loop, the WithPruner call, or swapping
+// in a different list turns it red, with no database needed.
+func TestWireScheduler_RegistersEveryPgPrunerSpec(t *testing.T) {
+	// [F1203-03] wireScheduler must register every pgPrunerSpecs entry via WithPruner.
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse main.go: %v", err)
+	}
+	fn := findFuncDecl(file, "wireScheduler")
+	if fn == nil {
+		t.Fatal("func wireScheduler not found in main.go -- test is stale, update it")
+	}
+	if !rangeRegistersSpecs(fn.Body, "pgPrunerSpecs") {
 		t.Errorf("wireScheduler does not register every pgPrunerSpecs entry via WithPruner")
 	}
 }

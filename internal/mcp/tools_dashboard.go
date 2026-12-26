@@ -74,24 +74,35 @@ func (s *Server) dashboardCandidateStore() completionCandidateStore {
 	return s.completionCandidates
 }
 
+// parseDetectWindowArgs reads detect_completion_candidates' two optional
+// integers with their defaults and caps. [F1224-134]
+func parseDetectWindowArgs(args map[string]any) (staleHours, lookbackDays int, errResult *mcp.CallToolResult) {
+	rawStale, errResult := optionalIntArg(args, "stale_threshold_hours")
+	if errResult != nil {
+		return 0, 0, errResult
+	}
+	rawLookback, errResult := optionalIntArg(args, "lookback_days")
+	if errResult != nil {
+		return 0, 0, errResult
+	}
+	staleHours = int(rawStale)
+	if staleHours <= 0 {
+		staleHours = 24
+	}
+	lookbackDays = int(rawLookback)
+	if lookbackDays <= 0 {
+		lookbackDays = 7
+	}
+	return min(staleHours, 168), min(lookbackDays, 30), nil
+}
+
 // handleDetectCompletionCandidates implements the detect_completion_candidates tool.
 func (s *Server) handleDetectCompletionCandidates(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
 
-	staleHours := int(floatArg(args, "stale_threshold_hours"))
-	if staleHours <= 0 {
-		staleHours = 24
-	}
-	if staleHours > 168 {
-		staleHours = 168
-	}
-
-	lookbackDays := int(floatArg(args, "lookback_days"))
-	if lookbackDays <= 0 {
-		lookbackDays = 7
-	}
-	if lookbackDays > 30 {
-		lookbackDays = 30
+	staleHours, lookbackDays, errResult := parseDetectWindowArgs(args)
+	if errResult != nil {
+		return errResult, nil
 	}
 
 	store := s.dashboardCandidateStore()

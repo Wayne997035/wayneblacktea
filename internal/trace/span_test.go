@@ -232,6 +232,17 @@ func TestTraceStore_HiddenSeparatorsDoNotHideKeys(t *testing.T) {
 		{"bad UTF-8 as the host of a url", "redis://u:" + secret + "@\xff/db"},
 		{"NUL inside a url, invisible user", ":\x00//\u200b:" + secret + "@h"},
 		{"NUL inside a url, invisible host", ":\x00//u:" + secret + "@\u200b/db"},
+		// [F1224-01] The host is hidden as well.
+		{"zero width space inside a url and as its host", ":\u200b//u:" + secret + "@\u200b/db"},
+		{"NUL inside a url and as its host", ":\x00//u:" + secret + "@\x00/db"},
+		// [F1224-02] Spaces that may not show, or hardly.
+		{"vertical tab inside a url", "redis:/\v/:" + secret + "@h"},
+		{"line separator inside a url", "redis:/\u2028/:" + secret + "@h"},
+		{"hair space inside a url", "redis:/\u200a/:" + secret + "@h"},
+		// A value that starts with "[" is seen by one look only.
+		{"bracket value, as written", "password=\x00[" + secret},
+		{"bracket value, split keyword", "pass\u200bword=\u3000[" + secret},
+		{"bracket value, NUL in the keyword", "pass\x00word=\u200b[" + secret},
 		{"noncharacter in the key", "ghp_" + strings.Repeat("a", 20) + "\ufdd0" + strings.Repeat("a", 10) + secret},
 	}
 	store := openSQLiteTraceStore(t)
@@ -254,10 +265,11 @@ func TestTraceStore_HiddenSeparatorsDoNotHideKeys(t *testing.T) {
 // one runtime_turns holds for the same output.
 func TestSanitize_KeepsTextWithoutCredentials(t *testing.T) {
 	for name, text := range map[string]string{
-		"ideographic space":  "\u4eca\u5929\u3000\u5929\u6c23\u5f88\u597d",
-		"no-break space":     "10\u00a0kg",
-		"joined emoji":       "\U0001F468\u200d\U0001F469\u200d\U0001F467 ok",
-		"variation selector": "\u2764\ufe0f",
+		"ideographic space":   "\u4eca\u5929\u3000\u5929\u6c23\u5f88\u597d",
+		"no-break space":      "10\u00a0kg",
+		"joined emoji":        "\U0001F468\u200d\U0001F469\u200d\U0001F467 ok",
+		"variation selector":  "\u2764\ufe0f",
+		"spaces around a url": "see\u3000https://example.com/a:b\u3000me@example.com",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := trace.Sanitize(text); got != text {

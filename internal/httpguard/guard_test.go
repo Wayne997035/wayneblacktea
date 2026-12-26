@@ -507,6 +507,9 @@ func TestSafeHTTPClient_F1207_59_RejectsOversizedHeaders(t *testing.T) {
 // [F221-10] testBasicAuth is the Authorization value the redirect tests carry.
 const testBasicAuth = "Basic x"
 
+// testDestPath is where the redirect tests land.
+const testDestPath = "/dest"
+
 // [F221-10] redirectAuthFlow sends a request carrying `Authorization: Basic x`
 // to srvA, which answers 307 to dest(srvB.URL, srvA.URL); it returns the
 // Authorization value the redirect target saw.
@@ -519,13 +522,13 @@ func redirectAuthFlow(t *testing.T, client *http.Client, sameServer bool) string
 	defer srvB.Close()
 	var srvAURL string
 	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/dest" {
+		if r.URL.Path == testDestPath {
 			seen = r.Header.Get("Authorization")
 			return
 		}
 		target := srvB.URL
 		if sameServer {
-			target = srvAURL + "/dest"
+			target = srvAURL + testDestPath
 		}
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 	}))
@@ -569,6 +572,66 @@ func TestStripAuthOnCrossOrigin_CrossPortDropsAuth(t *testing.T) {
 			t.Errorf("same-origin redirect sent %q, want %q", got, testBasicAuth)
 		}
 	})
+}
+
+// [F1224-112] TestStripAuthOnCrossOrigin_RelativeKeepsCrossPortDrops: a gateway
+// answering with a relative Location keeps the Bearer key on the next hop, and
+// one redirecting to another port does not get it.
+func TestStripAuthOnCrossOrigin_RelativeKeepsCrossPortDrops(t *testing.T) {
+	const bearer = "Bearer k"
+	allow := func(*http.Request, []*http.Request) error { return nil }
+	for _, tc := range []struct {
+		name      string
+		crossPort bool
+		want      string
+	}{
+		{"relative_location", false, bearer},
+		{"cross_port", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen string
+			hits := 0
+			record := func(r *http.Request) {
+				hits++
+				seen = r.Header.Get("Authorization")
+			}
+			other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { record(r) }))
+			defer other.Close()
+			first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == testDestPath {
+					record(r)
+					return
+				}
+				location := testDestPath
+				if tc.crossPort {
+					location = other.URL + testDestPath
+				}
+				w.Header().Set("Location", location)
+				w.WriteHeader(http.StatusTemporaryRedirect)
+			}))
+			defer first.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, first.URL, nil)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			req.Header.Set("Authorization", bearer)
+			client := &http.Client{CheckRedirect: httpguard.StripAuthOnCrossOrigin(allow)}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("do: %v", err)
+			}
+			_ = resp.Body.Close()
+			if hits != 1 {
+				t.Fatalf("redirect target hit %d times, want 1", hits)
+			}
+			if seen != tc.want {
+				t.Errorf("Authorization on second request = %q, want %q", seen, tc.want)
+			}
+		})
+	}
 }
 
 func mustReq(t *testing.T, rawURL string) *http.Request {

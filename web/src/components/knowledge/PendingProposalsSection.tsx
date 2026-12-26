@@ -8,13 +8,14 @@ import { useConfirmBatchProposals } from '../../hooks/useConfirmBatchProposals'
 import { useToastStore } from '../../stores/toastStore'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { PendingProposalCard } from './PendingProposalCard'
+import { PROPOSAL_TYPE_ORDER, isKnownProposalType, proposalTypeKey } from '../../utils/proposalDisplay'
+import { batchFailureKey } from '../../utils/batchFailure'
 import type { PendingProposal, ProposalType, ProposalStatus } from '../../types/api'
 
 // ----- types -----
 
-interface GroupState {
-  collapsed: boolean
-}
+// [F1224-332] "other" collects the types this build does not know.
+type GroupKey = ProposalType | 'other'
 
 // Optimistic override: tracks cards that have been acted on in "pending" tab
 interface OptimisticResolution {
@@ -24,15 +25,11 @@ interface OptimisticResolution {
 
 // ----- helpers -----
 
-const TYPE_ORDER: ProposalType[] = ['goal', 'project', 'task', 'concept', 'knowledge', 'decision']
-const TYPE_LABELS: Record<ProposalType, string> = {
-  goal: 'Goals',
-  project: 'Projects',
-  task: 'Tasks',
-  concept: 'Concepts',
-  knowledge: 'Knowledge',
-  decision: 'Decisions',
-}
+const GROUP_ORDER: GroupKey[] = [...PROPOSAL_TYPE_ORDER, 'other']
+
+// [F1224-642] Order the reasons are listed in after a batch.
+const FAILURE_ORDER = ['projectNameTaken', 'goalMissing', 'alreadyResolved', 'other']
+  .map((reason) => `knowledge.proposals.batchFailure.${reason}`)
 
 const VALID_STATUSES = ['pending', 'accepted', 'rejected', 'all'] as const
 type TabStatus = typeof VALID_STATUSES[number]
@@ -41,14 +38,11 @@ function isValidStatus(s: string | null): s is TabStatus {
   return VALID_STATUSES.includes(s as TabStatus)
 }
 
-function groupByType(proposals: PendingProposal[]): Record<ProposalType, PendingProposal[]> {
-  const result: Record<ProposalType, PendingProposal[]> = {
-    goal: [], project: [], task: [], concept: [], knowledge: [], decision: [],
-  }
+function groupByType(proposals: PendingProposal[]): Map<GroupKey, PendingProposal[]> {
+  const result = new Map<GroupKey, PendingProposal[]>()
   for (const p of proposals) {
-    if (p.type in result) {
-      result[p.type as ProposalType].push(p)
-    }
+    const key: GroupKey = isKnownProposalType(p.type) ? p.type : 'other'
+    result.set(key, [...(result.get(key) ?? []), p])
   }
   return result
 }
@@ -76,14 +70,15 @@ export function PendingProposalsSection() {
   const [sectionCollapsed, setSectionCollapsed] = useState(false)
 
   // Per-type group collapse state
-  const [groupState, setGroupState] = useState<Record<ProposalType, GroupState>>({
-    goal: { collapsed: false },
-    project: { collapsed: false },
-    task: { collapsed: false },
-    concept: { collapsed: false },
-    knowledge: { collapsed: false },
-    decision: { collapsed: false },
-  })
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<GroupKey>>(new Set())
+
+  function toggleGroup(key: GroupKey) {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  }
 
   // Single-item pending state
   const [pendingId, setPendingId] = useState<string | null>(null)
@@ -171,7 +166,7 @@ export function PendingProposalsSection() {
   function selectAllOfType(type: ProposalType) {
     setSelectedIds((prev) => {
       const next = new Set(prev)
-      for (const p of grouped[type]) {
+      for (const p of grouped.get(type) ?? []) {
         if (!optimisticResolutions.has(p.id)) next.add(p.id)
       }
       return next
@@ -262,20 +257,44 @@ export function PendingProposalsSection() {
     batchMutation.mutate(
       { ids, action },
       {
-        onSuccess: () => {
+        // [F1224-164] A 200 can carry per-row failures: each card takes its own result.
+        onSuccess: (data) => {
+          const results = data.results ?? []
+          const okIds = results.filter((r) => r.ok === true).map((r) => r.id)
+          const failed = results.filter((r) => !r.ok && !r.skipped)
           const now = new Date().toISOString()
           setOptimisticResolutions((prev) => {
             const next = new Map(prev)
-            for (const id of ids) {
+            for (const id of okIds) {
               next.set(id, { status: action === 'accept' ? 'accepted' : 'rejected', resolvedAt: now })
             }
             return next
           })
-          setSelectedIds(new Set())
-          const msg = action === 'accept'
-            ? t('knowledge.proposals.batchAcceptedToast', { count: ids.length, defaultValue: `${ids.length} proposals accepted` })
-            : t('knowledge.proposals.batchRejectedToast', { count: ids.length, defaultValue: `${ids.length} proposals rejected` })
-          addToast({ type: action === 'accept' ? 'success' : 'info', message: msg })
+          // Failed rows stay selected so the user can retry them.
+          setSelectedIds(new Set(failed.map((r) => r.id)))
+          if (okIds.length > 0) {
+            const count = okIds.length
+            const msg = action === 'accept'
+              ? t('knowledge.proposals.batchAcceptedToast', { count, defaultValue: `${count} proposals accepted` })
+              : t('knowledge.proposals.batchRejectedToast', { count, defaultValue: `${count} proposals rejected` })
+            addToast({ type: action === 'accept' ? 'success' : 'info', message: msg })
+          }
+          // [F1224-642] One toast with the total and every reason, then one for skipped rows.
+          if (failed.length > 0) {
+            const reasons = failed.map((r) => batchFailureKey(r.error))
+            const lines = FAILURE_ORDER.flatMap((key) => {
+              const count = reasons.filter((reason) => reason === key).length
+              return count > 0 ? [t('knowledge.proposals.batchFailureLine', { reason: t(key), count })] : []
+            })
+            addToast({
+              type: 'error',
+              message: [t('knowledge.proposals.batchFailedToast', { count: failed.length }), ...lines].join(''),
+            })
+          }
+          const skipped = results.filter((r) => r.skipped).length
+          if (skipped > 0) {
+            addToast({ type: 'info', message: t('knowledge.proposals.batchSkippedToast', { count: skipped }) })
+          }
         },
         onError: () => {
           addToast({ type: 'error', message: t('error.loadFailed') })
@@ -529,22 +548,17 @@ export function PendingProposalsSection() {
               )}
 
               {/* Groups by type */}
-              {TYPE_ORDER.map((type) => {
-                const group = grouped[type]
+              {GROUP_ORDER.map((type) => {
+                const group = grouped.get(type) ?? []
                 if (group.length === 0) return null
-                const isGroupCollapsed = groupState[type].collapsed
+                const isGroupCollapsed = collapsedGroups.has(type)
 
                 return (
                   <div key={type} className="mb-4">
                     {/* Group header */}
                     <button
                       type="button"
-                      onClick={() =>
-                        setGroupState((prev) => ({
-                          ...prev,
-                          [type]: { collapsed: !prev[type].collapsed },
-                        }))
-                      }
+                      onClick={() => toggleGroup(type)}
                       aria-expanded={!isGroupCollapsed}
                       className="flex items-center gap-2 mb-2 w-full text-left"
                       style={{
@@ -561,7 +575,7 @@ export function PendingProposalsSection() {
                         className="text-label"
                         style={{ color: 'var(--color-text-muted)' }}
                       >
-                        {TYPE_LABELS[type]}
+                        {t(proposalTypeKey(type, 'group'))}
                       </span>
                       <span
                         className="text-label rounded-full px-2 py-0.5"
@@ -669,9 +683,10 @@ export function PendingProposalsSection() {
             className="text-card-title mb-2"
             style={{ color: 'var(--color-text-primary)' }}
           >
+            {/* [F1224-335] */}
             {pendingBatchAction === 'accept'
-              ? `Accept ${selectedCount} proposals?`
-              : `Reject ${selectedCount} proposals?`}
+              ? t('knowledge.proposals.batchAcceptTitle', { count: selectedCount })
+              : t('knowledge.proposals.batchRejectTitle', { count: selectedCount })}
           </h3>
           <p
             id="batch-dialog-desc"
@@ -679,8 +694,8 @@ export function PendingProposalsSection() {
             style={{ color: 'var(--color-text-muted)' }}
           >
             {pendingBatchAction === 'accept'
-              ? 'All selected proposals will be accepted and added to the learning queue.'
-              : 'All selected proposals will be permanently rejected.'}
+              ? t('knowledge.proposals.batchAcceptDesc')
+              : t('knowledge.proposals.batchRejectDesc')}
           </p>
           <div className="flex justify-end gap-2">
             <button
@@ -709,7 +724,9 @@ export function PendingProposalsSection() {
                 cursor: 'pointer',
               }}
             >
-              {pendingBatchAction === 'accept' ? 'Accept all' : 'Reject all'}
+              {pendingBatchAction === 'accept'
+                ? t('knowledge.proposals.batchAcceptConfirm')
+                : t('knowledge.proposals.batchRejectConfirm')}
             </button>
           </div>
         </div>

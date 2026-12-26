@@ -147,7 +147,7 @@ const (
 	maxContextProjects = 10
 )
 
-// storedDataNotice is the single in-payload statement that everything
+// safetext.StoredDataNotice is the single in-payload statement that everything
 // get_today_context returns is stored data rather than instructions. It is
 // shared with the wayneblacktea://session/handoff/latest resource
 // (resources.go handoffResource.StoredDataNotice) — both readers of
@@ -174,10 +174,6 @@ const (
 // fenced text lives at the read-only resource
 // wayneblacktea://session/handoff/latest instead, which fences
 // intent/context_summary and uses this notice for its own unfenced fields.
-const storedDataNotice = safetext.StoredDataNotice
-
-// clipMarker aliases safetext.ClipMarker, the single-rune truncation marker.
-const clipMarker = safetext.ClipMarker
 
 // clipRunes delegates to safetext.ClipRunes (clip.go), the one implementation.
 func clipRunes(s string, maxRunes int) string {
@@ -433,7 +429,7 @@ func slimPulledForward(tasks []db.Task) []pulledForwardTask {
 }
 
 type todayContext struct {
-	// StoredDataNotice is always storedDataNotice. It leads the payload so a
+	// StoredDataNotice is always safetext.StoredDataNotice. It leads the payload so a
 	// reader meets it before any stored text.
 	StoredDataNotice string        `json:"stored_data_notice"`
 	Goals            []goalSummary `json:"goals"`
@@ -608,7 +604,7 @@ func (r *todayContextRaw) toolError() *mcp.CallToolResult {
 // toContext projects the raw store results into the slim wire payload.
 func (r *todayContextRaw) toContext() todayContext {
 	return todayContext{
-		StoredDataNotice:     storedDataNotice,
+		StoredDataNotice:     safetext.StoredDataNotice,
 		Goals:                slimGoals(r.goals),
 		GoalsTotal:           len(r.goals),
 		Projects:             slimProjects(r.projects),
@@ -818,7 +814,7 @@ type repoListItem struct {
 // The flag compares OUTPUT to INPUT rather than measuring the input's rune
 // count against maxRunes. That rune-count check under-reported: a short
 // field carrying a forged boundary marker is rewritten by clipSafe (via
-// neutralizeBoundaryMarkers) even though it was never over the cap, so the
+// safetext.NeutralizeBoundaryMarkers) even though it was never over the cap, so the
 // caller's copy stopped being byte-identical to what is stored while the
 // flag still read false — breaking the "false means you have the whole
 // value" contract this flag exists for. Comparing output to input is a
@@ -954,14 +950,12 @@ func toRepoListItem(raw, r *db.Repo) repoListItem {
 }
 
 // optionalIntArg extracts an optional integer argument, applying the same
-// whole-number guard requireIntArg (server.go) applies to required ones: an
-// absent key yields 0 with no error, but a present-but-fractional or
-// non-numeric value is REJECTED rather than silently truncated the way
-// numberArg would (F9). Declared here rather than alongside its siblings in
-// server.go because this dispatch does not own that file. [F170-01]
+// guards requireIntArg (server.go) applies to required ones: an absent or null
+// key yields 0 with no error, but a fractional, out-of-range or non-numeric
+// value is REJECTED rather than silently altered (F9). [F170-01] [F1224-133]
 func optionalIntArg(args map[string]any, key string) (int32, *mcp.CallToolResult) {
 	raw, present := args[key]
-	if !present {
+	if !present || raw == nil {
 		return 0, nil
 	}
 	v, ok := raw.(float64)
@@ -970,6 +964,9 @@ func optionalIntArg(args map[string]any, key string) (int32, *mcp.CallToolResult
 	}
 	if !isWholeNumber(v) {
 		return 0, mcp.NewToolResultError(key + " must be a whole number")
+	}
+	if !fitsSignedInt(v, 32) {
+		return 0, mcp.NewToolResultError(key + " is out of range")
 	}
 	return int32(v), nil
 }

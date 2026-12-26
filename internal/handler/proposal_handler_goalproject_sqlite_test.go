@@ -351,38 +351,3 @@ func TestConfirmBatch_TypeGoal_SQLite_MalformedPayload(t *testing.T) {
 		t.Errorf("proposal status = %q, want still pending after malformed batch accept", got.Status)
 	}
 }
-
-// TestConfirmProposal_TypePlaybook_SQLite_ResolveOnly proves playbook accept
-// never routes through h.goalProjectAdapter: the SQLite AcceptAdapter's
-// Materialize returns an "A1-seam TODO" error for TypePlaybook (see
-// internal/storage/sqlite/accept_proposal.go), so any regression that widens
-// the handleAccept switch to include playbook would surface as a 500 here.
-func TestConfirmProposal_TypePlaybook_SQLite_ResolveOnly(t *testing.T) {
-	h, propStore, _ := openGoalProjectSQLiteHandler(t)
-	ctx := context.Background()
-
-	p, err := propStore.Create(ctx, proposal.CreateParams{
-		Type:    proposal.TypePlaybook,
-		Payload: []byte(`{"title":"pb"}`),
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	e := newEcho()
-	e.POST("/api/proposals/:id/confirm", h.ConfirmProposal)
-	rec := performRequest(e, http.MethodPost, "/api/proposals/"+p.ID.String()+"/confirm", `{"action":"accept"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("want 200 (resolve-only), got %d: %s", rec.Code, rec.Body.String())
-	}
-	if strings.Contains(rec.Body.String(), "A1-seam") {
-		t.Errorf("playbook accept must not hit the goal/project adapter; body=%s", rec.Body.String())
-	}
-	got, err := propStore.Get(ctx, p.ID)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if got.Status != string(proposal.StatusAccepted) {
-		t.Errorf("proposal status = %q, want accepted", got.Status)
-	}
-}

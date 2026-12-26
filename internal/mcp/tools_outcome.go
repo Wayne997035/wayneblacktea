@@ -71,7 +71,7 @@ func parseRelatedRuleIDs(raw string) ([]uuid.UUID, error) {
 	for _, s := range strs {
 		id, err := uuid.Parse(s)
 		if err != nil {
-			return nil, fmt.Errorf("invalid UUID in related_rule_ids %q: %v", s, err)
+			return nil, fmt.Errorf("invalid UUID in related_rule_ids %q: %v", clipSafe(s, callerEchoMaxRunes), err) // [F1224-130]
 		}
 		out = append(out, id)
 	}
@@ -278,7 +278,9 @@ func parseRecordOutcomeArgs(ctx context.Context, s *Server, args map[string]any)
 	in.entityType = stringArg(args, "entity_type")
 	if !outcome.AllowedEntityTypes[in.entityType] {
 		return in, mcp.NewToolResultError(
-			fmt.Sprintf("invalid entity_type %q: must be one of task, decision, sprint, project", in.entityType),
+			// [F1224-130]
+			fmt.Sprintf("invalid entity_type %q: must be one of task, decision, sprint, project",
+				clipSafe(in.entityType, callerEchoMaxRunes)),
 		)
 	}
 
@@ -302,7 +304,9 @@ func parseRecordOutcomeArgs(ctx context.Context, s *Server, args map[string]any)
 	in.result = stringArg(args, "result")
 	if !outcome.AllowedResults[in.result] {
 		return in, mcp.NewToolResultError(
-			fmt.Sprintf("invalid result %q: must be one of success, failure, partial, unknown, regressed", in.result),
+			// [F1224-130]
+			fmt.Sprintf("invalid result %q: must be one of success, failure, partial, unknown, regressed",
+				clipSafe(in.result, callerEchoMaxRunes)),
 		)
 	}
 
@@ -656,11 +660,17 @@ func (s *Server) handleListRecentOutcomes(ctx context.Context, req mcp.CallToolR
 	entityType := stringArg(args, "entity_type")
 	if entityType != "" && !outcome.AllowedEntityTypes[entityType] {
 		return mcp.NewToolResultError(
-			fmt.Sprintf("invalid entity_type %q: must be one of task, decision, sprint, project", entityType),
+			// [F1224-130]
+			fmt.Sprintf("invalid entity_type %q: must be one of task, decision, sprint, project",
+				clipSafe(entityType, callerEchoMaxRunes)),
 		), nil
 	}
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 20
 	}
@@ -692,7 +702,11 @@ type failedOutcomeWithEvals struct {
 func (s *Server) handleFindFailedPatterns(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 10
 	}

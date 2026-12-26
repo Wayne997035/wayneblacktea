@@ -9,8 +9,8 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
-// This file holds the two-step delete confirmation shared by delete_task and
-// delete_project. It exists as one implementation on purpose: the flow below
+// This file holds the two-step delete confirmation shared by delete_task,
+// delete_project and delete_goal. It exists as one implementation on purpose: the flow below
 // accumulated four separate security fixes (F170-SEC-R3-03, SEC171-02,
 // SEC171-11, SEC171-13), and three of them had to be applied to several
 // branches at once. A second copy of this logic would receive the fifth fix
@@ -24,6 +24,7 @@ import (
 // the tests that write the map directly.
 func taskDeletionKey(id string) string    { return id }
 func projectDeletionKey(id string) string { return "project:" + id }
+func goalDeletionKey(id string) string    { return "goal:" + id }
 
 // deletionKind identifies which entity namespace a pending-deletion key
 // belongs to — makes maxPendingDeletions a per-kind cap (one
@@ -35,13 +36,17 @@ type deletionKind int
 const (
 	deletionKindTask deletionKind = iota
 	deletionKindProject
+	deletionKindGoal // [F1224-152]
 )
 
 // deletionKeyKind classifies a deleteTokens key by namespace, mirroring
-// taskDeletionKey/projectDeletionKey's own "project:" prefix shape.
+// the prefixes of projectDeletionKey and goalDeletionKey.
 func deletionKeyKind(key string) deletionKind {
 	if strings.HasPrefix(key, "project:") {
 		return deletionKindProject
+	}
+	if strings.HasPrefix(key, "goal:") {
+		return deletionKindGoal
 	}
 	return deletionKindTask
 }

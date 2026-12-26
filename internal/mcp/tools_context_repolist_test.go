@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -589,7 +590,7 @@ func TestHandleListActiveRepos_TruncationFlags(t *testing.T) {
 // then shortens. Projecting first would hand the shorter cap a raw marker.
 func TestHandleListActiveRepos_NeutralisesBeforeProjecting(t *testing.T) {
 	t.Parallel()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 	repo := db.Repo{
 		ID:          uuid.New(),
 		Name:        "wayneblacktea",
@@ -601,7 +602,7 @@ func TestHandleListActiveRepos_NeutralisesBeforeProjecting(t *testing.T) {
 	if strings.Contains(raw, marker) {
 		t.Errorf("forged marker survived the list projection: %.400s", raw)
 	}
-	if !strings.Contains(raw, boundaryMarkerPlaceholder) {
+	if !strings.Contains(raw, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("forged marker was removed without leaving the placeholder: %.400s", raw)
 	}
 
@@ -633,7 +634,7 @@ func TestHandleListActiveRepos_NeutralisesBeforeProjecting(t *testing.T) {
 // wiring is reverted, one if only that field's comparison is).
 func TestHandleListActiveRepos_RepoListFieldMarkerTruncated(t *testing.T) {
 	t.Parallel()
-	marker := storedContextMarkerEnd
+	marker := safetext.StoredContextMarkerEnd
 	short := "x-" + marker // 28 runes, under repoListShortFieldMaxRunes (120)
 	long := "y-" + marker  // 28 runes, under repoListFieldMaxRunes (500)
 
@@ -739,7 +740,7 @@ func TestClipRepoListField_OverCapReportsTruncatedTrue(t *testing.T) {
 		t.Errorf("clipRepoListField(%d-rune string, %d): truncated = false, want true",
 			utf8.RuneCountInString(s), repoListShortFieldMaxRunes)
 	}
-	if want := repoListShortFieldMaxRunes + 1; utf8.RuneCountInString(got) != want { // +1 for clipMarker
+	if want := repoListShortFieldMaxRunes + 1; utf8.RuneCountInString(got) != want { // +1 for safetext.ClipMarker
 		t.Errorf("clipRepoListField over cap: got %d runes, want %d (cap + clip marker)",
 			utf8.RuneCountInString(got), want)
 	}
@@ -750,8 +751,8 @@ func TestClipRepoListField_OverCapReportsTruncatedTrue(t *testing.T) {
 // far under the 120-rune cap, so
 // the OLD implementation — which compared utf8.RuneCountInString(s) against
 // maxRunes — reported false for it. But clipSafe still rewrites the forged
-// storedContextMarkerEnd substring inside it into boundaryMarkerPlaceholder
-// via neutralizeBoundaryMarkers, so the value the caller receives is not
+// storedContextMarkerEnd substring inside it into safetext.BoundaryMarkerPlaceholder
+// via safetext.NeutralizeBoundaryMarkers, so the value the caller receives is not
 // byte-identical to what is stored either way. Under-reporting that as
 // "false" told the caller it held the exact stored value when it did not;
 // [F0902-53] chooses to over-report instead.
@@ -769,7 +770,7 @@ func TestClipRepoListField_OverCapReportsTruncatedTrue(t *testing.T) {
 // 33-rune input never exceeds the 120-rune cap.
 func TestClipRepoListField_ShortFieldWithForgedMarkerReportsTruncatedTrue(t *testing.T) {
 	t.Parallel()
-	s := "branch-" + storedContextMarkerEnd // 33 runes: far under repoListShortFieldMaxRunes (120)
+	s := "branch-" + safetext.StoredContextMarkerEnd // 33 runes: far under repoListShortFieldMaxRunes (120)
 	if n := utf8.RuneCountInString(s); n >= repoListShortFieldMaxRunes {
 		t.Fatalf("fixture is %d runes, must stay under the %d-rune cap to exercise the marker-only path",
 			n, repoListShortFieldMaxRunes)
@@ -783,10 +784,10 @@ func TestClipRepoListField_ShortFieldWithForgedMarkerReportsTruncatedTrue(t *tes
 			"reached the cap (this is the deliberate high-report [F0902-53] chose over the prior "+
 			"low-report)", s, repoListShortFieldMaxRunes)
 	}
-	if strings.Contains(got, storedContextMarkerEnd) {
+	if strings.Contains(got, safetext.StoredContextMarkerEnd) {
 		t.Errorf("forged marker survived clipRepoListField: %q", got)
 	}
-	if !strings.Contains(got, boundaryMarkerPlaceholder) {
+	if !strings.Contains(got, safetext.BoundaryMarkerPlaceholder) {
 		t.Errorf("marker was removed without leaving the placeholder: %q", got)
 	}
 }

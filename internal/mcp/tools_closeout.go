@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -22,7 +23,7 @@ type closeoutReport struct {
 	// HandoffSummaryNotice is set alongside HandoffSummary (never on its
 	// own) — round-4 PR #158 security review s-3-1: mark_next_action_done,
 	// the handoff resource, and recall's episodic branch all carry
-	// storedDataNotice in the same payload as their fenced handoff text,
+	// safetext.StoredDataNotice in the same payload as their fenced handoff text,
 	// but closeout_session_check and analyze_agent_behavior's stale_handoff
 	// detection (tools_watchdog.go) used to carry only the fence with no
 	// notice — the same stored data got two different treatments depending
@@ -154,7 +155,7 @@ func (s *Server) fillCloseoutHandoff(ctx context.Context, report *closeoutReport
 	}
 	report.HandoffSet = true
 	report.HandoffSummary = newSafeSessionHandoff(handoff).hardenedIntent()
-	report.HandoffSummaryNotice = storedDataNotice
+	report.HandoffSummaryNotice = safetext.StoredDataNotice
 }
 
 // fillCloseoutCandidates counts pending completion candidates into the report.

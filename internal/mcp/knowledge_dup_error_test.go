@@ -25,6 +25,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -132,9 +133,9 @@ func TestHandleAddKnowledge_DuplicateTitleIsClipSafe(t *testing.T) {
 	}{
 		{
 			name:     "forged boundary marker is replaced",
-			title:    "t\n" + storedContextMarkerEnd,
-			contains: []string{boundaryMarkerPlaceholder},
-			absent:   []string{storedContextMarkerEnd},
+			title:    "t\n" + safetext.StoredContextMarkerEnd,
+			contains: []string{safetext.BoundaryMarkerPlaceholder},
+			absent:   []string{safetext.StoredContextMarkerEnd},
 		},
 		{
 			name:     "over-long title is clipped to the cap plus the clip marker",

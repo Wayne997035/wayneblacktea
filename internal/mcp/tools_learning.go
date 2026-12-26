@@ -75,7 +75,7 @@ const conceptTagMaxRunes = 200
 // [F170-19] Tags is clipped too. create_concept takes tags as free-text
 // caller input with no write-time validation, and list_concepts renders them
 // straight back into an LLM context alongside fields that ARE fenced — which
-// is the whole reason boundary_markers.go neutralises the entire marker set
+// is the whole reason internal/safetext neutralises the entire marker set
 // on every field rather than only the pair belonging to the field being
 // processed. This was one of the seven gaps [F170-11]'s walker found and
 // pinned in knownUnprotectedFields; it is the same escape class as F160-10,
@@ -114,7 +114,11 @@ func (s *Server) handleSubmitReview(ctx context.Context, req mcp.CallToolRequest
 		return errResult, nil
 	}
 
-	ratingVal := int(numberArg(args, "rating"))
+	rawRating, errResult := optionalIntArg(args, "rating") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	ratingVal := int(rawRating)
 	if ratingVal < 1 || ratingVal > 4 {
 		return mcp.NewToolResultError("rating must be between 1 and 4"), nil
 	}

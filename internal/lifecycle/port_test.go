@@ -7,14 +7,13 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/occupier"
 )
 
 const osWindows = "windows"
@@ -59,26 +58,7 @@ func TestLSofTCPListen_InvalidPort(t *testing.T) {
 // TestLSofTCPListen_RealListener spawns python3 http.server on a free port
 // and verifies LSofTCPListen returns its PID.
 func TestLSofTCPListen_RealListener(t *testing.T) {
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skipf("python3 not in PATH: %v", err)
-	}
-	port := freePort(t)
-	//nolint:gosec // G204: pyBin from exec.LookPath, fixed args, validated port
-	cmd := exec.CommandContext(context.Background(), pyBin, "-m", "http.server", strconv.Itoa(port), "--bind", "127.0.0.1")
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start python3: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	})
-	// Wait for the listener to be ready.
-	if !waitListening(port, 3*time.Second) {
-		t.Fatalf("python3 http.server did not bind port %d", port)
-	}
+	port, cmd := occupier.Start(t, false)
 
 	occ, err := lifecycle.LSofTCPListen(context.Background(), port)
 	if err != nil {
@@ -95,23 +75,7 @@ func TestLSofTCPListen_RealListener(t *testing.T) {
 // TestKillOccupier_TermPath spawns a python3 listener and verifies SIGTERM
 // reclaim works end-to-end.
 func TestKillOccupier_TermPath(t *testing.T) {
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skipf("python3 not in PATH: %v", err)
-	}
-	port := freePort(t)
-	//nolint:gosec // G204: pyBin from exec.LookPath, fixed args, validated port
-	cmd := exec.CommandContext(context.Background(), pyBin, "-m", "http.server", strconv.Itoa(port), "--bind", "127.0.0.1")
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start python3: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	})
-	if !waitListening(port, 3*time.Second) {
-		t.Fatalf("python3 http.server did not bind port %d", port)
-	}
+	port, cmd := occupier.Start(t, false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -135,29 +99,7 @@ func TestKillOccupier_StubbornProcess(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("signal escalation test is Unix-only")
 	}
-	bashBin, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skipf("bash not in PATH: %v", err)
-	}
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skipf("python3 not in PATH: %v", err)
-	}
-	port := freePort(t)
-	// trap '' TERM → ignore SIGTERM; exec python3 → bind the port.
-	script := fmt.Sprintf(`trap '' TERM; exec %q -m http.server %d --bind 127.0.0.1`, pyBin, port)
-	//nolint:gosec // G204: bashBin from exec.LookPath, script is test-controlled fixture
-	cmd := exec.CommandContext(context.Background(), bashBin, "-c", script)
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start stubborn: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	})
-	if !waitListening(port, 5*time.Second) {
-		t.Fatalf("stubborn http.server did not bind port %d", port)
-	}
+	port, cmd := occupier.Start(t, true)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -218,21 +160,4 @@ func TestLSofTCPListen_BinaryOverride(t *testing.T) {
 	if occ.Command != "fakecmd" {
 		t.Errorf("occ.Command = %q; want fakecmd", occ.Command)
 	}
-}
-
-// waitListening polls until 127.0.0.1:port accepts a Dial, then closes.
-func waitListening(port int, timeout time.Duration) bool {
-	d := net.Dialer{Timeout: 200 * time.Millisecond}
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		conn, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		cancel()
-		if err == nil {
-			_ = conn.Close()
-			return true
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return false
 }

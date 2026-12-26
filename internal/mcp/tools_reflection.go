@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -64,7 +65,7 @@ func wrapUntrustedReflection(r *reflection.Reflection) *reflection.Reflection {
 	out := *r
 	out.Summary = clipSafe(r.Summary, reflectionSummaryMaxRunes)
 	if r.RelatedEntityType != nil {
-		neutralized := neutralizeBoundaryMarkers(*r.RelatedEntityType)
+		neutralized := safetext.NeutralizeBoundaryMarkers(*r.RelatedEntityType)
 		out.RelatedEntityType = &neutralized
 	}
 	// neutralizeJSONBlob (boundary_markers.go) is the package's single JSON
@@ -247,6 +248,11 @@ func applyRelatedEntity(params *reflection.CreateParams, args map[string]any) *m
 	return nil
 }
 
+const (
+	maxReflectionListLimit = 100
+	maxPatternLookbackDays = 365
+)
+
 // handleListReflections returns reflection records, optionally filtered by type.
 func (s *Server) handleListReflections(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
@@ -262,9 +268,13 @@ func (s *Server) handleListReflections(ctx context.Context, req mcp.CallToolRequ
 		params.Type = &t
 	}
 
-	limit := int(numberArg(args, "limit"))
-	if limit > 0 {
-		params.Limit = limit
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	// <= 0 is left unset so the store applies its default.
+	if limit := int(rawLimit); limit > 0 {
+		params.Limit = min(limit, maxReflectionListLimit) // [F1224-135]
 	}
 
 	reflections, err := s.reflection.List(ctx, params)
@@ -306,10 +316,16 @@ func (s *Server) handleGetLatestReflection(ctx context.Context, req mcp.CallTool
 func (s *Server) handleAnalyzeRecentPatterns(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
 
-	days := int(numberArg(args, "days"))
+	rawDays, errResult := optionalIntArg(args, "days") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	days := int(rawDays)
 	if days <= 0 {
 		days = 7
 	}
+	// Bounded so the Duration below cannot overflow into the future.
+	days = min(days, maxPatternLookbackDays) // [F1224-135]
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
 
 	reflections, err := s.reflection.RecentWithPatterns(ctx, s.workspaceUUID(), since, 50)

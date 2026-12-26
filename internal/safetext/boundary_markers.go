@@ -13,8 +13,8 @@
 // package's clip.go; fencing (wrapping already-neutralised text in a marker
 // pair) and truncateRunes (clip without a marker) remain in internal/mcp.
 //
-// internal/mcp/boundary_markers.go keeps a `// Deprecated:`-tagged alias for
-// every symbol below so its 26 existing call sites need zero changes.
+// This is the only definition of the markers: internal/mcp refers to them as
+// safetext.X and declares no local aliases. [F1224-222]
 package safetext
 
 import "strings"

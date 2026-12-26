@@ -15,39 +15,43 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | Method | Path | Auth | Rate limit | Description |
 |--------|------|------|-----------|-------------|
 | GET | `/health` | No | — | Server liveness: `{"status":"ok"}` |
-| POST | `/api/session` | X-API-Key | — | Issue browser session cookie |
+| POST | `/api/session` | X-API-Key | 10/min | Issue browser session cookie |
 | GET | `/api/context/today` | Yes | — | Goals + projects + weekly progress + handoff |
 | GET | `/api/goals` | Yes | — | Active goals ordered by due date |
-| POST | `/api/goals` | Yes | — | Create goal |
+| POST | `/api/goals` | Yes | 30/s | Create goal |
+| DELETE | `/api/goals/:id` | Yes | 30/s | Delete a goal that has no projects |
+| DELETE | `/api/projects/:id` | Yes | 30/s | Delete a project that has no tasks |
+| DELETE | `/api/tasks/:id` | Yes | 30/s | Delete a task |
 | GET | `/api/projects` | Yes | — | Active projects |
-| POST | `/api/projects` | Yes | — | Create project |
+| POST | `/api/projects` | Yes | 30/s | Create project |
 | GET | `/api/projects/:id` | Yes | — | Project + recent decisions |
 | GET | `/api/projects/:id/tasks` | Yes | — | Tasks for a project |
-| POST | `/api/tasks` | Yes | — | Create task |
-| PATCH | `/api/tasks/:id/complete` | Yes | — | Complete task + record artifact |
+| POST | `/api/tasks` | Yes | 30/s | Create task |
+| PATCH | `/api/tasks/:id/complete` | Yes | 30/s | Complete task + record artifact |
 | GET | `/api/decisions` | Yes | — | List decisions (`repo_name`, `project_id`, `limit`, `offset`); returns `{"decisions":[...],"offset":N,"limit":N,"has_more":bool}` |
-| POST | `/api/decisions` | Yes | — | Log a decision |
+| POST | `/api/decisions` | Yes | 30/s | Log a decision |
 | GET | `/api/knowledge` | Yes | — | List knowledge (`limit`, `offset`) |
-| POST | `/api/knowledge` | Yes | — | Save knowledge item |
-| GET | `/api/knowledge/search` | Yes | — | Full-text + vector search (`q`, `limit`) |
-| GET | `/api/proposals/pending` | Yes | 10/min | Pending proposals |
-| POST | `/api/proposals/:id/confirm` | Yes | 10/min | Accept or reject proposal |
-| GET | `/api/search` | Yes | 20/min | Cross-domain search (`q`) |
-| GET | `/api/dashboard/stats` | Yes | 30/min | Aggregate counts |
-| GET | `/api/dashboard/recent-decisions` | Yes | 30/min | Recent decisions |
+| POST | `/api/knowledge` | Yes | 20/s | Save knowledge item |
+| GET | `/api/knowledge/search` | Yes | 20/s | Full-text + vector search (`q`, `limit`) |
+| GET | `/api/proposals` | Yes | 10/s | List proposals, newest first (`status`=`pending` (default), `accepted`, `rejected`, `all`; `type` = `concept`, `goal`, `project`, `task`, `decision`, `knowledge` or `playbook`; omitting `type` returns all types) |
+| GET | `/api/proposals/pending` | Yes | 10/s | Pending proposals |
+| POST | `/api/proposals/:id/confirm` | Yes | 10/s | Accept or reject proposal |
+| GET | `/api/search` | Yes | 20/s | Cross-domain search (`q`) |
+| GET | `/api/dashboard/stats` | Yes | 30/s | Aggregate counts |
+| GET | `/api/dashboard/recent-decisions` | Yes | 30/s | Recent decisions |
 | GET | `/api/learning/reviews` | Yes | — | Concepts due for review |
-| POST | `/api/learning/reviews/:id/submit` | Yes | — | Submit FSRS review rating |
-| POST | `/api/learning/concepts` | Yes | — | Create concept + schedule |
+| POST | `/api/learning/reviews/:id/submit` | Yes | 30/s | Submit FSRS review rating |
+| POST | `/api/learning/concepts` | Yes | 30/s | Create concept + schedule |
 | GET | `/api/learning/suggestions` | Yes | — | Learning suggestions |
-| POST | `/api/learning/from-knowledge` | Yes | — | Create concept from knowledge item |
-| POST | `/api/activity` | Yes | 30/min | Log activity entry |
-| POST | `/api/auto-handoff` | Yes | 5/min | Create session handoff (for a Stop hook you write yourself; the bundled `wbt doctor` hook does not call it) |
+| POST | `/api/learning/from-knowledge` | Yes | 30/s | Create concept from knowledge item |
+| POST | `/api/activity` | Yes | 30/s | Log activity entry |
+| POST | `/api/auto-handoff` | Yes | 5/s | Create session handoff (for a Stop hook you write yourself; the bundled `wbt doctor` hook does not call it) |
 | GET | `/api/workspace/repos` | Yes | — | Tracked repositories |
-| POST | `/api/workspace/repos` | Yes | — | Create/update repository |
+| POST | `/api/workspace/repos` | Yes | 30/s | Create/update repository |
 | GET | `/api/vision` | Yes | — | List vision items (`?status=`, `?initiative=`) |
-| POST | `/api/vision` | Yes | — | Add vision item |
-| PATCH | `/api/vision/:id` | Yes | — | Update vision item |
-| GET/POST | `/mcp` | X-API-Key | — | HTTP MCP transport (streamable HTTP) |
+| POST | `/api/vision` | Yes | 30/s | Add vision item |
+| PATCH | `/api/vision/:id` | Yes | 30/s | Update vision item |
+| GET/POST | `/mcp` | X-API-Key | 120/s | HTTP MCP transport (streamable HTTP) |
 
 ---
 
@@ -68,6 +72,20 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 ```
 
 `name` (unique slug), `title`, `area` required. `priority` 1–5.
+
+A `goal_id` that names no goal is refused with 400 `goal not found`, here and on `PATCH /api/projects/:id`.
+
+### DELETE /api/goals/:id, /api/projects/:id, /api/tasks/:id
+
+No body. Success is 200 `{"deleted":true}`. The delete is permanent: the web UI cannot undo it.
+
+| Endpoint | Refused when | Errors |
+|----------|--------------|--------|
+| `/api/goals/:id` | the goal has projects, whatever their status | 400 `invalid goal id`, 404 `goal not found`, 409 `goal has projects` |
+| `/api/projects/:id` | the project has tasks, including completed and cancelled ones | 400 `invalid project id`, 404 `project not found`, 409 `project has tasks` |
+| `/api/tasks/:id` | never | 400 `invalid task id`, 404 `task not found` |
+
+A refused request deletes nothing. 429 past the rate limit, 500 `internal server error` otherwise.
 
 ### POST /api/tasks
 
@@ -111,6 +129,10 @@ Response includes `concept_proposal_id` when a spaced-repetition card is auto-pr
 ```
 
 `action`: `accept` (materialises entity) or `reject`.
+
+Accepting a `playbook` proposal creates the playbook first and marks the proposal second; these are two separate writes. If marking fails, the response is an error, the playbook already exists and the proposal stays pending, so accepting it again creates a second playbook. Two requests accepting the same proposal at the same time can also create two. `POST /api/proposals/confirm-batch` applies the same rule to each id.
+
+A proposal of a type the server does not know is never marked accepted; it can still be rejected.
 
 ### POST /api/learning/reviews/:id/submit
 

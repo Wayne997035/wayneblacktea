@@ -30,7 +30,10 @@ delete, deprecate, or change any tool.
      rows) both independently agree: **91 registered tools**, zero drift between static
      source, runtime registration, and existing docs.
    - **Updated for progressive disclosure:** the count is now **92** — `expand_tools`
-     (`internal/mcp/tools_expand.go`) was added. The inventory below carries a
+     (`internal/mcp/tools_expand.go`) was added. Five more tools came later
+     (`get_knowledge`, `update_goal`, `delete_goal`, `delete_project`,
+     `restore_project`), so the server registers **97**; those five are classified in
+     `docs/mcp-tool-retention-matrix.md`, not here. The inventory below carries a
      **Tool-list tier** column: `core` = advertised in `tools/list` unconditionally
      (`internal/mcp/toolgroups.go` `coreToolNames`), `expandable (<group>)` = revealed
      on demand by `expand_tools`. **Tier is a catalogue-visibility fact, NOT a usage
@@ -80,8 +83,9 @@ delete, deprecate, or change any tool.
    **and** code-proven functional redundancy with another registered, USED/LATENT tool
    (identical store call + identical response construction, not just "similar").
 
-3. **Telemetry.** `internal/discipline` persists every mutating tool call to
-   `discipline_events` (30-day TTL, `build/Taskfile.yml discipline-prune`). This
+3. **Telemetry.** `internal/discipline` stores one `discipline_events` row for every
+   tool call, read-only and failed calls included, with `is_mutating` and `ok` as
+   columns (30-day TTL, `build/Taskfile.yml discipline-prune`). This
    analysis is read-only and does **not** connect to the production Aiven Postgres
    instance (Boundaries: no prod DB). A pre-existing local dev SQLite file
    outside this worktree was queried read-only (`sqlite3 -readonly ... "SELECT tool_name,
@@ -91,8 +95,8 @@ delete, deprecate, or change any tool.
    (1, 2026-07-20T08:33:31Z). This is local manual-testing noise, not the production
    30-day retained history the SA spec refers to as "full history." Every other tool
    shows 0 events in this local DB — **this is explicitly NOT removal authority**
-   (Threat section, below): unknown external MCP clients and the untested/failed-call
-   population remain invisible to this file.
+   (Threat section, below): unknown external MCP clients, and tools this local manual
+   testing never exercised, remain invisible to this file.
 
 ---
 
@@ -111,7 +115,7 @@ delete, deprecate, or change any tool.
 | `begin_task` | expandable (gtd) | middleware(autoLogEntry, internal/mcp/middleware_autolog.go/middleware_classify.go) / docs/mcp-tools.md explicit 'Call' trigger | USED | - | No -- actively wired (USED) | 1 event (local dev sqlite discipline_events, observed_at=2026-07-20T08:15:00.527Z) -- NOT representative of prod 30-day retention window |
 | `checkpoint_work` | expandable (work_session) | middleware(autoLogEntry, internal/mcp/middleware_autolog.go/middleware_classify.go) | USED | - | No -- actively wired (USED) | 0 events in local dev sqlite discipline_events; production (Aiven Postgres, 30-day retention) telemetry unavailable -- not queried (Boundaries: no prod DB connection) |
 | `closeout_session_check` | expandable (closeout) | docs/mcp-tools.md explicit 'Call' trigger | USED | - | No -- actively wired (USED) | 0 events in local dev sqlite discipline_events; production (Aiven Postgres, 30-day retention) telemetry unavailable -- not queried (Boundaries: no prod DB connection) |
-| `complete_task` | core | mcpInstructions routing table (internal/mcp/server.go) / middleware(autoLogEntry+significantTools, internal/mcp/middleware_autolog.go/middleware_classify.go) / docs/mcp-tools.md explicit 'Call' trigger / NOTE: Auto-seeds a draft outcome and has no reopen path -- set_task_status is NOT redundant with this tool. | USED | - | No -- actively wired (USED) | 0 events in local dev sqlite discipline_events; production (Aiven Postgres, 30-day retention) telemetry unavailable -- not queried (Boundaries: no prod DB connection) |
+| `complete_task` | core | mcpInstructions routing table (internal/mcp/server.go) / middleware(autoLogEntry+significantTools, internal/mcp/middleware_autolog.go/middleware_classify.go) / docs/mcp-tools.md explicit 'Call' trigger / NOTE: Records the outcome given in `result`, or seeds a draft one without it, and has no reopen path -- set_task_status is NOT redundant with this tool. | USED | - | No -- actively wired (USED) | 0 events in local dev sqlite discipline_events; production (Aiven Postgres, 30-day retention) telemetry unavailable -- not queried (Boundaries: no prod DB connection) |
 | `confirm_plan` | core | mcpInstructions routing table (internal/mcp/server.go) / middleware(autoLogEntry, internal/mcp/middleware_autolog.go/middleware_classify.go) / docs/mcp-tools.md explicit 'Call' trigger | USED | - | No -- actively wired (USED) | 0 events in local dev sqlite discipline_events; production (Aiven Postgres, 30-day retention) telemetry unavailable -- not queried (Boundaries: no prod DB connection) |
 | `confirm_proposal` | expandable (proposal) | middleware(significantTools, internal/mcp/middleware_autolog.go/middleware_classify.go) / docs/mcp-tools.md explicit 'Call' trigger / NOTE: Singular accept/reject. Batch sibling confirm_proposals exists but reject paths diverge (confirm_proposal.reject -> proposal.Resolve with distinct 'not found or already resolved' error; confirm_proposals.reject -> proposal.BatchConfirm, different response shape/error semantics -- tools_proposal.go:206-330) and confirm_proposals is NOT in the classify-middleware significantTools set (docs/mcp-tools.md:453) so auto-logging coverage differs. Consolidation possible but blocked on singular/batch parity -- not eligible today. | USED | - | No -- actively wired (USED) | 0 events in local dev sqlite discipline_events; production (Aiven Postgres, 30-day retention) telemetry unavailable -- not queried (Boundaries: no prod DB connection) |
 | `confirm_proposals` | expandable (proposal) | docs/mcp-tools.md (permissions matrix + param reference; no call-trigger sentence, no middleware/scheduler wiring found) / NOTE: Batch sibling of confirm_proposal; accept path reuses acceptProposal per-id (parity), reject path uses a different store method (BatchConfirm) with different response shape -- see confirm_proposal note. | LATENT | - | No -- retained (LATENT, documented + registered; zero code-trigger is not removal authority) | 0 events in local dev sqlite discipline_events; production (Aiven Postgres, 30-day retention) telemetry unavailable -- not queried (Boundaries: no prod DB connection) |
@@ -204,8 +208,8 @@ redundant:
 1. **`set_task_status` is NOT `update_task` + `complete_task`.**
    `update_task`'s `status` enum is `pending`/`in_progress`/`cancelled` only
    (`internal/mcp/tools_gtd.go:274-276`) — it structurally cannot set `completed`.
-   `complete_task` (`tools_gtd.go:244-253`) auto-seeds a draft outcome and has no
-   reopen semantics. Only `set_task_status` (`tools_gtd.go:377-392`) supports the full
+   `complete_task` records the outcome given in `result`, or seeds a draft one without it,
+   and has no reopen semantics. Only `set_task_status` supports the full
    reopen matrix (`completed/cancelled → pending/in_progress`) and its own description
    explicitly forbids calling `record_outcome`/`evaluate_outcome` — a behavior neither
    of the other two tools has or could substitute for.
@@ -304,16 +308,15 @@ on what this inventory found to be missing or fragile:
   (`SELECT tool_name, COUNT(*), MIN(observed_at), MAX(observed_at) FROM
   discipline_events GROUP BY tool_name`) as a `system_health` sub-report or a new
   read-only MCP tool, gated the same way `system_health` already is.
-- **Distinguish `is_mutating=false` tools from zero telemetry.** `discipline_events`
-  only records tool calls that pass through `disciplineMiddleware()` — verify (a
-  follow-up task, not done here) whether read-only tools are recorded at all, or only
-  `discipline.MutatingTools` members. If reads are never recorded, a health report
-  needs a second counter (e.g. request logs / access logs) to avoid conflating "no
-  read-tool telemetry infra" with "tool never called."
+- **Group by `is_mutating`.** Read-only tools are recorded: `disciplineMiddleware()`
+  writes a `discipline_events` row for every call and stores `is_mutating` as a
+  column. A health report needs no second counter for reads, but it must be able to
+  group by `is_mutating`.
 - **Known-unknowns flag per tool**: surface, for every `LATENT`/`DEAD-CANDIDATE` row,
   the same caveat this manifest states inline — "zero calls observed is not removal
-  authority; unknown external MCP clients and failed/errored calls are invisible to
-  this signal." A health report that silently ranks tools by call count without this
+  authority; unknown external MCP clients are invisible to this signal, and so are
+  failed calls made before F184-05 started recording them." A health report that
+  silently ranks tools by call count without this
   caveat will mislead a future H4 pass into removing tools used only by, e.g., the
   Discord bot or a CLI script that happens not to hit the local/observed workspace.
 - **Track the S1–S4 "wiring class" as a first-class column**, not just a raw count —
@@ -343,9 +346,8 @@ on what this inventory found to be missing or fragile:
   — "full history" means 30 retained days, not lifetime. A tool used quarterly (e.g.
   a seasonal reflection/reporting tool) would show zero calls in any given 30-day
   window without being dead.
-  Additionally, only **successful** calls are persisted (per SA spec finding) —
-  failed/errored invocations, and (unverified in this pass) possibly read-only
-  `is_mutating=false` calls, may not be recorded at all. See H3 above.
+  Failed calls have been recorded (`ok=false`) since F184-05; a window that reaches
+  back before that change holds only successful calls.
 - **This manifest's own telemetry sample is non-representative.** The 3-row local
   dev SQLite snapshot used for best-effort telemetry in §"Telemetry" is manual
   developer testing on one machine, not the production Aiven Postgres instance. It was

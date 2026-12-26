@@ -211,20 +211,18 @@ export interface SearchResponse {
   results: SearchResult[];
 }
 
-export type ProposalType = 'goal' | 'project' | 'task' | 'concept' | 'knowledge' | 'decision'
+export type ProposalType = 'goal' | 'project' | 'task' | 'concept' | 'knowledge' | 'decision' | 'playbook'
 export type ProposalStatus = 'pending' | 'accepted' | 'rejected'
 
-export interface ConceptCandidatePayload {
-  title: string
-  content: string
-  tags?: string[]
-  source_item_id?: string
-  source_item_type?: string
-}
-
-export interface KnowledgePayload {
-  title: string
-  content: string
+// [F1224-330] Model-written JSON: which fields exist depends on the proposal type.
+export interface ProposalPayload {
+  title?: string
+  content?: string
+  description?: string
+  decision?: string
+  rationale?: string
+  trigger_pattern?: string
+  action_template?: string
   tags?: string[]
   source_item_id?: string
   source_item_type?: string
@@ -234,7 +232,7 @@ export interface PendingProposal {
   id: string
   type: ProposalType
   status: ProposalStatus
-  payload: ConceptCandidatePayload | KnowledgePayload
+  payload: ProposalPayload
   proposed_by: string | null
   created_at: string
   resolved_at: string | null
@@ -499,4 +497,9 @@ export interface LLMProviderHealth {
 export interface LLMHealth {
   status: 'ok' | 'degraded' | 'impaired' | 'unknown' | 'unconfigured'
   providers: LLMProviderHealth[] | null
+}
+
+/** [F1224-166] Body of a successful DELETE. */
+export interface DeleteResponse {
+  deleted: boolean
 }

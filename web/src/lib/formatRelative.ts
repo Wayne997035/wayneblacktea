@@ -1,3 +1,6 @@
+import i18n from 'i18next'
+import { uiLocale } from '../utils/locale'
+
 /**
  * Formats a date string or Date into a relative time string using Intl.RelativeTimeFormat.
  * Examples: "just now", "5 minutes ago", "2 hours ago", "3 days ago", "2 weeks ago"
@@ -12,10 +15,10 @@ export function formatRelative(dateInput: string | Date | null | undefined): str
   const diffSeconds = Math.round(diffMs / 1000)
   const absDiffSeconds = Math.abs(diffSeconds)
 
-  const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+  const rtf = new Intl.RelativeTimeFormat(uiLocale(), { numeric: 'auto' })
 
   if (absDiffSeconds < 60) {
-    return 'just now'
+    return i18n.t('common.justNow') // [F1224-163]
   }
 
   const diffMinutes = Math.round(diffSeconds / 60)

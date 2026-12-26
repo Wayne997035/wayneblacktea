@@ -1,5 +1,6 @@
 import { CheckSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
 import { useDashboardNextTask } from '../../hooks/useDashboardNextTask'
@@ -46,7 +47,7 @@ function getPriorityStyle(priority: number | null): PriorityStyle | null {
 }
 
 function formatDueDate(due: string): string {
-  return new Date(due).toLocaleDateString('en', { month: 'short', day: 'numeric' })
+  return new Date(due).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
 }
 
 export function NextTaskCard({ onNavigate }: NextTaskCardProps) {

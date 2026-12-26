@@ -250,6 +250,12 @@ func (m *mockClassifyGTDStore) ActiveGoals(_ context.Context) ([]db.Goal, error)
 	return nil, errMockNotImpl
 }
 
+func (m *mockClassifyGTDStore) GetGoalByID(context.Context, uuid.UUID) (*db.Goal, error) {
+	return nil, gtd.ErrNotFound
+}
+
+func (m *mockClassifyGTDStore) DeleteGoal(context.Context, uuid.UUID, string) error { return nil }
+
 func (m *mockClassifyGTDStore) CreateGoal(_ context.Context, _ gtd.CreateGoalParams) (*db.Goal, error) {
 	return nil, errMockNotImpl
 }
@@ -706,14 +712,14 @@ func TestAutoCaptureMCPTask_CreatesProposal(t *testing.T) {
 }
 
 // TestAutoCaptureMCPTask_TruncatesTitle verifies rune-safe truncation
-// applied to the proposal payload title (NOT to a task row).
+// applied to the proposal payload title (NOT to a task row). [F1224-123]
 func TestAutoCaptureMCPTask_TruncatesTitle(t *testing.T) {
 	t.Parallel()
 	p := &mockProposalStore{}
 	s := &Server{proposal: p}
 
 	// Build a long rune string (3-byte UTF-8).
-	runes := make([]rune, mcpTaskMaxTitle+100)
+	runes := make([]rune, 600)
 	for i := range runes {
 		runes[i] = 'あ'
 	}
@@ -729,8 +735,8 @@ func TestAutoCaptureMCPTask_TruncatesTitle(t *testing.T) {
 		t.Fatalf("decode payload: %v", err)
 	}
 	gotRunes := []rune(payload.Title)
-	if len(gotRunes) > mcpTaskMaxTitle {
-		t.Errorf("payload title rune length = %d, want ≤ %d", len(gotRunes), mcpTaskMaxTitle)
+	if len(gotRunes) > 500 {
+		t.Errorf("payload title rune length = %d, want ≤ %d", len(gotRunes), 500)
 	}
 }
 
@@ -996,6 +1002,8 @@ func TestTryAcquireClassifyToken_DrainsAndRefills(t *testing.T) {
 	mcpClassifyBudget.mu.Lock()
 	mcpClassifyBudget.tokens = 0
 	mcpClassifyBudget.resetAt = t0.Add(-time.Second) // already expired
+	// This test guards the minute bucket; start the day far enough below zero that the daily cap is out of reach.
+	mcpClassifyBudget.day, mcpClassifyBudget.dayCount = "2026-01-01", -mcpClassifyMaxPerWindow
 	mcpClassifyBudget.mu.Unlock()
 
 	// First Acquire at t0 must refill and succeed.
@@ -1020,6 +1028,87 @@ func TestTryAcquireClassifyToken_DrainsAndRefills(t *testing.T) {
 	if !tryAcquireClassifyToken(tNext) {
 		t.Errorf("call after window expiry should refill and succeed")
 	}
+}
+
+// resetClassifyBudgetForTest puts the global classify budget back to its initial
+// state, now and again when the test ends.
+func resetClassifyBudgetForTest(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		mcpClassifyBudget.mu.Lock()
+		defer mcpClassifyBudget.mu.Unlock()
+		mcpClassifyBudget.tokens = mcpClassifyMaxPerWindow
+		mcpClassifyBudget.resetAt = time.Time{}
+		mcpClassifyBudget.day = ""
+		mcpClassifyBudget.dayCount = 0
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// [F1224-125] Background classification is admitted at most 50 times per UTC
+// calendar day, on top of the per-minute bucket.
+func TestTryAcquireClassifyToken_DailyCapAndUTCRollover(t *testing.T) {
+	// Not parallel: drains the global mcpClassifyBudget.
+	day1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// useDay takes the 50 admissions of day1, each in its own minute window.
+	useDay := func(t *testing.T) {
+		t.Helper()
+		resetClassifyBudgetForTest(t)
+		for i := range 50 {
+			if !tryAcquireClassifyToken(day1.Add(time.Duration(i) * 61 * time.Second)) {
+				t.Fatalf("call %d of the day was refused, want 50 admitted", i+1)
+			}
+		}
+	}
+	dayCount := func() int {
+		mcpClassifyBudget.mu.Lock()
+		defer mcpClassifyBudget.mu.Unlock()
+		return mcpClassifyBudget.dayCount
+	}
+
+	t.Run("cap value", func(t *testing.T) {
+		if mcpClassifyMaxPerDay != 50 {
+			t.Errorf("mcpClassifyMaxPerDay = %d, want 50", mcpClassifyMaxPerDay)
+		}
+	})
+	t.Run("51st call in a fresh minute window is refused", func(t *testing.T) {
+		useDay(t)
+		if tryAcquireClassifyToken(day1.Add(2 * time.Hour)) {
+			t.Error("51st call of the UTC day was admitted")
+		}
+	})
+	t.Run("next UTC day starts over", func(t *testing.T) {
+		useDay(t)
+		if !tryAcquireClassifyToken(time.Date(2026, 1, 2, 0, 0, 1, 0, time.UTC)) {
+			t.Fatal("first call of the next UTC day was refused")
+		}
+		if got := dayCount(); got != 1 {
+			t.Errorf("dayCount = %d, want 1", got)
+		}
+	})
+	t.Run("day is read in UTC", func(t *testing.T) {
+		useDay(t)
+		// 07:30 on 2 January at +08:00 is 23:30 on 1 January in UTC.
+		local := time.Date(2026, 1, 2, 7, 30, 0, 0, time.FixedZone("UTC+8", 8*60*60))
+		if tryAcquireClassifyToken(local) {
+			t.Error("call was admitted although the UTC day has not changed")
+		}
+	})
+	t.Run("a call the minute bucket refuses is not counted", func(t *testing.T) {
+		resetClassifyBudgetForTest(t)
+		mcpClassifyBudget.mu.Lock()
+		mcpClassifyBudget.tokens = 0
+		mcpClassifyBudget.resetAt = day1.Add(time.Hour)
+		mcpClassifyBudget.dayCount = 0
+		mcpClassifyBudget.mu.Unlock()
+		if tryAcquireClassifyToken(day1) {
+			t.Fatal("call was admitted with an empty minute bucket")
+		}
+		if got := dayCount(); got != 0 {
+			t.Errorf("dayCount = %d, want 0", got)
+		}
+	})
 }
 
 // TestMaybeClassifyToolCall_NilGuardReturnsInstant verifies the nil-classifier

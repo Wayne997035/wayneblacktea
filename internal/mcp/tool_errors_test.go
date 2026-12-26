@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
 	"github.com/google/uuid"
@@ -644,9 +645,9 @@ func TestStoreErrorText_TagNoiseChainIsBounded(t *testing.T) {
 
 	got := storeErrorText("logging decision", err)
 
-	if n, want := utf8.RuneCountInString(got), tagNoiseDetailMaxRunes+utf8.RuneCountInString(clipMarker); n > want {
+	if n, want := utf8.RuneCountInString(got), tagNoiseDetailMaxRunes+utf8.RuneCountInString(safetext.ClipMarker); n > want {
 		t.Errorf("storeErrorText returned %d runes for a caller-controlled huge input, "+
-			"want <= %d (tagNoiseDetailMaxRunes + clipMarker)", n, want)
+			"want <= %d (tagNoiseDetailMaxRunes + safetext.ClipMarker)", n, want)
 	}
 }
 
@@ -669,9 +670,9 @@ func TestWithTagNoiseDetail_ChainIsBounded(t *testing.T) {
 		t.Fatalf("withTagNoiseDetail dropped or altered its caller-supplied prefix: %.80q...", got)
 	}
 	appended := strings.TrimPrefix(got, prefix+"\n")
-	if n, want := utf8.RuneCountInString(appended), tagNoiseDetailMaxRunes+utf8.RuneCountInString(clipMarker); n > want {
+	if n, want := utf8.RuneCountInString(appended), tagNoiseDetailMaxRunes+utf8.RuneCountInString(safetext.ClipMarker); n > want {
 		t.Errorf("withTagNoiseDetail appended %d runes for a caller-controlled huge input, "+
-			"want <= %d (tagNoiseDetailMaxRunes + clipMarker)", n, want)
+			"want <= %d (tagNoiseDetailMaxRunes + safetext.ClipMarker)", n, want)
 	}
 }
 

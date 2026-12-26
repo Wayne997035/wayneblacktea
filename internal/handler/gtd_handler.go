@@ -93,6 +93,95 @@ type GTDHandler struct {
 	store gtdStore
 }
 
+// errGoalNotFoundText is the response body text for a goal that is not there.
+const errGoalNotFoundText = "goal not found"
+
+// httpAPIActor is the audit-log actor of a delete made through the HTTP API.
+const httpAPIActor = "http-api"
+
+// Response texts and the success body of the DELETE endpoints.
+const (
+	errInvalidTaskIDText = "invalid task id"
+	errTaskNotFoundText  = "task not found"
+	errProjectMissing    = "project not found"
+	errInternalText      = "internal server error"
+)
+
+var deletedResponse = map[string]bool{"deleted": true}
+
+// DeleteGoal is the handler behind DELETE /api/goals/:id. A goal with projects
+// is kept. [F1224-170][F1224-171][F1224-172]
+func (h *GTDHandler) DeleteGoal(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errResp("invalid goal id"))
+	}
+	err = h.store.DeleteGoal(c.Request().Context(), id, httpAPIActor)
+	switch {
+	case errors.Is(err, gtd.ErrNotFound):
+		return c.JSON(http.StatusNotFound, errResp(errGoalNotFoundText))
+	case errors.Is(err, gtd.ErrGoalHasProjects):
+		return c.JSON(http.StatusConflict, errResp("goal has projects"))
+	case err != nil:
+		return deleteFailed(c, "DeleteGoal", err)
+	}
+	return c.JSON(http.StatusOK, deletedResponse)
+}
+
+// DeleteProject is the handler behind DELETE /api/projects/:id. A project with
+// any task, finished ones included, is kept: the expected task set is the empty
+// one, so this never takes tasks with it as DeleteProject on the store would.
+// [F1224-170][F1224-171][F1224-172]
+func (h *GTDHandler) DeleteProject(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errResp("invalid project id"))
+	}
+	ctx := c.Request().Context()
+	// The store's delete is silent for a missing project, so read first.
+	if _, err := h.store.GetProjectByID(ctx, id); err != nil {
+		if errors.Is(err, gtd.ErrNotFound) {
+			return c.JSON(http.StatusNotFound, errResp(errProjectMissing))
+		}
+		return deleteFailed(c, "DeleteProject", err)
+	}
+	_, err = h.store.DeleteProjectExpecting(ctx, id, httpAPIActor, gtd.TaskSetDigest(nil))
+	switch {
+	case errors.Is(err, gtd.ErrProjectTasksChanged):
+		return c.JSON(http.StatusConflict, errResp("project has tasks"))
+	case err != nil:
+		return deleteFailed(c, "DeleteProject", err)
+	}
+	return c.JSON(http.StatusOK, deletedResponse)
+}
+
+// DeleteTask is the handler behind DELETE /api/tasks/:id.
+// [F1224-170][F1224-171]
+func (h *GTDHandler) DeleteTask(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errResp(errInvalidTaskIDText))
+	}
+	ctx := c.Request().Context()
+	// The store's delete is silent for a missing task, so read first.
+	if _, err := h.store.GetTaskByID(ctx, id); err != nil {
+		if errors.Is(err, gtd.ErrNotFound) {
+			return c.JSON(http.StatusNotFound, errResp(errTaskNotFoundText))
+		}
+		return deleteFailed(c, "DeleteTask", err)
+	}
+	if err := h.store.DeleteTask(ctx, id, httpAPIActor); err != nil {
+		return deleteFailed(c, "DeleteTask", err)
+	}
+	return c.JSON(http.StatusOK, deletedResponse)
+}
+
+// deleteFailed logs the cause and answers with the generic 500. [F1224-173]
+func deleteFailed(c echo.Context, op string, err error) error {
+	c.Logger().Errorf("%s: %v", op, err)
+	return c.JSON(http.StatusInternalServerError, errResp(errInternalText))
+}
+
 // NewGTDHandler creates a GTDHandler.
 func NewGTDHandler(s gtdStore) *GTDHandler {
 	return &GTDHandler{store: s}
@@ -228,6 +317,9 @@ func (h *GTDHandler) CreateProject(c echo.Context) error {
 	if err != nil {
 		if errors.Is(err, gtd.ErrConflict) {
 			return c.JSON(http.StatusConflict, errResp("project name already exists"))
+		}
+		if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+			return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
 		}
 		if errors.Is(err, gtd.ErrInvalidRepoName) {
 			return c.JSON(http.StatusBadRequest, errResp(err.Error()))
@@ -456,7 +548,7 @@ func (h *GTDHandler) UpdateGoal(c echo.Context) error {
 	})
 	if err != nil {
 		if errors.Is(err, gtd.ErrNotFound) {
-			return c.JSON(http.StatusNotFound, errResp("goal not found"))
+			return c.JSON(http.StatusNotFound, errResp(errGoalNotFoundText))
 		}
 		c.Logger().Errorf("UpdateGoal: %v", err)
 		return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
@@ -516,16 +608,23 @@ func (h *GTDHandler) UpdateProject(c echo.Context) error {
 		RepoName:    req.RepoName,
 	})
 	if err != nil {
-		if errors.Is(err, gtd.ErrNotFound) {
-			return c.JSON(http.StatusNotFound, errResp("project not found"))
-		}
-		if errors.Is(err, gtd.ErrInvalidRepoName) {
-			return c.JSON(http.StatusBadRequest, errResp(err.Error()))
-		}
-		c.Logger().Errorf("UpdateProject: %v", err)
-		return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
+		return updateProjectError(c, err)
 	}
 	return c.JSON(http.StatusOK, project)
+}
+
+// updateProjectError maps a store error of UpdateProject to its response.
+func updateProjectError(c echo.Context, err error) error {
+	switch {
+	case errors.Is(err, gtd.ErrNotFound):
+		return c.JSON(http.StatusNotFound, errResp("project not found"))
+	case errors.Is(err, gtd.ErrGoalNotFound): // [F1224-156]
+		return c.JSON(http.StatusBadRequest, errResp(errGoalNotFoundText))
+	case errors.Is(err, gtd.ErrInvalidRepoName):
+		return c.JSON(http.StatusBadRequest, errResp(err.Error()))
+	}
+	c.Logger().Errorf("UpdateProject: %v", err)
+	return c.JSON(http.StatusInternalServerError, errResp("internal server error"))
 }
 
 type updateTaskRequest struct {

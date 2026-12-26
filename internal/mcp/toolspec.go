@@ -547,8 +547,9 @@ var uuidType = reflect.TypeOf(uuid.UUID{})
 // according to its Go type:
 //
 //   - string / bool / int32 / int16: zero value when args[key] is absent
-//     (matching the legacy stringArg/numberArg/boolArg getters this seam
-//     replaces); the raw arg value otherwise.
+//     (matching the legacy stringArg/boolArg getters this seam replaces); the
+//     raw arg value otherwise. An integer that does not fit its field is
+//     refused.
 //   - *string / *uuid.UUID: nil when args[key] is absent from the map at
 //     all (presence-based — needed for preserve-on-omit business logic like
 //     handleUpdateProject); populated when the key is present, even with a
@@ -673,6 +674,9 @@ func decodeIntField(key string, raw any, fv reflect.Value) *mcp.CallToolResult {
 	}
 	if !isWholeNumber(nv) {
 		return mcp.NewToolResultError(fmt.Sprintf("%s must be a whole number, got %v", key, nv))
+	}
+	if !fitsSignedInt(nv, fv.Type().Bits()) { // [F1224-132]
+		return mcp.NewToolResultError(fmt.Sprintf("%s is out of range, got %v", key, nv))
 	}
 	fv.SetInt(int64(nv))
 	return nil

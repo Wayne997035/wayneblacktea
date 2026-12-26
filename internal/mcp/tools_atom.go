@@ -142,7 +142,11 @@ func (s *Server) handleTraverseAtoms(ctx context.Context, req mcp.CallToolReques
 		return errResult, nil
 	}
 
-	depth := int(numberArg(args, "depth"))
+	rawDepth, errResult := optionalIntArg(args, "depth") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	depth := int(rawDepth)
 	if depth <= 0 {
 		depth = 2
 	}
@@ -178,7 +182,11 @@ func (s *Server) handleSearchAtoms(ctx context.Context, req mcp.CallToolRequest)
 		return mcp.NewToolResultError("query is required"), nil
 	}
 
-	limit := int(numberArg(args, "limit"))
+	rawLimit, errResult := optionalIntArg(args, "limit") // [F1224-134]
+	if errResult != nil {
+		return errResult, nil
+	}
+	limit := int(rawLimit)
 	if limit <= 0 {
 		limit = 10
 	}

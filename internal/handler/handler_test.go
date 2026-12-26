@@ -181,6 +181,18 @@ func (f *fakeGTDStore) BeginTask(_ context.Context, _ uuid.UUID) (*db.Task, erro
 	return f.updatedTask, f.err
 }
 
+func (f *fakeGTDStore) GetTaskByID(_ context.Context, _ uuid.UUID) (*db.Task, error) {
+	return f.updatedTask, f.err
+}
+
+func (f *fakeGTDStore) DeleteGoal(_ context.Context, _ uuid.UUID, _ string) error { return f.err }
+
+func (f *fakeGTDStore) DeleteProjectExpecting(_ context.Context, _ uuid.UUID, _, _ string) (int, error) {
+	return 0, f.err
+}
+
+func (f *fakeGTDStore) DeleteTask(_ context.Context, _ uuid.UUID, _ string) error { return f.err }
+
 type fakeSessionStore struct {
 	handoff   *db.SessionHandoff
 	setResult *db.SessionHandoff

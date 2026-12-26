@@ -2,16 +2,20 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
@@ -202,7 +206,7 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 				"Supports pagination via limit and offset. "+
 				"Set summary=false to receive full task objects instead of compact summaries "+
 				// [F1210-05]
-				"(description/context clipped to 500 runes, flagged description_truncated/context_truncated; "+
+				"(description/context clipped to 500 runes, flagged description_truncated/context_truncated; no checklist; "+
 				"full text: expand_tools gtd, get_task; NEVER update_task with clipped text). "+
 				"Response also carries a truncated_by_budget flag, independent of has_more: "+
 				"true means this page stopped early due to response size — re-call with a "+
@@ -293,6 +297,9 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 			// directly (used to live only in mcpProtocolAppendix).
 			mcp.WithString("task_id", mcp.Description("Task UUID (accepts an 8+ char unique prefix)"), mcp.Required()),
 			mcp.WithString("artifact", mcp.Description("Link or note for the output (PR URL or commit SHA auto-detected)")),
+			// [F1224-141] [F1224-143] the enum rejects bad values at the seam,
+			// before the task is completed.
+			mcp.WithString("result", mcp.Description("Real outcome; omit if unknown"), mcp.Enum("success", "failure", "partial")),
 		), seam(s, "complete_task", s.handleCompleteTask),
 		uuidArgs("task_id"),
 	)
@@ -323,6 +330,8 @@ func (s *Server) registerGTDTools(ms *server.MCPServer) {
 		requiredMsg("title", "title and area are required"),
 		requiredMsg("area", "title and area are required"),
 	)
+
+	s.registerGoalMutationTools(ms)
 
 	// Description budget: update_task is in the always-visible core tool set
 	// (toolgroups.go) — same rule as add_task above. Omitted-field semantics
@@ -614,12 +623,9 @@ const (
 // (tools_decision.go) copy-not-mutate contract. nil in, nil out.
 //
 // Checklist is deliberately NOT touched here: it is raw JSON bytes ([]byte)
-// encoding a []gtd.ChecklistItem, each of which carries its own free-text
-// Title/FileRef/Notes — neutralising those requires unmarshal-walk-remarshal,
-// not a plain clipSafe(string) call, and is out of this template's scope
-// (Phase A dispatch note: flagged to Lead as a distinct implementation
-// pattern, not silently skipped). Assignee is left as-is: gtd.NormalizeActor
-// is a whitelist, not free text.
+// encoding a []gtd.ChecklistItem, so it needs a JSON walk rather than a
+// clipSafe(string) call; get_task does that in checklistForResponse. Assignee
+// is left as-is: gtd.NormalizeActor is a whitelist, not free text.
 //
 // [SEC171-19] BranchName/PRUrl are now clipped. A prior version of this
 // comment claimed validator.ValidateBranchName/githubPRURLRe shape-constrain
@@ -916,6 +922,9 @@ func (s *Server) handleCreateProject(ctx context.Context, args CreateProjectArgs
 	if errors.Is(err, gtd.ErrConflict) {
 		return mcp.NewToolResultError("project name already exists"), nil
 	}
+	if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
+	}
 	if err != nil {
 		return storeErrorResult("creating project", err), nil
 	}
@@ -940,6 +949,9 @@ func (s *Server) handleUpdateProject(ctx context.Context, args UpdateProjectArgs
 	project, err := s.gtd.UpdateProject(ctx, args.ProjectID, p)
 	if errors.Is(err, gtd.ErrNotFound) {
 		return mcp.NewToolResultError("project not found"), nil
+	}
+	if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156]
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
 	}
 	if err != nil {
 		return storeErrorResult("updating project", err), nil
@@ -1108,6 +1120,10 @@ type taskListRow struct {
 	db.Task
 	DescriptionTruncated bool `json:"description_truncated,omitempty"`
 	ContextTruncated     bool `json:"context_truncated,omitempty"`
+	// Checklist shadows db.Task.Checklist and is never assigned: encoding/json
+	// takes the shallower field and omitempty drops the nil pointer, so list
+	// rows carry no checklist key. get_task returns it in full. [F1224-102]
+	Checklist *struct{} `json:"checklist,omitempty"`
 }
 
 // clipTaskListRow clips an already-wrapUntrustedTask'd task's description and
@@ -1231,6 +1247,25 @@ func (s *Server) handleListTasks(ctx context.Context, args ListTasksArgs) (*mcp.
 	})
 }
 
+// taskDetail is get_task's response. Checklist shadows db.Task.Checklist, whose
+// []byte type would be encoded as base64. [F1224-221]
+type taskDetail struct {
+	db.Task
+	Checklist json.RawMessage `json:"checklist"`
+}
+
+// checklistForResponse turns the stored checklist column into the JSON array
+// get_task returns, with every string neutralised and bounded by
+// gtd.ChecklistMaxText (no field accepts more on write). Anything that is not
+// a JSON array, including empty bytes and null, becomes []. [F1224-221]
+func checklistForResponse(raw []byte) json.RawMessage {
+	var items []any
+	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
+		return json.RawMessage("[]")
+	}
+	return neutralizeJSONBlob(raw, gtd.ChecklistMaxText)
+}
+
 // handleGetTask returns a single task by UUID. Status-agnostic — retrieves
 // pending, in_progress, completed, and cancelled tasks alike.
 func (s *Server) handleGetTask(ctx context.Context, args GetTaskArgs) (*mcp.CallToolResult, error) {
@@ -1241,7 +1276,8 @@ func (s *Server) handleGetTask(ctx context.Context, args GetTaskArgs) (*mcp.Call
 	if err != nil {
 		return storeErrorResult("loading task", err), nil
 	}
-	return jsonText(wrapUntrustedTask(task))
+	safe := wrapUntrustedTask(task)
+	return jsonText(taskDetail{Task: *safe, Checklist: checklistForResponse(safe.Checklist)})
 }
 
 // allowedTransitions maps each source status to the set of valid target statuses.
@@ -1460,9 +1496,36 @@ func (s *Server) handleCompleteTask(ctx context.Context, args CompleteTaskArgs) 
 		}
 	}
 
-	s.seedDraftOutcome(ctx, args.TaskID)
+	// [F1224-142] unknown result keeps the draft; [F1224-141] a given one is
+	// written as the real outcome instead.
+	if args.Result == "" {
+		s.seedDraftOutcome(ctx, args.TaskID)
+	} else {
+		s.recordTaskResult(ctx, args.TaskID, args.Result)
+	}
 
 	return jsonText(ackTask(wrapUntrustedTask(task))) // U13 Phase B (tools_gtd.go:958)
+}
+
+// recordTaskResult best-effort writes the caller-supplied result for a task
+// that has just been completed. It follows RecordExecutionResult's rules, so an
+// open draft is finalized and a different earlier result is superseded.
+// Failures are logged only: the task is already completed. [F1224-144]
+// [F1224-149]
+func (s *Server) recordTaskResult(ctx context.Context, taskID uuid.UUID, result string) {
+	if s.outcome == nil {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcome.MergedWriteTimeout)
+	defer cancel()
+	if _, _, _, err := outcome.RecordExecutionResult(writeCtx, s.outcome, outcome.CreateOutcomeParams{
+		WorkspaceID: s.workspaceUUID(),
+		EntityType:  "task",
+		EntityID:    taskID,
+		Result:      result,
+	}); err != nil {
+		slog.Warn("complete_task: recording outcome failed (non-fatal)", "task_id", taskID, "err", err)
+	}
 }
 
 // seedDraftOutcome best-effort records a result:"unknown" outcome for a
@@ -2485,7 +2548,7 @@ func renderUpcomingBuckets(groups gtd.UpcomingGroups) string {
 			if t.DueDate.Valid {
 				due = " [due: " + t.DueDate.Time.UTC().Format("2006-01-02") + "]"
 			}
-			sb = append(sb, fmt.Sprintf("- [%s] %s%s\n", t.Status, neutralizeBoundaryMarkers(t.Title), due)...)
+			sb = append(sb, fmt.Sprintf("- [%s] %s%s\n", t.Status, safetext.NeutralizeBoundaryMarkers(t.Title), due)...)
 		}
 		return append(sb, '\n')
 	}
@@ -2496,4 +2559,170 @@ func renderUpcomingBuckets(groups gtd.UpcomingGroups) string {
 	sb = appendBucket(sb, "Upcoming", groups.Upcoming)
 	sb = appendBucket(sb, "High-importance (no due date)", groups.UnscheduledImportant)
 	return string(sb)
+}
+
+// registerGoalMutationTools registers update_goal and delete_goal. Both sit in
+// the "gtd" group and stay out of the core set [F1224-159].
+func (s *Server) registerGoalMutationTools(ms *server.MCPServer) {
+	s.addTool(
+		ms, mcp.NewTool(
+			"update_goal",
+			mcp.WithDescription("Updates a goal; omitted fields are kept, and an empty description or due_date clears it."),
+			mcp.WithString("goal_id", mcp.Description("Goal UUID"), mcp.Required()),
+			mcp.WithString("title", mcp.Description("Goal title (max 500 characters)")),
+			mcp.WithString("area", mcp.Description("Life area")),
+			mcp.WithString("description", mcp.Description("Detailed description (max 5000 characters)")),
+			mcp.WithString("status", mcp.Description("New status"), mcp.Enum("active", "completed", "archived")),
+			mcp.WithString("due_date", mcp.Description("Target date in RFC3339 format")),
+		), seam(s, "update_goal", s.handleUpdateGoal),
+		uuidArgs("goal_id"),
+	)
+
+	s.addTool(
+		ms, mcp.NewTool(
+			"delete_goal",
+			mcp.WithDescription("Permanently deletes a goal that has no projects. TWO-STEP: call with goal_id "+
+				"for a deletion_token, then again with confirm=true and that token within 60s."),
+			mcp.WithString("goal_id", mcp.Description("Goal UUID"), mcp.Required()),
+			mcp.WithBoolean("confirm", mcp.Description("Set true on the second call to actually delete")),
+			mcp.WithString("deletion_token", mcp.Description("Token returned by the first call; required when confirm=true")),
+		), seam(s, "delete_goal", s.handleDeleteGoal),
+		uuidArgs("goal_id"),
+	)
+}
+
+// Length caps of update_goal, in runes.
+const (
+	goalTitleMaxLen       = 500
+	goalDescriptionMaxLen = 5000
+
+	goalTitleTooLongMsg       = "title exceeds 500 characters"
+	goalDescriptionTooLongMsg = "description exceeds 5000 characters"
+)
+
+// goalNotFoundMsg is the caller-facing text of gtd.ErrGoalNotFound and of a
+// goal id that resolves to nothing [F1224-156].
+const goalNotFoundMsg = "goal not found"
+
+// handleUpdateGoal merges the given fields over the stored goal and writes it
+// with the full-replacement UpdateGoal [F1224-151]. The merge starts from the
+// store's values, never from the wrapped ones the response carries.
+func (s *Server) handleUpdateGoal(ctx context.Context, args UpdateGoalArgs) (*mcp.CallToolResult, error) {
+	existing, err := s.gtd.GetGoalByID(ctx, args.GoalID)
+	if errors.Is(err, gtd.ErrNotFound) {
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
+	}
+	if err != nil {
+		return storeErrorResult("loading goal", err), nil
+	}
+	p, msg := buildUpdateGoalParams(args, existing)
+	if msg != "" {
+		return mcp.NewToolResultError(msg), nil
+	}
+	goal, err := s.gtd.UpdateGoal(ctx, args.GoalID, p)
+	if errors.Is(err, gtd.ErrNotFound) {
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
+	}
+	if err != nil {
+		return storeErrorResult("updating goal", err), nil
+	}
+	return jsonText(ackGoal(wrapUntrustedGoal(goal)))
+}
+
+// buildUpdateGoalParams applies args over existing. A nil pointer keeps the
+// stored value. The returned message is non-empty when an argument is invalid.
+func buildUpdateGoalParams(args UpdateGoalArgs, existing *db.Goal) (gtd.UpdateGoalParams, string) {
+	p := gtd.UpdateGoalParams{
+		Title:       existing.Title,
+		Area:        existing.Area.String,
+		Description: existing.Description.String,
+		Status:      gtd.GoalStatus(existing.Status),
+	}
+	if existing.DueDate.Valid {
+		due := existing.DueDate.Time
+		p.DueDate = &due
+	}
+	if args.Title != nil {
+		if strings.TrimSpace(*args.Title) == "" {
+			return p, "title must not be blank"
+		}
+		if utf8.RuneCountInString(*args.Title) > goalTitleMaxLen {
+			return p, goalTitleTooLongMsg
+		}
+		p.Title = *args.Title
+	}
+	if args.Area != nil {
+		if strings.TrimSpace(*args.Area) == "" {
+			return p, "area must not be blank"
+		}
+		p.Area = *args.Area
+	}
+	if args.Description != nil {
+		if utf8.RuneCountInString(*args.Description) > goalDescriptionMaxLen {
+			return p, goalDescriptionTooLongMsg
+		}
+		p.Description = *args.Description
+	}
+	if args.Status != nil {
+		p.Status = gtd.GoalStatus(*args.Status)
+		if !p.Status.IsValid() {
+			return p, "status must be active, completed, or archived"
+		}
+	}
+	if args.DueDate != nil {
+		p.DueDate = nil
+		if *args.DueDate != "" {
+			due, err := time.Parse(time.RFC3339, *args.DueDate)
+			if err != nil {
+				return p, "invalid due_date: must be RFC3339 (e.g. 2026-12-31T00:00:00Z)"
+			}
+			p.DueDate = &due
+		}
+	}
+	return p, ""
+}
+
+// handleDeleteGoal is delete_goal: the two-step flow of deletion_confirm.go
+// over a hard delete the store refuses while projects remain [F1224-152].
+func (s *Server) handleDeleteGoal(ctx context.Context, args DeleteGoalArgs) (*mcp.CallToolResult, error) {
+	id := args.GoalID
+	key := goalDeletionKey(id.String())
+
+	if !args.Confirm {
+		goal, err := s.gtd.GetGoalByID(ctx, id)
+		if errors.Is(err, gtd.ErrNotFound) {
+			return mcp.NewToolResultError(goalNotFoundMsg), nil
+		}
+		if err != nil {
+			return storeErrorResult("loading goal", err), nil
+		}
+		token, expires, refusal := s.issuePendingDeletion(ctx, key, deletionKindGoal, "")
+		if refusal != nil {
+			return refusal, nil
+		}
+		return jsonText(map[string]any{
+			"status":         "confirmation_required",
+			"goal_id":        id.String(),
+			"goal_title":     clipSafe(goal.Title, gtdTitleMaxRunes),
+			"goal_status":    goal.Status,
+			"deletion_token": token,
+			"expires_at":     expires.UTC().Format(time.RFC3339),
+			"message": "Call delete_goal again with confirm=true and the deletion_token to delete this goal. " +
+				"Token expires in 60s.",
+		})
+	}
+
+	if _, refusal := s.spendPendingDeletion(ctx, "delete_goal", "goal_id", key, args.DeletionToken); refusal != nil {
+		return refusal, nil
+	}
+	err := s.gtd.DeleteGoal(ctx, id, s.auditSessionID(ctx))
+	switch {
+	case errors.Is(err, gtd.ErrGoalHasProjects):
+		return mcp.NewToolResultError("goal has projects; move or delete them first"), nil
+	case errors.Is(err, gtd.ErrNotFound):
+		return mcp.NewToolResultError(goalNotFoundMsg), nil
+	case err != nil:
+		return storeErrorResult("deleting goal", err), nil
+	}
+	return mcp.NewToolResultText("goal deleted"), nil
 }

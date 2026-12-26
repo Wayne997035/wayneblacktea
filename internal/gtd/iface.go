@@ -163,6 +163,13 @@ type StoreIface interface {
 	// contract as ActiveProjectsPage above.
 	ActiveGoalsPage(ctx context.Context, limit, offset int32) ([]db.Goal, error)
 	CreateGoal(ctx context.Context, p CreateGoalParams) (*db.Goal, error)
+	// GetGoalByID returns one goal of this workspace in any status, or
+	// ErrNotFound [F1224-151].
+	GetGoalByID(ctx context.Context, id uuid.UUID) (*db.Goal, error)
+	// DeleteGoal hard-deletes a goal and writes a goal_deleted audit row in one
+	// transaction [F1224-153]. ErrGoalHasProjects while any project references
+	// it; ErrNotFound when this workspace has no such goal.
+	DeleteGoal(ctx context.Context, id uuid.UUID, actor string) error
 	UpdateTaskStatus(ctx context.Context, id uuid.UUID, status TaskStatus) (*db.Task, error)
 	// UpdateTaskStatusGuarded performs the same status write as
 	// UpdateTaskStatus, but only when the row's CURRENT status still equals

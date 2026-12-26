@@ -61,7 +61,8 @@
       "recentKnowledge": "RECENT KNOWLEDGE",
       "moreItems": "+ {{count}} more",
       "upcomingTasks": "Upcoming Tasks"
-    }
+    },
+    "lastRefreshed": "Last refreshed {{time}}"
   },
   "gtd": {
     "title": "GTD",
@@ -94,7 +95,10 @@
     "branch": "Branch",
     "pullRequest": "Pull Request",
     "commits": "Commits",
-    "projectsTablistLabel": "Project status filter"
+    "projectsTablistLabel": "Project status filter",
+    "deleteTask": "Delete task",
+    "deleteTaskConfirm": "Delete the task \"{{title}}\"? This cannot be undone on the web.",
+    "taskDeletedToast": "Task deleted"
   },
   "project": {
     "back": "Back",
@@ -207,8 +211,15 @@
       "saveFailed": "Could not save. Try again.",
       "invalidInput": "Some fields are invalid.",
       "rateLimited": "Too many requests. Try again in a moment.",
-      "unsavedChanges": "Discard your changes?"
-    }
+      "unsavedChanges": "Discard your changes?",
+      "deleteFailed": "Could not delete. Try again.",
+      "alreadyGone": "It no longer exists."
+    },
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "yesterday": "Yesterday",
+    "justNow": "just now",
+    "delete": "Delete"
   },
   "goals": {
     "modal": {
@@ -231,13 +242,21 @@
         "titleTooLong": "Title must be 200 characters or fewer",
         "areaTooLong": "Area must be 80 characters or fewer",
         "descriptionTooLong": "Description must be 2000 characters or fewer",
-        "dateInvalid": "Invalid date"
-      }
+        "dateInvalid": "Invalid date",
+        "hasProjects": "This goal still has projects. Move them to another goal (or clear the link) before deleting it."
+      },
+      "delete": "Delete goal",
+      "deleteConfirm": "Delete the goal \"{{title}}\"? This cannot be undone on the web.",
+      "deletedToast": "Goal deleted"
     },
     "status": {
       "active": "Active",
       "completed": "Completed",
       "archived": "Archived"
+    },
+    "card": {
+      "daysLeft": "{{days}}d left",
+      "daysOverdue": "{{days}}d overdue"
     }
   },
   "projects": {
@@ -270,13 +289,23 @@
         "nameTooLong": "Slug must be 64 characters or fewer",
         "nameExists": "A project with this slug already exists",
         "areaTooLong": "Area must be 80 characters or fewer",
-        "descriptionTooLong": "Description must be 2000 characters or fewer"
-      }
+        "descriptionTooLong": "Description must be 2000 characters or fewer",
+        "hasTasks": "This project still has tasks (including completed ones). Delete the tasks first; to only close the project, set its status to archived."
+      },
+      "delete": "Delete project",
+      "deleteConfirm": "Delete the project \"{{title}}\"? This cannot be undone on the web.",
+      "deletedToast": "Project deleted"
+    },
+    "card": {
+      "updated": "Updated {{time}}"
     }
   },
   "error": {
     "loadFailed": "Failed to load",
-    "fieldRequired": "This field is required"
+    "fieldRequired": "This field is required",
+    "pageCrashed": "This page ran into a problem. Other pages still work.",
+    "reload": "Reload",
+    "backHome": "Back to home"
   },
   "knowledge": {
     "title": "Knowledge",
@@ -286,17 +315,32 @@
     "pendingConcepts": "Pending Concept Proposals",
     "newConcept": "New",
     "proposals": {
-      "sectionTitle": "PROPOSED CONCEPTS",
+      "sectionTitle": "PENDING PROPOSALS",
       "awaiting": "{{count}} awaiting review",
       "accept": "Accept",
       "reject": "Reject",
-      "acceptedToast": "Concept accepted — added to learning queue",
+      "acceptedToast": "Proposal accepted",
       "rejectedToast": "Proposal rejected",
       "confirmReject": "Reject this proposal?",
       "expand": "Expand proposals section",
       "collapse": "Collapse proposals section",
       "batchAcceptedToast": "{{count}} proposals accepted",
-      "batchRejectedToast": "{{count}} proposals rejected"
+      "batchRejectedToast": "{{count}} proposals rejected",
+      "batchFailedToast": "{{count}} not processed and still selected.",
+      "batchSkippedToast": "{{count}} already handled elsewhere.",
+      "batchFailureLine": " {{reason}}: {{count}}.",
+      "batchFailure": {
+        "projectNameTaken": "Project name already in use",
+        "goalMissing": "Its goal no longer exists",
+        "alreadyResolved": "Already handled or removed",
+        "other": "Invalid content or a server problem"
+      },
+      "batchAcceptTitle": "Accept {{count}} proposals?",
+      "batchRejectTitle": "Reject {{count}} proposals?",
+      "batchAcceptDesc": "All selected proposals will be accepted and created.",
+      "batchRejectDesc": "All selected proposals will be permanently rejected.",
+      "batchAcceptConfirm": "Accept all",
+      "batchRejectConfirm": "Reject all"
     },
     "form": {
       "type": "Type",
@@ -382,7 +426,8 @@
     "active": "Active",
     "on_hold": "On Hold",
     "completed": "Completed",
-    "archived": "Archived"
+    "archived": "Archived",
+    "pending": "Pending"
   },
   "api": {
     "connected": "API connected",
@@ -413,7 +458,8 @@
     "conceptReviewCount": "{{count}} reviews",
     "conceptNextReview": "Next: {{date}}",
     "conceptDaysLearning": "Learning {{days}} days",
-    "noItems": "No learning history yet"
+    "noItems": "No learning history yet",
+    "streakDays": "{{days}}d"
   },
   "calendar": {
     "controls": {
@@ -469,10 +515,61 @@
       "rejected": "Rejected",
       "pending": "Pending"
     },
-    "resolvedAgo": "{{time}} ago"
+    "resolvedAgo": "{{time}} ago",
+    "showMore": "Show all",
+    "showLess": "Show less",
+    "types": {
+      "goal": "Goals",
+      "project": "Projects",
+      "task": "Tasks",
+      "concept": "Concepts",
+      "knowledge": "Knowledge",
+      "decision": "Decisions",
+      "playbook": "Playbooks",
+      "other": "Other"
+    },
+    "typeSingle": {
+      "goal": "Goal",
+      "project": "Project",
+      "task": "Task",
+      "concept": "Concept",
+      "knowledge": "Knowledge",
+      "decision": "Decision",
+      "playbook": "Playbook",
+      "other": "Other"
+    }
   },
   "vision": {
-    "empty": "No vision items yet"
+    "empty": "No vision items yet",
+    "title": "Vision",
+    "new": "New Vision",
+    "newAria": "Create new vision item",
+    "tabs": {
+      "all": "All"
+    },
+    "status": {
+      "open": "Open",
+      "discussing": "Discussing",
+      "maturing": "Maturing",
+      "promoted": "Promoted",
+      "dismissed": "Dismissed"
+    },
+    "filterLabel": "Vision status filter",
+    "loadFailed": "Failed to load vision items.",
+    "initiative": "Initiative: {{name}}",
+    "statusFieldLabel": "Status:",
+    "changeStatusAria": "Change status for {{title}}",
+    "form": {
+      "dialogLabel": "Create vision item",
+      "heading": "New Vision Item",
+      "titleLabel": "Title",
+      "whyLabel": "Why Blocked",
+      "titleRequired": "Title is required",
+      "whyRequired": "Why blocked is required",
+      "whyPlaceholder": "What is currently preventing this from being actionable?",
+      "create": "Create",
+      "creating": "Creating…"
+    }
   },
   "candidates": {
     "title": "Completion Candidates",

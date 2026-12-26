@@ -25,7 +25,7 @@ const (
 	// disableProgressiveDisclosureEnvVar is the operator opt-OUT switch.
 	// Default is ON. Set to a truthy value ("1"/"true"/"yes"/"on") to skip
 	// installing the tool filter entirely, restoring the pre-feature
-	// behaviour where tools/list returns all 92 tools. `expand_tools` stays
+	// behaviour where tools/list returns every tool. `expand_tools` stays
 	// registered either way so the tool inventory (and every test that
 	// enumerates it) does not depend on process environment.
 	//

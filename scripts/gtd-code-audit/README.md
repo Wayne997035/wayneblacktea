@@ -230,6 +230,12 @@ the estimate was too low: raise the flag rather than trusting the partial result
 
 ## Known limitations (found via fixture testing, not theoretical)
 
+- **Two shapes of a malformed `DATABASE_URL` can still show a piece of the
+  password** when psql prints that piece on its own: a piece shorter than 6
+  characters (it would also match ordinary words), and a password that holds an
+  unencoded `&` or space followed by `name=` (it reads as the next option).
+  Percent-encode the password (`%40`, `%26`) so the DSN is valid.
+
 - **The prose stoplist only covers words that were actually observed**
   (`lib/extract.py::_SYMBOL_STOPLIST` / `_PASCAL_STOPLIST`: `fail-closed`,
   `trade-offs`, `pre-existing`, `security-engineer`, `non-goals`,

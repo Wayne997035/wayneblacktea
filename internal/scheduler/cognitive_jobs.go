@@ -1,6 +1,6 @@
 // Package scheduler — cognitive_jobs.go
 //
-// Implements the 6 Memory-7 cognitive scheduler jobs. All jobs are registered
+// Implements the 5 Memory-7 cognitive scheduler jobs. All jobs are registered
 // via WithCognitiveDeps, which must be called before sched.Start().
 //
 // Design principles:
@@ -32,22 +32,21 @@ import (
 	"github.com/google/uuid"
 )
 
-// cognitiveJobTimeout is the per-job context deadline. All 6 jobs involve DB
+// cognitiveJobTimeout is the per-job context deadline. All 5 jobs involve DB
 // queries + proposal writes; 90 s is generous for personal-OS scale.
 const cognitiveJobTimeout = 90 * time.Second
 
 // cognitiveLookbackDays is the window used by jobs that scan recent data
-// (stuck tasks: 7 days; decision review: 30 days; behavior candidate: 7 days).
+// (stuck tasks: 7 days; behavior candidate: 7 days).
 // Each job applies its own interval in the SQL, not this constant directly, but
 // we document them together here for readability.
 const (
 	stuckTaskInterval       = "7 days"
-	decisionOutcomeInterval = "30 days"
 	proposalCleanupInterval = "30 days"
 	behaviorCandidateDays   = 7 * 24 * time.Hour
 )
 
-// stuckTaskLookback / decisionOutcomeLookback / proposalCleanupLookback are
+// stuckTaskLookback / proposalCleanupLookback are
 // time.Duration equivalents of the PG interval-literal constants above, used
 // by the SQLite adapter path (SQLite has no `NOW() - INTERVAL` syntax — the
 // cutoff is computed in Go and bound as a query parameter instead). Kept in
@@ -56,7 +55,6 @@ const (
 // same-fixture tests in cognitive_jobs_sqlite_test.go.
 const (
 	stuckTaskLookback       = 7 * 24 * time.Hour
-	decisionOutcomeLookback = 30 * 24 * time.Hour
 	proposalCleanupLookback = 30 * 24 * time.Hour
 )
 
@@ -66,34 +64,14 @@ const (
 // a named constant so the SQLite adapter call site stays self-documenting.
 const knowledgeToSkillMinRecallCount = 3
 
-// decisionOutcomeReviewDailyCap bounds how many decisions runDecisionOutcomeReview
-// processes per invocation. Incident 2026-07-19 (Railway prod log): a 613-row
-// no-outcome backlog caused the job to insert 316 pending_proposals (~285 ms
-// per round-trip to Aiven Postgres) before tripping cognitiveJobTimeout
-// (context deadline exceeded) — the remaining ~297 decisions were silently
-// dropped for that run, and the NEXT day's run re-scanned the same undeduped
-// backlog from scratch, doubling up proposals for decisions already proposed.
-// The cap keeps each run comfortably inside the 90 s budget; the SQL-level
-// dedup (NOT EXISTS on pending_proposals.payload->>'source_entity_id') plus
-// ORDER BY d.created_at ASC guarantees the backlog drains forward across
-// consecutive daily runs instead of reprocessing the same head-of-queue rows.
-//
-// const (not var, closing a security-review 🔵 suggestion about shared
-// mutable global state) — the runtime value lives on
-// cognitiveDeps.decisionOutcomeReviewDailyCap, set to this constant by
-// NewCognitiveDeps. Tests that need a smaller cap construct their own
-// cognitiveDeps literal with a different value instead of overwriting a
-// process-wide global — see TestDecisionOutcomeReview_DailyCap_LimitsCreatedCount.
-const decisionOutcomeReviewDailyCap = 200
-
 // CognitiveSQLiteStore is the narrow SQLite-only query surface backing jobs
-// 2/3/4/5 (stuck_task_detection, decision_outcome_review,
+// 2/4/5 (stuck_task_detection,
 // knowledge_to_skill_candidate, proposal_cleanup) when the scheduler is
 // wired against a SQLite backend. nil under Postgres — disciplinePool raw
 // SQL covers that path instead (unchanged from before this parity work).
 //
 // Deliberately NOT part of gtd/decision/knowledge/proposal.StoreIface —
-// domain ownership stays narrow: these 4 methods are
+// domain ownership stays narrow: these 3 methods are
 // scheduler-local plumbing that only the jobs in this file need a symmetric
 // SQLite counterpart for — mirroring the existing narrow-interface pattern
 // already used in scheduler.go (PrunerStore, candidateRetentionStore, etc.)
@@ -111,10 +89,6 @@ type CognitiveSQLiteStore interface {
 	// StuckTasks returns in_progress tasks whose updated_at is older than
 	// olderThan (job 2). See internal/storage/sqlite.CognitiveJobsStore.
 	StuckTasks(ctx context.Context, olderThan time.Duration) ([]db.Task, error)
-	// DecisionsPendingOutcomeReview returns decisions older than olderThan
-	// with no recorded outcome and no existing pending dedup proposal,
-	// oldest-first, capped at limit rows (job 3).
-	DecisionsPendingOutcomeReview(ctx context.Context, olderThan time.Duration, limit int) ([]db.Decision, error)
 	// HighRecallKnowledgeItems returns non-archived knowledge items whose
 	// recall_count exceeds minRecallCount (job 4).
 	HighRecallKnowledgeItems(ctx context.Context, minRecallCount int) ([]db.KnowledgeItem, error)
@@ -126,24 +100,20 @@ type CognitiveSQLiteStore interface {
 	ExpireStaleScheduledProposals(ctx context.Context, olderThan time.Duration, reason string) (int64, error)
 }
 
-// cognitiveDeps bundles dependencies for the 6 cognitive scheduler jobs.
+// cognitiveDeps bundles dependencies for the 5 cognitive scheduler jobs.
 // All fields are pointer/interface so the nil-check skip path works without
 // panics.
 type cognitiveDeps struct {
 	reflection  reflection.StoreIface // job 6
 	gtd         gtd.StoreIface        // jobs 1, 4, 6
-	proposal    proposal.StoreIface   // jobs 1, 2, 3, 4, 6
-	workspaceID *uuid.UUID            // jobs 1, 2, 3, 4, 6
-	// sqlite is the SQLite counterpart to disciplinePool for jobs 2/3/4/5.
+	proposal    proposal.StoreIface   // jobs 1, 2, 4, 6
+	workspaceID *uuid.UUID            // jobs 1, 2, 4, 6
+	// sqlite is the SQLite counterpart to disciplinePool for jobs 2/4/5.
 	// nil under Postgres (disciplinePool covers that path) and nil under
 	// SQLite only if the caller failed to wire it — each job's switch falls
 	// through to an explicit "no backend configured" skip in that case
 	// rather than silently doing nothing.
 	sqlite CognitiveSQLiteStore
-	// decisionOutcomeReviewDailyCap carries the runtime value of the
-	// package-level const of the same name (job 3). A struct field, not a
-	// mutable package var — see the const's own doc comment.
-	decisionOutcomeReviewDailyCap int // [F0929-72]
 }
 
 // NewCognitiveDeps builds a cognitiveDeps bundle from the flat parameters
@@ -158,16 +128,16 @@ func NewCognitiveDeps(
 	sqliteStore CognitiveSQLiteStore,
 ) *cognitiveDeps {
 	return &cognitiveDeps{
-		reflection:                    reflStore,
-		gtd:                           gtdStore,
-		proposal:                      propStore,
-		workspaceID:                   workspaceID,
-		sqlite:                        sqliteStore,
-		decisionOutcomeReviewDailyCap: decisionOutcomeReviewDailyCap,
+		reflection:  reflStore,
+		gtd:         gtdStore,
+		proposal:    propStore,
+		workspaceID: workspaceID,
+		sqlite:      sqliteStore,
 	}
 }
 
-// WithCognitiveDeps wires all 6 cognitive jobs and registers them with gocron.
+// WithCognitiveDeps wires all 5 cognitive jobs and registers them with gocron.
+// [F1224-237] Exactly these five: nothing here proposes decision-outcome tasks.
 // Must be called BEFORE sched.Start() in main.go. Returns an error if any
 // gocron.NewJob call fails — caller should treat this as a startup fatal.
 //
@@ -175,7 +145,6 @@ func NewCognitiveDeps(
 //
 //	Job 1  weekly_goal_review            Sunday  04:00
 //	Job 2  stuck_task_detection          09:00 daily
-//	Job 3  decision_outcome_review       10:00 daily
 //	Job 4  knowledge_to_skill_candidate  Wednesday 03:30
 //	Job 5  proposal_cleanup              02:00 daily
 //	Job 6  behavior_rule_candidate       Saturday 03:00
@@ -198,11 +167,6 @@ func (sc *Scheduler) WithCognitiveDeps(deps *cognitiveDeps) error {
 			def:  gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(9, 0, 0))),
 			task: gocron.NewTask(sc.runStuckTaskDetection),
 			name: "cognitive-stuck-task-detection",
-		},
-		{
-			def:  gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(10, 0, 0))),
-			task: gocron.NewTask(sc.runDecisionOutcomeReview),
-			name: "cognitive-decision-outcome-review",
 		},
 		{
 			def:  gocron.WeeklyJob(1, gocron.NewWeekdays(time.Wednesday), gocron.NewAtTimes(gocron.NewAtTime(3, 30, 0))),
@@ -290,8 +254,8 @@ func runProposalTail[T any](
 }
 
 // runProposalLoop is the common "detect -> propose -> log" tail shared by the
-// 5 cognitive jobs that create one pending_proposal per detected item
-// (weekly_goal_review, stuck_task_detection, decision_outcome_review,
+// 4 cognitive jobs that create one pending_proposal per detected item
+// (weekly_goal_review, stuck_task_detection,
 // knowledge_to_skill_candidate, behavior_rule_candidate). Each job still owns
 // its own detect query + empty-check; only the identical loop body — build
 // payload, marshal, Create, log — is collapsed here (via runProposalTail).
@@ -395,7 +359,7 @@ type stuckTask struct {
 // runStuckTaskDetection fires at 09:00 daily. On Postgres it executes a raw
 // SQL query against disciplinePool; on SQLite it calls the
 // CognitiveSQLiteStore.StuckTasks adapter (GTD decision G4, 6ea0b014 — this
-// job is one of the 4 with mandatory dual-backend parity because stuck-task
+// job is one of the 3 with mandatory dual-backend parity because stuck-task
 // proposals are user-observable). Either way it finds in_progress tasks not
 // updated in 7 days and creates one TypeTask pending_proposal per stuck
 // task. The TaskPayload shape matches confirm_proposal materialisation; do
@@ -463,17 +427,13 @@ func (sc *Scheduler) runStuckTaskDetection() {
 // rows.Err logs a warning and does not abort the batch (only a query-level
 // error aborts, via the returned error).
 //
-// Dedup guard (matches job 3's shape, cognitive_jobs.go's
-// pgDecisionsPendingOutcomeReview): excludes tasks that already have a
-// pending, scheduler:stuck_task-originated proposal, matched via
+// Dedup guard: excludes tasks that already have a pending,
+// scheduler:stuck_task-originated proposal, matched via
 // payload->>'source_entity_id' (see proposal.TaskPayload.SourceEntityID).
 // Without this, every run re-proposed the same still-in_progress task
-// indefinitely — same failure mode as the 2026-07-19 decision_outcome_review
-// incident (decisionOutcomeReviewDailyCap's doc comment), just without a
-// context-deadline symptom since stuck-task counts stay small at personal
-// scale. Dedup only suppresses duplicate *pending* proposals — the user
-// still must accept each one via confirm_proposal (Excessive Agency boundary
-// unchanged).
+// indefinitely. Dedup only suppresses duplicate *pending* proposals — the
+// user still must accept each one via confirm_proposal (Excessive Agency
+// boundary unchanged).
 func (sc *Scheduler) pgStuckTasks(ctx context.Context, workspaceID *uuid.UUID) ([]stuckTask, error) {
 	const q = `SELECT t.id, t.title, t.updated_at FROM tasks t
 WHERE t.workspace_id = $1
@@ -510,148 +470,6 @@ WHERE t.workspace_id = $1
 }
 
 // ---------------------------------------------------------------------------
-// Job 3: decision_outcome_review
-// ---------------------------------------------------------------------------
-
-// decRow is the minimal id+title projection job 3 needs from either
-// backend. PG produces it via pgDecisionsPendingOutcomeReview's raw-SQL
-// scan; SQLite produces it by projecting
-// cognitiveDeps.sqlite.DecisionsPendingOutcomeReview's []db.Decision rows.
-type decRow struct {
-	id    uuid.UUID
-	title string
-}
-
-// runDecisionOutcomeReview fires at 10:00 daily. On Postgres it finds
-// decisions older than 30 days without any recorded outcome via a raw SQL
-// query on disciplinePool; on SQLite it calls
-// CognitiveSQLiteStore.DecisionsPendingOutcomeReview (GTD decision G4,
-// 6ea0b014 — decision-outcome-review proposals are user-observable, so this
-// job is one of the 4 with mandatory dual-backend parity). Either way it
-// creates one TypeTask pending_proposal per qualifying decision so the user
-// can confirm the follow-up task to record the outcome.
-//
-// Dedup + daily cap (fix for 2026-07-19 incident, see decisionOutcomeReviewDailyCap
-// doc comment): both backends exclude decisions that already have a pending,
-// scheduler-originated proposal for this job (matched via
-// payload->>'source_entity_id' — see proposal.TaskPayload.SourceEntityID) and
-// cap the result set to decisionOutcomeReviewDailyCap rows, ordered oldest
-// decision first so consecutive daily runs drain the backlog forward. This
-// does NOT bypass the human-confirm gate — dedup only prevents duplicate
-// *pending* proposals; the user still must accept each one via
-// confirm_proposal before it becomes a real task (Excessive Agency boundary
-// unchanged).
-//
-// Skip path: if cognitiveDeps is nil/incomplete, or neither backend is
-// wired, logs info and returns without creating proposals.
-func (sc *Scheduler) runDecisionOutcomeReview() {
-	deps := sc.cognitiveDeps
-	if deps == nil || deps.proposal == nil || deps.workspaceID == nil {
-		slog.Info("cognitive: decision_outcome_review skipped (cognitive deps not configured)")
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), cognitiveJobTimeout)
-	defer cancel()
-
-	var decisions []decRow
-	switch {
-	case sc.disciplinePool != nil:
-		pgDecisions, err := sc.pgDecisionsPendingOutcomeReview(ctx, deps.workspaceID, deps.decisionOutcomeReviewDailyCap)
-		if err != nil {
-			slog.Warn("cognitive: decision_outcome_review: query failed", "err", err)
-			return
-		}
-		decisions = pgDecisions
-	case deps.sqlite != nil:
-		rows, err := deps.sqlite.DecisionsPendingOutcomeReview(ctx, decisionOutcomeLookback, deps.decisionOutcomeReviewDailyCap)
-		if err != nil {
-			slog.Warn("cognitive: decision_outcome_review: SQLite query failed", "err", err)
-			return
-		}
-		for _, d := range rows {
-			decisions = append(decisions, decRow{id: d.ID, title: d.Title})
-		}
-	default:
-		slog.Info("cognitive: decision_outcome_review skipped (no backend configured)")
-		return
-	}
-
-	runProposalLoop(
-		ctx, deps.proposal, deps.workspaceID,
-		"decision_outcome_review", "scheduler:decision_outcome_review", "decisions_without_outcome",
-		decisions,
-		func(d decRow) (proposal.Type, any, bool) {
-			content := fmt.Sprintf(
-				"Decision '%s' was made more than 30 days ago but has no recorded outcome."+
-					" Consider recording what happened.",
-				d.title,
-			)
-			return proposal.TypeTask, proposal.TaskPayload{
-				Title:          fmt.Sprintf("Record outcome for decision: %s", d.title),
-				SourceTool:     "scheduler:decision_outcome_review",
-				Description:    content,
-				SuggestedKind:  "general",
-				SourceEntityID: d.id.String(),
-			}, true
-		},
-		func(d decRow) string { return d.id.String() },
-	)
-}
-
-// pgDecisionsPendingOutcomeReview runs the Postgres raw-SQL query, including
-// the 2026-07-19-incident dedup + daily-cap guards documented on
-// decisionOutcomeReviewDailyCap, plus two D2 fixes: [F0930-04]
-// only decisions with source='manual' are candidates (auto decisions never
-// enter the proposal loop), and [F0930-05] the dedup NOT EXISTS no longer
-// filters on p.status — a decision that was ever proposed for, regardless of
-// whether that proposal is now pending/accepted/rejected, is never proposed
-// again. The three-column shape of the dedup predicate (type, proposed_by,
-// payload->>'source_entity_id') is exactly what migration 000085's
-// idx_pending_proposals_type_proposer_source expression index covers. A scan
-// failure or rows.Err logs a warning and does not abort the batch (only a
-// query-level error aborts, via the returned error).
-func (sc *Scheduler) pgDecisionsPendingOutcomeReview(ctx context.Context, workspaceID *uuid.UUID, dailyCap int) ([]decRow, error) {
-	const q = `SELECT d.id, d.title FROM decisions d
-WHERE d.workspace_id = $1
-  AND d.source = 'manual'
-  AND d.created_at < NOW() - INTERVAL '` + decisionOutcomeInterval + `'
-  AND NOT EXISTS (
-      SELECT 1 FROM outcomes o
-      WHERE o.entity_type = 'decision'
-        AND o.entity_id = d.id
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM pending_proposals p
-      WHERE p.type = 'task'
-        AND p.proposed_by = 'scheduler:decision_outcome_review'
-        AND p.payload->>'source_entity_id' = d.id::text
-  )
-ORDER BY d.created_at ASC
-LIMIT $2`
-
-	rows, err := sc.disciplinePool.Query(ctx, q, workspaceID, dailyCap)
-	if err != nil {
-		return nil, fmt.Errorf("querying decisions pending outcome review: %w", err)
-	}
-	defer rows.Close()
-
-	var decisions []decRow
-	for rows.Next() {
-		var d decRow
-		if serr := rows.Scan(&d.id, &d.title); serr != nil {
-			slog.Warn("cognitive: decision_outcome_review: scan failed", "err", serr)
-			continue
-		}
-		decisions = append(decisions, d)
-	}
-	if rerr := rows.Err(); rerr != nil {
-		slog.Warn("cognitive: decision_outcome_review: rows iteration error", "err", rerr)
-	}
-	return decisions, nil
-}
-
-// ---------------------------------------------------------------------------
 // Job 4: knowledge_to_skill_candidate
 // ---------------------------------------------------------------------------
 
@@ -669,7 +487,7 @@ type kiRow struct {
 // recall_count > 3 (high-recall knowledge is a strong skill candidate); on
 // SQLite it calls CognitiveSQLiteStore.HighRecallKnowledgeItems (GTD
 // decision G4, 6ea0b014 — skill-candidate proposals are user-observable, so
-// this job is one of the 4 with mandatory dual-backend parity). Either way
+// this job is one of the 3 with mandatory dual-backend parity). Either way
 // it creates one pending_proposal per high-recall item.
 //
 // NOTE: The PG path bypasses knowledge.StoreIface intentionally — the store
@@ -746,8 +564,7 @@ func (sc *Scheduler) runKnowledgeToSkillCandidate() {
 // or rows.Err logs a warning and does not abort the batch (only a
 // query-level error aborts, via the returned error).
 //
-// Dedup guard (matches job 3's shape, cognitive_jobs.go's
-// pgDecisionsPendingOutcomeReview): excludes knowledge items that already
+// Dedup guard: excludes knowledge items that already
 // have a pending, scheduler:knowledge_to_skill-originated proposal, matched
 // via payload->>'source_entity_id' (see
 // proposal.KnowledgePayload.SourceEntityID). Without this, every weekly run

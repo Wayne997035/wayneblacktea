@@ -19,6 +19,7 @@ import subprocess
 
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 CSV_COLUMNS = ["id", "status", "kind", "priority", "title", "description",
                "created_at", "updated_at"]
@@ -31,11 +32,57 @@ UUID_RE = re.compile(
 
 
 
-_DSN_CRED = re.compile(r"(?<=://)([^:/@\s]+):([^@/\s]+)(?=@)")
+# [F1224-205] Applied in this order. Each one covers one way of writing a password.
+_DSN_CRED = (
+    # URI userinfo: greedy to the last "@" before whitespace, so an unencoded
+    # "@" or quote in the password does not end the span. The user may be empty.
+    (re.compile(r"""(?<=://)([^:/@\s'"]*):\S*@"""), r"\1:***@"),
+    # URI query parameter: ?password= / &sslpassword=
+    (re.compile(r"""(?i)([?&](?:ssl)?password=)[^&\s'"]+"""), r"\1***"),
+    # libpq keyword/value: password=x or password = 'a b'
+    (re.compile(r"""(?i)(?<![?&\w])((?:ssl)?password\s*=\s*)('(?:\\.|[^'\\])*'|[^\s'"]+)"""), r"\1***"),
+)
+
+
+# The password as written in the DSN: URI userinfo, a URI query parameter, or
+# libpq keyword/value. An unencoded "&" or space does not end it unless what
+# follows looks like the next option (`name=`).
+_DSN_PASSWORD = re.compile(
+    r"""(?is)://(?![^@]*[?&](?:ssl)?password=)[^:/@]*:(.*)@"""
+    r"""|[?&](?:ssl)?password=([^&]*(?:&(?!\w+=)[^&]*)*)"""
+    r"""|(?:^|[\s'"])(?:ssl)?password\s*=\s*('(?:\\.|[^'\\])*'|\S+(?:\s+(?!\w+\s*=)\S+)*)""")
+# Where psql cuts a DSN it misreads: URI separators, "=" and white space.
+_PSQL_CUT = re.compile(r"[@/:=?&,\s]")
+# Anything shorter would also match ordinary words in the message.
+_MIN_SECRET_LEN = 6
+
+
+def _redact_dsn(text: str, dsn: str) -> str:
+    """[F1224-206] Replace the DSN we hold as a whole, before any pattern runs.
+
+    `repr(dsn)[1:-1]` is the spelling an argv list prints (backslashes doubled).
+    An empty DSN is skipped: replacing "" would insert between every character.
+
+    The password is then replaced on its own: for a bad percent-encoding psql
+    prints only `invalid percent-encoded token: "<password>"`, which neither the
+    whole-DSN match nor any pattern can recognise. Its pieces are replaced too:
+    after an unencoded separator libpq reads the rest as a host, port, option or
+    database name and prints that piece, percent-decoded for a URI.
+    """
+    if not dsn:
+        return text
+    for spelling in (dsn, repr(dsn)[1:-1]):
+        text = text.replace(spelling, "<DATABASE_URL redacted>")
+    for written in ("".join(groups) for groups in _DSN_PASSWORD.findall(dsn)):
+        for password in (written, unquote(written)):
+            for secret in (password, *_PSQL_CUT.split(password)):
+                if len(secret.strip("'")) >= _MIN_SECRET_LEN:
+                    text = text.replace(secret.strip("'"), "***")
+    return text
 
 
 def mask_dsn(text):
-    """把任何 `scheme://user:password@host` 的密碼換成 `***`。
+    """把 URI userinfo、URI query、libpq keyword/value 三種寫法的密碼換成 `***`。
 
     **NEVER 只遮我們自己組的那一份字串。** 實際外洩的路徑是例外物件:
     `subprocess.TimeoutExpired` / `CalledProcessError` 的 `str()` 會把**整個 argv**
@@ -43,7 +90,10 @@ def mask_dsn(text):
     進到 stdout、進到 session transcript、再被複製進報告與 handoff。
     遮在訊息組裝的那一刻,才涵蓋得到所有例外型別。
     """
-    return _DSN_CRED.sub(r"\1:***", str(text))
+    text = str(text)
+    for pattern, replacement in _DSN_CRED:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def _load_env_local(env_path: Path) -> dict:
@@ -83,7 +133,10 @@ def fetch_tasks(env_local: Path, status: str = "pending",
     """Read-only SELECT against the tasks table. Returns a list of dicts
     keyed by CSV_COLUMNS. Raises RuntimeError on any failure — callers
     should not silently proceed with an empty result on error."""
-    dsn, sslrootcert = _resolve_credentials(env_local)
+    try:
+        dsn, sslrootcert = _resolve_credentials(env_local)
+    except OSError as e:  # [F1224-204] unreadable credential file
+        raise RuntimeError(f"讀不到憑證檔: {type(e).__name__}") from e
 
     if ids:
         bad = [i for i in ids if not UUID_RE.fullmatch(i)]  # [F1124-42]
@@ -118,10 +171,16 @@ def fetch_tasks(env_local: Path, status: str = "pending",
             capture_output=True, text=True, timeout=timeout, env=env,
         )
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(f"psql 執行失敗: {mask_dsn(e)}") from e
+        raise RuntimeError(f"psql 執行失敗: {mask_dsn(_redact_dsn(str(e), dsn))}") from e
     if r.returncode != 0:
         raise RuntimeError(
-            f"psql 回傳非 0(exit {r.returncode}): {mask_dsn(r.stderr.strip())}")
+            f"psql 回傳非 0(exit {r.returncode}): {mask_dsn(_redact_dsn(r.stderr.strip(), dsn))}")
 
-    reader = csv.DictReader(io.StringIO(r.stdout))
-    return [dict(row) for row in reader]
+    # [F1224-204] the default field limit is 131072, below the size of a real
+    # ticket description; the setting is process-global.
+    csv.field_size_limit(16 * 1024 * 1024)
+    try:
+        reader = csv.DictReader(io.StringIO(r.stdout))
+        return [dict(row) for row in reader]
+    except csv.Error as e:  # [F1224-204]
+        raise RuntimeError(f"psql 輸出解析失敗: {type(e).__name__}") from e
