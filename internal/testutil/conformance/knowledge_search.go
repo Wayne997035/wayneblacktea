@@ -11,6 +11,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
 )
 
 // knowledgeSearchItems are title and content, oldest first.
@@ -61,8 +62,19 @@ func RunKnowledgeTextSearch(t *testing.T, store, other knowledge.StoreIface, bac
 	t.Run(backend+"/recall", func(t *testing.T) { knowledgeRecall(t, store, ids["週末食譜"]) })
 	t.Run(backend+"/workspace", func(t *testing.T) { knowledgeWorkspace(t, store, other) })
 	t.Run(backend+"/coarse", func(t *testing.T) { knowledgeCoarse(t, store) })
+	// the query must carry what fades an item: recall it, and it comes first [F1224-732]
+	t.Run(backend+"/used lately first", func(t *testing.T) {
+		addKnowledge(t, store, "盆栽甲", "每週澆水一次。")
+		addKnowledge(t, store, "盆栽乙", "每週澆水一次。")
+		if got := titlesOf(t, store.Search, "盆栽甲", 10); !slices.Equal(got, []string{"盆栽甲"}) {
+			t.Fatalf("got %q, want only the older one recalled", got)
+		}
+		if got := titlesOf(t, store.SearchReadOnly, "盆栽", 10); !slices.Equal(got, []string{"盆栽甲", "盆栽乙"}) {
+			t.Errorf("got %q, want the one used lately first", got)
+		}
+	})
 	t.Run(backend+"/long content", func(t *testing.T) {
-		addKnowledge(t, store, "長文", strings.Repeat("字", knowledge.HanScanRunes-3)+"獨角獸飛行傘")
+		addKnowledge(t, store, "長文", strings.Repeat("字", textmatch.ScanRunes-3)+"獨角獸飛行傘")
 		if got := titlesOf(t, store.SearchReadOnly, "獨角獸", 10); !slices.Equal(got, []string{"長文"}) {
 			t.Errorf("inside the compared part: %q", got)
 		}

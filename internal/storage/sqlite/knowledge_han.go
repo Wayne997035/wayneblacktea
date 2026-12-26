@@ -11,6 +11,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
 )
 
 // hanHitsQ mirrors the query of the same name in internal/knowledge. The hits
@@ -61,7 +62,7 @@ func (s *KnowledgeStore) searchPairs(
 	if err != nil {
 		return nil, err
 	}
-	ids := knowledge.RankHan(hits, time.Now().UTC(), limit)
+	ids := textmatch.Rank(hits, time.Now().UTC(), limit)
 	if len(ids) == 0 {
 		return []db.KnowledgeItem{}, nil
 	}
@@ -75,23 +76,23 @@ func (s *KnowledgeStore) searchPairs(
 	if err != nil {
 		return nil, err
 	}
-	return knowledge.InOrder(ids, items), nil
+	return textmatch.InOrder(ids, items, func(it db.KnowledgeItem) uuid.UUID { return it.ID }), nil
 }
 
 // pairHits reads all hits before it returns: the one connection must be free
 // for the next query.
-func (s *KnowledgeStore) pairHits(ctx context.Context, pairs []string, rootsOnly bool) ([]knowledge.HanHit, error) {
+func (s *KnowledgeStore) pairHits(ctx context.Context, pairs []string, rootsOnly bool) ([]textmatch.Hit, error) {
 	arg, err := json.Marshal(pairs)
 	if err != nil {
 		return nil, errWrap("SearchKnowledge pairs", err)
 	}
 	rows, err := s.db.conn.QueryContext(ctx, hanHitsQ,
-		string(arg), knowledge.HanScanRunes, s.db.workspaceArg(), rootsOnly)
+		string(arg), textmatch.ScanRunes, s.db.workspaceArg(), rootsOnly)
 	if err != nil {
 		return nil, errWrap("SearchKnowledge pairs", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var hits []knowledge.HanHit
+	var hits []textmatch.Hit
 	for rows.Next() {
 		h, err := scanPairHit(rows)
 		if err != nil {
@@ -105,7 +106,7 @@ func (s *KnowledgeStore) pairHits(ctx context.Context, pairs []string, rootsOnly
 	return hits, nil
 }
 
-func scanPairHit(rows *sql.Rows) (h knowledge.HanHit, err error) {
+func scanPairHit(rows *sql.Rows) (h textmatch.Hit, err error) {
 	var id, title, body string
 	var seen, created sql.NullString
 	if err = rows.Scan(&id, &title, &body, &h.BodyRunes, &h.Importance, &h.BaseLambda, &h.RecallCount,

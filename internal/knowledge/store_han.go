@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
 )
 
 // hanHitsQ reads every item in scope: a pair of characters has no index in
@@ -46,12 +48,12 @@ func (s *Store) textSearch(ctx context.Context, query string, limit int, rootsOn
 
 // searchPairs returns the items that hold the pairs, best first.
 func (s *Store) searchPairs(ctx context.Context, pairs []string, limit int, rootsOnly bool) ([]db.KnowledgeItem, error) {
-	rows, err := s.pool.Query(ctx, hanHitsQ, pairs, HanScanRunes, s.workspaceID, rootsOnly)
+	rows, err := s.pool.Query(ctx, hanHitsQ, pairs, textmatch.ScanRunes, s.workspaceID, rootsOnly)
 	if err != nil {
 		return nil, fmt.Errorf("pair search: %w", err)
 	}
-	hits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (HanHit, error) {
-		var h HanHit
+	hits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (textmatch.Hit, error) {
+		var h textmatch.Hit
 		if err := row.Scan(&h.ID, &h.Title, &h.Body, &h.BodyRunes, &h.Importance, &h.BaseLambda, &h.RecallCount,
 			&h.SeenAt, &h.CreatedAt, &h.Items, &h.AvgRunes); err != nil {
 			return h, fmt.Errorf("scan: %w", err)
@@ -61,7 +63,7 @@ func (s *Store) searchPairs(ctx context.Context, pairs []string, limit int, root
 	if err != nil {
 		return nil, fmt.Errorf("reading pair hits: %w", err)
 	}
-	ids := RankHan(hits, time.Now().UTC(), limit)
+	ids := textmatch.Rank(hits, time.Now().UTC(), limit)
 	if len(ids) == 0 {
 		return []db.KnowledgeItem{}, nil
 	}
@@ -76,5 +78,5 @@ func (s *Store) searchPairs(ctx context.Context, pairs []string, limit int, root
 	if err != nil {
 		return nil, fmt.Errorf("reading pair search items: %w", err)
 	}
-	return InOrder(ids, items), nil
+	return textmatch.InOrder(ids, items, func(it db.KnowledgeItem) uuid.UUID { return it.ID }), nil
 }
