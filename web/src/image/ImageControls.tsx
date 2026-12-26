@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Camera, ImagePlus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { CameraDialog } from './CameraDialog'
@@ -12,13 +12,20 @@ interface ImageRowProps {
 
 // [F1224-550] The camera button and, only while open, its dialog. Outside a
 // secure context there is no getUserMedia, and then there is no button.
-function CameraButton({ disabled }: { disabled: boolean }) {
+function CameraButton({ disabled, attach }: { disabled: boolean; attach: ImageAttachmentState['attach'] }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  // [F1224-553] by now the dialog is closed, so the button can take focus
+  const close = useCallback(() => {
+    setOpen(false)
+    buttonRef.current?.focus()
+  }, [])
   if (navigator.mediaDevices?.getUserMedia === undefined) return null
   return (
     <>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen(true)}
         disabled={disabled}
@@ -28,7 +35,7 @@ function CameraButton({ disabled }: { disabled: boolean }) {
       >
         <Camera aria-hidden="true" size={20} />
       </button>
-      {open && <CameraDialog />}
+      {open && <CameraDialog attach={attach} onClose={close} />}
     </>
   )
 }
@@ -68,7 +75,7 @@ export function ImageRow({ images, disabled }: ImageRowProps) {
           images.attach(files)
         }}
       />
-      <CameraButton disabled={disabled} />
+      <CameraButton disabled={disabled} attach={images.attach} />
       {/* [F1224-543] */}
       {images.image !== null && (
         <>

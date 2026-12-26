@@ -57,6 +57,23 @@ async function openCamera() {
   await tick()
 }
 
+const lamp = () => screen.queryByText(en.camera.on)
+const dialog = () => screen.queryByRole('dialog', { name: en.camera.open })
+const video = () => screen.getByLabelText<HTMLVideoElement>(en.camera.preview)
+const captureButton = () => screen.getByRole('button', { name: en.camera.capture })
+const queryThumbnail = () => screen.queryByRole('img', { name: en.image.previewAlt })
+const uploads = () =>
+  vi.mocked(apiFetch).mock.calls.filter(([path, init]) => path === '/api/presence/images' && init?.method === 'POST')
+const pngBlobs = () => browser.calls.filter((c) => c.name === 'toBlob' && c.type === 'image/png')
+
+/** The first picture has arrived. */
+const showPicture = () => fireEvent.loadedData(video())
+
+async function capture() {
+  fireEvent.click(captureButton())
+  await tick()
+}
+
 beforeEach(() => {
   browser = installFakeImageBrowser()
   camera = installFakeCamera()
@@ -120,5 +137,80 @@ describe('ChatView camera', () => {
       width: { ideal: 1920 },
       height: { ideal: 1080 },
     })
+  })
+
+  // [F1224-552]
+  it('captures a photo and attaches it', async () => {
+    let view = await setup()
+    camera.answer = 'hold'
+    await openCamera()
+    expect(screen.getByText(en.camera.starting)).toBeInTheDocument()
+    expect(captureButton()).toBeDisabled()
+    await act(async () => camera.grant())
+    expect(screen.queryByText(en.camera.starting)).toBeNull()
+    expect(lamp()).toBeInTheDocument()
+    expect(video().srcObject).toBe(camera.streams[0])
+    expect(captureButton()).toBeDisabled()
+    // data without a size is not a picture yet
+    camera.width = 0
+    showPicture()
+    expect(captureButton()).toBeDisabled()
+    camera.width = 1280
+    showPicture()
+    expect(captureButton()).toBeEnabled()
+
+    await capture()
+    // the whole frame, as PNG
+    expect(pngBlobs()).toEqual([expect.objectContaining({ width: 1280, height: 720 })])
+    expect(browser.calls[0]).toEqual(expect.objectContaining({ name: 'drawImage', rect: [0, 0, 1280, 720] }))
+    const file = browser.decodes[0].file as File
+    expect([file.name, file.type]).toEqual(['photo.png', 'image/png'])
+    expect(uploads()).toHaveLength(1)
+    expect(queryThumbnail()).toBeInTheDocument()
+    expect(dialog()).toBeNull()
+    expect(camera.tracks[0].readyState).toBe('ended')
+    expect(lamp()).toBeNull()
+    expect(cameraButton()).toHaveFocus()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '這是什麼?' } })
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    await tick()
+    expect(lastSocket().sent.map((raw) => JSON.parse(raw) as unknown)).toEqual([
+      { type: 'user.text', payload: { text: '這是什麼?', image_id: 'img-1' } },
+    ])
+    view.unmount()
+
+    // two presses before the screen is redrawn take one photo
+    camera.answer = 'grant'
+    browser.calls = []
+    vi.mocked(apiFetch).mockClear()
+    view = await setup()
+    await openCamera()
+    showPicture()
+    const button = captureButton()
+    await act(async () => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+    await tick()
+    expect(pngBlobs()).toHaveLength(1)
+    expect(uploads()).toHaveLength(1)
+    view.unmount()
+
+    // no picture out of the canvas: stay, say so, and let the next press work
+    vi.mocked(apiFetch).mockClear()
+    view = await setup()
+    await openCamera()
+    showPicture()
+    browser.blobSizes = [null]
+    await capture()
+    expect(dialog()).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(en.camera.failed)
+    expect(lamp()).toBeInTheDocument()
+    expect(uploads()).toHaveLength(0)
+    browser.blobSizes = [1000]
+    await capture()
+    expect(uploads()).toHaveLength(1)
+    expect(dialog()).toBeNull()
+    view.unmount()
   })
 })
