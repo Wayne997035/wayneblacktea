@@ -155,6 +155,8 @@ func checkOldJobSources(t *testing.T) {
 	sources["scheduler.go"] = bad
 	if problems := oldJobUses(t, sources); len(problems) == 0 {
 		t.Error("control: a second registration of saturdayReflection is not reported")
+	} else {
+		t.Logf("control: reported %v", problems)
 	}
 }
 
@@ -201,6 +203,8 @@ func checkOldJobDocs(t *testing.T) {
 	}
 	if problems := jobTableProblems(bad); len(problems) == 0 {
 		t.Error("control: an old name in the table is not reported")
+	} else {
+		t.Logf("control: reported %v", problems)
 	}
 }
 
