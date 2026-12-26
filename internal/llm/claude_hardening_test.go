@@ -213,12 +213,12 @@ func TestClaudeProvider_Generate_EmptyTextWithoutToolUseIsEmptyContentError(t *t
 	}
 }
 
-// [F1124-63] Capabilities must describe what Generate really sends: no image
-// block is ever produced, so ImageInput must be false.
+// [F1124-63] [F1224-537] Capabilities must describe what Generate really sends.
 func TestClaudeProvider_Capabilities_ImageInputMatchesGeneratePath(t *testing.T) {
 	srv, capt := newGenServer(t, 200, genResponse([]map[string]any{{"type": "text", "text": "x"}}, "end_turn"))
 	c := newTestClaudeClient(srv.URL)
-	if _, err := c.Generate(context.Background(), GenerateRequest{User: "hi"}); err != nil {
+	req := GenerateRequest{User: "hi", Image: &Image{MediaType: "image/jpeg", Data: testJPEG(t)}}
+	if _, err := c.Generate(context.Background(), req); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	sentImage := false
@@ -233,8 +233,5 @@ func TestClaudeProvider_Capabilities_ImageInputMatchesGeneratePath(t *testing.T)
 	}
 	if got := c.Capabilities().ImageInput; got != sentImage {
 		t.Errorf("Capabilities().ImageInput = %v but Generate sends image = %v", got, sentImage)
-	}
-	if c.Capabilities().ImageInput {
-		t.Errorf("ImageInput must be false until slice 11 adds an image path")
 	}
 }

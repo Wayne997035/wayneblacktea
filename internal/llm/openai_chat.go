@@ -247,6 +247,13 @@ func (t openAIChatTarget) exchange(ctx context.Context, req GenerateRequest, ans
 func openAIChatGenerate(ctx context.Context, t openAIChatTarget, req GenerateRequest) (GenerateResult, error) {
 	res := GenerateResult{Provider: t.name, Model: t.model()}
 
+	// [F1224-537] No provider on this path reads pictures; sending the text
+	// alone would answer about a picture the model never saw.
+	if req.Image != nil {
+		res.ErrorClass = reasonInvalidRequest
+		return res, errors.New("llm: openai-compatible Generate does not support images")
+	}
+
 	if len(req.Tools) > 0 {
 		// [F1224-34] Caller errors: not *Retryable, and no request is sent.
 		if !t.toolsSupported {
