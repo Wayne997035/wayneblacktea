@@ -8,6 +8,7 @@ import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 import { ProposalBody } from '../components/knowledge/ProposalBody'
 import { proposalBadgeStyle, proposalBody, proposalTitle, proposalTypeKey } from '../utils/proposalDisplay'
+import { confirmFailureKey } from '../utils/batchFailure'
 import type { PendingProposal } from '../types/api'
 
 type Tab = 'pending' | 'accepted' | 'rejected' | 'all'
@@ -46,7 +47,9 @@ function ProposalStatusBadge({ status }: { status: PendingProposal['status'] }) 
 
 function ProposalCard({ proposal }: { proposal: PendingProposal }) {
   const { t } = useTranslation()
-  const { mutate: resolve, isPending, isError } = useResolveProposal()
+  const { mutate: resolve, isPending, isError, error } = useResolveProposal()
+  // [F1224-699] A known refusal is named; "try again" would not help there.
+  const reasonKey = confirmFailureKey(error)
   const [confirming, setConfirming] = useState(false)
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -65,7 +68,7 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
   }, [confirming])
 
   const title = proposalTitle(proposal)
-  const content = proposalBody(proposal)
+  const content = proposalBody(proposal, t)
 
   function handleAccept() {
     resolve({ id: proposal.id, action: 'accept' })
@@ -118,7 +121,9 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
           role="alert"
           style={{ color: 'var(--color-error)' }}
         >
-          {t('common.errors.saveFailed')}
+          {reasonKey
+            ? t('knowledge.proposals.notProcessed', { reason: t(reasonKey) })
+            : t('common.errors.saveFailed')}
         </p>
       )}
 

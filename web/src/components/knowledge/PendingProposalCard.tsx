@@ -14,6 +14,8 @@ interface PendingProposalCardProps {
   onReject: (id: string) => void
   isPending: boolean
   error: boolean
+  /** [F1224-699] i18n key of a known failure reason */
+  errorKey?: string
   /** Whether this card is in batch-select mode */
   selected: boolean
   onSelectChange: (id: string, checked: boolean) => void
@@ -47,6 +49,7 @@ export function PendingProposalCard({
   onReject,
   isPending,
   error,
+  errorKey,
   selected,
   onSelectChange,
   optimisticStatus = null,
@@ -63,7 +66,7 @@ export function PendingProposalCard({
 
   // [F1224-332] Name, title and text per type; a title-less card is named by its type.
   const title = proposalTitle(proposal) || t(proposalTypeKey(proposal.type, 'single'))
-  const content = proposalBody(proposal)
+  const content = proposalBody(proposal, t)
   // The payload is model-written, so tags may be any JSON.
   const rawTags: unknown = proposal.payload.tags
   const tags = Array.isArray(rawTags) ? rawTags.filter((tag): tag is string => typeof tag === 'string') : []
@@ -213,7 +216,9 @@ export function PendingProposalCard({
             style={{ color: 'var(--color-error)' }}
             role="alert"
           >
-            {t('error.loadFailed')} — {t('common.retry')}
+            {errorKey
+              ? t('knowledge.proposals.notProcessed', { reason: t(errorKey) })
+              : `${t('error.loadFailed')} — ${t('common.retry')}`}
           </p>
         )}
 

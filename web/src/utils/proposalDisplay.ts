@@ -1,4 +1,5 @@
 // [F1224-330] The one place that maps a proposal type to its style, name, title and body.
+import type { TFunction } from 'i18next'
 import type { PendingProposal, ProposalPayload, ProposalType } from '../types/api'
 
 export interface ProposalStyle {
@@ -17,6 +18,7 @@ const BADGE_STYLES = new Map<string, ProposalStyle>([
   ['project', { bg: 'var(--color-status-on-hold-bg)', color: 'var(--color-status-on-hold-text)' }],
   ['task', { bg: 'var(--color-status-archived-bg)', color: 'var(--color-status-archived-text)' }],
   ['concept', { bg: 'var(--color-accent-blue-bg)', color: 'var(--color-accent-blue)' }],
+  ['concept_status', { bg: 'var(--color-accent-blue-bg)', color: 'var(--color-accent-blue)' }],
   ['knowledge', { bg: 'var(--color-status-completed-bg)', color: 'var(--color-status-completed-text)' }],
   ['decision', { bg: 'var(--color-status-on-hold-bg)', color: 'var(--color-status-on-hold-text)' }],
   ['playbook', PLAYBOOK],
@@ -27,6 +29,7 @@ const CHIP_STYLES = new Map<string, ProposalStyle>([
   ['project', { bg: 'var(--color-accent-purple-bg)', color: 'var(--color-accent-purple)' }],
   ['task', { bg: 'var(--color-status-on-hold-bg)', color: 'var(--color-warning)' }],
   ['concept', { bg: 'var(--color-bg-hover)', color: 'var(--color-accent-blue)' }],
+  ['concept_status', { bg: 'var(--color-bg-hover)', color: 'var(--color-accent-blue)' }],
   ['knowledge', { bg: 'var(--color-accent-teal-bg)', color: 'var(--color-accent-teal)' }],
   ['decision', { bg: 'var(--color-status-on-hold-bg)', color: 'var(--color-status-on-hold-text)' }],
   ['playbook', PLAYBOOK],
@@ -34,7 +37,7 @@ const CHIP_STYLES = new Map<string, ProposalStyle>([
 
 /** Display order of the known types. */
 export const PROPOSAL_TYPE_ORDER: ProposalType[] = [
-  'goal', 'project', 'task', 'concept', 'knowledge', 'decision', 'playbook',
+  'goal', 'project', 'task', 'concept', 'concept_status', 'knowledge', 'decision', 'playbook',
 ]
 
 export function isKnownProposalType(type: string): type is ProposalType {
@@ -65,8 +68,23 @@ export function proposalTitle(proposal: PendingProposal): string {
   return field(proposal, proposal.type === 'playbook' ? 'trigger_pattern' : 'title')
 }
 
-export function proposalBody(proposal: PendingProposal): string {
+// [F1224-698] What would change, why, and the review count at the time. The status is
+// checked before it becomes part of a translation key.
+function conceptStatusBody(proposal: PendingProposal, t: TFunction): string {
+  const status = field(proposal, 'new_status')
+  if (status !== 'mastered' && status !== 'not_helpful') return ''
+  const lines = [t(`proposals.conceptStatus.change.${status}`), t(`proposals.conceptStatus.why.${status}`)]
+  const count: unknown = proposal.payload.review_count
+  if (typeof count === 'number' && Number.isInteger(count) && count >= 0) {
+    lines.push(t('proposals.conceptStatus.reviews', { count }))
+  }
+  return lines.join('\n')
+}
+
+export function proposalBody(proposal: PendingProposal, t: TFunction): string {
   switch (proposal.type) {
+    case 'concept_status':
+      return conceptStatusBody(proposal, t)
     case 'playbook':
       return field(proposal, 'action_template')
     case 'task':

@@ -167,3 +167,33 @@ describe('useConfirmBatchProposals invalidations', () => {
     expect(queryClient.getQueryState(['tasks', 'active'])?.isInvalidated).toBe(true)
   })
 })
+
+// [F1224-699] Accepting a status suggestion changes what is due and the learning numbers.
+describe('proposal confirm hooks and reviews', () => {
+  beforeEach(() => apiFetchMock.mockReset())
+
+  const keys = [['reviews'], ['learning', 'stats'], ['dashboard', 'due-reviews']]
+
+  // [F1224-699]
+  it('refreshes reviews and learning on success', async () => {
+    const hooks = [
+      { useHook: useResolveProposal, vars: { id: 'p-1', action: 'accept' } },
+      { useHook: useConfirmBatchProposals, vars: { ids: ['p-1'], action: 'accept' } },
+    ]
+    for (const { useHook, vars } of hooks) {
+      const { Wrapper, queryClient } = makeWrapper()
+      for (const key of keys) queryClient.setQueryData(key, [])
+      apiFetchMock.mockResolvedValueOnce({})
+
+      const { result } = renderHook(() => useHook(), { wrapper: Wrapper })
+      await act(async () => {
+        result.current.mutate(vars as never)
+      })
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+      for (const key of keys) {
+        expect([key, queryClient.getQueryState(key)?.isInvalidated]).toEqual([key, true])
+      }
+    }
+  })
+})

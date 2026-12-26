@@ -142,3 +142,46 @@ describe('ProposalsPage long title', () => {
     expect(screen.getByText(title)).toHaveClass('break-words')
   })
 })
+
+// [F1224-699] The page shows a status suggestion and the reason it could not be applied.
+describe('ProposalsPage concept status', () => {
+  // [F1224-698] [F1224-699]
+  it('shows a status suggestion and why accepting it failed', async () => {
+    const suggestion = {
+      ...proposals[0],
+      id: 's1',
+      type: 'concept_status',
+      payload: { source_entity_id: 'c1', title: 'forgetting curve', new_status: 'mastered', review_count: 12 },
+    }
+    let reply = { status: 409, error: 'concept status already changed' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) =>
+        Promise.resolve(
+          init?.method === 'POST'
+            ? new Response(JSON.stringify({ error: reply.error }), { status: reply.status })
+            : new Response(JSON.stringify([suggestion]), { status: 200 }),
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    await renderPage()
+    const card = cardWith('forgetting curve')
+    expect(card.getByText('Concept status')).toBeInTheDocument()
+    const body =
+      'Suggests marking it "Mastered". Accept and it leaves your reviews.\n' +
+      'The AI thinks you already know this concept.\n' +
+      'Reviewed 12 times when this was suggested.'
+    expect(card.getByText((_, el) => el?.tagName === 'P' && el.textContent === body)).toBeInTheDocument()
+
+    await user.click(card.getByRole('button', { name: 'Accept' }))
+    expect((await card.findByRole('alert')).textContent).toBe(
+      "Not processed: The concept's status was already changed.",
+    )
+
+    reply = { status: 500, error: 'internal error' }
+    await user.click(card.getByRole('button', { name: 'Accept' }))
+    await waitFor(() => expect(card.getByRole('alert').textContent).toBe('Could not save. Try again.'))
+    expect(screen.queryByText(/internal error/)).toBeNull()
+  })
+})
