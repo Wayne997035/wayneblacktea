@@ -57,56 +57,13 @@ func BuildChainFromEnv() *Chain {
 	order := resolveOrder()
 	out := make([]JSONClient, 0, len(order))
 	for _, name := range order {
-		switch name {
-		case "claude":
-			c, err := NewClaudeClient(ClaudeConfig{APIKey: os.Getenv(envClaudeKey)})
-			if err != nil {
-				slog.Warn("llm: claude provider config error, skipping", "err", redactBounded(err.Error(), envErrMax))
-				continue
-			}
-			if c != nil {
-				out = append(out, c)
-			}
-		case "openrouter":
-			c, err := NewOpenRouterClient(OpenRouterConfig{
-				APIKey: os.Getenv(envOpenRouterKey),
-				Model:  os.Getenv(envOpenRouterModel),
-				Models: parseModelsList(os.Getenv(envOpenRouterModels)),
-			})
-			if err != nil {
-				slog.Warn("llm: openrouter provider config error, skipping", "err", redactBounded(err.Error(), envErrMax))
-				continue
-			}
-			if c != nil {
-				out = append(out, c)
-			}
-		case "groq":
-			c, err := NewGroqClient(GroqConfig{
-				APIKey: os.Getenv(envGroqKey),
-				Model:  os.Getenv(envGroqModel),
-			})
-			if err != nil {
-				slog.Warn("llm: groq provider config error, skipping", "err", redactBounded(err.Error(), envErrMax))
-				continue
-			}
-			if c != nil {
-				out = append(out, c)
-			}
-		case "openai-compatible":
-			c, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-				BaseURL: os.Getenv(envOAICompatBaseURL),
-				Model:   os.Getenv(envOAICompatModel),
-				APIKey:  os.Getenv(envOAICompatKey),
-			})
-			if err != nil {
-				slog.Warn("llm: openai-compatible provider config error, skipping", "err", redactBounded(err.Error(), envErrMax))
-				continue
-			}
-			if c != nil {
-				out = append(out, c)
-			}
-		default:
+		c, known := newProviderFromEnv(name)
+		if !known {
 			slog.Warn("llm: unknown provider name in chain config, skipping", "name", name)
+			continue
+		}
+		if c != nil {
+			out = append(out, c)
 		}
 	}
 	return NewChain(out...)
@@ -121,57 +78,70 @@ func BuildChainFromEnv() *Chain {
 // a mistyped name. [F1224-650] The instances are built separately from the
 // Chain's: they share no pointers and no reasoning gate with it.
 func BuildGenerateClientsFromEnv() []GenerateClient {
-	const (
-		nameClaude     = claudeProviderName
-		nameOpenRouter = "openrouter"
-		nameGroq       = "groq"
-	)
 	order := resolveOrder()
 	out := make([]GenerateClient, 0, len(order))
 	for _, name := range order {
 		if !slices.Contains(runtimeProviders, name) {
 			continue
 		}
-		switch name {
-		case nameClaude:
-			c, err := NewClaudeClient(ClaudeConfig{APIKey: os.Getenv(envClaudeKey)})
-			if err != nil {
-				slog.Warn("llm: claude generate client config error, skipping", "err", redactBounded(err.Error(), envErrMax))
-				continue
-			}
-			if c != nil {
-				out = append(out, c)
-			}
-		case nameOpenRouter:
-			c, err := NewOpenRouterClient(OpenRouterConfig{
-				APIKey: os.Getenv(envOpenRouterKey),
-				Model:  os.Getenv(envOpenRouterModel),
-				Models: parseModelsList(os.Getenv(envOpenRouterModels)),
-			})
-			if err != nil {
-				slog.Warn("llm: openrouter generate client config error, skipping", "err", redactBounded(err.Error(), envErrMax))
-				continue
-			}
-			if c != nil {
-				out = append(out, c)
-			}
-		case nameGroq:
-			c, err := NewGroqClient(GroqConfig{
-				APIKey: os.Getenv(envGroqKey),
-				Model:  os.Getenv(envGroqModel),
-			})
-			if err != nil {
-				slog.Warn("llm: groq generate client config error, skipping", "err", redactBounded(err.Error(), envErrMax))
-				continue
-			}
-			if c != nil {
-				out = append(out, c)
-			}
-		default:
-			slog.Warn("llm: provider is not a generate candidate, skipping", "name", name)
+		c, _ := newProviderFromEnv(name)
+		if g, ok := c.(GenerateClient); ok {
+			out = append(out, g)
 		}
 	}
 	return out
+}
+
+// newProviderFromEnv is the one place a provider client is built from the
+// environment; every call builds a new instance. known is false for a name it
+// does not recognise. A missing key or a configuration error gives a true nil
+// interface, never an interface holding a nil pointer. [F1224-652]
+func newProviderFromEnv(name string) (client JSONClient, known bool) {
+	var err error
+	switch name {
+	case claudeProviderName:
+		var c *ClaudeClient
+		if c, err = NewClaudeClient(ClaudeConfig{APIKey: os.Getenv(envClaudeKey)}); c != nil {
+			client = c
+		}
+	case "openrouter":
+		var c *OpenRouterClient
+		c, err = NewOpenRouterClient(OpenRouterConfig{
+			APIKey: os.Getenv(envOpenRouterKey),
+			Model:  os.Getenv(envOpenRouterModel),
+			Models: parseModelsList(os.Getenv(envOpenRouterModels)),
+		})
+		if c != nil {
+			client = c
+		}
+	case "groq":
+		var c *GroqClient
+		c, err = NewGroqClient(GroqConfig{
+			APIKey: os.Getenv(envGroqKey),
+			Model:  os.Getenv(envGroqModel),
+		})
+		if c != nil {
+			client = c
+		}
+	case "openai-compatible":
+		var c *OpenAICompatibleClient
+		c, err = NewOpenAICompatibleClient(OpenAICompatibleConfig{
+			BaseURL: os.Getenv(envOAICompatBaseURL),
+			Model:   os.Getenv(envOAICompatModel),
+			APIKey:  os.Getenv(envOAICompatKey),
+		})
+		if c != nil {
+			client = c
+		}
+	default:
+		return nil, false
+	}
+	if err != nil {
+		slog.Warn("llm: provider config error, skipping",
+			"provider", name, "err", redactBounded(err.Error(), envErrMax))
+		return nil, true
+	}
+	return client, true
 }
 
 // resolveOrder returns the ordered list of provider names to attempt, before

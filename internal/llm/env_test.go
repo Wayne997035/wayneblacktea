@@ -220,7 +220,7 @@ func resetLLMEnv(t *testing.T) {
 // bounded.
 func TestBuildChainFromEnv_F1207_68_RedactsUserinfo(t *testing.T) {
 	const pw = "PWSENTINEL9"
-	const warnMsg = "llm: openai-compatible provider config error, skipping"
+	const warnMsg = `llm: provider config error, skipping" provider=openai-compatible`
 
 	t.Run("control", func(t *testing.T) {
 		_, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{BaseURL: "ftp://u:" + pw + "@public-api.test/", Model: "m"})
@@ -352,8 +352,8 @@ func TestBuildChainFromEnv_F1207_68_NoRawErrInWarn(t *testing.T) {
 		}
 		return true
 	})
-	if found != 4 {
-		t.Errorf("found %d provider-config WARN calls, want 4 (scanner vacuous or code changed)", found)
+	if found != 1 { // [F1224-652] one constructor path, so one warning
+		t.Errorf("found %d provider-config WARN calls, want 1 (scanner vacuous or code changed)", found)
 	}
 }
 
@@ -578,5 +578,19 @@ func TestRuntimeProviders_OnlyClaudeAndGroq(t *testing.T) {
 				t.Errorf("chain = %v, want %v", names, tc.wantChain)
 			}
 		})
+	}
+}
+
+// [F1224-652] Without a key, or with a broken setting, the one constructor path
+// gives a true nil interface; only an unrecognised name is unknown.
+func TestNewProviderFromEnv_NilIsUntyped(t *testing.T) {
+	setGenerateEnv(t, map[string]string{"OPENAI_COMPATIBLE_BASE_URL": "ftp://public-api.test/", "OPENAI_COMPATIBLE_MODEL": "m"})
+	for _, name := range []string{claudeProviderName, provOpenRouter, provGroq, provOpenAICmp} {
+		if c, known := newProviderFromEnv(name); c != nil || !known {
+			t.Errorf("%s: client=%#v known=%v, want nil and true", name, c, known)
+		}
+	}
+	if c, known := newProviderFromEnv("bogus"); c != nil || known {
+		t.Errorf("bogus: client=%#v known=%v, want nil and false", c, known)
 	}
 }
