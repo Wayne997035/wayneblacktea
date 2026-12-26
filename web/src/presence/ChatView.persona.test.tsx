@@ -50,12 +50,13 @@ beforeEach(() => {
 })
 
 describe('ChatView assistant style panel', () => {
-  // [F1224-494]
-  it('sits below the composer', () => {
+  // [F1224-494] [F1224-741] nothing may follow the composer, so the panel is above the conversation
+  it('sits above the conversation', () => {
     render(<ChatView webSocketCtor={ctor} />, { wrapper })
     const send = screen.getByRole('button', { name: en.presence.send })
-    expect(follows(send, toggle())).toBe(true)
-    expect(follows(screen.getByText(en.presence.reloadHint), toggle())).toBe(true)
+    expect(follows(toggle(), send)).toBe(true)
+    expect(follows(toggle(), screen.getByRole('log'))).toBe(true)
+    expect(follows(toggle(), screen.getByText(en.presence.reloadHint))).toBe(true)
     expect(screen.getByRole('log')).not.toContainElement(toggle())
     expect(toggle()).toHaveAttribute('aria-expanded', 'false')
   })

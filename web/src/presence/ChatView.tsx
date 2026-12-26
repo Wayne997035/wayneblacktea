@@ -590,6 +590,11 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           {t('presence.resumeFailed')}
         </p>
       )}
+      {/* [F1224-741] above the conversation: the composer has to be the last element */}
+      <PersonaPanel />
+      <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+        {t('presence.reloadHint')}
+      </p>
 
       <div
         ref={logRef}
@@ -730,10 +735,6 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         )}
       </div>
       <VoiceBar voice={voice} />
-      <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-        {t('presence.reloadHint')}
-      </p>
-      <PersonaPanel />
     </div>
   )
 }
