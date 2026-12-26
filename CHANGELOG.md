@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /api/projects` and `PATCH /api/projects/:id` answer 400 `goal not found` when `goal_id` names no goal. The MCP project tools refuse the same way.
 - `GET /api/proposals` without `type` returns every type; it used to return concepts only.
 - `list_tasks` full rows no longer carry `checklist`; read it with `get_task`, which now returns it as a JSON array instead of a base64 string.
+- Three MCP arguments now have an upper bound and are lowered to it without an error: `list_reflections` `limit` 100, `analyze_recent_patterns` `days` 365, `system_health` `stuck_threshold_hours` 168.
 
 ### Added — wbt-2.0 close-out
 
