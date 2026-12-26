@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import i18next from 'i18next'
 import { RunCard } from './RunCard'
@@ -230,6 +231,102 @@ describe('RunCard', () => {
         expect(card().textContent, status).not.toContain(reason)
         expect(has(c.none), status).toBe(false)
       }
+    }
+  })
+
+  // [F1224-577]
+  it('opens what happened with the keyboard', async () => {
+    const fetched = vi.fn()
+    vi.stubGlobal('fetch', fetched)
+    for (const [lng, label] of [['zh-TW', '看經過'], ['en', 'See what happened']]) {
+      await i18next.changeLanguage(lng)
+      const user = userEvent.setup()
+      show({ actions: [] })
+      const button = screen.getByRole('button')
+      const time = card().querySelector('time')!.textContent!
+      expect(button.textContent).toBe(label)
+      expect(button).toHaveAccessibleName(expect.stringContaining(label))
+      expect(button).toHaveAccessibleName(expect.stringContaining(time))
+
+      const panel = document.getElementById(button.getAttribute('aria-controls')!)!
+      expect(panel).not.toBeNull()
+      expect(panel).not.toBeVisible()
+      expect(button).toHaveAttribute('aria-expanded', 'false')
+
+      await user.tab()
+      expect(button).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(button).toHaveAttribute('aria-expanded', 'true')
+      expect(panel).toBeVisible()
+      await user.keyboard(' ')
+      expect(button).toHaveAttribute('aria-expanded', 'false')
+      expect(panel).toBeInTheDocument()
+      expect(panel).not.toBeVisible()
+    }
+    expect(fetched).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  // [F1224-577]
+  it('words every step', async () => {
+    const cases = [
+      {
+        lng: 'zh-TW',
+        example: [
+          '開始', '整理背景資料 · 不到 0.1 秒', '第 1 步：問模型 · claude-haiku-5-5 · 1.2 秒',
+          '使用工具 · 建立任務 · 需要你同意才會執行 · 不到 0.1 秒', '結束',
+        ],
+        others: [
+          '第 2 步：問模型 · m · 失敗（model_error） · 不到 0.1 秒',
+          '第 3 步：問模型 · m · 失敗（max_cost_exceeded） · 0.1 秒',
+          '整理背景資料 · 失敗',
+          '使用工具 · 查目前進度 · 已執行',
+          '使用工具 · 建立任務 · 被擋下（policy_denied）',
+          '使用工具 · send_email · 失敗（timeout）',
+          'verify',
+        ],
+        empty: '這一次沒有留下經過。',
+      },
+      {
+        lng: 'en',
+        example: [
+          'Started', 'Gathered background information · under 0.1 s', 'Step 1: asked the model · claude-haiku-5-5 · 1.2 s',
+          'Used a tool · Create a task · needs your approval first · under 0.1 s', 'Finished',
+        ],
+        others: [
+          'Step 2: asked the model · m · failed (model_error) · under 0.1 s',
+          'Step 3: asked the model · m · failed (max_cost_exceeded) · 0.1 s',
+          'Gathered background information · failed',
+          'Used a tool · Check progress · done',
+          'Used a tool · Create a task · blocked (policy_denied)',
+          'Used a tool · send_email · failed (timeout)',
+          'verify',
+        ],
+        empty: 'No details were recorded this time.',
+      },
+    ]
+    const others = [
+      { type: 'model_call', duration_ms: 99, turn: 2, status: 'error', model: 'm', error_code: 'model_error', finish_reason: 'model_error' },
+      { type: 'model_call', duration_ms: 100, turn: 3, status: 'error', model: 'm', finish_reason: 'max_cost_exceeded' },
+      { type: 'context_compile', duration_ms: 0, status: 'error' },
+      { type: 'capability', duration_ms: 0, status: 'executed', capability: 'get_progress' },
+      { type: 'capability', duration_ms: 0, status: 'denied', capability: 'create_task', error_code: 'policy_denied' },
+      { type: 'capability', duration_ms: 0, status: 'failed', capability: 'send_email', error_code: 'timeout' },
+      { type: 'verify', duration_ms: 0 },
+    ]
+    const lines = async () => {
+      await userEvent.setup().click(screen.getByRole('button'))
+      return screen.queryAllByRole('listitem').map((li) => li.textContent)
+    }
+    for (const c of cases) {
+      await i18next.changeLanguage(c.lng)
+      show({ actions: [] })
+      expect(await lines()).toEqual(c.example)
+      show({ actions: [], steps: others })
+      expect(await lines()).toEqual(c.others)
+      show({ actions: [], steps: [] })
+      expect(await lines()).toEqual([])
+      expect(screen.getByText(c.empty)).toBeVisible()
     }
   })
 })

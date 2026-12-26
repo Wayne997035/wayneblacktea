@@ -1,9 +1,9 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { uiLocale } from '../../utils/locale'
 import type { RunSummary } from '../../types/api'
-import { actionStateText, costText, failureText, worded } from './runText'
+import { actionStateText, costText, failureText, stepText, worded } from './runText'
 
 interface RunCardProps {
   run: RunSummary
@@ -30,6 +30,9 @@ function startedText(startedAt: string): string {
 export function RunCard({ run }: RunCardProps) {
   const { t } = useTranslation()
   const headingId = useId()
+  const toggleId = useId()
+  const panelId = useId()
+  const [open, setOpen] = useState(false)
 
   const summary = [
     run.models.join(', ') || t('runs.noModel'),
@@ -88,6 +91,33 @@ export function RunCard({ run }: RunCardProps) {
       <p className="text-caption min-w-0 break-words" style={{ color: 'var(--color-text-muted)' }}>
         {summary}
       </p>
+      {/* [F1224-577] The trace came with the run: opening it sends nothing. The
+          name carries the heading so that every card's button differs. */}
+      <button
+        type="button"
+        id={toggleId}
+        aria-labelledby={`${toggleId} ${headingId}`}
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((v) => !v)}
+        className="self-start rounded-md px-3 min-h-11 min-w-0 break-words text-body-sm"
+        style={{ border: '1px solid var(--color-border)' }}
+      >
+        {t('runs.timeline.toggle')}
+      </button>
+      <div id={panelId} hidden={!open} className="min-w-0 text-body-sm">
+        {run.steps.length > 0 ? (
+          <ol>
+            {run.steps.map((step, i) => (
+              <li key={i} className="min-w-0 break-words">
+                {stepText(step)}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="min-w-0 break-words">{t('runs.timeline.empty')}</p>
+        )}
+      </div>
     </article>
   )
 }

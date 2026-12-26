@@ -1,5 +1,5 @@
 import i18n from 'i18next'
-import type { RunAction } from '../../types/api'
+import type { RunAction, RunStep } from '../../types/api'
 
 // Pure wording helpers for RunCard. Every string that comes from the server is
 // returned as plain text; a component renders it in a React text node only.
@@ -35,6 +35,32 @@ export function actionStateText(action: Pick<RunAction, 'status' | 'error_code' 
   if (status === 'denied') return withCode(i18n.t('runs.state.denied'), code)
   if (status === 'failed') return withCode(i18n.t('runs.state.failed'), code)
   return i18n.t('runs.state.unknown')
+}
+
+// [F1224-577]
+function durationText(ms: number): string {
+  if (ms < 100) return i18n.t('runs.durationShort')
+  return i18n.t('runs.duration', { seconds: (ms / 1000).toFixed(1) })
+}
+
+// [F1224-577] A trace keeps what happened at the time: a proposed write stays
+// "needs your approval" even after it was approved.
+function outcomeText({ type, status, error_code: code, finish_reason: reason }: RunStep): string {
+  if (type === 'model_call' || type === 'context_compile') {
+    return status === 'ok' ? '' : withCode(i18n.t('runs.state.failed'), code || reason)
+  }
+  if (type !== 'capability') return ''
+  if (status === 'pending') return i18n.t('runs.state.proposed')
+  return actionStateText({ status: status ?? '', error_code: code })
+}
+
+/** [F1224-577] One line of the trace: name, subject, outcome, duration. */
+export function stepText(step: RunStep): string {
+  const key = `runs.timeline.${step.type}`
+  const name = i18n.exists(key) ? i18n.t(key, { turn: step.turn }) : step.type
+  const subject = step.model || (step.capability && worded('runs.capability', step.capability))
+  const duration = step.duration_ms > 0 ? durationText(step.duration_ms) : ''
+  return [name, subject, outcomeText(step), duration].filter(Boolean).join(' · ')
 }
 
 // [F1224-572] Costs are in millionths of a US dollar.
