@@ -385,7 +385,15 @@ func (s *Service) execute(r *activeRun) {
 	s.finish(r, res)
 }
 
-func (s *Service) callMission(r *activeRun) Result {
+// callMission runs the mission. A panic is a failed run; only its type is
+// logged, since its value may hold what the model wrote. [F1224-597]
+func (s *Service) callMission(r *activeRun) (res Result) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("operator: mission panicked", "key", r.manifest.Key, "panic_type", fmt.Sprintf("%T", p))
+			res = Result{Outcome: OutcomeFailed, ErrorCode: CodeInternal}
+		}
+	}()
 	return s.o.Missions[r.manifest.Key](r.ctx, RunContext{
 		RunID: r.token, OperatorID: r.id, Key: r.manifest.Key,
 		Trigger: r.trigger, DryRun: r.trigger == TriggerDryRun, Cursor: r.cursor,

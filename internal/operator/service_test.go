@@ -986,3 +986,170 @@ func TestOperatorBudget_SpendFailureStopsRun(t *testing.T) {
 		return operator.Result{Outcome: operator.OutcomeFailed, ErrorCode: operator.CodeState}
 	})
 }
+
+// [F1224-596] What a run cost and reported is what the user sees: the sum of
+// AddSpend, and a run id only when a runtime_runs row exists.
+func TestOperatorRun_RecordsResult(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	ws := uuid.New()
+	spy := newSpy(storeOf(&ws))
+	clk := &opClock{now: opStart}
+	script := newScript(t, spy)
+	s := opService(t, operator.Options{Store: spy, Missions: opOnly(script.mission), Now: clk.Now})
+	key := operator.KeyActivityReview
+	var rc operator.RunContext
+	spending := func(res operator.Result, costs ...int64) operator.Mission {
+		return func(_ context.Context, got operator.RunContext) operator.Result {
+			rc = got
+			for _, c := range costs {
+				if err := got.AddSpend(c); err != nil {
+					t.Errorf("AddSpend: %v", err)
+				}
+			}
+			clk.Add(time.Second)
+			return res
+		}
+	}
+	res := operator.Result{Outcome: operator.OutcomeSucceeded, Proposals: 2, Recorded: true}
+	script.run(s.Run, key, spending(res, 16_000, 16_000))
+	v := opView(t, s, key)
+	want := &operator.LastRun{
+		StartedAt: opStart.UTC(), FinishedAt: opStart.Add(time.Second).UTC(),
+		Outcome: operator.OutcomeSucceeded, Proposals: 2, CostMicroUSD: 32_000, RunID: &rc.RunID,
+	}
+	if !reflect.DeepEqual(v.LastRun, want) || v.TodaySpentMicroUSD != 32_000 {
+		t.Errorf("last run = %+v, today %d; want %+v", v.LastRun, v.TodaySpentMicroUSD, want)
+	}
+	if rc.RunID == uuid.Nil || rc.OperatorID != operator.RowID(ws, key) || rc.Key != key ||
+		rc.Trigger != operator.TriggerManual || rc.DryRun {
+		t.Errorf("run context = %+v", rc)
+	}
+
+	res.Recorded = false
+	script.run(s.Run, key, spending(res))
+	if got := opView(t, s, key).LastRun; got.RunID != nil || got.CostMicroUSD != 0 {
+		t.Errorf("unrecorded run = %+v", got)
+	}
+
+	lastRun := opView(t, s, key).LastRun
+	items := []operator.PreviewItem{{Type: "knowledge", Title: "a title", Content: "a body"}}
+	script.run(s.DryRun, key, spending(operator.Result{Outcome: operator.OutcomeSucceeded, Preview: items}, 200))
+	v = opView(t, s, key)
+	if v.DryRun == nil || v.DryRun.CostMicroUSD != 200 || v.DryRun.Outcome != operator.OutcomeSucceeded ||
+		!reflect.DeepEqual(v.DryRun.Items, items) || !rc.DryRun || rc.Trigger != operator.TriggerDryRun {
+		t.Errorf("dry run = %+v", v.DryRun)
+	}
+	if !reflect.DeepEqual(v.LastRun, lastRun) {
+		t.Errorf("a dry run changed the last run: %+v", v.LastRun)
+	}
+
+	failed := operator.Result{Outcome: operator.OutcomeFailed, ErrorCode: operator.CodeModel}
+	script.run(s.DryRun, key, spending(failed))
+	v = opView(t, s, key)
+	if v.DryRun.Outcome != operator.OutcomeFailed || v.DryRun.ErrorCode != operator.CodeModel ||
+		v.DryRun.Items == nil || len(v.DryRun.Items) != 0 || v.FailureStreak != 0 {
+		t.Errorf("failed dry run = %+v", v.DryRun)
+	}
+}
+
+// [F1224-597] Shutting down records the run as interrupted before returning,
+// and nothing starts afterwards. A mission that ignores it does not hold the
+// process up.
+func TestOperatorService_ShutdownInterrupts(t *testing.T) {
+	key := operator.KeyActivityReview
+	t.Run("waits for the run", func(t *testing.T) {
+		storeOf, _ := opSQLiteBackend(t)(t)
+		store := storeOf(nil)
+		clk := &opClock{now: opStart}
+		var runs atomic.Int32
+		started, cancelled, release := make(chan struct{}, 10), make(chan struct{}, 10), make(chan struct{})
+		s := opService(t, operator.Options{
+			Store: store, Now: clk.Now,
+			Missions: opOnly(func(ctx context.Context, _ operator.RunContext) operator.Result {
+				runs.Add(1)
+				started <- struct{}{}
+				<-ctx.Done()
+				cancelled <- struct{}{}
+				<-release
+				outcome, code, _ := operator.StopReason(ctx, nil)
+				return operator.Result{Outcome: outcome, ErrorCode: code}
+			}),
+		})
+		opDo(t, s.Run, key)
+		opReceive(t, started, "the mission")
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			s.Shutdown()
+		}()
+		opReceive(t, cancelled, "the run to be cancelled")
+		// Bounds how long we watch for a return that must not happen.
+		select {
+		case <-returned:
+			t.Error("Shutdown returned with a run still going")
+		case <-time.After(200 * time.Millisecond):
+		}
+		close(release)
+		opReceive(t, returned, "Shutdown")
+		st := opRecord(t, store, key)
+		if st.LastOutcome != operator.OutcomeInterrupted || st.LastErrorCode != operator.CodeInterrupted ||
+			st.FailureStreak != 0 || st.RunToken != nil {
+			t.Errorf("state after Shutdown = %+v", st)
+		}
+
+		if _, err := s.Run(context.Background(), key); err == nil {
+			t.Error("Run after Shutdown = nil")
+		}
+		clk.Set(opSlot)
+		s.Tick(context.Background())
+		s.Shutdown()
+		if st := opRecord(t, store, key); st.RunToken != nil || runs.Load() != 1 {
+			t.Errorf("a run started after Shutdown: %d runs, %+v", runs.Load(), st)
+		}
+	})
+	t.Run("gives up", func(t *testing.T) {
+		storeOf, _ := opSQLiteBackend(t)(t)
+		h := newHeld()
+		s := operator.NewService(operator.Options{
+			Store: storeOf(nil), Missions: opOnly(h.mission), Now: (&opClock{now: opStart}).Now,
+			ShutdownWait: 20 * time.Millisecond,
+		})
+		opDo(t, s.Run, key)
+		run := opReceive(t, h.started, "the mission")
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			s.Shutdown()
+		}()
+		opReceive(t, returned, "Shutdown of a mission that ignores it")
+		if run.ctx.Err() == nil {
+			t.Error("the run was not cancelled")
+		}
+		h.release()
+	})
+}
+
+// [F1224-597] A mission that panics is a failed run, not a dead process.
+func TestOperatorMission_PanicIsFailure(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	clk := &opClock{now: opStart}
+	script := newScript(t, spy)
+	s := opService(t, operator.Options{Store: spy, Missions: opOnly(script.mission), Now: clk.Now})
+	key := operator.KeyActivityReview
+	script.run(s.Run, key, func(_ context.Context, rc operator.RunContext) operator.Result {
+		if err := rc.AddSpend(7); err != nil {
+			t.Errorf("AddSpend: %v", err)
+		}
+		panic("boom")
+	})
+	v := opView(t, s, key)
+	if v.Status != "active" || v.FailureStreak != 1 || v.LastRun.Outcome != operator.OutcomeFailed ||
+		v.LastRun.ErrorCode != operator.CodeInternal || v.LastRun.CostMicroUSD != 7 {
+		t.Errorf("after a panic = %+v %+v", v, v.LastRun)
+	}
+	script.run(s.Run, key, func(context.Context, operator.RunContext) operator.Result { return opSucceeded() })
+	if v := opView(t, s, key); v.LastRun.Outcome != operator.OutcomeSucceeded {
+		t.Errorf("the run after a panic = %+v", v.LastRun)
+	}
+}
