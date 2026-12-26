@@ -229,6 +229,7 @@ func (s *LearningStore) CountDueReviews(ctx context.Context) (int, error) {
 		FROM concepts c
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= ?1
+		  AND c.status = 'active'
 		  AND (?2 IS NULL OR c.workspace_id = ?2)`
 	var count int
 	if err := s.db.conn.QueryRowContext(ctx, q, sqliteNowMillis(), s.db.workspaceArg()).Scan(&count); err != nil {

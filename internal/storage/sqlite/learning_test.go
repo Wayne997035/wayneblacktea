@@ -43,6 +43,40 @@ func TestLearningStore_CreateConceptAndDueReviewRoundTrip(t *testing.T) {
 	}
 }
 
+// TestLearningStore_CountDueReviews_ActiveOnly pins that a concept taken out of
+// the reviews is not counted as due: the number is the length of the list.
+// [F1224-707]
+func TestLearningStore_CountDueReviews_ActiveOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, err := sqlite.OpenTemplated(t, ctx, ":memory:", "")
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	s := sqlite.NewLearningStore(d)
+	for _, status := range []string{"active", "mastered", "not_helpful"} {
+		concept, err := s.CreateConcept(ctx, status, "content", nil)
+		if err != nil {
+			t.Fatalf("CreateConcept: %v", err)
+		}
+		if err := d.ExecContext(ctx, `UPDATE concepts SET status = ?1 WHERE id = ?2`, status, concept.ID.String()); err != nil {
+			t.Fatalf("set status %s: %v", status, err)
+		}
+	}
+	reviews, err := s.DueReviews(ctx, 10)
+	if err != nil {
+		t.Fatalf("DueReviews: %v", err)
+	}
+	count, err := s.CountDueReviews(ctx)
+	if err != nil {
+		t.Fatalf("CountDueReviews: %v", err)
+	}
+	if len(reviews) != 1 || count != 1 {
+		t.Errorf("due reviews = %d, count = %d, want 1 and 1: only the active concept is due", len(reviews), count)
+	}
+}
+
 func TestLearningStore_NilTagsBecomeEmptySlice(t *testing.T) {
 	t.Parallel() // [F0925-10]
 	s := openLearningStore(t, ":memory:", "")

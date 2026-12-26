@@ -119,7 +119,8 @@ func runDoctorWiresAllFourCollectorsSeedTaskHealth(t *testing.T, ctx context.Con
 
 // runDoctorWiresAllFourCollectorsSeedProposalAndReview seeds one pending
 // proposal (collectProposalCount) and one concept due for review
-// (collectDueReviewCount, due_date in the past).
+// (collectDueReviewCount, due_date in the past), next to a mastered one that is
+// not.
 func runDoctorWiresAllFourCollectorsSeedProposalAndReview(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ws uuid.UUID) {
 	t.Helper()
 	_, err := pool.Exec(ctx,
@@ -138,6 +139,14 @@ func runDoctorWiresAllFourCollectorsSeedProposalAndReview(t *testing.T, ctx cont
 		`INSERT INTO review_schedule (concept_id, due_date, workspace_id) VALUES ($1, NOW() - INTERVAL '1 hour', $2)`, conceptID, ws)
 	if err != nil {
 		t.Fatalf("seed review_schedule: %v", err)
+	}
+
+	// Due by its date but already mastered: it must not be counted. [F1224-707]
+	_, err = pool.Exec(ctx,
+		`WITH done AS (INSERT INTO concepts (title, content, workspace_id, status) VALUES ('m', 'body', $1, 'mastered') RETURNING id)
+		INSERT INTO review_schedule (concept_id, due_date, workspace_id) SELECT id, NOW() - INTERVAL '1 hour', $1 FROM done`, ws)
+	if err != nil {
+		t.Fatalf("seed mastered concept: %v", err)
 	}
 }
 
