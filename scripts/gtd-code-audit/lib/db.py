@@ -33,9 +33,9 @@ UUID_RE = re.compile(
 
 # [F1224-205] Applied in this order. Each one covers one way of writing a password.
 _DSN_CRED = (
-    # URI userinfo: greedy to the last "@" (an unencoded "@" in the password),
-    # and the user may be empty.
-    (re.compile(r"""(?<=://)([^:/@\s'"]*):[^\s'"]*@"""), r"\1:***@"),
+    # URI userinfo: greedy to the last "@" before whitespace, so an unencoded
+    # "@" or quote in the password does not end the span. The user may be empty.
+    (re.compile(r"""(?<=://)([^:/@\s'"]*):\S*@"""), r"\1:***@"),
     # URI query parameter: ?password= / &sslpassword=
     (re.compile(r"""(?i)([?&](?:ssl)?password=)[^&\s'"]+"""), r"\1***"),
     # libpq keyword/value: password=x or password = 'a b'
@@ -43,16 +43,33 @@ _DSN_CRED = (
 )
 
 
+# The password as written in a URI DSN: userinfo, or a query parameter.
+_DSN_PASSWORD = re.compile(r"(?is)://[^:/@]*:(.*)@|[?&](?:ssl)?password=([^&]*)")
+# Anything shorter would also match ordinary words in the message.
+_MIN_SECRET_LEN = 6
+
+
 def _redact_dsn(text: str, dsn: str) -> str:
     """[F1224-206] Replace the DSN we hold as a whole, before any pattern runs.
 
     `repr(dsn)[1:-1]` is the spelling an argv list prints (backslashes doubled).
     An empty DSN is skipped: replacing "" would insert between every character.
+
+    The password is then replaced on its own: for a bad percent-encoding psql
+    prints only `invalid percent-encoded token: "<password>"`, which neither the
+    whole-DSN match nor any pattern can recognise. Its pieces are replaced too:
+    after an unencoded "@", "/" or ":" libpq reads the rest as a host, port or
+    database name and prints that piece.
     """
     if not dsn:
         return text
     for spelling in (dsn, repr(dsn)[1:-1]):
         text = text.replace(spelling, "<DATABASE_URL redacted>")
+    for userinfo, query in _DSN_PASSWORD.findall(dsn):
+        password = userinfo or query
+        for secret in (password, *re.split(r"[@/:]", password)):
+            if len(secret) >= _MIN_SECRET_LEN:
+                text = text.replace(secret, "***")
     return text
 
 
