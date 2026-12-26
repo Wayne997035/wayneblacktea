@@ -76,14 +76,20 @@ func serveOperators(svc handler.OperatorService, method, path string) *httptest.
 	return rec
 }
 
-// [F1224-605] Each control answers its own status with the operator it was
-// asked for, each error its own code, and no error text leaves the server.
-func TestOperatorHandler_StatusAndErrors(t *testing.T) {
-	controls := map[string]int{
-		"pause": http.StatusOK, "resume": http.StatusOK, "disable": http.StatusOK,
-		"run": http.StatusAccepted, "dry-run": http.StatusAccepted,
+// checkDeadlines holds every call of f to at most 5 seconds.
+func checkDeadlines(t *testing.T, f *fakeOperators) {
+	t.Helper()
+	for i, left := range f.within {
+		if left <= 0 || left > 5*time.Second {
+			t.Errorf("%s: time left = %v, want (0, 5s]", f.calls[i], left)
+		}
 	}
-	failures := []struct {
+}
+
+// checkControlErrors holds each error of one control to its status and code.
+func checkControlErrors(t *testing.T, path string) {
+	t.Helper()
+	for _, tc := range []struct {
 		err    error
 		status int
 		code   string
@@ -94,17 +100,24 @@ func TestOperatorHandler_StatusAndErrors(t *testing.T) {
 		{operator.ErrAlreadyRunning, http.StatusConflict, "already_running"},
 		{operator.ErrDailyBudget, http.StatusConflict, "daily_budget_exceeded"},
 		{errors.New("secret-dsn"), http.StatusInternalServerError, "operators_unavailable"},
-	}
-	within := func(f *fakeOperators) {
-		t.Helper()
-		for i, left := range f.within {
-			if left <= 0 || left > 5*time.Second {
-				t.Errorf("%s: time left = %v, want (0, 5s]", f.calls[i], left)
-			}
+	} {
+		f := &fakeOperators{err: fmt.Errorf("wrapped: %w", tc.err)}
+		rec := serveOperators(f, http.MethodPost, path)
+		want := `{"error":"` + tc.code + `"}` + "\n"
+		if rec.Code != tc.status || rec.Body.String() != want {
+			t.Errorf("%v = %d %q, want %d %q", tc.err, rec.Code, rec.Body, tc.status, want)
 		}
+		checkDeadlines(t, f)
 	}
+}
 
-	for action, status := range controls {
+// [F1224-605] Each control answers its own status with the operator it was
+// asked for, each error its own code, and no error text leaves the server.
+func TestOperatorHandler_StatusAndErrors(t *testing.T) {
+	for action, status := range map[string]int{
+		"pause": http.StatusOK, "resume": http.StatusOK, "disable": http.StatusOK,
+		"run": http.StatusAccepted, "dry-run": http.StatusAccepted,
+	} {
 		t.Run(action, func(t *testing.T) {
 			f := &fakeOperators{}
 			path := "/api/operators/some_key/" + action
@@ -115,17 +128,8 @@ func TestOperatorHandler_StatusAndErrors(t *testing.T) {
 			if want := action + " some_key"; len(f.calls) != 1 || f.calls[0] != want {
 				t.Errorf("calls = %v, want %q", f.calls, want)
 			}
-			within(f)
-
-			for _, tc := range failures {
-				f := &fakeOperators{err: fmt.Errorf("wrapped: %w", tc.err)}
-				rec := serveOperators(f, http.MethodPost, path)
-				want := `{"error":"` + tc.code + `"}` + "\n"
-				if rec.Code != tc.status || rec.Body.String() != want {
-					t.Errorf("%v = %d %q, want %d %q", tc.err, rec.Code, rec.Body, tc.status, want)
-				}
-				within(f)
-			}
+			checkDeadlines(t, f)
+			checkControlErrors(t, path)
 		})
 	}
 
@@ -135,7 +139,7 @@ func TestOperatorHandler_StatusAndErrors(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"daily_limit_micro_usd":7`) {
 			t.Errorf("= %d %s", rec.Code, rec.Body)
 		}
-		within(f)
+		checkDeadlines(t, f)
 		f = &fakeOperators{err: errors.New("secret-dsn")}
 		rec = serveOperators(f, http.MethodGet, "/api/operators")
 		want := `{"error":"operators_unavailable"}` + "\n"
