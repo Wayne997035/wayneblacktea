@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -80,9 +81,7 @@ func Split(query string) (pairs []string, rest string) {
 	if len(pairs) == 0 {
 		pairs = singles
 	}
-	if n := len(pairs); n > maxTerms {
-		pairs = slices.Concat(pairs[:maxTerms/2], pairs[n-maxTerms/2:])
-	}
+	pairs = bothEnds(pairs)
 	// One letter or digit is no search term: SQLite would match every word that
 	// starts with it.
 	words := slices.DeleteFunc(strings.Fields(other.String()), func(w string) bool {
@@ -97,7 +96,50 @@ func Split(query string) (pairs []string, rest string) {
 	return pairs, strings.Join(words, " ")
 }
 
-// Hit is one item that holds at least one pair.
+// bothEnds keeps at most maxTerms terms, half from each end.
+func bothEnds(terms []string) []string {
+	if n := len(terms); n > maxTerms {
+		return slices.Concat(terms[:maxTerms/2], terms[n-maxTerms/2:])
+	}
+	return terms
+}
+
+// stopWords carry no topic: the English stop words of Postgres of three letters
+// or more, and words that make up a question without saying what it is about.
+// [F1224-731]
+var stopWords = strings.Fields(`
+	myself our ours ourselves you your yours yourself yourselves him his himself she her hers herself its itself
+	they them their theirs themselves what which who whom this that these those are was were been being have has
+	had having does did doing the and but because until while for with about against between into through during
+	before after above below from down out off over under again further then once here there when where why how all
+	any both each few more most other some such nor not only own same than too very can will just don should now
+
+	could would may might must shall let get got make made use used using want need know think tell show give see
+	look help try work works working mean means like thing things way one every much many also please`)
+
+// Words are the words of text that are not Chinese, in lower case, each once:
+// three letters or digits or more, without the stop words. [F1224-731]
+func Words(text string) []string {
+	_, rest := Split(text)
+	var words []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(rest), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if utf8.RuneCountInString(w) >= 3 && !slices.Contains(stopWords, w) && !slices.Contains(words, w) {
+			words = append(words, w)
+		}
+	}
+	return bothEnds(words)
+}
+
+// Terms are what a sentence is searched by where there is no full-text search:
+// its pairs of Chinese characters and its Words. [F1224-731]
+func Terms(text string) []string {
+	pairs, _ := Split(text)
+	return slices.Concat(pairs, Words(text))
+}
+
+// Hit is one item that holds at least one term.
 type Hit struct {
 	ID          uuid.UUID
 	Title, Body []int // which pairs, by index

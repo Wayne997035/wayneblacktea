@@ -1,6 +1,7 @@
 package textmatch
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +49,37 @@ func TestSplit(t *testing.T) { // [F1224-710]
 	}
 	if first, last := pairs[0], pairs[len(pairs)-1]; first != string(text[:2]) || last != string(text[len(text)-2:]) {
 		t.Errorf("first %q, last %q, want the pairs of both ends", first, last)
+	}
+}
+
+func TestTerms(t *testing.T) { // [F1224-731]
+	for name, tc := range map[string]struct {
+		text string
+		want []string
+	}{
+		"english sentence":    {"How did we fix the Login page?", []string{"fix", "login", "page"}},
+		"chinese and english": {"Railway 的部署怎麼做", []string{"部署", "railway"}},
+		"joined words":        {"run search_knowledge in w4-capability", []string{"run", "search", "knowledge", "capability"}},
+		"each once":           {"Page page PAGE", []string{"page"}},
+		"two letters":         {"go db", nil},
+		"only stop words":     {"What about that?", nil},
+		"no topic":            {"How does this work?", nil},
+		"asking again":        {"Can you please try that again?", nil},
+		"nothing":             {"", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := Terms(tc.text); !slices.Equal(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	var long strings.Builder
+	for i := range 500 {
+		fmt.Fprintf(&long, "word%d ", i)
+	}
+	got := Terms(long.String())
+	if len(got) != maxTerms || got[0] != "word0" || got[len(got)-1] != "word499" {
+		t.Errorf("%d terms %.3q, want %d from both ends", len(got), got, maxTerms)
 	}
 }
 
