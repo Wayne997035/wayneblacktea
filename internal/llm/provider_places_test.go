@@ -71,19 +71,15 @@ func providerPlaceProblems(t *testing.T, files map[string]string) []string {
 // productionSources reads every non-test .go file under internal and cmd.
 func productionSources(t *testing.T) map[string]string {
 	t.Helper()
-	root := filepath.Join("..", "..")
+	root := os.DirFS(filepath.Join("..", ".."))
 	files := map[string]string{}
 	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+		err := fs.WalkDir(root, dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
 			}
-			src, err := os.ReadFile(filepath.Clean(path))
-			if err != nil {
-				return err
-			}
-			rel, err := filepath.Rel(root, path)
-			files[filepath.ToSlash(rel)] = string(src)
+			src, err := fs.ReadFile(root, path)
+			files[path] = string(src)
 			return err
 		})
 		if err != nil {
