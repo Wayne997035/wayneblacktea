@@ -151,6 +151,45 @@ func walkRuns(t *testing.T, e *echo.Echo, filter string, page wbtruntime.RunPage
 	return nil
 }
 
+// sortIDs orders ids by their bytes, the order of their text form.
+func sortIDs(ids []uuid.UUID) []uuid.UUID {
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return ids
+}
+
+// seedPagedRuns writes 45 runs of mine, about half with no workspace and every
+// other one failed, plus one of another workspace. It returns the ids of mine
+// newest first; the 19th to 21st share a time and are written by ascending id.
+func seedPagedRuns(t *testing.T, stores storage.ServerStores, mine *uuid.UUID, base time.Time) []uuid.UUID {
+	t.Helper()
+	ids := make([]uuid.UUID, 45)
+	for i := range ids {
+		ids[i] = uuid.New()
+	}
+	sortIDs(ids[18:21])
+	for i, id := range ids {
+		at, ws, status := i, mine, wbtruntime.StatusCompleted
+		if i >= 18 && i <= 20 {
+			at = 18
+		}
+		if i/2%2 == 0 {
+			ws = nil
+		}
+		if i%2 == 0 {
+			status = wbtruntime.StatusFailed
+		}
+		seedRun(t, stores, wbtruntime.Run{
+			ID: id, WorkspaceID: ws, Status: status, StartedAt: base.Add(-time.Duration(at) * time.Second),
+		})
+	}
+	other := uuid.New()
+	seedRun(t, stores, wbtruntime.Run{
+		ID: uuid.New(), WorkspaceID: &other, Status: wbtruntime.StatusFailed, StartedAt: base.Add(-5 * time.Second),
+	})
+	slices.Reverse(ids[18:21])
+	return ids
+}
+
 // [F1224-565] 45 runs, three of them at one instant across the page break, come
 // back newest first in pages of 20, on both backends.
 func TestRunsWiring_ListsNewestFirst(t *testing.T) {
@@ -162,35 +201,7 @@ func TestRunsWiring_ListsNewestFirst(t *testing.T) {
 				t.Fatal("no workspace configured")
 			}
 			base := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
-			ids := make([]uuid.UUID, 45)
-			for i := range ids {
-				ids[i] = uuid.New()
-			}
-			// Rows 19 to 21 share a time and are written by ascending id.
-			tied := ids[18:21]
-			slices.SortFunc(tied, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
-			for i, id := range ids {
-				at, ws, status := i, mine, wbtruntime.StatusCompleted
-				if i >= 18 && i <= 20 {
-					at = 18
-				}
-				if i/2%2 == 0 {
-					ws = nil
-				}
-				if i%2 == 0 {
-					status = wbtruntime.StatusFailed
-				}
-				seedRun(t, stores, wbtruntime.Run{
-					ID: id, WorkspaceID: ws, Status: status, StartedAt: base.Add(-time.Duration(at) * time.Second),
-				})
-			}
-			other := uuid.New()
-			seedRun(t, stores, wbtruntime.Run{
-				ID: uuid.New(), WorkspaceID: &other, Status: wbtruntime.StatusFailed,
-				StartedAt: base.Add(-5 * time.Second),
-			})
-			want := slices.Clone(ids)
-			slices.Reverse(want[18:21])
+			want := seedPagedRuns(t, stores, mine, base)
 			e := runsServer(t, stores)
 
 			first, _ := getRunPage(t, e, "", "")
@@ -288,10 +299,6 @@ func TestRunsWiring_Filters(t *testing.T) {
 			seedAction(t, stores, failedAfter, capability.StatusExecuted)
 
 			e := runsServer(t, stores)
-			sorted := func(ids []uuid.UUID) []uuid.UUID {
-				slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
-				return ids
-			}
 			for filter, want := range map[string][]uuid.UUID{
 				"":         {done, failed, stopped, denied, waiting, expired, failedAfter},
 				"failed":   {failed, failedAfter},
@@ -300,7 +307,7 @@ func TestRunsWiring_Filters(t *testing.T) {
 			} {
 				page, body := getRunPage(t, e, filter, "")
 				got := slices.Concat(walkRuns(t, e, filter, page)...)
-				if !slices.Equal(sorted(got), sorted(want)) {
+				if !slices.Equal(sortIDs(got), sortIDs(want)) {
 					t.Errorf("filter %q = %v, want %v\n%s", filter, got, want, body)
 				}
 			}
@@ -312,7 +319,7 @@ func TestRunsWiring_Filters(t *testing.T) {
 // answer and a proposed task, each call using 1000 and 200 tokens.
 type historyCand struct{}
 
-func (historyCand) Name() string  { return "groq" }
+func (historyCand) Name() string  { return "history" }
 func (historyCand) Model() string { return "claude-haiku-5-5" }
 func (historyCand) Capabilities() llm.Capabilities {
 	return llm.Capabilities{Text: true, ToolCalling: true}
@@ -412,6 +419,14 @@ func realRunShows(t *testing.T, stores storage.ServerStores) {
 	if len(page.Runs) != 3 {
 		t.Fatalf("runs = %d, want 3: %s", len(page.Runs), body)
 	}
+	checkRealRuns(t, page, body, before)
+	approveAndReread(t, a, cookie, e)
+}
+
+// checkRealRuns holds each of the three runs, told apart by its steps, against
+// what it did and cost.
+func checkRealRuns(t *testing.T, page wbtruntime.RunPage, body string, before time.Time) {
+	t.Helper()
 	const (
 		plain = "trigger:0 context_compile:0 model_call:1 result:0"
 		read  = "trigger:0 context_compile:0 model_call:1 capability:1 model_call:2 result:0"
@@ -443,18 +458,29 @@ func realRunShows(t *testing.T, stores storage.ServerStores) {
 		if kinds == write {
 			wantFinish = "approval_required"
 		}
-		if got.TriggerType != "user_intent" || got.Status != "completed" ||
-			string(got.ErrorCode) != "" || got.FinishReason != wantFinish ||
-			got.StartedAt.Before(before) || got.StartedAt.After(time.Now()) {
-			t.Errorf("%s: trigger %q status %q finish %q error %q at %v", kinds, got.TriggerType,
-				got.Status, got.FinishReason, got.ErrorCode, got.StartedAt)
-		}
-		last := got.Steps[len(got.Steps)-1]
-		if last.Status != "completed" || last.FinishReason != wantFinish || got.Steps[2].Model != "claude-haiku-5-5" {
-			t.Errorf("%s: steps %+v", kinds, got.Steps)
-		}
+		checkRunOutcome(t, got, wantFinish, before)
 	}
+}
 
+// checkRunOutcome holds how a completed run says it ended.
+func checkRunOutcome(t *testing.T, got wbtruntime.RunSummary, wantFinish string, before time.Time) {
+	t.Helper()
+	done := string(wbtruntime.StatusCompleted)
+	if got.TriggerType != "user_intent" || got.Status != done ||
+		got.ErrorCode != "" || got.FinishReason != wantFinish ||
+		got.StartedAt.Before(before) || got.StartedAt.After(time.Now()) {
+		t.Errorf("trigger %q status %q finish %q error %q at %v", got.TriggerType,
+			got.Status, got.FinishReason, got.ErrorCode, got.StartedAt)
+	}
+	last := got.Steps[len(got.Steps)-1]
+	if last.Status != done || last.FinishReason != wantFinish || got.Steps[2].Model != "claude-haiku-5-5" {
+		t.Errorf("steps %+v", got.Steps)
+	}
+}
+
+// approveAndReread approves the waiting proposal and reads the history again.
+func approveAndReread(t *testing.T, a *realApp, cookie string, e *echo.Echo) {
+	t.Helper()
 	cards := a.listed(t, cookie)
 	if len(cards) != 1 {
 		t.Fatalf("cards = %+v", cards)
@@ -463,7 +489,7 @@ func realRunShows(t *testing.T, stores storage.ServerStores) {
 		hashBody(cards[0])); code != http.StatusOK {
 		t.Fatalf("approve = %d %s", code, out)
 	}
-	page, body = getRunPage(t, e, "", "")
+	page, body := getRunPage(t, e, "", "")
 	approved := []wbtruntime.RunAction{{Capability: "create_task", Status: "executed", Approval: "executed"}}
 	if !slices.ContainsFunc(page.Runs, func(r wbtruntime.RunSummary) bool { return slices.Equal(r.Actions, approved) }) {
 		t.Errorf("no run shows the approved action: %s", body)

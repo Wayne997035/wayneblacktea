@@ -1276,7 +1276,8 @@ func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
 			Hour:      4,
 			Minute:    15,
 		},
-		// [F1127-36] runtime_runs + runtime_turns + trace_spans, PG-only, 30-day
+		// [F1127-36] runtime_runs + runtime_turns + trace_spans on Postgres (the
+		// SQLite job is in registerApprovalPruners, [F1224-569]), 30-day
 		// TTL (one row per run / model call / span: high-volume telemetry, §1.3).
 		// 04:55 is the first free slot after the 04:50 job. The conversation
 		// Runner (wireRuntime) writes these tables on Postgres for every

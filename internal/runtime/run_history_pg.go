@@ -70,9 +70,11 @@ func (s *PGRunHistoryStore) ListRuns(ctx context.Context, q RunQuery) ([]RunRow,
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (RunRow, error) {
 		var r RunRow
-		err := row.Scan(&r.ID, &r.TriggerType, &r.Status, &r.FinishReason, &r.ErrorCode, &r.StartedAt)
+		if err := row.Scan(&r.ID, &r.TriggerType, &r.Status, &r.FinishReason, &r.ErrorCode, &r.StartedAt); err != nil {
+			return r, fmt.Errorf("scan run: %w", err)
+		}
 		r.StartedAt = r.StartedAt.UTC()
-		return r, err
+		return r, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("run history store: list runs: %w", err)
@@ -92,7 +94,7 @@ func (s *PGRunHistoryStore) ListSpans(ctx context.Context, runIDs []uuid.UUID) (
 			metadata []byte
 		)
 		if err := row.Scan(&r.RunID, &r.Type, &r.StartedAt, &r.FinishedAt, &metadata); err != nil {
-			return r, err
+			return r, fmt.Errorf("scan span: %w", err)
 		}
 		if err := json.Unmarshal(metadata, &r.Metadata); err != nil {
 			return r, fmt.Errorf("unmarshal span metadata: %w", err)
@@ -117,10 +119,13 @@ func (s *PGRunHistoryStore) ListActions(ctx context.Context, runIDs []uuid.UUID)
 			expires *time.Time
 		)
 		err := row.Scan(&r.RunID, &r.Capability, &r.Status, &r.ErrorCode, &r.ApprovalState, &expires)
+		if err != nil {
+			return r, fmt.Errorf("scan action: %w", err)
+		}
 		if expires != nil {
 			r.ExpiresAt = expires.UTC()
 		}
-		return r, err
+		return r, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("run history store: list actions: %w", err)

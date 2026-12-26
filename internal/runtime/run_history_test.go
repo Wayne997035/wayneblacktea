@@ -89,9 +89,12 @@ func TestRunHistory_Paging(t *testing.T) {
 	if before == nil || !before.StartedAt.Equal(last.StartedAt) || before.ID != last.ID {
 		t.Errorf("cursor %q came back as %+v, want %v %v", page.NextCursor, before, last.StartedAt, last.ID)
 	}
+}
 
+// [F1224-565] With no runs there is nothing more to read.
+func TestRunHistory_PagingEmpty(t *testing.T) {
 	none := &historyFake{}
-	page = historyPage(t, none, "")
+	page := historyPage(t, none, "")
 	if page.Runs == nil || len(page.Runs) != 0 || none.spanCalls != 0 || none.actionCalls != 0 {
 		t.Errorf("no rows: runs %#v, spans %d and actions %d calls", page.Runs, none.spanCalls, none.actionCalls)
 	}
