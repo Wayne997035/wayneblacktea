@@ -37,7 +37,7 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/knowledge` | Yes | — | List knowledge (`limit`, `offset`) |
 | POST | `/api/knowledge` | Yes | 20/s | Save knowledge item |
 | GET | `/api/knowledge/search` | Yes | 20/s | Full-text + vector search (`q`, `limit`) |
-| GET | `/api/proposals` | Yes | 10/s | List proposals, newest first (`status`=`pending` (default), `accepted`, `rejected`, `all`; `type` = `concept`, `goal`, `project`, `task`, `decision`, `knowledge` or `playbook`; omitting `type` returns all types) |
+| GET | `/api/proposals` | Yes | 10/s | List proposals, newest first (`status`=`pending` (default), `accepted`, `rejected`, `all`; `type` = `concept`, `goal`, `project`, `task`, `decision`, `knowledge`, `playbook` or `concept_status`; omitting `type` returns all types) |
 | GET | `/api/proposals/pending` | Yes | 10/s | Pending proposals |
 | POST | `/api/proposals/:id/confirm` | Yes | 10/s | Accept or reject proposal |
 | GET | `/api/search` | Yes | 20/s | Cross-domain search (`q`) |
@@ -149,6 +149,8 @@ Response includes `concept_proposal_id` when a spaced-repetition card is auto-pr
 Accepting a `playbook` proposal creates the playbook first and marks the proposal second; these are two separate writes. If marking fails, the response is an error, the playbook already exists and the proposal stays pending, so accepting it again creates a second playbook. Two requests accepting the same proposal at the same time can also create two. `POST /api/proposals/confirm-batch` applies the same rule to each id.
 
 A proposal of a type the server does not know is never marked accepted; it can still be rejected.
+
+The weekly concept review raises `concept_status` proposals (`payload`: `source_entity_id`, `title`, `new_status` = `mastered` or `not_helpful`, `review_count`); no concept changes until one is accepted. Accepting it sets that status and returns the concept as `concept`; a concept that already has the status is left as it is and the proposal is accepted. When it cannot be applied the proposal stays pending and can still be rejected: `409` with `{"error":"concept no longer exists"}` or `{"error":"concept status already changed"}`; in `POST /api/proposals/confirm-batch` that row is `ok:false` with the same `error`.
 
 ### POST /api/learning/reviews/:id/submit
 
