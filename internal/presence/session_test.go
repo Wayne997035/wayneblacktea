@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	goruntime "runtime"
 	"slices"
 	"strings"
@@ -792,4 +793,78 @@ func TestPresenceSession_StepAlertMatchesGatewayTimeout(t *testing.T) {
 	conn, _ := env.mustConnect()
 	sendText(t, conn, "q")
 	wantAlerts(t, readRun(t, conn), true, false)
+}
+
+// [F1224-663] A run that ends after the page went away writes nothing to the
+// closed socket, so nothing is logged about it.
+func TestPresenceSession_DisconnectMidRunWritesNothing(t *testing.T) {
+	log := captureLog(t)
+	started := make(chan struct{})
+	env := newEnv(t, Config{Starter: starterFunc(func(
+		ctx context.Context, _ uuid.UUID, _ string, _ []runtime.ChatMessage,
+	) (runtime.Run, error) {
+		close(started)
+		<-ctx.Done()
+		return completedRun("late", 3), nil
+	})})
+	conn, id := env.mustConnect()
+	sendText(t, conn, "long task")
+	<-started
+	if err := conn.Close(); err != nil {
+		t.Fatalf("client close: %v", err)
+	}
+	waitFor(t, "the session to be removed", func() bool {
+		_, ok := env.hub.reg.get(uuid.MustParse(id))
+		return !ok
+	})
+	if n := strings.Count(log.String(), "presence: write failed"); n != 0 {
+		t.Fatalf("write failures logged = %d, want 0: %s", n, log.String())
+	}
+}
+
+// closedServerConn is the server end of a WebSocket that is already closed.
+func closedServerConn(t *testing.T) *websocket.Conn {
+	t.Helper()
+	conns := make(chan *websocket.Conn, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("upgrade: %v", err)
+		}
+		conns <- conn
+	}))
+	t.Cleanup(srv.Close)
+	client, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	_ = resp.Body.Close()
+	t.Cleanup(func() { _ = client.Close() })
+	conn := <-conns
+	if conn == nil {
+		t.Fatal("no server connection")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	return conn
+}
+
+// [F1224-663] The first failed write ends the writing: one line, not one per
+// frame, and the run is still wound down.
+func TestPresenceSession_FailedWriteIsLoggedOnce(t *testing.T) {
+	conn := closedServerConn(t)
+	log := captureLog(t)
+	s := newSession()
+	s.conn, s.inFlight = conn, true
+	s.finishRun("q", completedRun("a", 3), nil)
+
+	if n := strings.Count(log.String(), "presence: write failed"); n != 1 {
+		t.Fatalf("write failures logged = %d, want 1: %s", n, log.String())
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inFlight || len(s.history) != 1 {
+		t.Fatalf("inFlight = %v, turns = %d, want false and 1", s.inFlight, len(s.history))
+	}
 }

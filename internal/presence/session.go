@@ -201,11 +201,13 @@ func (s *Session) attach(conn *websocket.Conn, holder uuid.UUID) {
 }
 
 // markClosed flags the session as DEGRADED and unusable. No frame is sent: the
-// connection is already gone.
+// connection is already gone, and forgetting it keeps a run that ends later
+// from writing to it. [F1224-663]
 func (s *Session) markClosed() {
 	s.mu.Lock()
 	s.closed = true
 	s.state = StateDegraded
+	s.conn = nil
 	s.mu.Unlock()
 }
 
@@ -230,6 +232,7 @@ func (s *Session) failWriteLocked(err error) {
 	if cerr := s.conn.Close(); cerr != nil {
 		slog.Debug("presence: close after write failure", "session", s.id, "err", cerr)
 	}
+	s.conn = nil // the frames after this one are dropped, not tried [F1224-663]
 }
 
 func (s *Session) setStateLocked(st string) {
