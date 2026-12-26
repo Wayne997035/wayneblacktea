@@ -81,7 +81,7 @@ interface PendingQuestion {
   image: AttachedImage | null
 }
 
-type Entry = Question |{ id: number; role: 'error'; code: string } | Turn
+type Entry = Question | { id: number; role: 'error'; code: string } | Turn
 
 type ResultPayload = Partial<Record<keyof RuntimeResultPayload, unknown>>
 
