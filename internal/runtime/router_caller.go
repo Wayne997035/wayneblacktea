@@ -108,7 +108,7 @@ type RouterCallerOptions struct {
 }
 
 // RouterModelCaller is the production ModelCaller: it asks an llm.Router for a
-// provider under the "conversation" priority (OpenRouter, Groq, Claude) and
+// provider under the "conversation" priority (Claude first, then Groq) and
 // falls through to the next provider when one fails retryably. It holds no
 // per-call state, so it is safe for concurrent use. [F1209-25]
 type RouterModelCaller struct {
@@ -418,8 +418,7 @@ func observationLines(obs []Observation) []string {
 	lines := make([]string, len(obs))
 	remaining := maxObservationRunes
 	first := len(obs)
-	// Below 2 runes there is no room for a rune plus the ellipsis of ClipSafe,
-	// which panics on a cap of 0.
+	// Below 2 runes there is no room for a rune plus the ellipsis of ClipSafe.
 	for i := len(obs) - 1; i >= 0 && remaining >= 2; i-- {
 		label := obs[i].Status
 		if obs[i].Capability != "" {
