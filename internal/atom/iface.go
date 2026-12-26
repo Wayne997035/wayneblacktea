@@ -31,6 +31,10 @@ type StoreIface interface {
 	// (ILIKE on Postgres, LIKE on SQLite). Scoped to workspaceID when non-nil.
 	Search(ctx context.Context, workspaceID *uuid.UUID, query string, limit int) ([]Atom, error)
 
+	// SearchText is Search for a sentence: it returns the atoms that share the
+	// most of its words, best first. [F1224-733]
+	SearchText(ctx context.Context, workspaceID *uuid.UUID, text string, limit int) ([]Atom, error)
+
 	// PruneAtoms hard-deletes memory_atoms rows older than cutoff.
 	// Called daily by the decay.Pruner to enforce the 90-day TTL.
 	PruneAtoms(ctx context.Context, cutoff time.Time) (int64, error)

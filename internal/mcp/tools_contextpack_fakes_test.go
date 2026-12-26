@@ -358,6 +358,10 @@ func (noopAtomStore) Search(context.Context, *uuid.UUID, string, int) ([]atom.At
 	return nil, nil
 }
 
+func (noopAtomStore) SearchText(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
+	return nil, nil
+}
+
 func (noopAtomStore) PruneAtoms(context.Context, time.Time) (int64, error) { return 0, nil }
 
 func (noopAtomStore) SetDigestStatus(context.Context, uuid.UUID, string, string) error { return nil }

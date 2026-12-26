@@ -40,6 +40,10 @@ func (s *stubAtomStore) Search(_ context.Context, _ *uuid.UUID, _ string, _ int)
 	return s.searchResults, s.searchErr
 }
 
+func (s *stubAtomStore) SearchText(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
+	return s.searchResults, s.searchErr
+}
+
 func (s *stubAtomStore) AddAtom(_ context.Context, p atom.AddAtomParams) (*atom.Atom, error) {
 	if s.addErr != nil {
 		return nil, s.addErr
