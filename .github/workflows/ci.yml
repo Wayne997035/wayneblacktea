@@ -45,7 +45,8 @@ jobs:
       - name: Install golangci-lint v2
         run: |
           # [F0925-28] install.sh pinned to the v2.11.4 tag commit
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/8f3b0c7ed018e57905fbd873c697e0b1ede605a5/install.sh \
+          set -o pipefail # a failed download must fail here, not in the lint step
+          curl -sSfL --retry 5 --retry-all-errors https://raw.githubusercontent.com/golangci/golangci-lint/8f3b0c7ed018e57905fbd873c697e0b1ede605a5/install.sh \
             | sh -s -- -b $(go env GOPATH)/bin v2.11.4
 
       - name: Run lint
@@ -142,7 +143,8 @@ jobs:
       - name: Install golangci-lint v2
         run: |
           # [F0925-28] install.sh pinned to the v2.11.4 tag commit
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/8f3b0c7ed018e57905fbd873c697e0b1ede605a5/install.sh \
+          set -o pipefail # a failed download must fail here, not in the lint step
+          curl -sSfL --retry 5 --retry-all-errors https://raw.githubusercontent.com/golangci/golangci-lint/8f3b0c7ed018e57905fbd873c697e0b1ede605a5/install.sh \
             | sh -s -- -b $(go env GOPATH)/bin v2.11.4
 
       - name: Lint cmd/server (needs web/dist)
