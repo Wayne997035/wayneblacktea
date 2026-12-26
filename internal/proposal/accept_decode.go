@@ -263,6 +263,24 @@ func DecodeTaskParams(payload []byte, strict bool) (gtd.CreateTaskParams, []stri
 	}, warnings, nil
 }
 
+// DecodeConceptStatusPayload decodes a type=concept_status
+// pending_proposals.payload and returns the concept it names. The refusals do
+// not repeat what they received. [F1224-691]
+func DecodeConceptStatusPayload(payload []byte) (uuid.UUID, ConceptStatusPayload, error) {
+	var p ConceptStatusPayload
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return uuid.UUID{}, ConceptStatusPayload{}, fmt.Errorf("decoding concept_status payload: %w", err)
+	}
+	id, err := uuid.Parse(p.SourceEntityID)
+	if err != nil {
+		return uuid.UUID{}, ConceptStatusPayload{}, fmt.Errorf("concept_status payload has an invalid concept id")
+	}
+	if p.NewStatus != ConceptStatusMastered && p.NewStatus != ConceptStatusNotHelpful {
+		return uuid.UUID{}, ConceptStatusPayload{}, fmt.Errorf("concept_status payload has an unknown status")
+	}
+	return id, p, nil
+}
+
 // DecodeKnowledgePayload decodes and validates a type=knowledge
 // pending_proposals.payload (KnowledgePayload, defined in payload.go).
 func DecodeKnowledgePayload(payload []byte) (KnowledgePayload, error) {

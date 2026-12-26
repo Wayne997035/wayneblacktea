@@ -43,6 +43,20 @@ type KnowledgePayload struct {
 	SourceEntityID string `json:"source_entity_id,omitempty"`
 }
 
+// The only statuses a concept_status proposal may ask for. [F1224-691]
+const (
+	ConceptStatusMastered   = "mastered"
+	ConceptStatusNotHelpful = "not_helpful"
+)
+
+// ConceptStatusPayload is the JSONB shape of a type='concept_status' proposal.
+type ConceptStatusPayload struct {
+	SourceEntityID string `json:"source_entity_id"` // concepts.id
+	Title          string `json:"title"`
+	NewStatus      string `json:"new_status"` // ConceptStatusMastered or ConceptStatusNotHelpful
+	ReviewCount    int    `json:"review_count"`
+}
+
 // TaskPayload is the JSONB shape stored in pending_proposals.payload when
 // type='task'. Written by the auto-capture paths (internal/mcp/middleware_classify.go
 // autoCaptureMCPTask + internal/handler/autolog_handler.go autoCreateTask) so an
