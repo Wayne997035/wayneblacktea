@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import {
   buttonsFor,
+  controlErrorText,
   lastReasonText,
   nextText,
   operatorAbout,
@@ -87,11 +88,13 @@ interface OperatorCardProps {
   operator: OperatorView
   /** A control of this card is on its way. */
   busy: boolean
+  /** The code of the control that just failed; '' when the server gave none. */
+  error?: string
   onSend: (action: OperatorAction) => void
 }
 
 // [F1224-611] One operator.
-export function OperatorCard({ operator, busy, onSend }: OperatorCardProps) {
+export function OperatorCard({ operator, busy, error, onSend }: OperatorCardProps) {
   const { t } = useTranslation()
   const headingId = useId()
   const buttonId = useId()
@@ -166,6 +169,11 @@ export function OperatorCard({ operator, busy, onSend }: OperatorCardProps) {
           </span>
         ))}
       </div>
+      {error !== undefined && (
+        <p className="text-body-sm min-w-0 break-words" style={{ color: 'var(--color-error)' }} role="alert">
+          {controlErrorText(error)}
+        </p>
+      )}
     </article>
   )
 }

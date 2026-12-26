@@ -9,7 +9,7 @@ export function OperatorPanel() {
   const { t } = useTranslation()
   const headingId = useId()
   const { data } = useOperators()
-  const { sending, send } = useOperatorControls()
+  const { sending, errors, send } = useOperatorControls()
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3 min-w-0">
@@ -33,6 +33,7 @@ export function OperatorPanel() {
                 <OperatorCard
                   operator={operator}
                   busy={sending.has(operator.key)}
+                  error={errors[operator.key]}
                   onSend={(action) => void send(operator.key, action)}
                 />
               </li>

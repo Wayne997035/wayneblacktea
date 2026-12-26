@@ -513,6 +513,75 @@ describe('OperatorPanel', () => {
     }
   })
 
+  // [F1224-614]
+  it('says why a control failed', async () => {
+    const MARK = 'raw-server-text-7f3a'
+    const refuse = (code: string, status: number) => () => ok({ error: code, detail: MARK }, status)
+    const failures: [() => Response | Promise<Response>, string][] = [
+      [refuse('already_running', 409), 'already_running'],
+      [refuse('operator_disabled', 409), 'operator_disabled'],
+      [refuse('not_configured', 409), 'not_configured'],
+      [refuse('daily_budget_exceeded', 409), 'daily_budget_exceeded'],
+      [refuse('operators_unavailable', 500), 'generic'],
+      [() => new Response(MARK, { status: 502 }), 'generic'],
+      [() => Promise.reject(new TypeError(MARK)), 'generic'],
+    ]
+    const words: Record<string, Record<string, string>> = {
+      'zh-TW': {
+        run: '跑一次 每週回顧',
+        already_running: '它正在跑，等這次結束再按。',
+        operator_disabled: '它已經停用，先按「啟用」。',
+        not_configured: '伺服器沒有設定模型金鑰，不能執行。',
+        daily_budget_exceeded: '今天的花費到上限了，明天再試。',
+        generic: '沒有成功，請再試一次。',
+      },
+      en: {
+        run: 'Run once Weekly review',
+        already_running: 'It is already running. Wait for this run to finish.',
+        operator_disabled: 'It is disabled. Press Enable first.',
+        not_configured: 'The server has no model key, so it cannot run.',
+        daily_budget_exceeded: "Today's spending limit is reached. Try again tomorrow.",
+        generic: 'That did not work. Please try again.',
+      },
+    }
+    const user = userEvent.setup()
+    for (const [lng, text] of Object.entries(words)) {
+      await i18next.changeLanguage(lng)
+      for (const [failure, sentence] of failures) {
+        const card = await cardFor()
+        let answer = failure
+        respond = (method) => (method === 'GET' ? ok(list([op()])) : answer())
+        const run = within(card).getByRole('button', { name: text.run })
+        await user.click(run)
+        expect((await within(card).findByRole('alert')).textContent, sentence).toBe(text[sentence])
+        expect(document.body.textContent).not.toContain(MARK)
+
+        answer = () => ok(op(), 202)
+        await user.click(run)
+        await waitFor(() => expect(within(card).queryByRole('alert'), sentence).toBeNull())
+      }
+    }
+  })
+
+  // [F1224-614]
+  it('keeps a failure on its card until the next control', async () => {
+    const two = [op(), op({ key: 'activity_digest' })]
+    let fail = true
+    respond = (method) => {
+      if (method === 'GET') return ok(list(two))
+      return fail ? ok({ error: 'already_running' }, 409) : ok(two[1])
+    }
+    open()
+    const [first, second] = await screen.findAllByRole('article')
+    const user = userEvent.setup()
+    await user.click(within(first).getByRole('button', { name: 'Run once Weekly review' }))
+    expect(await within(first).findByRole('alert')).toBeInTheDocument()
+    expect(within(second).queryByRole('alert')).toBeNull()
+    fail = false
+    await user.click(within(second).getByRole('button', { name: 'Pause Activity digest' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
   // [F1224-610]
   it('polls while something runs', async () => {
     vi.useFakeTimers()

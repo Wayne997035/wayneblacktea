@@ -79,6 +79,12 @@ export function lastReasonText({ outcome, error_code: code }: OperatorLastRun): 
   return i18n.exists(key) ? withCode(i18n.t(key), code) : code
 }
 
+/** [F1224-614] Local wording only: the server's own text is never shown. */
+export function controlErrorText(code: string): string {
+  const key = `operators.error.${code}`
+  return i18n.t(code && i18n.exists(key) ? key : 'operators.error.generic')
+}
+
 export const operatorName = (key: string): string =>
   i18n.exists(`operators.name.${key}`) ? i18n.t(`operators.name.${key}`) : key
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation,useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiFetch } from '../lib/api'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError, apiFetch } from '../lib/api'
 import type { OperatorAction } from '../components/runs/operatorText'
 import type { OperatorsResponse, OperatorView } from '../types/api'
 
@@ -43,12 +43,25 @@ export function useOperators() {
   return query
 }
 
+// [F1224-614] The server's code, or '' when there is none to read.
+function errorCode(err: unknown): string {
+  if (!(err instanceof ApiError)) return ''
+  try {
+    const { error } = JSON.parse(err.message.slice(err.message.indexOf('{'))) as { error?: unknown }
+    return typeof error === 'string' ? error : ''
+  } catch {
+    return ''
+  }
+}
+
 /** [F1224-612] One control at a time per operator; the answer replaces its row. */
 export function useOperatorControls() {
   const queryClient = useQueryClient()
   // The ref blocks a second click before React has re-rendered; the state draws it.
   const inFlight = useRef(new Set<string>())
   const [sending, setSending] = useState<ReadonlySet<string>>(new Set())
+  // [F1224-614] By operator key; the next control of any card clears them.
+  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({})
 
   const control = useMutation({
     mutationFn: ({ key, action }: { key: string; action: OperatorAction }) =>
@@ -65,14 +78,15 @@ export function useOperatorControls() {
     if (inFlight.current.has(key)) return
     inFlight.current.add(key)
     setSending(new Set(inFlight.current))
+    setErrors({})
     try {
       await control.mutateAsync({ key, action })
-    } catch {
-      // The card stays as the server last described it.
+    } catch (err) {
+      setErrors((old) => ({ ...old, [key]: errorCode(err) }))
     }
     inFlight.current.delete(key)
     setSending(new Set(inFlight.current))
   }
 
-  return { sending, send }
+  return { sending, errors, send }
 }
