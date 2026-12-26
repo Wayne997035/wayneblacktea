@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Plus, Target, FolderKanban, CheckSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
@@ -27,6 +27,7 @@ export function GtdPage() {
   const [editProject, setEditProject] = useState<Project | null>(null)
   const [fabOpen, setFabOpen] = useState(false)
   const addButtonRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const goalsQuery = useGoals()
   // 'all' so goalTaskCounts below can map every task back to its project's
   // goal — a completed/archived project excluded here would silently drop
@@ -73,6 +74,32 @@ export function GtdPage() {
   const openModal = (type: ModalType) => {
     setFabOpen(false)
     setActiveModal(type)
+  }
+
+  // [F1224-763] The add menu from the keyboard, as in the WAI-ARIA menu button pattern.
+  useEffect(() => {
+    if (fabOpen) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+  }, [fabOpen])
+
+  function handleMenuKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      // Both: the menu goes away, and an unstopped Tab would then leave from nowhere.
+      e.preventDefault()
+      setFabOpen(false)
+      addButtonRef.current?.focus()
+      return
+    }
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    const at = items.findIndex((item) => item === document.activeElement)
+    const next = {
+      ArrowDown: at + 1,
+      ArrowUp: at - 1,
+      Home: 0,
+      End: items.length - 1,
+    }[e.key]
+    if (next === undefined) return
+    e.preventDefault()
+    items[(next + items.length) % items.length]?.focus()
   }
 
   // [F1224-701] An add dialog opened from the add menu has no opener to return to
@@ -187,6 +214,9 @@ export function GtdPage() {
       {/* FAB sub-menu */}
       {fabOpen && (
         <div
+          id="gtd-add-menu"
+          ref={menuRef}
+          onKeyDown={handleMenuKeyDown}
           className="fixed bottom-24 right-6 z-50 flex flex-col gap-2"
           role="menu"
           aria-label={t('gtd.addOptions')}
@@ -231,6 +261,8 @@ export function GtdPage() {
         onClick={() => setFabOpen((v) => !v)}
         aria-label={t('common.add')}
         aria-expanded={fabOpen}
+        aria-haspopup="menu"
+        aria-controls={fabOpen ? 'gtd-add-menu' : undefined}
         className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full flex items-center justify-center transition-all"
         style={{
           background: 'var(--color-accent-blue)',

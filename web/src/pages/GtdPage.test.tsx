@@ -206,6 +206,52 @@ describe('GtdPage goal progress before it is known', () => {
   })
 })
 
+// [F1224-763]
+describe('GtdPage add menu', () => {
+  // [F1224-763]
+  it('the add menu works from the keyboard', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const add = screen.getByRole('button', { name: 'Add' })
+    const item = (name: string) => screen.getByRole('menuitem', { name })
+    const open = async () => {
+      add.focus()
+      await user.keyboard('{Enter}')
+      expect(item('Add Goal')).toHaveFocus()
+    }
+    expect(add).toHaveAttribute('aria-haspopup', 'menu')
+
+    await open()
+    expect(add.getAttribute('aria-controls')).toBe(screen.getByRole('menu').id)
+    expect(screen.getByRole('menu').id).not.toBe('')
+    await user.keyboard('{ArrowDown}')
+    expect(item('Add Project')).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(item('Add Task')).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(item('Add Goal')).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    expect(item('Add Task')).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(item('Add Goal')).toHaveFocus()
+    await user.keyboard('{End}')
+    expect(item('Add Task')).toHaveFocus()
+
+    for (const key of ['{Escape}', '{Tab}', '{Shift>}{Tab}{/Shift}']) {
+      if (!screen.queryByRole('menu')) await open()
+      await user.keyboard(key)
+      expect(screen.queryByRole('menu')).toBeNull()
+      expect(add).toHaveFocus()
+    }
+
+    await open()
+    await user.keyboard('{End}')
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('Add Task')
+  })
+})
+
 // [F1224-701] A closed dialog puts the focus back where it was opened from.
 describe('GtdPage focus after closing a dialog', () => {
   const closeDialog = () => act(() => screen.getByRole<HTMLDialogElement>('dialog').close())
