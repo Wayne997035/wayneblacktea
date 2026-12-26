@@ -103,6 +103,7 @@
     "candidates": "Completion candidates",
     "vision": "Vision",
     "presence": "Presence",
+    "runs": "Run history",
     "openMenu": "Open navigation menu",
     "closeMenu": "Close navigation menu",
     "drawer": "Navigation",
@@ -885,6 +886,84 @@
     "loadFailed": "Could not load approval requests.",
     "retry": "Retry",
     "chatProposed": "See the card below; nothing is created until you approve. Only one request can be proposed at a time, so ask for several one by one."
+  },
+  "runs": {
+    "title": "Run history and cost",
+    "hint": "One entry per run, kept for 30 days. Costs are US dollars estimated from public price lists; the provider's bill is what counts.",
+    "costScope": "The card above covers all AI usage, background jobs included. Each entry in the run history covers that run only.",
+    "filter": {
+      "label": "Show",
+      "all": "All",
+      "failed": "Failed",
+      "awaiting": "Waiting for you",
+      "denied": "With a blocked or rejected action"
+    },
+    "trigger": {
+      "user_intent": "Chat",
+      "operator": "Operator",
+      "event": "Event",
+      "deep_analysis_delegation": "Deep analysis"
+    },
+    "status": {
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Stopped"
+    },
+    "steps": "{{count}} steps",
+    "steps_one": "{{count}} step",
+    "noModel": "No model was asked",
+    "cost": {
+      "atLeast": "At least {{cost}}",
+      "unknown": "Cost unknown"
+    },
+    "noActions": "No tools used",
+    "action": "{{name}}: {{state}}",
+    "capability": {
+      "get_progress": "Check progress",
+      "list_recent_decisions": "Look up recent decisions",
+      "create_task": "Create a task"
+    },
+    "state": {
+      "awaiting": "waiting for you",
+      "expired": "expired, not run",
+      "rejected": "you rejected it",
+      "executed": "done",
+      "failed": "failed",
+      "denied": "blocked",
+      "proposed": "needs your approval first",
+      "unknown": "no result recorded"
+    },
+    "withCode": "{{text}} ({{code}})",
+    "awaiting": "Something is waiting for your approval.",
+    "goDecide": "Decide on the chat page",
+    "reason": {
+      "model_error": "The model did not answer",
+      "model_refused": "The model refused to answer",
+      "max_turns_exceeded": "Ran out of steps before finishing",
+      "max_duration_exceeded": "Took longer than allowed",
+      "max_cost_exceeded": "Cost more than allowed",
+      "provider_deadline_exceeded": "The model took too long to respond",
+      "duplicate_call_guard": "The model kept repeating the same answer",
+      "context_compiler_unavailable": "The background information could not be prepared"
+    },
+    "noReason": "No reason was recorded",
+    "timeline": {
+      "toggle": "See what happened",
+      "trigger": "Started",
+      "context_compile": "Gathered background information",
+      "model_call": "Step {{turn}}: asked the model",
+      "capability": "Used a tool",
+      "result": "Finished",
+      "empty": "No details were recorded this time."
+    },
+    "duration": "{{seconds}} s",
+    "durationShort": "under 0.1 s",
+    "empty": "Nothing here yet. Ask something on the chat page and it will show up.",
+    "emptyFiltered": "Nothing matches.",
+    "loadMore": "Load more",
+    "loadMoreFailed": "Could not load more.",
+    "loadFailed": "The run history is not available right now.",
+    "refreshFailed": "Could not refresh. This is what was read earlier."
   },
   "persona": {
     "title": "Assistant style",

@@ -1,4 +1,4 @@
-import { LayoutDashboard, ListTodo, FolderGit2, BookMarked, Library, GraduationCap, History, Calendar, ClipboardList, Eye, Sparkles, MessageSquare } from 'lucide-react'
+import { LayoutDashboard, ListTodo, FolderGit2, BookMarked, Library, GraduationCap, History, Calendar, ClipboardList, Eye, Sparkles, MessageSquare, Activity } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { NavItem } from './NavItem'
 
@@ -20,6 +20,7 @@ const navItems = [
   { icon: Sparkles,        labelKey: 'nav.candidates',       to: '/automation/candidates',  phase: 1 as const },
   { icon: Eye,             labelKey: 'nav.vision',           to: '/vision',                 phase: 1 as const },
   { icon: MessageSquare,  labelKey: 'nav.presence',         to: '/presence',               phase: 1 as const }, // [F1209-36]
+  { icon: Activity,        labelKey: 'nav.runs',             to: '/runs',                   phase: 1 as const }, // [F1224-570]
 ]
 
 export function Sidebar({ collapsed = false, onNavigate }: SidebarProps) {

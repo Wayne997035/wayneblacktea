@@ -614,3 +614,48 @@ export interface Persona {
   challenge_level: number
   context_mode: ContextMode
 }
+
+// [F1224-571] GET /api/runtime/runs. Codes are plain strings: whether this page
+// has wording for one is decided at run time.
+
+/** [F1224-573] One thing a run did, or asked to do. */
+export interface RunAction {
+  capability: string
+  status: string
+  error_code?: string
+  approval?: string
+}
+
+/** [F1224-577] One line of a run's trace. */
+export interface RunStep {
+  type: string
+  duration_ms: number
+  turn?: number
+  status?: string
+  model?: string
+  capability?: string
+  finish_reason?: string
+  error_code?: string
+}
+
+/** [F1224-571] One run. */
+export interface RunSummary {
+  id: string
+  trigger_type: string
+  status: string
+  finish_reason?: string
+  error_code?: string
+  started_at: string
+  step_count: number
+  models: string[]
+  cost_micro_usd: number
+  cost_complete: boolean
+  actions: RunAction[]
+  steps: RunStep[]
+}
+
+/** [F1224-575] One page of runs; `next_cursor` is present only when there is more. */
+export interface RunsPageResponse {
+  runs: RunSummary[]
+  next_cursor?: string
+}

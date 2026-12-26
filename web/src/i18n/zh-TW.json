@@ -101,6 +101,7 @@
     "candidates": "完成候選",
     "vision": "願景",
     "presence": "對話",
+    "runs": "執行紀錄",
     "openMenu": "開啟導覽選單",
     "closeMenu": "關閉導覽選單",
     "drawer": "導覽",
@@ -881,6 +882,83 @@
     "loadFailed": "讀取核准卡片失敗。",
     "retry": "重試",
     "chatProposed": "請看下方卡片,按同意後才會建立。一次只能提一張,要建多張請分次說。"
+  },
+  "runs": {
+    "title": "執行紀錄與花費",
+    "hint": "每執行一次記一筆，保留 30 天。花費照公開價目估算，單位是美元，實際以供應商的帳單為準。",
+    "costScope": "上面這張是全部的 AI 用量，包含背景工作；執行紀錄裡的每一筆只算那一次。",
+    "filter": {
+      "label": "顯示",
+      "all": "全部",
+      "failed": "失敗的",
+      "awaiting": "等你同意的",
+      "denied": "有動作被擋下或被你拒絕的"
+    },
+    "trigger": {
+      "user_intent": "對話",
+      "operator": "操作員",
+      "event": "事件",
+      "deep_analysis_delegation": "深入分析"
+    },
+    "status": {
+      "completed": "完成",
+      "failed": "失敗",
+      "cancelled": "已停止"
+    },
+    "steps": "{{count}} 步",
+    "noModel": "沒有問到模型",
+    "cost": {
+      "atLeast": "至少 {{cost}}",
+      "unknown": "費用不明"
+    },
+    "noActions": "沒有用到工具",
+    "action": "{{name}}：{{state}}",
+    "capability": {
+      "get_progress": "查目前進度",
+      "list_recent_decisions": "查最近的決策",
+      "create_task": "建立任務"
+    },
+    "state": {
+      "awaiting": "等你同意",
+      "expired": "過期了，沒有執行",
+      "rejected": "你拒絕了",
+      "executed": "已執行",
+      "failed": "失敗",
+      "denied": "被擋下",
+      "proposed": "需要你同意才會執行",
+      "unknown": "沒有留下結果"
+    },
+    "withCode": "{{text}}（{{code}}）",
+    "awaiting": "有動作等你同意。",
+    "goDecide": "到對話頁決定",
+    "reason": {
+      "model_error": "模型沒有成功回答",
+      "model_refused": "模型拒絕回答",
+      "max_turns_exceeded": "步數用完了還沒答完",
+      "max_duration_exceeded": "超過時間上限",
+      "max_cost_exceeded": "超過花費上限",
+      "provider_deadline_exceeded": "模型太久沒有回應",
+      "duplicate_call_guard": "模型一直重複同樣的回答",
+      "context_compiler_unavailable": "背景資料整理失敗"
+    },
+    "noReason": "沒有留下原因",
+    "timeline": {
+      "toggle": "看經過",
+      "trigger": "開始",
+      "context_compile": "整理背景資料",
+      "model_call": "第 {{turn}} 步：問模型",
+      "capability": "使用工具",
+      "result": "結束",
+      "empty": "這一次沒有留下經過。"
+    },
+    "duration": "{{seconds}} 秒",
+    "durationShort": "不到 0.1 秒",
+    "empty": "還沒有執行紀錄。到對話頁問一句，這裡就會多一筆。",
+    "emptyFiltered": "沒有符合的紀錄。",
+    "loadMore": "載入更多",
+    "loadMoreFailed": "載入更多失敗。",
+    "loadFailed": "目前讀不到執行紀錄。",
+    "refreshFailed": "更新失敗，下面是先前讀到的內容。"
   },
   "persona": {
     "title": "助理風格",
