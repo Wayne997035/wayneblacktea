@@ -12,8 +12,10 @@ const ClipMarker = "…"
 
 // ClipRunes returns s capped at maxRunes, appending ClipMarker if, and only
 // if, s was actually shortened. Rune-based, so multi-byte text (CJK) is never
-// cut mid-rune and the result is always valid UTF-8.
+// cut mid-rune and the result is always valid UTF-8. A negative maxRunes
+// counts as 0. [F1224-655]
 func ClipRunes(s string, maxRunes int) string {
+	maxRunes = max(maxRunes, 0)
 	if utf8.RuneCountInString(s) <= maxRunes {
 		return s
 	}
