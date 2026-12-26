@@ -285,21 +285,28 @@ func TestOperatorTick_ExpiredLeaseMarkedInterrupted(t *testing.T) {
 			if st.RunToken != nil || st.LeaseUntil != nil || st.FailureStreak != 1 || st.Lifecycle != operator.LifecycleActive {
 				t.Errorf("state after Tick = %+v", st)
 			}
-			v := opView(t, s, key)
-			switch {
-			case trigger == operator.TriggerDryRun:
-				if v.LastRun != nil {
-					t.Errorf("a killed dry run left a last run: %+v", v.LastRun)
-				}
-			case v.LastRun == nil || v.LastRun.Outcome != operator.OutcomeInterrupted ||
-				v.LastRun.ErrorCode != operator.CodeInterrupted || !v.LastRun.FinishedAt.Equal(opStart.Add(2*time.Minute)):
-				t.Errorf("last run = %+v", v.LastRun)
-			}
+			opCheckKilled(t, trigger, opView(t, s, key).LastRun)
 			s.Shutdown()
 			if got := runs.Load(); got != 0 {
 				t.Errorf("the interrupted run was run again %d times", got)
 			}
 		})
+	}
+}
+
+// opCheckKilled checks what a killed run left: a killed dry run nothing, any
+// other an interrupted run that ended when its lease did.
+func opCheckKilled(t *testing.T, trigger operator.Trigger, last *operator.LastRun) {
+	t.Helper()
+	if trigger == operator.TriggerDryRun {
+		if last != nil {
+			t.Errorf("a killed dry run left a last run: %+v", last)
+		}
+		return
+	}
+	if last == nil || last.Outcome != operator.OutcomeInterrupted || last.ErrorCode != operator.CodeInterrupted ||
+		!last.FinishedAt.Equal(opStart.Add(2*time.Minute)) {
+		t.Errorf("last run = %+v", last)
 	}
 }
 
@@ -392,24 +399,7 @@ func TestOperatorSync_CreatesActiveAndKeepsUserState(t *testing.T) {
 		first := opService(t, operator.Options{Store: store, Now: clk.Now})
 		opSync(t, first)
 
-		recs, err := store.List(context.Background())
-		if err != nil || len(recs) != 4 {
-			t.Fatalf("records = %d, %v; want 4", len(recs), err)
-		}
-		saturday := time.Date(2027, 1, 9, 23, 0, 0, 0, opTaipei)
-		slots := map[string]time.Time{
-			operator.KeyActivityReview:  saturday,
-			operator.KeyActivityDigest:  saturday,
-			operator.KeyKnowledgeDigest: time.Date(2027, 1, 10, 1, 0, 0, 0, opTaipei),
-			operator.KeyPlaybookReview:  time.Date(2027, 1, 10, 3, 0, 0, 0, opTaipei),
-		}
-		for _, r := range recs {
-			next := r.State.NextRunAt
-			if r.ID != operator.RowID(ws, r.Key) || r.State.Lifecycle != operator.LifecycleActive ||
-				next == nil || !next.Equal(slots[r.Key]) || next.Location() != time.UTC {
-				t.Errorf("new %s = %+v", r.Key, r)
-			}
-		}
+		opCheckNew(t, store, ws)
 
 		opDo(t, first.Pause, operator.KeyActivityReview)
 		opDo(t, first.Disable, operator.KeyActivityDigest)
@@ -433,19 +423,46 @@ func TestOperatorSync_CreatesActiveAndKeepsUserState(t *testing.T) {
 			t.Errorf("disabled operator = %s", got)
 		}
 
-		theirs := storeOf(&other)
-		if recs, err := theirs.List(context.Background()); err != nil || len(recs) != 0 {
-			t.Fatalf("another workspace before its sync = %d, %v", len(recs), err)
-		}
-		opSync(t, opService(t, operator.Options{Store: theirs, Now: clk.Now}))
-		if got := opRecord(t, theirs, operator.KeyActivityDigest).Lifecycle; got != operator.LifecycleActive {
-			t.Errorf("another workspace = %s", got)
-		}
-		err = theirs.Update(context.Background(), "unknown", func(*operator.State) error { return nil })
-		if !errors.Is(err, operator.ErrUnknownOperator) {
-			t.Errorf("Update of an unknown key = %v", err)
-		}
+		opCheckIsolated(t, storeOf(&other), clk)
 	})
+}
+
+// opCheckNew checks the four rows of a first sync at opStart.
+func opCheckNew(t *testing.T, store operator.Store, ws uuid.UUID) {
+	t.Helper()
+	recs, err := store.List(context.Background())
+	if err != nil || len(recs) != 4 {
+		t.Fatalf("records = %d, %v; want 4", len(recs), err)
+	}
+	slots := map[string]time.Time{
+		operator.KeyActivityReview:  opSlot,
+		operator.KeyActivityDigest:  opSlot,
+		operator.KeyKnowledgeDigest: time.Date(2027, 1, 10, 1, 0, 0, 0, opTaipei),
+		operator.KeyPlaybookReview:  time.Date(2027, 1, 10, 3, 0, 0, 0, opTaipei),
+	}
+	for _, r := range recs {
+		next := r.State.NextRunAt
+		if r.ID != operator.RowID(ws, r.Key) || r.State.Lifecycle != operator.LifecycleActive ||
+			next == nil || !next.Equal(slots[r.Key]) || next.Location() != time.UTC {
+			t.Errorf("new %s = %+v", r.Key, r)
+		}
+	}
+}
+
+// opCheckIsolated syncs a second workspace over the same database.
+func opCheckIsolated(t *testing.T, theirs operator.Store, clk *opClock) {
+	t.Helper()
+	if recs, err := theirs.List(context.Background()); err != nil || len(recs) != 0 {
+		t.Fatalf("another workspace before its sync = %d, %v", len(recs), err)
+	}
+	opSync(t, opService(t, operator.Options{Store: theirs, Now: clk.Now}))
+	if got := opRecord(t, theirs, operator.KeyActivityDigest).Lifecycle; got != operator.LifecycleActive {
+		t.Errorf("another workspace = %s", got)
+	}
+	err := theirs.Update(context.Background(), "unknown", func(*operator.State) error { return nil })
+	if !errors.Is(err, operator.ErrUnknownOperator) {
+		t.Errorf("Update of an unknown key = %v", err)
+	}
 }
 
 // [F1224-593] Twenty callers over two Services start exactly one run. Every
@@ -716,12 +733,8 @@ func TestOperatorFailureStreak_DegradesAtThree(t *testing.T) {
 	for i, wait := range []time.Duration{time.Hour, 6 * time.Hour} {
 		s.Tick(context.Background())
 		opReceive(t, spy.finished, "the finish")
-		v := opView(t, s, key)
 		due := clk.Now().Add(wait)
-		if v.FailureStreak != i+1 || v.Lifecycle != operator.LifecycleActive || v.BackoffUntil == nil ||
-			!v.BackoffUntil.Equal(due) || v.NextRunAt == nil || !v.NextRunAt.Equal(due) {
-			t.Fatalf("after failure %d = %+v", i+1, v)
-		}
+		opCheckBackoff(t, opView(t, s, key), i+1, due)
 		clk.Set(due)
 	}
 	s.Tick(context.Background())
@@ -740,6 +753,14 @@ func TestOperatorFailureStreak_DegradesAtThree(t *testing.T) {
 	opReceive(t, spy.finished, "the finish")
 	if v := opView(t, s, key); v.Lifecycle != operator.LifecycleActive || v.FailureStreak != 0 {
 		t.Errorf("after a manual success = %+v", v)
+	}
+}
+
+func opCheckBackoff(t *testing.T, v operator.View, streak int, due time.Time) {
+	t.Helper()
+	if v.FailureStreak != streak || v.Lifecycle != operator.LifecycleActive || v.BackoffUntil == nil ||
+		!v.BackoffUntil.Equal(due) || v.NextRunAt == nil || !v.NextRunAt.Equal(due) {
+		t.Fatalf("after failure %d = %+v", streak, v)
 	}
 }
 
@@ -928,12 +949,7 @@ func TestOperatorBudget_DailyCapAcrossOperators(t *testing.T) {
 			}
 			opReceive(t, spy.finished, "the finish")
 		}
-		v := opView(t, s, third)
-		if v.Lifecycle != operator.LifecycleActive || v.FailureStreak != 0 || v.LastRun == nil ||
-			v.LastRun.ErrorCode != operator.CodeDailyBudget || v.NextRunAt == nil ||
-			!v.NextRunAt.Equal(time.Date(2027, 1, 17, 1, 0, 0, 0, opTaipei)) {
-			t.Errorf("the third operator = %+v %+v", v, v.LastRun)
-		}
+		opCheckSkippedForBudget(t, opView(t, s, third))
 
 		clk.Set(time.Date(2027, 1, 11, 0, 30, 0, 0, opTaipei))
 		o, err := s.List(context.Background())
@@ -942,6 +958,17 @@ func TestOperatorBudget_DailyCapAcrossOperators(t *testing.T) {
 		}
 		run(third, 1)
 	})
+}
+
+// opCheckSkippedForBudget checks a knowledge_digest that came due on the 10th
+// with the day spent: its slot moved on and nothing counts against it.
+func opCheckSkippedForBudget(t *testing.T, v operator.View) {
+	t.Helper()
+	next := time.Date(2027, 1, 17, 1, 0, 0, 0, opTaipei)
+	if v.Lifecycle != operator.LifecycleActive || v.FailureStreak != 0 || v.LastRun == nil ||
+		v.LastRun.ErrorCode != operator.CodeDailyBudget || v.NextRunAt == nil || !v.NextRunAt.Equal(next) {
+		t.Errorf("the third operator = %+v %+v", v, v.LastRun)
+	}
 }
 
 // [F1224-595] A model without a price is charged, never counted as free.
@@ -1012,18 +1039,7 @@ func TestOperatorRun_RecordsResult(t *testing.T) {
 	}
 	res := operator.Result{Outcome: operator.OutcomeSucceeded, Proposals: 2, Recorded: true}
 	script.run(s.Run, key, spending(res, 16_000, 16_000))
-	v := opView(t, s, key)
-	want := &operator.LastRun{
-		StartedAt: opStart.UTC(), FinishedAt: opStart.Add(time.Second).UTC(),
-		Outcome: operator.OutcomeSucceeded, Proposals: 2, CostMicroUSD: 32_000, RunID: &rc.RunID,
-	}
-	if !reflect.DeepEqual(v.LastRun, want) || v.TodaySpentMicroUSD != 32_000 {
-		t.Errorf("last run = %+v, today %d; want %+v", v.LastRun, v.TodaySpentMicroUSD, want)
-	}
-	if rc.RunID == uuid.Nil || rc.OperatorID != operator.RowID(ws, key) || rc.Key != key ||
-		rc.Trigger != operator.TriggerManual || rc.DryRun {
-		t.Errorf("run context = %+v", rc)
-	}
+	opCheckFirstRun(t, opView(t, s, key), rc, ws)
 
 	res.Recorded = false
 	script.run(s.Run, key, spending(res))
@@ -1034,7 +1050,7 @@ func TestOperatorRun_RecordsResult(t *testing.T) {
 	lastRun := opView(t, s, key).LastRun
 	items := []operator.PreviewItem{{Type: "knowledge", Title: "a title", Content: "a body"}}
 	script.run(s.DryRun, key, spending(operator.Result{Outcome: operator.OutcomeSucceeded, Preview: items}, 200))
-	v = opView(t, s, key)
+	v := opView(t, s, key)
 	if v.DryRun == nil || v.DryRun.CostMicroUSD != 200 || v.DryRun.Outcome != operator.OutcomeSucceeded ||
 		!reflect.DeepEqual(v.DryRun.Items, items) || !rc.DryRun || rc.Trigger != operator.TriggerDryRun {
 		t.Errorf("dry run = %+v", v.DryRun)
@@ -1045,7 +1061,27 @@ func TestOperatorRun_RecordsResult(t *testing.T) {
 
 	failed := operator.Result{Outcome: operator.OutcomeFailed, ErrorCode: operator.CodeModel}
 	script.run(s.DryRun, key, spending(failed))
-	v = opView(t, s, key)
+	opCheckFailedDryRun(t, opView(t, s, key))
+}
+
+// opCheckFirstRun checks a run of one second that spent 16000 twice.
+func opCheckFirstRun(t *testing.T, v operator.View, rc operator.RunContext, ws uuid.UUID) {
+	t.Helper()
+	want := &operator.LastRun{
+		StartedAt: opStart.UTC(), FinishedAt: opStart.Add(time.Second).UTC(),
+		Outcome: operator.OutcomeSucceeded, Proposals: 2, CostMicroUSD: 32_000, RunID: &rc.RunID,
+	}
+	if !reflect.DeepEqual(v.LastRun, want) || v.TodaySpentMicroUSD != 32_000 {
+		t.Errorf("last run = %+v, today %d; want %+v", v.LastRun, v.TodaySpentMicroUSD, want)
+	}
+	if rc.RunID == uuid.Nil || rc.OperatorID != operator.RowID(ws, v.Key) || rc.Key != v.Key ||
+		rc.Trigger != operator.TriggerManual || rc.DryRun {
+		t.Errorf("run context = %+v", rc)
+	}
+}
+
+func opCheckFailedDryRun(t *testing.T, v operator.View) {
+	t.Helper()
 	if v.DryRun.Outcome != operator.OutcomeFailed || v.DryRun.ErrorCode != operator.CodeModel ||
 		v.DryRun.Items == nil || len(v.DryRun.Items) != 0 || v.FailureStreak != 0 {
 		t.Errorf("failed dry run = %+v", v.DryRun)

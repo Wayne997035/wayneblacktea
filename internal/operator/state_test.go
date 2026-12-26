@@ -69,7 +69,7 @@ func stateControlCases(t *testing.T) {
 	}
 	paused := func(s *State) { s.Lifecycle = LifecyclePaused }
 	disabled := func(s *State) { s.Lifecycle, s.BackoffUntil = LifecycleDisabled, nil }
-	pauseFn := func(s *State) error { return pause(s) }
+	pauseFn := pause
 	resumeFn := func(s *State) error { resume(s, stateSchedule, stateNow); return nil }
 	disableFn := func(s *State) error { disable(s); return nil }
 	cases := []struct {
@@ -120,19 +120,29 @@ func stateClaimCases(t *testing.T) {
 		err     error
 		want    State
 	}{
-		{"schedule due", stateFull(LifecycleActive), TriggerSchedule, nil,
-			stateEdit(stateFull(LifecycleActive), claimed(TriggerSchedule))},
-		{"manual active", stateFull(LifecycleActive), TriggerManual, nil,
-			stateEdit(stateFull(LifecycleActive), claimed(TriggerManual))},
-		{"manual paused", stateFull(LifecyclePaused), TriggerManual, nil,
-			stateEdit(stateFull(LifecyclePaused), claimed(TriggerManual))},
-		{"dry run degraded", stateFull(LifecycleDegraded), TriggerDryRun, nil,
-			stateEdit(stateFull(LifecycleDegraded), claimed(TriggerDryRun))},
+		{
+			"schedule due", stateFull(LifecycleActive), TriggerSchedule, nil,
+			stateEdit(stateFull(LifecycleActive), claimed(TriggerSchedule)),
+		},
+		{
+			"manual active", stateFull(LifecycleActive), TriggerManual, nil,
+			stateEdit(stateFull(LifecycleActive), claimed(TriggerManual)),
+		},
+		{
+			"manual paused", stateFull(LifecyclePaused), TriggerManual, nil,
+			stateEdit(stateFull(LifecyclePaused), claimed(TriggerManual)),
+		},
+		{
+			"dry run degraded", stateFull(LifecycleDegraded), TriggerDryRun, nil,
+			stateEdit(stateFull(LifecycleDegraded), claimed(TriggerDryRun)),
+		},
 		{"manual disabled", stateFull(LifecycleDisabled), TriggerManual, ErrDisabled, stateFull(LifecycleDisabled)},
 		{"schedule paused", stateFull(LifecyclePaused), TriggerSchedule, errNotDue, stateFull(LifecyclePaused)},
 		{"schedule degraded", stateFull(LifecycleDegraded), TriggerSchedule, errNotDue, stateFull(LifecycleDegraded)},
-		{"already running", stateRunning(LifecycleActive, TriggerManual, time.Second), TriggerManual,
-			ErrAlreadyRunning, stateRunning(LifecycleActive, TriggerManual, time.Second)},
+		{
+			"already running", stateRunning(LifecycleActive, TriggerManual, time.Second), TriggerManual,
+			ErrAlreadyRunning, stateRunning(LifecycleActive, TriggerManual, time.Second),
+		},
 	}
 	for _, c := range cases {
 		st := c.st
@@ -221,6 +231,7 @@ func stateWritten(s *State, outcome Outcome, code string) {
 		s.LastSuccessAt = ptr(stateNow)
 	case OutcomeFailed:
 		s.LastFailureAt = ptr(stateNow)
+	case OutcomeCancelled, OutcomeInterrupted:
 	}
 }
 

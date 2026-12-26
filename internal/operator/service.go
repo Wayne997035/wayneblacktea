@@ -361,11 +361,14 @@ func (s *Service) start(ctx context.Context, m Manifest, id uuid.UUID, trigger T
 	}
 	s.active[r] = struct{}{}
 	s.runs.Add(1)
-	go s.execute(r)
+	//nolint:contextcheck // by design: a run outlives the request that started it, so its context starts at Background
+	go s.execute(runCtx, r)
 	return claimed, nil
 }
 
-func (s *Service) execute(r *activeRun) {
+// execute works under ctx, the run's own context. The writes about the run use
+// it without its cancellation: they must happen after the run was cancelled.
+func (s *Service) execute(ctx context.Context, r *activeRun) {
 	defer s.runs.Done()
 	defer func() {
 		r.stop()
@@ -375,37 +378,38 @@ func (s *Service) execute(r *activeRun) {
 		delete(s.active, r)
 	}()
 	quit, beating := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(beating)
-		s.heartbeat(r, quit)
-	}()
-	res := s.callMission(r)
+	go s.heartbeat(context.WithoutCancel(ctx), r, quit, beating)
+	res := s.callMission(ctx, r)
 	close(quit)
 	<-beating
-	s.finish(r, res)
+	s.finish(context.WithoutCancel(ctx), r, res)
 }
 
 // callMission runs the mission. A panic is a failed run; only its type is
 // logged, since its value may hold what the model wrote. [F1224-597]
-func (s *Service) callMission(r *activeRun) (res Result) {
+func (s *Service) callMission(ctx context.Context, r *activeRun) (res Result) {
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("operator: mission panicked", "key", r.manifest.Key, "panic_type", fmt.Sprintf("%T", p))
 			res = Result{Outcome: OutcomeFailed, ErrorCode: CodeInternal}
 		}
 	}()
-	return s.o.Missions[r.manifest.Key](r.ctx, RunContext{
+	books := context.WithoutCancel(ctx) // money is booked after the run's context ended too
+	return s.o.Missions[r.manifest.Key](ctx, RunContext{
 		RunID: r.token, OperatorID: r.id, Key: r.manifest.Key,
 		Trigger: r.trigger, DryRun: r.trigger == TriggerDryRun, Cursor: r.cursor,
 		Allow:    func() error { return s.allow(r) },
 		CanWrite: func() error { return s.canWrite(r) },
-		AddSpend: func(micro int64) error { return s.addSpend(r, micro) },
+		AddSpend: func(micro int64) error { return s.addSpend(books, r, micro) },
 	})
 }
 
 // heartbeat keeps the lease while the mission works, and cancels the run when
 // the lease is someone else's or the operator was disabled. [F1224-593]
-func (s *Service) heartbeat(r *activeRun, quit <-chan struct{}) {
+// ctx carries no cancellation: the lease is kept even after the run's context
+// ended, until the mission has returned. stopped is closed on the way out.
+func (s *Service) heartbeat(ctx context.Context, r *activeRun, quit <-chan struct{}, stopped chan<- struct{}) {
+	defer close(stopped)
 	tick := time.NewTicker(s.o.Heartbeat)
 	defer tick.Stop()
 	for {
@@ -413,13 +417,13 @@ func (s *Service) heartbeat(r *activeRun, quit <-chan struct{}) {
 		case <-quit:
 			return
 		case <-tick.C:
-			s.beat(r)
+			s.beat(ctx, r)
 		}
 	}
 }
 
-func (s *Service) beat(r *activeRun) {
-	ctx, done := context.WithTimeout(context.Background(), storeTimeout)
+func (s *Service) beat(ctx context.Context, r *activeRun) {
+	ctx, done := context.WithTimeout(ctx, storeTimeout)
 	defer done()
 	err := s.update(ctx, r.manifest.Key, func(st *State) error {
 		if err := holds(*st, r.token); err != nil {
@@ -453,7 +457,7 @@ func holds(st State, token uuid.UUID) error {
 // check reads the operators and ends a run that may not go on.
 func (s *Service) check(r *activeRun) (map[string]Record, error) {
 	if r.ctx.Err() != nil {
-		return nil, context.Cause(r.ctx)
+		return nil, fmt.Errorf("operator: run ended: %w", context.Cause(r.ctx))
 	}
 	recs, err := s.records(r.ctx)
 	if err != nil {
@@ -497,12 +501,12 @@ func (s *Service) canWrite(r *activeRun) error {
 
 // addSpend is RunContext.AddSpend. The money is spent whatever happened to the
 // run since, so neither its context nor its token matters. [F1224-595]
-func (s *Service) addSpend(r *activeRun, micro int64) error {
+func (s *Service) addSpend(ctx context.Context, r *activeRun, micro int64) error {
 	r.mu.Lock()
 	r.cost += micro
 	r.mu.Unlock()
 
-	ctx, done := context.WithTimeout(context.Background(), storeTimeout)
+	ctx, done := context.WithTimeout(ctx, storeTimeout)
 	defer done()
 	err := s.update(ctx, r.manifest.Key, func(st *State) error {
 		spend(st, taipeiDay(s.o.Now()), micro)
@@ -519,14 +523,14 @@ func (s *Service) addSpend(r *activeRun, micro int64) error {
 
 // finish records how the run ended. If the write fails, the lease runs out and
 // Tick records the run as interrupted. [F1224-596]
-func (s *Service) finish(r *activeRun, res Result) {
+func (s *Service) finish(ctx context.Context, r *activeRun, res Result) {
 	r.mu.Lock()
 	done := finishedRun{token: r.token, trigger: r.trigger, cost: r.cost, result: res}
 	r.mu.Unlock()
 	if res.Recorded {
 		done.runID = &r.token
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
 	err := s.update(ctx, r.manifest.Key, func(st *State) error {
 		return finish(st, r.manifest.Schedule, done, s.o.Now())
