@@ -2,6 +2,7 @@ package llm
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -100,10 +101,17 @@ func NewRouter(cfg RouterConfig) (*Router, error) {
 	if len(cfg.Candidates) == 0 {
 		return nil, errors.New("llm router: at least one candidate is required")
 	}
+	seen := make(map[string]struct{}, len(cfg.Candidates))
 	for _, c := range cfg.Candidates {
 		if c == nil {
 			return nil, errors.New("llm router: nil candidate")
 		}
+		// [F1224-653] health, exclude and priority all go by name.
+		name := c.Name()
+		if _, dup := seen[name]; dup {
+			return nil, fmt.Errorf("llm router: duplicate candidate %q", name)
+		}
+		seen[name] = struct{}{}
 	}
 	priv := make(map[string]struct{}, len(cfg.PrivateProviders))
 	for _, n := range cfg.PrivateProviders {
