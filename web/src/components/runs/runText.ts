@@ -47,23 +47,28 @@ function durationText(ms: number): string {
 }
 
 // [F1224-577] A trace keeps what happened at the time: a proposed write stays
-// "needs your approval" even after it was approved.
-function outcomeText({ type, status, error_code: code, finish_reason: reason }: RunStep): string {
+// pending there even after it was approved. [F1224-748] With the step's action, a
+// decision made since is added to it.
+function outcomeText({ type, status, error_code: code, finish_reason: reason }: RunStep, action?: RunAction): string {
   if (type === 'model_call' || type === 'context_compile') {
     return status === 'ok' ? '' : withCode(i18n.t('runs.state.failed'), code || reason)
   }
   if (type !== 'capability') return ''
-  if (status === 'pending') return i18n.t('runs.state.proposed')
+  if (status === 'pending') {
+    return action?.approval && action.approval !== 'awaiting'
+      ? i18n.t('runs.state.proposedThen', { state: actionStateText(action) })
+      : i18n.t('runs.state.proposed')
+  }
   return actionStateText({ status: status ?? '', error_code: code })
 }
 
 /** [F1224-577] One line of the trace: name, subject, outcome, duration. */
-export function stepText(step: RunStep): string {
+export function stepText(step: RunStep, action?: RunAction): string {
   const key = `runs.timeline.${step.type}`
   const name = i18n.exists(key) ? i18n.t(key, { turn: step.turn }) : step.type
   const subject = step.model || (step.capability && worded('runs.capability', step.capability))
   const duration = step.duration_ms > 0 ? durationText(step.duration_ms) : ''
-  return [name, subject, outcomeText(step), duration].filter(Boolean).join(' · ')
+  return [name, subject, outcomeText(step, action), duration].filter(Boolean).join(' · ')
 }
 
 // [F1224-572] Costs are in millionths of a US dollar.

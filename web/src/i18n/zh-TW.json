@@ -957,6 +957,7 @@
       "failed": "失敗",
       "denied": "被擋下",
       "proposed": "需要你同意才會執行",
+      "proposedThen": "需要你同意才會執行，後來：{{state}}",
       "unknown": "沒有留下結果"
     },
     "withCode": "{{text}}（{{code}}）",

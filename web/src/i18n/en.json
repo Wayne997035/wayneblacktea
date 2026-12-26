@@ -963,6 +963,7 @@
       "failed": "failed",
       "denied": "blocked",
       "proposed": "needs your approval first",
+      "proposedThen": "needed your approval, then: {{state}}",
       "unknown": "no result recorded"
     },
     "withCode": "{{text}} ({{code}})",

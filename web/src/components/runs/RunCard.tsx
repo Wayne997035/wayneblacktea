@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { uiLocale } from '../../utils/locale'
-import type { RunSummary } from '../../types/api'
+import type { RunAction, RunStep, RunSummary } from '../../types/api'
 import { actionStateText, costText, failureText, stepText, worded } from './runText'
 
 interface RunCardProps {
@@ -24,6 +24,17 @@ function startedText(startedAt: string): string {
   const date = new Date(startedAt)
   if (Number.isNaN(date.getTime())) return '—'
   return new Intl.DateTimeFormat(uiLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}
+
+// [F1224-748] A tool step and its action share no id. Both are written once per
+// call, in order: the nth of a name belongs to the nth, only when there are as
+// many of one as of the other.
+function actionOfStep({ steps, actions }: RunSummary, index: number): RunAction | undefined {
+  const { type, capability } = steps[index]
+  if (type !== 'capability') return undefined
+  const same = (s: RunStep) => s.type === 'capability' && s.capability === capability
+  const sameActions = actions.filter((a) => a.capability === capability)
+  return steps.filter(same).length === sameActions.length ? sameActions[steps.slice(0, index).filter(same).length] : undefined
 }
 
 // [F1224-571] One run.
@@ -111,7 +122,7 @@ export function RunCard({ run }: RunCardProps) {
           <ol>
             {run.steps.map((step, i) => (
               <li key={i} className="min-w-0 break-words">
-                {stepText(step)}
+                {stepText(step, actionOfStep(run, i))}
               </li>
             ))}
           </ol>
