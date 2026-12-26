@@ -1014,5 +1014,17 @@
     "failed": "圖片沒有傳成功,請再附一次。",
     "defaultQuestion": "這張圖片裡有什麼?",
     "attachedBefore": "附了一張圖片"
+  },
+  "camera": {
+    "open": "拍照",
+    "on": "相機開著",
+    "preview": "相機畫面",
+    "starting": "正在開啟相機…",
+    "capture": "拍下這張",
+    "close": "關閉相機",
+    "permissionDenied": "無法使用相機。請在瀏覽器設定允許後再試一次。",
+    "notFound": "找不到可以用的相機。",
+    "failed": "相機沒有拍成功，請再試一次。",
+    "ended": "相機已經停止，請關閉後再開一次。"
   }
 }

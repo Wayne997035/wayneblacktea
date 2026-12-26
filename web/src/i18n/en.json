@@ -1019,5 +1019,17 @@
     "failed": "The image was not uploaded. Please attach it again.",
     "defaultQuestion": "What is in this image?",
     "attachedBefore": "An image was attached"
+  },
+  "camera": {
+    "open": "Take a photo",
+    "on": "Camera is on",
+    "preview": "Camera view",
+    "starting": "Starting the camera…",
+    "capture": "Capture",
+    "close": "Close the camera",
+    "permissionDenied": "The camera is blocked. Allow it in your browser settings and try again.",
+    "notFound": "No camera was found.",
+    "failed": "The camera did not work. Please try again.",
+    "ended": "The camera has stopped. Close this and open it again."
   }
 }
