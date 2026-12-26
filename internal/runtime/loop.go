@@ -507,14 +507,20 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		ContextCompiledAt: compiledAt,
 	}
 
+	// [F1224-539] A run with a picture offers no tools: words in the picture
+	// must not be able to change anything.
+	tools := toolDefs(opts.Capabilities) // [F1224-25] read once per run
+	if p.Image != nil {
+		tools = nil
+	}
+
 	// [F1127-43] The single finalization point: every created-Run termination
 	// below comes back through runTurns, so attach runs exactly once and no
 	// return point inside the loop can miss it. The two start-up rejections
 	// above return before this point on purpose and never look up a session.
 	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{
 		start: start, callDeadline: callDeadline, dupThreshold: dupThreshold, pack: pack, history: history,
-		caps: opts.Capabilities, tools: toolDefs(opts.Capabilities), // [F1224-25] read once per run
-		image: p.Image,
+		caps: opts.Capabilities, tools: tools, image: p.Image,
 	})
 	attachWorkSession(origCtx, &run, p, opts)
 	return run, err
