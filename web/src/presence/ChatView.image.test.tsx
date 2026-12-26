@@ -67,7 +67,7 @@ const png = (name = 'a.png') => new File(['x'], name, { type: 'image/png' })
 const thumbnail = (copy = en) => screen.getByRole('img', { name: copy.image.previewAlt })
 const queryThumbnail = () => screen.queryByRole('img', { name: en.image.previewAlt })
 /** The line about the attachment; the page has other status lines. */
-const imageStatus = () => attachButton().parentElement?.querySelector('[role="status"]') as HTMLElement
+const imageStatus = () => fileInput().parentElement?.querySelector('[role="status"]') as HTMLElement
 const fileInput =() => document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement
 
 /** Chooses a file through the button's file field. */
@@ -435,6 +435,45 @@ describe('ChatView images', () => {
       await reply({ status: 'rejected', error_code: code, retry: true })
       expect(screen.getByText(message), code).toBeInTheDocument()
       expect(screen.getByText('A1'), code).toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
+  // [F1224-549]
+  it('works from the keyboard', async () => {
+    const user = userEvent.setup()
+    for (const copy of [en, zhTW]) {
+      await act(() => i18next.changeLanguage(copy === en ? 'en' : 'zh-TW'))
+      FakeWebSocket.reset()
+      const view = await setup()
+      const slow = held()
+      upload = () => slow.promise
+      await drop([png()])
+      expect(imageStatus()).toHaveTextContent(copy.image.preparing)
+      slow.resolve({ image_id: 'img-k' })
+      await tick()
+      expect(imageStatus()).toHaveTextContent(copy.image.ready)
+
+      const opened = vi.fn()
+      fileInput().addEventListener('click', opened)
+      const attach = attachButton(copy)
+      const remove = screen.getByRole('button', { name: copy.image.remove })
+      attach.focus()
+      await user.keyboard('{Enter}')
+      await user.keyboard(' ')
+      expect(opened).toHaveBeenCalledTimes(2)
+      await user.tab()
+      expect(remove).toHaveFocus()
+      await user.tab()
+      expect(textbox()).toHaveFocus()
+      await user.tab({ shift: true })
+      await user.keyboard('{Enter}')
+      expect(attach).toHaveFocus()
+      expect(queryThumbnail()).toBeNull()
+
+      upload = () => Promise.reject(new ApiError(500, '500'))
+      await drop([png()])
+      expect(screen.getByRole('alert')).toHaveTextContent(copy.image.failed)
       view.unmount()
     }
   })
