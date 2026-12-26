@@ -68,6 +68,12 @@ export function ImageRow({ images, disabled }: ImageRowProps) {
           {t('image.onlyOne')}
         </p>
       )}
+      {/* [F1224-545] */}
+      {images.error !== null && (
+        <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>
+          {t(`image.${images.error}`)}
+        </p>
+      )}
     </div>
   )
 }

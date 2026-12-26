@@ -16,7 +16,7 @@ vi.mock('../lib/api', async () => ({
   ...(await vi.importActual<typeof import('../lib/api')>('../lib/api')),
   apiFetch: vi.fn(),
 }))
-import { apiFetch } from '../lib/api'
+import { ApiError, apiFetch } from '../lib/api'
 
 const ctor = FakeWebSocket as unknown as WebSocketCtor
 const emptyBlock = { items: [], total: 0, truncated: false }
@@ -260,6 +260,41 @@ describe('ChatView images', () => {
     const last = uploads().at(-1)?.[1]?.signal as AbortSignal
     view.unmount()
     expect(last.aborted).toBe(true)
+  })
+
+  // [F1224-545]
+  it('says why an image was not attached', async () => {
+    await setup()
+    const refused = (status: number) => () => Promise.reject(new ApiError(status, `${status}: server words`))
+    const cases: [string, () => void, string][] = [
+      ['413', () => (upload = refused(413)), en.image.tooLarge],
+      ['415', () => (upload = refused(415)), en.image.unsupported],
+      ['429', () => (upload = refused(429)), en.image.tooFast],
+      ['503', () => (upload = refused(503)), en.image.unavailable],
+      ['500', () => (upload = refused(500)), en.image.failed],
+      ['no id', () => (upload = () => Promise.resolve({ image_id: '' })), en.image.failed],
+      ['cannot decode', () => (browser.decodeFails = true), en.image.unsupported],
+      ['too big', () => (browser.blobSizes = [900_001]), en.image.tooLarge],
+    ]
+    for (const [name, breakIt, message] of cases) {
+      upload = () => Promise.resolve({ image_id: 'img-ok' })
+      browser.decodeFails = false
+      browser.blobSizes = [1000]
+      breakIt()
+      await drop([png()])
+      expect(screen.getByText(message), name).toBeInTheDocument()
+      expect(screen.queryByText(/server words/), name).toBeNull()
+      expect(queryThumbnail(), name).toBeNull()
+      // nothing to wait for any more: the text can be sent alone
+      type('打字')
+      expect(sendButton(), name).toBeEnabled()
+    }
+
+    upload = () => Promise.resolve({ image_id: 'img-ok' })
+    browser.blobSizes = [1000]
+    await drop([png()])
+    expect(screen.queryByText(en.image.tooLarge)).toBeNull()
+    expect(thumbnail()).toBeInTheDocument()
   })
 
   // [F1224-544]

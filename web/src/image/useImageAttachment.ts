@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError } from '../lib/api'
 import { fetchImageEnabled, uploadImage } from './api'
-import { prepareImage } from './prepare'
+import { PrepareError, prepareImage } from './prepare'
 
 /** An uploaded image: the server's id and our own thumbnail of it. */
 export interface AttachedImage {
@@ -9,6 +10,22 @@ export interface AttachedImage {
 }
 
 type Slot = { status: 'none' } | { status: 'preparing' } | { status: 'ready'; image: AttachedImage }
+
+/** Each one is the key of a sentence under `image.` */
+export type ImageError = 'unsupported' | 'tooLarge' | 'tooFast' | 'unavailable' | 'failed'
+
+// [F1224-545] by status only: the server's words are never read or shown
+const UPLOAD_ERRORS: Readonly<Record<number, ImageError>> = {
+  413: 'tooLarge',
+  415: 'unsupported',
+  429: 'tooFast',
+  503: 'unavailable',
+}
+
+function reasonOf(err: unknown): ImageError {
+  if (err instanceof PrepareError) return err.reason
+  return (err instanceof ApiError && UPLOAD_ERRORS[err.status]) || 'failed'
+}
 
 // The one image waiting to go with the next question.
 export function useImageAttachment() {
@@ -28,6 +45,7 @@ export function useImageAttachment() {
   const slotRef = useRef<Slot>({ status: 'none' })
   const [slot, setSlotState] = useState<Slot>({ status: 'none' })
   const [onlyOne, setOnlyOne] = useState(false)
+  const [error, setError] = useState<ImageError | null>(null)
   const setSlot = useCallback((next: Slot) => {
     slotRef.current = next
     setSlotState(next)
@@ -45,13 +63,20 @@ export function useImageAttachment() {
     const { signal } = (inFlight.current = new AbortController())
     setSlot({ status: 'preparing' })
     setOnlyOne(files.length > 1)
+    setError(null)
     void (async () => {
-      const { blob, preview } = await prepareImage(file)
-      if (signal.aborted) return
-      const id = await uploadImage(blob, signal)
-      // [F1224-543] a late answer for an image no longer wanted
-      if (signal.aborted) return
-      setSlot({ status: 'ready', image: { id, preview } })
+      try {
+        const { blob, preview } = await prepareImage(file)
+        if (signal.aborted) return
+        const id = await uploadImage(blob, signal)
+        // [F1224-543] a late answer for an image no longer wanted
+        if (signal.aborted) return
+        setSlot({ status: 'ready', image: { id, preview } })
+      } catch (err) {
+        if (signal.aborted) return
+        setSlot({ status: 'none' })
+        setError(reasonOf(err))
+      }
     })()
   }, [setSlot])
 
@@ -59,6 +84,7 @@ export function useImageAttachment() {
     inFlight.current?.abort()
     setSlot({ status: 'none' })
     setOnlyOne(false)
+    setError(null)
   }, [setSlot])
 
   /** [F1224-544] What a send finds right now. */
@@ -69,6 +95,7 @@ export function useImageAttachment() {
     preparing: slot.status === 'preparing',
     image: slot.status === 'ready' ? slot.image : null,
     onlyOne,
+    error,
     attach,
     remove,
     peek,
