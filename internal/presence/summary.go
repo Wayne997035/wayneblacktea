@@ -45,11 +45,14 @@ func clean(s string, maxRunes int) string {
 
 // summarize derives what is stored from the history: one group per turn with
 // the notes that follow it, then lateNotes on the last group, the newest
-// summaryGroups of them. Only the selected answer is kept. [F1224-420]
-// [F1224-427]
+// summaryGroups of them. Only the selected answer is kept, and a question that
+// got no answer is left out. [F1224-420] [F1224-427]
 func summarize(history []historyEntry, lateNotes []string) []store.Turn {
 	var out []store.Turn
 	for _, e := range history {
+		if e.failed != "" { // kept in memory only [F1224-723]
+			continue
+		}
 		if e.isTurn() {
 			out = append(out, turnSummary(e))
 			continue

@@ -271,6 +271,8 @@ One entry:
 
 Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The full conversation and its versions live in memory and end with the connection; a short redacted summary is stored and can be resumed (see below).
 
+A question whose reply failed stays in the live conversation, marked as unanswered with the code `model_error` or `runtime_error`, so that a later message such as "try again" can refer to it. It is not part of the stored summary or of `context.updated`. A refused (`model_refused`), cancelled or `rejected` question is not kept, and a refusal also forgets the unanswered questions before it.
+
 | Client frame | Payload | Effect |
 |--------------|---------|--------|
 | `user.text` | `{"text": "...", "image_id": "UUID"}` | ask a question; `image_id` is optional (absent or `""` means no image), `text` must not be blank |

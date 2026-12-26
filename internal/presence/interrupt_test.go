@@ -379,7 +379,11 @@ func TestPresenceInterrupt_RejectedDoesNotRetractPrevious(t *testing.T) {
 			sendInterrupt(t, conn)
 			wantAck(t, conn, "none", false)
 			ask(t, conn, "q2")
-			wantHistory(t, rec.history(rec.calls()), userMsg("q1"), botMsg("a1"))
+			want := []runtime.ChatMessage{userMsg("q1"), botMsg("a1")}
+			if name == "failed run" { // the unanswered question stays [F1224-721]
+				want = append(want, failedMsg("runtime_error", "boom"))
+			}
+			wantHistory(t, rec.history(rec.calls()), want...)
 		})
 	}
 }
