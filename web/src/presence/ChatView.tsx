@@ -569,7 +569,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // [F1224-741] no room under the page: the composer's own padding is the gap there
     <div className="flex flex-col gap-4 max-w-3xl p-4 pb-0 sm:p-6 sm:pb-0" style={{ color: 'var(--color-text-primary)' }}>
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">{t('presence.title')}</h1>
+        {/* [F1224-745] the focus lands here when the last reminder is answered */}
+        <h1 id="presence-heading" tabIndex={-1} className="text-xl font-semibold">
+          {t('presence.title')}
+        </h1>
         <div className="flex items-center justify-end gap-3 flex-wrap">
           <TodayMeta />
           {/* [F1224-417] */}
