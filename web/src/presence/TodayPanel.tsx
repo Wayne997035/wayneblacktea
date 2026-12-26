@@ -33,11 +33,11 @@ interface BlockViewProps {
 function ItemText({ row }: { row: Row }) {
   const { t } = useTranslation()
   if (row.kind === 'setup') {
-    return <span className="min-w-0">{SETUP_IDS.has(row.id) ? t(`today.setup.${row.id}`) : row.title}</span>
+    return <span>{SETUP_IDS.has(row.id) ? t(`today.setup.${row.id}`) : row.title}</span>
   }
   return (
     // [F1224-749] a touch target of 44
-    <Link to={row.kind === 'proposal' ? '/proposals' : '/gtd'} className="inline-flex items-center min-h-11 min-w-0 hover:underline">
+    <Link to={row.kind === 'proposal' ? '/proposals' : '/gtd'} className="inline-flex items-center min-h-11 min-w-0 [overflow-wrap:anywhere] hover:underline">
       {row.title}
     </Link>
   )
@@ -82,19 +82,19 @@ function BlockView({ id, heading, accent, loading, block }: BlockViewProps) {
           {shown.map((row) => (
             <li
               key={`${row.kind ?? ''}:${row.id}`}
-              // [F1224-749] a row, so that a long title wraps beside its label
-              className="py-1 flex items-baseline break-words"
+              // [F1224-749] two columns, so that a long title wraps beside its label
+              className={`py-1 break-words ${row.kind ? 'grid grid-cols-[auto_minmax(0,1fr)] items-baseline' : ''}`}
               style={{ borderTop: '1px solid var(--color-border)' }}
             >
               {row.kind && (
-                <span className="mr-1 shrink-0" style={mutedStyle}>
+                <span className="mr-1" style={mutedStyle}>
                   {t(`today.kind.${row.kind}`)}
                 </span>
               )}
               <ItemText row={row} />
               {row.stale && (
                 <span
-                  className="ml-1 inline-block shrink-0 rounded px-1 text-caption"
+                  className="ml-1 inline-block col-start-2 justify-self-start rounded px-1 text-caption"
                   style={{ color: 'var(--color-warning)', border: '1px solid var(--color-warning)' }}
                 >
                   {t('today.stale')}
