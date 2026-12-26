@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
 )
 
@@ -222,10 +224,49 @@ func parseRunCursor(s string) (RunCursor, bool) {
 	return RunCursor{StartedAt: time.UnixMilli(int64(ms)).UTC(), ID: parsed}, true
 }
 
-func summarizeRun(r RunRow, _ []SpanRow, _ []ActionRow, _ time.Time) RunSummary {
-	return RunSummary{
+// summarizeRun is what one run did. Steps, models and cost come from the spans:
+// a failed model call has a span but no runtime_turns row. [F1224-566]
+func summarizeRun(r RunRow, spans []SpanRow, _ []ActionRow, _ time.Time) RunSummary {
+	out := RunSummary{
 		ID: r.ID, TriggerType: r.TriggerType, Status: r.Status,
 		FinishReason: r.FinishReason, ErrorCode: r.ErrorCode, StartedAt: r.StartedAt.UTC(),
 		Models: []string{}, Actions: []RunAction{}, Steps: []RunStep{},
+		// With no trace at all nothing is known about what was spent.
+		CostComplete: len(spans) > 0,
 	}
+	for _, s := range spans {
+		m := s.Metadata
+		out.Steps = append(out.Steps, RunStep{
+			Type: s.Type, DurationMS: max(0, s.FinishedAt.Sub(s.StartedAt).Milliseconds()),
+			Turn: m.Turn, Status: m.Status, Model: m.Model, Capability: m.Capability,
+			FinishReason: m.FinishReason, ErrorCode: m.ErrorCode,
+		})
+		if s.Type != trace.SpanModelCall {
+			continue
+		}
+		out.StepCount++
+		if m.Model != "" && !slices.Contains(out.Models, m.Model) {
+			out.Models = append(out.Models, m.Model)
+		}
+		out.CostMicroUSD += m.CostMicroUSD
+		// A failed call may still be charged by the provider.
+		if m.Status != spanStatusOK || !costKnown(m) {
+			out.CostComplete = false
+		}
+	}
+	return out
+}
+
+// costKnown reports whether the recorded cost of a call is the whole cost: an
+// amount above zero, or zero for tokens on a model that is free. A model with no
+// price is recorded as zero and must not read as free. [F1224-566]
+func costKnown(m trace.Metadata) bool {
+	if m.CostMicroUSD > 0 {
+		return true
+	}
+	if m.InputTokens+m.OutputTokens <= 0 {
+		return false
+	}
+	micro, known := aicost.CostMicroUSD(m.Model, int64(m.InputTokens), int64(m.OutputTokens))
+	return known && micro == 0
 }

@@ -2,12 +2,14 @@ package runtime_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
 )
 
 // historyFake answers with fixed rows and keeps what it was asked.
@@ -91,5 +93,98 @@ func TestRunHistory_Paging(t *testing.T) {
 	page = historyPage(t, none, "")
 	if page.Runs == nil || len(page.Runs) != 0 || none.spanCalls != 0 || none.actionCalls != 0 {
 		t.Errorf("no rows: runs %#v, spans %d and actions %d calls", page.Runs, none.spanCalls, none.actionCalls)
+	}
+}
+
+// historySpan is a span lasting ms milliseconds.
+func historySpan(run uuid.UUID, typ trace.SpanType, ms int, m trace.Metadata) runtime.SpanRow {
+	return runtime.SpanRow{
+		RunID: run, Type: typ, Metadata: m,
+		StartedAt: historyNow, FinishedAt: historyNow.Add(time.Duration(ms) * time.Millisecond),
+	}
+}
+
+func modelSpan(run uuid.UUID, status, model string, in, out int, cost int64) runtime.SpanRow {
+	return historySpan(run, trace.SpanModelCall, 5, trace.Metadata{
+		Status: status, Model: model, InputTokens: in, OutputTokens: out, CostMicroUSD: cost,
+	})
+}
+
+// [F1224-566] Steps, models and cost come from the model_call spans, and the
+// cost is complete only when every call's cost is known.
+func TestRunHistory_Summary(t *testing.T) {
+	const haiku = "claude-haiku-5-5"
+	runs := historyRuns(2)
+	a, b := runs[0].ID, runs[1].ID
+	first := historySpan(a, trace.SpanModelCall, 1204, trace.Metadata{
+		Status: "ok", Turn: 1, Model: haiku, FinishReason: "tool_use", CostMicroUSD: 200,
+		TriggerRef: "secret-ref", PrincipalKind: "human",
+	})
+	tool := historySpan(a, trace.SpanCapability, -3, trace.Metadata{
+		Turn: 1, Status: "failed", Capability: "create_task", ErrorCode: "execution_failed",
+	})
+	page := historyPage(t, &historyFake{runs: runs, spans: []runtime.SpanRow{
+		first, modelSpan(b, "ok", haiku, 1000, 200, 200), tool,
+		modelSpan(b, "error", "openai/gpt-oss-120b", 0, 0, 0),
+		modelSpan(a, "ok", haiku, 1000, 400, 300),
+	}}, "")
+
+	for i, want := range []struct {
+		steps    int
+		models   []string
+		cost     int64
+		complete bool
+	}{
+		{2, []string{haiku}, 500, true},
+		{2, []string{haiku, "openai/gpt-oss-120b"}, 200, false},
+	} {
+		got := page.Runs[i]
+		if got.StepCount != want.steps || !slices.Equal(got.Models, want.models) ||
+			got.CostMicroUSD != want.cost || got.CostComplete != want.complete {
+			t.Errorf("run %d = %d steps %v %d %v, want %+v",
+				i, got.StepCount, got.Models, got.CostMicroUSD, got.CostComplete, want)
+		}
+	}
+	wantSteps := []runtime.RunStep{
+		{
+			Type: trace.SpanModelCall, DurationMS: 1204, Turn: 1, Status: "ok", Model: haiku,
+			FinishReason: "tool_use",
+		},
+		{
+			Type: trace.SpanCapability, DurationMS: 0, Turn: 1, Status: "failed", Capability: "create_task",
+			ErrorCode: "execution_failed",
+		},
+		{Type: trace.SpanModelCall, DurationMS: 5, Status: "ok", Model: haiku},
+	}
+	if got := page.Runs[0].Steps; !slices.Equal(got, wantSteps) {
+		t.Errorf("steps = %+v, want %+v", got, wantSteps)
+	}
+
+	id := uuid.New()
+	only := func(typ trace.SpanType, status string) runtime.SpanRow {
+		return historySpan(id, typ, 0, trace.Metadata{Status: status})
+	}
+	for name, c := range map[string]struct {
+		spans    []runtime.SpanRow
+		steps    int
+		cost     int64
+		complete bool
+	}{
+		"free model":          {[]runtime.SpanRow{modelSpan(id, "ok", "openrouter/free", 10, 5, 0)}, 1, 0, true},
+		"no price":            {[]runtime.SpanRow{modelSpan(id, "ok", "mystery-1", 10, 5, 0)}, 1, 0, false},
+		"no tokens":           {[]runtime.SpanRow{modelSpan(id, "ok", haiku, 0, 0, 0)}, 1, 0, false},
+		"priced yet zero":     {[]runtime.SpanRow{modelSpan(id, "ok", haiku, 1000, 0, 0)}, 1, 0, false},
+		"failed with a price": {[]runtime.SpanRow{modelSpan(id, "error", haiku, 1000, 200, 200)}, 1, 200, false},
+		"no trace":            {nil, 0, 0, false},
+		"no model call": {[]runtime.SpanRow{
+			only(trace.SpanTrigger, ""), only(trace.SpanContextCompile, "error"), only(trace.SpanResult, "failed"),
+		}, 0, 0, true},
+	} {
+		run := runtime.RunRow{ID: id, StartedAt: historyNow}
+		got := historyPage(t, &historyFake{runs: []runtime.RunRow{run}, spans: c.spans}, "").Runs[0]
+		if got.StepCount != c.steps || got.CostMicroUSD != c.cost || got.CostComplete != c.complete {
+			t.Errorf("%s = %d steps cost %d complete %v, want %d %d %v",
+				name, got.StepCount, got.CostMicroUSD, got.CostComplete, c.steps, c.cost, c.complete)
+		}
 	}
 }
