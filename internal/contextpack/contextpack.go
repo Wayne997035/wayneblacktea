@@ -7,7 +7,6 @@ package contextpack
 import (
 	"context"
 	"errors"
-	"sort"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -193,11 +192,7 @@ func (a *Assembler) Assemble(ctx context.Context, req Request) (*Pack, error) {
 		items[i].Score, items[i].Reasons = score(items[i], req)
 	}
 
-	items = capPerType(items)
-
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Score > items[j].Score
-	})
+	items = req.Profile.arrange(items) // [F1224-556]
 
 	kept, omitted := trimToBudget(items, budget)
 	if kept == nil {

@@ -3,8 +3,23 @@ package contextpack
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
 )
 
 // warningSummaries assembles req and returns the warnings, which name every
@@ -20,6 +35,178 @@ func warningSummaries(t *testing.T, f *fakes, req Request) []string {
 		out = append(out, w.Summary)
 	}
 	return out
+}
+
+// longText is over maxSummaryRunes, so every summary is cut to 500 runes.
+var longText = strings.Repeat("字", 600)
+
+func tsNow() pgtype.Timestamptz { return pgtype.Timestamptz{Time: time.Now(), Valid: true} }
+
+// loadHandoff is one long session handoff.
+func loadHandoff() *db.SessionHandoff {
+	return &db.SessionHandoff{ID: uuid.New(), Intent: longText, CreatedAt: tsNow()}
+}
+
+// loadDecisionsAndRetrospection seeds what the chat question has in common in
+// both load profiles: 10 decisions, 5 failures, 5 reflections, 10 active
+// rules and 1 handoff.
+func loadDecisionsAndRetrospection(f *fakes) {
+	for range 10 {
+		f.decision.all = append(f.decision.all,
+			db.Decision{ID: uuid.New(), Title: longText, Decision: "d", CreatedAt: tsNow()})
+		f.rule.rules = append(f.rule.rules, &behaviorrule.BehaviorRule{
+			ID: uuid.New(), Condition: longText, Action: "a", Status: "active", CreatedAt: time.Now(),
+		})
+	}
+	for range 5 {
+		f.outcome.failedResults = append(f.outcome.failedResults, outcome.Outcome{
+			ID: uuid.New(), EntityType: "task", Result: "failure", Notes: longText, CreatedAt: time.Now(),
+		})
+		f.reflection.recent = append(f.reflection.recent,
+			&reflection.Reflection{ID: uuid.New(), Summary: longText, CreatedAt: time.Now()})
+	}
+	f.session.latestHandoff = loadHandoff()
+}
+
+// loadSearchSources adds 10 results to each of the four text search sources.
+func loadSearchSources(f *fakes) {
+	for range 10 {
+		f.knowledge.searchResults = append(f.knowledge.searchResults,
+			db.KnowledgeItem{ID: uuid.New(), Title: longText, Content: "c", CreatedAt: tsNow()})
+		f.atom.searchResults = append(f.atom.searchResults,
+			atom.Atom{ID: uuid.New(), Content: longText, CreatedAt: time.Now()})
+		f.procedural.queryResults = append(f.procedural.queryResults,
+			procedural.ProceduralMemory{ID: uuid.New(), Title: longText, CreatedAt: time.Now()})
+		f.skill.searchResults = append(f.skill.searchResults,
+			&skill.Skill{ID: uuid.NewString(), Name: longText, CreatedAt: time.Now()})
+	}
+}
+
+func typeCounts(items []Item) map[string]int {
+	out := map[string]int{}
+	for _, it := range items {
+		out[it.Type]++
+	}
+	return out
+}
+
+func assembleChat(t *testing.T, f *fakes, p Profile) *Pack {
+	t.Helper()
+	pack, err := f.assembler().Assemble(context.Background(), Request{Objective: "今天要先做什麼", Profile: p})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	return pack
+}
+
+// [F1224-556] Over the budget, recent decisions go first.
+func TestCompactProfile_DropsDecisionsFirst(t *testing.T) {
+	full := newFakes()
+	loadDecisionsAndRetrospection(full)
+	loadSearchSources(full)
+	plain := newFakes()
+	loadDecisionsAndRetrospection(plain)
+
+	cases := []struct {
+		name    string
+		f       *fakes
+		profile Profile
+		used    int
+		counts  map[string]int
+		omitted []Omitted
+	}{
+		{
+			name: "full load, compact", f: full, profile: ProfileCompact, used: 6000,
+			counts:  map[string]int{TypeKnowledge: 5, TypeAtom: 5, TypeSession: 1, TypeDecision: 1},
+			omitted: []Omitted{{Type: TypeDecision, Count: 4, Reason: "budget"}},
+		},
+		{
+			name: "full load, full", f: full, profile: ProfileFull, used: 12000,
+			counts: map[string]int{
+				TypeDecision: 5, TypeOutcome: 3, TypeKnowledge: 5, TypeAtom: 5, TypeProcedure: 3, TypeSkill: 3,
+			},
+		},
+		{
+			name: "plain question, compact", f: plain, profile: ProfileCompact, used: 3000,
+			counts:  map[string]int{TypeSession: 1, TypeDecision: 5},
+			omitted: []Omitted{},
+		},
+		{
+			name: "plain question, full", f: plain, profile: ProfileFull, used: 8000,
+			counts: map[string]int{
+				TypeDecision: 5, TypeOutcome: 3, TypeReflection: 2, TypeRule: 5, TypeSession: 1,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pack := assembleChat(t, tc.f, tc.profile)
+			if pack.UsedChars != tc.used {
+				t.Errorf("UsedChars = %d, want %d", pack.UsedChars, tc.used)
+			}
+			if got := typeCounts(pack.Items); !maps.Equal(got, tc.counts) {
+				t.Errorf("items by type = %v, want %v", got, tc.counts)
+			}
+			if tc.omitted != nil && !slices.Equal(pack.Omitted, tc.omitted) {
+				t.Errorf("Omitted = %v, want %v", pack.Omitted, tc.omitted)
+			}
+		})
+	}
+}
+
+// rankID gives rank 1 the largest id, so ordering by id would reverse the
+// search ranking.
+func rankID(rank int) uuid.UUID { return uuid.UUID{15: byte(100 - rank)} }
+
+// [F1224-556] Within one type the search rank decides, after the score.
+func TestCompactProfile_KeepsSourceRank(t *testing.T) {
+	f := newFakes()
+	for rank := 1; rank <= 7; rank++ {
+		f.knowledge.searchResults = append(f.knowledge.searchResults, db.KnowledgeItem{
+			ID: rankID(rank), Title: "note", Content: strconv.Itoa(rank), CreatedAt: tsNow(),
+		})
+		title := "choice"
+		if rank == 7 {
+			title = "release"
+		}
+		f.decision.all = append(f.decision.all, db.Decision{
+			ID: rankID(rank), Title: title, Decision: strconv.Itoa(rank), CreatedAt: tsNow(),
+		})
+	}
+	pack, err := f.assembler().Assemble(context.Background(),
+		Request{Objective: "release plan", Profile: ProfileCompact})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	got := map[string][]string{}
+	for _, it := range pack.Items {
+		got[it.Type] = append(got[it.Type], it.Summary)
+	}
+	wantKnowledge := []string{"note — 1", "note — 2", "note — 3", "note — 4", "note — 5"}
+	if !slices.Equal(got[TypeKnowledge], wantKnowledge) {
+		t.Errorf("knowledge = %v, want %v", got[TypeKnowledge], wantKnowledge)
+	}
+	wantDecisions := []string{"release — 7", "choice — 1", "choice — 2", "choice — 3", "choice — 4"}
+	if !slices.Equal(got[TypeDecision], wantDecisions) {
+		t.Errorf("decisions = %v, want %v", got[TypeDecision], wantDecisions)
+	}
+}
+
+// [F1224-556] The current task and project survive any budget.
+func TestCompactProfile_KeepsCurrentWork(t *testing.T) {
+	f := newFakes()
+	taskID, projectID := uuid.New(), uuid.New()
+	f.gtd.taskByID = &db.Task{ID: taskID, Title: "current task", CreatedAt: tsNow()}
+	f.gtd.projectByID = &db.Project{ID: projectID, Title: "current project", CreatedAt: tsNow()}
+	pack, err := f.assembler().Assemble(context.Background(), Request{
+		TaskID: &taskID, ProjectID: &projectID, BudgetChars: 1, Profile: ProfileCompact,
+	})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if findItem(pack.Items, TypeTask, taskID) == nil || findItem(pack.Items, TypeProject, projectID) == nil {
+		t.Errorf("items = %+v, want the current task and project", pack.Items)
+	}
 }
 
 // [F1224-555] A source the compact profile does not list is never queried.

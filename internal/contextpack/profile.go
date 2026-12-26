@@ -1,6 +1,9 @@
 package contextpack
 
-import "slices"
+import (
+	"slices"
+	"sort"
+)
 
 // Profile selects how much context Assemble gathers. [F1224-555]
 type Profile string
@@ -33,4 +36,33 @@ func (p Profile) budget(chars int) int {
 		return chars
 	}
 	return min(chars, CompactBudgetChars)
+}
+
+// arrange caps each type and orders the scored items for trimToBudget, which
+// keeps a prefix. ProfileFull orders all items by score. ProfileCompact goes
+// type by type in compactOrder; inside a type the higher score comes first and
+// ties keep the retrieval order, which is the search rank or newest first.
+// [F1224-556]
+func (p Profile) arrange(items []Item) []Item {
+	if p != ProfileCompact {
+		items = capPerType(items)
+		sort.SliceStable(items, func(i, j int) bool {
+			return items[i].Score > items[j].Score
+		})
+		return items
+	}
+	out := make([]Item, 0, len(items))
+	for _, typ := range compactOrder {
+		var group []Item
+		for _, it := range items {
+			if it.Type == typ {
+				group = append(group, it)
+			}
+		}
+		sort.SliceStable(group, func(i, j int) bool {
+			return group[i].Score > group[j].Score
+		})
+		out = append(out, group[:min(len(group), typeCap[typ])]...)
+	}
+	return out
 }
