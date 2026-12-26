@@ -25,3 +25,10 @@ func TestKnowledgeTextSearch_SQLite(t *testing.T) {
 	}
 	conformance.RunKnowledgeTextSearch(t, open(), open(), "sqlite")
 }
+
+// [F1224-713] [F1224-715]
+func TestKnowledgeTextSearch_Postgres(t *testing.T) {
+	pool := openKnowledgePgPool(t)
+	a, b := uuid.New(), uuid.New()
+	conformance.RunKnowledgeTextSearch(t, knowledge.NewStore(pool, nil, &a), knowledge.NewStore(pool, nil, &b), "postgres")
+}
