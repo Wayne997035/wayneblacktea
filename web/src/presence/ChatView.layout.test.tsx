@@ -54,9 +54,41 @@ async function setup({ open = true } = {}) {
   return view
 }
 
+let seq = 0
+async function frame(type: string, payload: Record<string, unknown>) {
+  act(() => lastSocket().emit({ type, seq: ++seq, payload }))
+  await tick()
+}
+
 const textbox = () => screen.getByRole<HTMLTextAreaElement>('textbox')
 const write = (text: string) => fireEvent.change(textbox(), { target: { value: text } })
 const sendButton = () => screen.getByRole('button', { name: en.presence.send })
+const send = (text: string) => {
+  write(text)
+  fireEvent.click(sendButton())
+}
+const result = (over: Record<string, unknown> = {}) =>
+  frame('runtime.result', { status: 'completed', text: 'A1', turn_id: 't1', can_reanswer: true, ...over })
+
+/** Where jsdom is told the three things reveal() measures are, as [top, bottom]. */
+let boxes: { log: [number, number]; composer: [number, number]; card: [number, number] }
+
+function fakeLayout() {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const [top, bottom] = this.matches('[role="log"]')
+      ? boxes.log
+      : this.matches('[data-composer]')
+        ? boxes.composer
+        : this.matches('article')
+          ? boxes.card
+          : [0, 0]
+    return { top, bottom, height: bottom - top, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect
+  })
+  return vi.spyOn(window, 'scrollBy')
+}
+
+const FIXED = 'h-[max(16rem,calc(100dvh-var(--spacing-header)-14rem))]'
+
 const composer = () => document.querySelector<HTMLElement>('[data-composer]')!
 const follows = (first: Node, second: Node) =>
   (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
@@ -65,7 +97,9 @@ beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
   FakeWebSocket.reset()
+  seq = 0
   actions = []
+  boxes = { log: [300, 700], composer: [600, 768], card: [450, 650] }
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation((path: string) => {
     if (path === '/api/presence/sessions') return Promise.resolve({ id: '11111111-2222-4333-8444-555555555555' })
@@ -85,6 +119,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  document.documentElement.style.removeProperty('--spacing-header')
 })
 
 describe('ChatView layout', () => {
@@ -110,5 +145,80 @@ describe('ChatView layout', () => {
       composer(),
     ]
     for (let i = 1; i < order.length; i++) expect(follows(order[i - 1], order[i])).toBe(true)
+  })
+
+  // [F1224-742]
+  it('sending brings the newest line above the message box', async () => {
+    const scrollBy = fakeLayout()
+    await setup()
+    expect(scrollBy).not.toHaveBeenCalled()
+
+    send('question')
+    // the log's lower edge (700) goes to 16 above the composer (600)
+    expect(scrollBy.mock.calls).toEqual([[{ top: 116 }]])
+
+    await result()
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.button }))
+    await result({ text: 'A2', retry: true })
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.previous }))
+    await tick()
+    expect(scrollBy).toHaveBeenCalledTimes(1)
+  })
+
+  // [F1224-742]
+  it('a new card comes into view only while the conversation is on screen', async () => {
+    document.documentElement.style.setProperty('--spacing-header', '96px')
+    actions = [card('a')]
+    const scrollBy = fakeLayout()
+    await setup()
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(scrollBy).not.toHaveBeenCalled()
+
+    send('create a task')
+    scrollBy.mockClear()
+    const arrive = async (...more: ApprovalView[]) => {
+      actions = [...actions, ...more]
+      await result({ finish_reason: 'approval_required' })
+    }
+
+    await arrive(card('b'))
+    expect(scrollBy.mock.calls).toEqual([[{ top: 66 }]])
+
+    // the reader is somewhere else: below the window, then above it
+    scrollBy.mockClear()
+    boxes.log = [500, window.innerHeight + 1]
+    await arrive(card('c'))
+    boxes.log = [-400, 0]
+    await arrive(card('d'))
+    expect(scrollBy).not.toHaveBeenCalled()
+
+    // nothing to decide on a card that is already over
+    boxes.log = [300, 700]
+    await arrive(card('e', { state: 'executed' }))
+    expect(scrollBy).not.toHaveBeenCalled()
+
+    // taller than the room between header and composer: its top goes under the header
+    boxes.card = [300, 900]
+    await arrive(card('f'))
+    expect(scrollBy.mock.calls).toEqual([[{ top: 188 }]])
+  })
+
+  // [F1224-742]
+  it('the conversation keeps one height once it has content', async () => {
+    await setup()
+    const log = () => screen.getByRole('log')
+    expect(log()).toHaveClass('min-h-64')
+    expect(log()).not.toHaveClass(FIXED)
+
+    send('question')
+    expect(log()).toHaveClass(FIXED, 'overflow-y-auto')
+    expect(log()).not.toHaveClass('min-h-64', 'max-h-[60vh]')
+  })
+
+  // [F1224-742]
+  it('the conversation keeps one height once it has content, a summary alone included', async () => {
+    await setup()
+    await frame('context.updated', { summary: [{ user: 'earlier', assistant: 'then', proposal: false }], recent_runs: [] })
+    expect(screen.getByRole('log')).toHaveClass(FIXED)
   })
 })

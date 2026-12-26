@@ -8,6 +8,7 @@ import { NoticeLine } from './NoticeLine'
 import { ApprovalCards } from './ApprovalCards'
 import { ReplyFooter, TryAgainButton } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
+import { revealAbove } from './revealAbove'
 import { PersonaPanel } from '../components/persona/PersonaPanel'
 import type { ReanswerNotice } from './ReplyFooter'
 import type { AnswerVersion, InterruptedPayload, Perception, RuntimeResultPayload } from '../types/presence'
@@ -171,6 +172,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const logRef = useRef<HTMLDivElement>(null)
   /** [F1224-670] whether the reader is at the newest entry; scrolled up, they stay put */
   const atBottomRef = useRef(true)
+  const composerRef = useRef<HTMLDivElement>(null)
+  /** [F1224-742] a message was just sent: bring it above the composer, this once */
+  const revealSentRef = useRef(false)
   /** [F1224-491] of the run now reporting its steps; step 1 starts it over */
   const toolTimedOutRef = useRef(false)
   const runningRef = useRef(false)
@@ -420,6 +424,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     pendingRef.current = { id, text, image }
     // [F1224-670] what the user just said is brought into view wherever they were reading
     atBottomRef.current = true
+    revealSentRef.current = true
     setEntries((prev) => [...prev, { id, role: 'user', text, preview: image?.preview }])
     if (image) images.remove()
     setRestoreFailed(false)
@@ -518,7 +523,25 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     const box = logRef.current
     if (box && atBottomRef.current) box.scrollTop = box.scrollHeight
   }
-  useLayoutEffect(followNewest, [entries, summary, step, running])
+  // [F1224-742] Only after the user's own message: an answer, a re-answer or a
+  // version switch never moves the page.
+  const afterContentChange = () => {
+    followNewest()
+    if (!revealSentRef.current) return
+    revealSentRef.current = false
+    if (logRef.current && composerRef.current) revealAbove(logRef.current, composerRef.current, false)
+  }
+  useLayoutEffect(afterContentChange, [entries, summary, step, running])
+
+  // [F1224-742] A card that has just arrived is shown, unless the reader has
+  // scrolled away from the conversation. The focus stays where it is.
+  const onNewCard = (card: HTMLElement) => {
+    const log = logRef.current
+    const composer = composerRef.current
+    if (!log || !composer) return
+    const { bottom } = log.getBoundingClientRect()
+    if (bottom > 0 && bottom <= window.innerHeight) revealAbove(card, composer, true)
+  }
 
   // [F1224-323] Order: disconnected, error, connecting, waiting for approval, server state.
   const awaitingApproval = !running && (approvals ?? []).some((a) => isActionable(a, now))
@@ -590,7 +613,13 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         }}
         // a thumbnail that loads makes the content taller
         onLoadCapture={followNewest}
-        className="flex flex-col gap-3 min-h-64 max-h-[60vh] overflow-y-auto rounded-md p-4"
+        // [F1224-742] One height once there is content: a box that grows would push
+        // its own newest line under the composer.
+        className={`flex flex-col gap-3 overflow-y-auto rounded-md p-4 ${
+          entries.length > 0 || summary !== null
+            ? 'h-[max(16rem,calc(100dvh-var(--spacing-header)-14rem))]'
+            : 'min-h-64'
+        }`}
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
         {summary !== null && <ConversationSummary payload={summary} />}
@@ -671,11 +700,12 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       </div>
 
       {/* [F1224-323] between the transcript and the composer */}
-      <ApprovalCards />
+      <ApprovalCards onNewCard={onNewCard} />
 
       {/* [F1224-741] Stays at the bottom of the window. It must remain the last element
           of this page: with anything after it, scrolling to the end takes it off screen. */}
       <div
+        ref={composerRef}
         data-composer
         className="flex flex-col gap-2 py-3"
         style={{ position: 'sticky', bottom: 0, zIndex: 10, background: 'var(--color-bg-base)' }}

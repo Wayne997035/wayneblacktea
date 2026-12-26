@@ -126,9 +126,11 @@ describe('ChatView polish', () => {
     }
 
     expect(box).toHaveAttribute('tabindex', '0')
-    expect(box).toHaveClass('max-h-[60vh]', 'overflow-y-auto')
+    expect(box).toHaveClass('overflow-y-auto')
 
     completed('first')
+    // [F1224-742] with content the box has one height, so an answer cannot push it under the composer
+    expect(box).toHaveClass('h-[max(16rem,calc(100dvh-var(--spacing-header)-14rem))]')
     expect(box.scrollTop).toBe(1000)
 
     scrollTo(100)

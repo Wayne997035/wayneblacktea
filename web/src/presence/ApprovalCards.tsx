@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
@@ -75,6 +75,7 @@ function Card({ view, now, sending, changed, failed, onApprove, onReject }: Card
 
   return (
     <article
+      data-approval={view.id}
       aria-labelledby={headingId}
       className="rounded-md p-4 min-w-0 flex flex-col gap-2"
       style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-warning)' }}
@@ -172,7 +173,12 @@ function Card({ view, now, sending, changed, failed, onApprove, onReject }: Card
 
 const without = (set: ReadonlySet<string>, id: string) => new Set([...set].filter((v) => v !== id))
 
-export function ApprovalCards() {
+interface ApprovalCardsProps {
+  /** [F1224-742] Called once for each card that can be decided and was not there at first. */
+  onNewCard?: (card: HTMLElement) => void
+}
+
+export function ApprovalCards({ onNewCard }: ApprovalCardsProps) {
   const { t } = useTranslation()
   const { data, isError, refetch } = useApprovals()
   useRefetchApprovalsOnFocus()
@@ -181,6 +187,27 @@ export function ApprovalCards() {
   // [F1224-322] Held here, not in the list data: a re-read must not clear them.
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set())
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
+
+  const sectionRef = useRef<HTMLElement>(null)
+  /** [F1224-742] ids seen since this mount; null until the first list, cached or read */
+  const seenRef = useRef<Set<string> | null>(null)
+
+  useEffect(() => {
+    if (!data) return
+    const seen = seenRef.current
+    if (seen === null) {
+      seenRef.current = new Set(data.map((view) => view.id))
+      return
+    }
+    for (const view of data) {
+      if (seen.has(view.id)) continue
+      seen.add(view.id)
+      if (!isActionable(view, Date.now())) continue
+      const cards = sectionRef.current?.querySelectorAll<HTMLElement>('[data-approval]') ?? []
+      const card = Array.from(cards).find((el) => el.dataset.approval === view.id)
+      if (card) onNewCard?.(card)
+    }
+  }, [data, onNewCard])
 
   const decide = async (view: ApprovalView, send: typeof approve) => {
     setFailed((prev) => without(prev, view.id))
@@ -196,7 +223,7 @@ export function ApprovalCards() {
   if (!isError && !data?.length) return null
 
   return (
-    <section aria-label={t('approvals.region')} className="flex flex-col gap-3 min-w-0">
+    <section ref={sectionRef} aria-label={t('approvals.region')} className="flex flex-col gap-3 min-w-0">
       {/* [F1224-322] A failed read never hides the cards already on screen. */}
       {isError && (
         <div className="flex items-center gap-3 flex-wrap text-sm">
