@@ -227,7 +227,13 @@ func sha256Digest(s string) string {
 func compileContext(
 	ctx context.Context, assembler *contextpack.Assembler, p RunParams,
 ) (*contextpack.Pack, string, error) {
+	// [F1224-557] A deep analysis run is full whatever the caller asked for.
+	profile := p.ContextProfile
+	if p.Trigger.Type == triggerDeepAnalysis {
+		profile = contextpack.ProfileFull
+	}
 	pack, err := assembler.Assemble(ctx, contextpack.Request{
+		Profile:      profile,
 		Objective:    p.Objective,
 		RepoName:     p.RepoName,
 		ProjectID:    p.ProjectID,
@@ -504,6 +510,9 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		StartedAt:         start,
 		ContextCompiledAt: compiledAt,
 	}
+	// [F1224-559] How much context each run sends: sizes only, never content.
+	slog.Info("runtime: context compiled", "run_id", run.ID,
+		"budget_chars", pack.BudgetChars, "used_chars", pack.UsedChars, "items", len(pack.Items))
 
 	// [F1127-43] The single finalization point: every created-Run termination
 	// below comes back through runTurns, so attach runs exactly once and no

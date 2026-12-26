@@ -170,7 +170,9 @@ func newReanswerStarter(stores storage.ServerStores, gateway *capability.Gateway
 	loop.Capabilities = capabilityInvoker(gateway)
 	runner := wbtruntime.NewRunner(wbtruntime.NewRouterModelCaller(router, caller), loop, newRunStore(stores)).
 		WithPersonaStore(stores.Persona()) // [F1224-403]
-	return runnerStarter{run: runner, maxDuration: reanswerRunTimeout}
+	// [F1224-558] Full context: the user asks again because the first answer
+	// fell short, and what the compact one leaves out may be why.
+	return runnerStarter{run: runner, maxDuration: reanswerRunTimeout, profile: contextpack.ProfileFull}
 }
 
 // wireCapabilities builds the Capability Gateway with list_recent_decisions,

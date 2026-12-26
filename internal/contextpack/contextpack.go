@@ -7,7 +7,6 @@ package contextpack
 import (
 	"context"
 	"errors"
-	"sort"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -48,6 +47,9 @@ type Request struct {
 	BudgetChars  int
 	IncludeTypes []string
 	Persist      bool
+	// Profile selects the context profile; the zero value is ProfileFull.
+	// [F1224-555]
+	Profile Profile
 }
 
 // Item is a single candidate (task, decision, knowledge row, memory atom,
@@ -179,6 +181,7 @@ func (a *Assembler) Assemble(ctx context.Context, req Request) (*Pack, error) {
 	if budget <= 0 {
 		budget = defaultBudgetChars
 	}
+	budget = req.Profile.budget(budget) // [F1224-555]
 
 	items, warnings := a.retrieve(ctx, req)
 	if warnings == nil {
@@ -189,11 +192,7 @@ func (a *Assembler) Assemble(ctx context.Context, req Request) (*Pack, error) {
 		items[i].Score, items[i].Reasons = score(items[i], req)
 	}
 
-	items = capPerType(items)
-
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Score > items[j].Score
-	})
+	items = req.Profile.arrange(items) // [F1224-556]
 
 	kept, omitted := trimToBudget(items, budget)
 	if kept == nil {
