@@ -106,7 +106,8 @@ func (a *Assembler) retrieve(ctx context.Context, req Request) ([]Item, []Warnin
 	// instead of one if-statement per source, so retrieve() itself stays
 	// under gocyclo's complexity budget.
 	for _, src := range a.includeGatedSources(ctx, req, ws, wsStr, &warnings) {
-		if include == nil || include[src.typ] {
+		// [F1224-555] The profile narrows the sources further.
+		if (include == nil || include[src.typ]) && req.Profile.retrieves(src.typ) {
 			items = append(items, src.retrieve()...)
 		}
 	}
