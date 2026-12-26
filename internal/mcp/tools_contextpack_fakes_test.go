@@ -413,6 +413,10 @@ func (noopSkillStore) Search(context.Context, skill.SearchFilter) ([]*skill.Skil
 	return nil, nil
 }
 
+func (noopSkillStore) SearchText(context.Context, skill.SearchFilter) ([]*skill.Skill, error) {
+	return nil, nil
+}
+
 func (noopSkillStore) IncrementSuccess(context.Context, string, *string) (*skill.Skill, error) {
 	return nil, nil
 }

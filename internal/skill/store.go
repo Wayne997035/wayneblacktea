@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/likeescape"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -193,7 +194,44 @@ func (s *Store) Search(ctx context.Context, f SearchFilter) ([]*Skill, error) {
 		ORDER BY success_count DESC
 		LIMIT $3`
 
-	rows, err := s.pool.Query(ctx, q, toNullableUUID(f.WorkspaceID), pattern, limit)
+	return s.searchRows(ctx, q, toNullableUUID(f.WorkspaceID), pattern, limit)
+}
+
+// textSource looks a sentence up in what Search looks in. [F1224-735]
+var textSource = textmatch.Source{
+	Table: "skills", Title: "lower(t.name)", Body: "lower(substr(t.description, 1, $2::int4))",
+	Strength: textmatch.NoStrength, Where: "true",
+}
+
+// SearchText returns the skills that share the most with f.Query, a sentence,
+// best first. Without a term to look up it is Search. [F1224-735]
+func (s *Store) SearchText(ctx context.Context, f SearchFilter) ([]*Skill, error) {
+	terms := textmatch.Terms(f.Query)
+	if len(terms) == 0 {
+		return s.Search(ctx, f)
+	}
+	ws := toNullableUUID(f.WorkspaceID)
+	ids, err := textmatch.FindPostgres(ctx, s.pool, textSource, terms, ws, ClampListLimit(f.Limit))
+	if err != nil {
+		return nil, fmt.Errorf("searching skills: %w", err)
+	}
+	skills, err := s.searchRows(ctx, `SELECT `+skillSelectCols+` FROM skills
+		WHERE id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR workspace_id = $2)`, ids, ws)
+	if err != nil {
+		return nil, err
+	}
+	return textmatch.InOrder(ids, skills, skillID), nil
+}
+
+// skillID is the id of a skill; the column is a uuid.
+func skillID(sk *Skill) uuid.UUID {
+	id, _ := uuid.Parse(sk.ID)
+	return id
+}
+
+// searchRows runs a query that selects skillSelectCols.
+func (s *Store) searchRows(ctx context.Context, q string, args ...any) ([]*Skill, error) {
+	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("searching skills: %w", err)
 	}
