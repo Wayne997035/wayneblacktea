@@ -204,6 +204,183 @@ func opView(t *testing.T, s *operator.Service, key string) operator.View {
 
 func opSucceeded() operator.Result { return operator.Result{Outcome: operator.OutcomeSucceeded} }
 
+// opSlot is the first activity_review slot after opStart.
+var opSlot = time.Date(2027, 1, 9, 23, 0, 0, 0, opTaipei)
+
+// opOnly gives a mission to activity_review alone.
+func opOnly(m operator.Mission) map[string]operator.Mission {
+	return map[string]operator.Mission{operator.KeyActivityReview: m}
+}
+
+// [F1224-590] [F1224-593] Disabled stays disabled over a restart on a new
+// connection, and a due Tick does not run it.
+func TestOperatorState_DisabledSurvivesProcessRestart(t *testing.T) {
+	opEachBackend(t, func(t *testing.T, open opOpen) {
+		ws := uuid.New()
+		clk := &opClock{now: opStart}
+		storeOf, closeDB := open(t)
+		first := opService(t, operator.Options{Store: storeOf(&ws), Now: clk.Now})
+		opDo(t, first.Disable, operator.KeyActivityReview)
+		first.Shutdown()
+		closeDB()
+
+		storeOf, _ = open(t)
+		var runs atomic.Int32
+		s := opService(t, operator.Options{
+			Store: storeOf(&ws), Now: clk.Now,
+			Missions: opOnly(func(context.Context, operator.RunContext) operator.Result {
+				runs.Add(1)
+				return opSucceeded()
+			}),
+		})
+		clk.Set(opSlot.Add(time.Minute))
+		s.Tick(context.Background())
+		if got := opView(t, s, operator.KeyActivityReview); got.Lifecycle != operator.LifecycleDisabled {
+			t.Errorf("lifecycle after the restart = %s", got.Lifecycle)
+		}
+		s.Shutdown() // every started mission has returned
+		if got := runs.Load(); got != 0 {
+			t.Errorf("a disabled operator ran %d times", got)
+		}
+	})
+}
+
+// [F1224-594] A process killed mid-run leaves a lease; once it has passed, the
+// run shows as not running and Tick records it as interrupted, without a retry.
+func TestOperatorTick_ExpiredLeaseMarkedInterrupted(t *testing.T) {
+	key := operator.KeyActivityReview
+	for _, trigger := range []operator.Trigger{operator.TriggerManual, operator.TriggerDryRun} {
+		t.Run(string(trigger), func(t *testing.T) {
+			storeOf, _ := opSQLiteBackend(t)(t)
+			store := storeOf(nil)
+			clk := &opClock{now: opStart}
+			// The killed process: its mission never returns while the test looks.
+			dead := newHeld()
+			killed := opService(t, operator.Options{Store: store, Missions: opOnly(dead.mission), Now: clk.Now})
+			t.Cleanup(dead.release)
+			start := killed.Run
+			if trigger == operator.TriggerDryRun {
+				start = killed.DryRun
+			}
+			opDo(t, start, key)
+			opReceive(t, dead.started, "the mission")
+			if err := opRecordFailure(t, store, key); err != nil {
+				t.Fatalf("give the operator a failure streak: %v", err)
+			}
+
+			var runs atomic.Int32
+			s := opService(t, operator.Options{
+				Store: store, Now: clk.Now,
+				Missions: opOnly(func(context.Context, operator.RunContext) operator.Result {
+					runs.Add(1)
+					return opSucceeded()
+				}),
+			})
+			clk.Add(2*time.Minute + time.Second)
+			if v := opView(t, s, key); v.Status != "active" || v.LastRun != nil {
+				t.Errorf("view with an expired lease = %+v %+v", v, v.LastRun)
+			}
+			s.Tick(context.Background())
+			st := opRecord(t, store, key)
+			if st.RunToken != nil || st.LeaseUntil != nil || st.FailureStreak != 1 || st.Lifecycle != operator.LifecycleActive {
+				t.Errorf("state after Tick = %+v", st)
+			}
+			v := opView(t, s, key)
+			switch {
+			case trigger == operator.TriggerDryRun:
+				if v.LastRun != nil {
+					t.Errorf("a killed dry run left a last run: %+v", v.LastRun)
+				}
+			case v.LastRun == nil || v.LastRun.Outcome != operator.OutcomeInterrupted ||
+				v.LastRun.ErrorCode != operator.CodeInterrupted || !v.LastRun.FinishedAt.Equal(opStart.Add(2*time.Minute)):
+				t.Errorf("last run = %+v", v.LastRun)
+			}
+			s.Shutdown()
+			if got := runs.Load(); got != 0 {
+				t.Errorf("the interrupted run was run again %d times", got)
+			}
+		})
+	}
+}
+
+func opRecordFailure(t *testing.T, s operator.Store, key string) error {
+	t.Helper()
+	return s.Update(context.Background(), key, func(st *operator.State) error {
+		st.FailureStreak = 1
+		return nil
+	})
+}
+
+// [F1224-594] Three slots passed while nothing ran: one run, not three, and the
+// slot moves on already at the claim.
+func TestOperatorTick_CatchesUpOnce(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	clk := &opClock{now: opStart}
+	h := newHeld()
+	s := opService(t, operator.Options{Store: spy, Missions: opOnly(h.mission), Now: clk.Now})
+	t.Cleanup(h.release)
+	key := operator.KeyActivityReview
+	s.Tick(context.Background())
+	if st := opRecord(t, spy, key); st.RunToken != nil {
+		t.Fatalf("a run before its slot: %+v", st)
+	}
+
+	clk.Set(opSlot.AddDate(0, 0, 15)) // past the slots of the 9th, 16th and 23rd
+	s.Tick(context.Background())
+	run := opReceive(t, h.started, "the mission")
+	if run.rc.Trigger != operator.TriggerSchedule || run.rc.DryRun {
+		t.Errorf("run = %+v", run.rc)
+	}
+	// The end of the run moves the slot too, so look while it is still going.
+	want := opSlot.AddDate(0, 0, 21)
+	if st := opRecord(t, spy, key); st.NextRunAt == nil || !st.NextRunAt.Equal(want) {
+		t.Fatalf("next run during the run = %v, want %v", st.NextRunAt, want)
+	}
+	h.done <- opSucceeded()
+	opReceive(t, spy.finished, "the finish")
+	s.Tick(context.Background())
+	s.Tick(context.Background())
+	s.Shutdown()
+	if got := h.runs.Load(); got != 1 {
+		t.Errorf("mission runs = %d", got)
+	}
+}
+
+// [F1224-591] A database that is down at start is retried by each Tick until the
+// sync has worked once.
+func TestOperatorTick_RetriesSync(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	spy.syncFails.Store(2)
+	clk := &opClock{now: opStart}
+	h := newHeld()
+	s := opService(t, operator.Options{Store: spy, Missions: opOnly(h.mission), Now: clk.Now})
+	t.Cleanup(h.release)
+
+	records := func() int {
+		recs, err := spy.List(context.Background())
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		return len(recs)
+	}
+	for i, want := range []int{0, 0, 4} {
+		s.Tick(context.Background())
+		if got := records(); got != want {
+			t.Fatalf("records after Tick %d = %d, want %d", i+1, got, want)
+		}
+	}
+	clk.Set(opSlot)
+	s.Tick(context.Background())
+	opReceive(t, h.started, "the run at its slot")
+	h.done <- opSucceeded()
+	opReceive(t, spy.finished, "the finish")
+	if got := h.runs.Load(); got != 1 {
+		t.Errorf("mission runs = %d", got)
+	}
+}
+
 // [F1224-591] Sync creates active operators, and a later Sync leaves what the
 // user set. Workspaces do not see each other.
 func TestOperatorSync_CreatesActiveAndKeepsUserState(t *testing.T) {

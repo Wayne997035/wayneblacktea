@@ -252,6 +252,65 @@ func (s *Service) manual(ctx context.Context, key string, trigger Trigger) (View
 	return s.view(m, st), nil
 }
 
+// errNotExpired keeps collect from writing a row it has nothing to do with.
+var errNotExpired = errors.New("operator: lease not expired")
+
+// Tick is the once-a-minute work: collect the runs whose lease ran out, then
+// start whatever is due. A slot missed while nothing ran is made up once,
+// because the claim moves to the first slot after now. [F1224-594]
+func (s *Service) Tick(ctx context.Context) {
+	if err := s.Sync(ctx); err != nil {
+		slog.Warn("operator: tick", "err", err)
+		return
+	}
+	if err := s.collect(ctx); err != nil {
+		slog.Warn("operator: tick", "err", err)
+		return
+	}
+	for _, m := range s.o.Manifests {
+		if s.o.Missions[m.Key] != nil {
+			s.startDue(ctx, m)
+		}
+	}
+}
+
+// collect records every expired run as interrupted.
+func (s *Service) collect(ctx context.Context) error {
+	recs, err := s.records(ctx)
+	if err != nil {
+		return err
+	}
+	for _, m := range s.o.Manifests {
+		if st := recs[m.Key].State; st.RunToken == nil || leaseValid(st, s.o.Now()) {
+			continue
+		}
+		err := s.update(ctx, m.Key, func(st *State) error {
+			if !expire(st, s.o.Now()) {
+				return errNotExpired
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, errNotExpired) {
+			return err
+		}
+	}
+	return nil
+}
+
+// startDue claims m if its slot has come. The claim decides what "due" means.
+func (s *Service) startDue(ctx context.Context, m Manifest) {
+	recs, err := s.records(ctx)
+	if err == nil {
+		_, err = s.start(ctx, m, recs[m.Key].ID, TriggerSchedule)
+	}
+	switch {
+	case err == nil, errors.Is(err, errNotDue), errors.Is(err, ErrDisabled),
+		errors.Is(err, ErrAlreadyRunning), errors.Is(err, errShutdown):
+	default:
+		slog.Warn("operator: scheduled run not started", "key", m.Key, "err", err)
+	}
+}
+
 // activeRun is a run of this process.
 type activeRun struct {
 	manifest Manifest
