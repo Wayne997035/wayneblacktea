@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import { usePendingProposals } from '../../hooks/usePendingProposals'
 import { proposalChipStyle, proposalTypeKey } from '../../utils/proposalDisplay'
 
@@ -10,7 +11,7 @@ interface PendingProposalsCardProps {
 
 export function PendingProposalsCard({ onClick }: PendingProposalsCardProps) {
   const { t } = useTranslation()
-  const { data, isLoading } = usePendingProposals()
+  const { data, isLoading, isError, refetch } = usePendingProposals()
 
   if (isLoading) {
     return (
@@ -29,6 +30,21 @@ export function PendingProposalsCard({ onClick }: PendingProposalsCardProps) {
         <div className="mt-2">
           <LoadingSkeleton style={{ width: '60%', height: '12px' }} />
         </div>
+      </div>
+    )
+  }
+
+  // [F1224-760]
+  if (isError && data === undefined) {
+    return (
+      <div
+        className="rounded-lg p-4"
+        style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+      >
+        <div className="text-label mb-2" style={{ color: 'var(--color-text-muted)' }}>
+          {t('dashboard.widgets.pendingProposals')}
+        </div>
+        <LoadFailed onRetry={refetch} />
       </div>
     )
   }

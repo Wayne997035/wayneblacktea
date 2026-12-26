@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import { useDashboardRecentDecisions } from '../../hooks/useDashboardRecentDecisions'
 import { formatRelative } from '../../lib/formatRelative'
 
@@ -12,7 +13,7 @@ interface RecentDecisionsCardProps {
 export function RecentDecisionsCard({ onSeeAll }: RecentDecisionsCardProps) {
   const headerId = useId()
   const { t } = useTranslation()
-  const { data, isLoading } = useDashboardRecentDecisions()
+  const { data, isLoading, isError, refetch } = useDashboardRecentDecisions()
 
   if (isLoading) {
     return (
@@ -71,7 +72,7 @@ export function RecentDecisionsCard({ onSeeAll }: RecentDecisionsCardProps) {
           <button
             type="button"
             aria-label={t('dashboard.a11y.seeAllDecisions')}
-            className="text-caption rounded px-2 py-1 transition-colors"
+            className="min-h-11 sm:min-h-0 text-caption rounded px-2 py-1 transition-colors"
             style={{ color: 'var(--color-accent-blue)', background: 'transparent', border: 'none', cursor: 'pointer' }}
             onClick={onSeeAll}
             onMouseEnter={(e) => {
@@ -88,7 +89,12 @@ export function RecentDecisionsCard({ onSeeAll }: RecentDecisionsCardProps) {
         )}
       </div>
 
-      {decisions.length === 0 ? (
+      {isError && data === undefined ? (
+        // [F1224-760]
+        <div className="p-4" style={{ borderTop: '1px solid var(--color-border)' }}>
+          <LoadFailed onRetry={refetch} />
+        </div>
+      ) : decisions.length === 0 ? (
         <div style={{ borderTop: '1px solid var(--color-border)' }}>
           <EmptyState messageKey="decisions.noDecisions" />
         </div>

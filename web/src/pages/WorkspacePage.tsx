@@ -10,6 +10,7 @@ import { SignedInDevices } from '../components/workspace/SignedInDevices'
 import { NoticeSettings } from '../components/workspace/NoticeSettings'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { LoadFailed } from '../components/ui/LoadFailed'
 
 // Record<AllowedModel, ...> makes this exhaustive: adding a model to
 // ALLOWED_MODELS without a label here is a compile error.
@@ -28,7 +29,7 @@ function isAllowedModel(v: string): v is AllowedModel {
 
 export function WorkspacePage() {
   const { t } = useTranslation()
-  const { data: repos, isLoading, isError, isFetching } = useRepos()
+  const { data: repos, isLoading, isError, isFetching, refetch } = useRepos()
   const refreshRepos = useRefreshRepos()
   const { data: settings } = useWorkspaceSettings()
   const updateSettings = useUpdateWorkspaceSettings()
@@ -145,25 +146,14 @@ export function WorkspacePage() {
       <NoticeSettings />
       <SignedInDevices />
 
-      {isError && (
-        <div
-          className="rounded-md p-3 mb-6 text-body-sm"
-          style={{
-            background: 'var(--color-error-bg)',
-            border: '1px solid var(--color-error)',
-            color: 'var(--color-error)',
-          }}
-        >
-          {t('error.loadFailed')}
-        </div>
-      )}
-
       {isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {Array.from({ length: 6 }, (_, i) => (
             <LoadingSkeleton key={i} className="h-28 w-full" />
           ))}
         </div>
+      ) : isError && repos === undefined ? (
+        <LoadFailed onRetry={refetch} /> // [F1224-760]
       ) : !repos || repos.length === 0 ? (
         <EmptyState messageKey="workspace.noRepos" />
       ) : (

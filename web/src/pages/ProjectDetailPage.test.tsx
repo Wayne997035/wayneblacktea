@@ -156,6 +156,78 @@ describe('ProjectDetailPage', () => {
   })
 })
 
+// [F1224-760] A read that failed is not a list with nothing in it.
+describe('ProjectDetailPage when a read fails', () => {
+  const failed = (refetch: () => void, data?: unknown) => ({ data, isLoading: false, isError: true, refetch })
+  const openCount = /\d+ open/
+
+  beforeEach(() => {
+    useTasksByProjectMock.mockReturnValue({ data: [], isLoading: false, isError: false })
+  })
+
+  // [F1224-760]
+  it('a failed read is not an empty list: tasks', async () => {
+    const refetch = vi.fn()
+    useTasksByProjectMock.mockReturnValue(failed(refetch))
+    const user = userEvent.setup()
+    const first = renderPage()
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to load')
+    expect(screen.queryByText('No tasks yet')).toBeNull()
+    expect(screen.queryByText(openCount)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    useTasksByProjectMock.mockReturnValue(failed(refetch, [makeTask({ title: 'read earlier' })]))
+    renderPage()
+    expect(screen.getByText('read earlier')).toBeInTheDocument()
+    expect(screen.getByText(openCount)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  // [F1224-760]
+  it('a failed read is not an empty list: decisions', async () => {
+    const refetch = vi.fn()
+    useDecisionsMock.mockReturnValue(failed(refetch))
+    const user = userEvent.setup()
+    const first = renderPage()
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to load')
+    expect(screen.queryByText('No decisions recorded')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    const decision = {
+      id: 'd1', title: 'read earlier', context: '', decision: '', rationale: '', created_at: '2026-05-01T00:00:00Z',
+    }
+    useDecisionsMock.mockReturnValue(failed(refetch, [decision]))
+    renderPage()
+    expect(screen.getByText('read earlier')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  // [F1224-760]
+  it('a failed read is not an empty list: the project itself', async () => {
+    const refetch = vi.fn()
+    useProjectMock.mockReturnValue(failed(refetch))
+    const user = userEvent.setup()
+    const first = renderPage()
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to load')
+    expect(screen.getByText('Back')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    useProjectMock.mockReturnValue(failed(refetch, sampleProject))
+    renderPage()
+    expect(screen.getByRole('heading', { name: 'Demo Project' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
 describe('ProjectDetailPage delete', () => {
   afterEach(() => {
     vi.unstubAllGlobals()

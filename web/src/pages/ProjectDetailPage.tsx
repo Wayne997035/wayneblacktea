@@ -10,6 +10,7 @@ import { useDecisions } from '../hooks/useDecisions'
 import { PriorityDot } from '../components/ui/PriorityDot'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
+import { LoadFailed } from '../components/ui/LoadFailed'
 import { TaskRow } from '../components/gtd/TaskRow'
 import { DecisionTimeline } from '../components/decisions/DecisionTimeline'
 import { ProjectModal } from '../components/projects/ProjectModal'
@@ -50,11 +51,15 @@ export function ProjectDetailPage() {
   const tasks = tasksQuery.data ?? []
   const decisions = decisionsQuery.data ?? []
   const goals = goalsQuery.data ?? []
+  // [F1224-760]
+  const tasksFailed = tasksQuery.isError && tasksQuery.data === undefined
+  const decisionsFailed = decisionsQuery.isError && decisionsQuery.data === undefined
 
   const pendingTasks = tasks.filter((t) => t.status !== 'completed')
   const doneTasks = tasks.filter((t) => t.status === 'completed')
 
-  if (projectQuery.isError) {
+  // [F1224-760] A project already read stays on screen when a later read fails.
+  if (projectQuery.isError && projectQuery.data === undefined) {
     return (
       <div className="p-6 max-w-[1200px] mx-auto">
         <button
@@ -67,13 +72,7 @@ export function ProjectDetailPage() {
           <ArrowLeft size={16} aria-hidden="true" />
           {t('project.back')}
         </button>
-        {/* [F0925-25] */}
-        <div
-          className="rounded-md p-3 text-body-sm"
-          style={{ background: 'var(--color-error-bg)', border: '1px solid var(--color-error)', color: 'var(--color-error)' }}
-        >
-          {t('error.loadFailed')}
-        </div>
+        <LoadFailed onRetry={projectQuery.refetch} />
       </div>
     )
   }
@@ -114,7 +113,7 @@ export function ProjectDetailPage() {
                 type="button"
                 onClick={() => setEditModalOpen(true)}
                 aria-label={t('projects.card.edit')}
-                className="flex items-center justify-center w-8 h-8 rounded-md transition-colors flex-shrink-0"
+                className="flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 rounded-md transition-colors flex-shrink-0"
                 style={{ color: 'var(--color-text-muted)', background: 'transparent', border: '1px solid var(--color-border)', cursor: 'pointer' }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -143,17 +142,21 @@ export function ProjectDetailPage() {
             <section>
               <div className="text-label mb-3" style={{ color: 'var(--color-text-muted)' }}>
                 {t('project.tasksSection')}
-                <span
-                  className="ml-2 text-caption px-1.5 rounded-full font-mono"
-                  style={{ background: 'var(--color-bg-hover)', color: 'var(--color-text-muted)' }}
-                >
-                  {t('project.openCount', { count: pendingTasks.length })}
-                </span>
+                {!tasksFailed && (
+                  <span
+                    className="ml-2 text-caption px-1.5 rounded-full font-mono"
+                    style={{ background: 'var(--color-bg-hover)', color: 'var(--color-text-muted)' }}
+                  >
+                    {t('project.openCount', { count: pendingTasks.length })}
+                  </span>
+                )}
               </div>
               {tasksQuery.isLoading ? (
                 <div className="space-y-2">
                   {Array.from({ length: 4 }, (_, i) => <LoadingSkeleton key={i} className="h-11 w-full" />)}
                 </div>
+              ) : tasksFailed ? (
+                <LoadFailed onRetry={tasksQuery.refetch} />
               ) : tasks.length === 0 ? (
                 <p className="text-body-sm" style={{ color: 'var(--color-text-muted)' }}>{t('project.noTasks')}</p>
               ) : (
@@ -237,6 +240,8 @@ export function ProjectDetailPage() {
                 <div className="space-y-3">
                   {Array.from({ length: 3 }, (_, i) => <LoadingSkeleton key={i} className="h-16 w-full" />)}
                 </div>
+              ) : decisionsFailed ? (
+                <LoadFailed onRetry={decisionsQuery.refetch} />
               ) : decisions.length === 0 ? (
                 <p className="text-body-sm" style={{ color: 'var(--color-text-muted)' }}>{t('project.noDecisions')}</p>
               ) : (

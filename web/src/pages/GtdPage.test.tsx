@@ -206,6 +206,52 @@ describe('GtdPage goal progress before it is known', () => {
   })
 })
 
+// [F1224-763]
+describe('GtdPage add menu', () => {
+  // [F1224-763]
+  it('the add menu works from the keyboard', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const add = screen.getByRole('button', { name: 'Add' })
+    const item = (name: string) => screen.getByRole('menuitem', { name })
+    const open = async () => {
+      add.focus()
+      await user.keyboard('{Enter}')
+      expect(item('Add Goal')).toHaveFocus()
+    }
+    expect(add).toHaveAttribute('aria-haspopup', 'menu')
+
+    await open()
+    expect(add.getAttribute('aria-controls')).toBe(screen.getByRole('menu').id)
+    expect(screen.getByRole('menu').id).not.toBe('')
+    await user.keyboard('{ArrowDown}')
+    expect(item('Add Project')).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(item('Add Task')).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(item('Add Goal')).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    expect(item('Add Task')).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(item('Add Goal')).toHaveFocus()
+    await user.keyboard('{End}')
+    expect(item('Add Task')).toHaveFocus()
+
+    for (const key of ['{Escape}', '{Tab}', '{Shift>}{Tab}{/Shift}']) {
+      if (!screen.queryByRole('menu')) await open()
+      await user.keyboard(key)
+      expect(screen.queryByRole('menu')).toBeNull()
+      expect(add).toHaveFocus()
+    }
+
+    await open()
+    await user.keyboard('{End}')
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('Add Task')
+  })
+})
+
 // [F1224-701] A closed dialog puts the focus back where it was opened from.
 describe('GtdPage focus after closing a dialog', () => {
   const closeDialog = () => act(() => screen.getByRole<HTMLDialogElement>('dialog').close())
@@ -272,5 +318,39 @@ describe('GtdPage focus after a delete', () => {
     await waitFor(() => expect(document.activeElement).toBe(projects))
     // Deleting far down a long list must not jump back up to the heading.
     for (const focus of focused) expect(focus.mock.calls).toEqual([[{ preventScroll: true }]])
+  })
+})
+
+// [F1224-760] A read that failed is not a list with nothing in it.
+describe('GtdPage when a read fails', () => {
+  const sections = [
+    { name: 'Goals', mock: useGoalsMock, blank: 'No goals', row: goal.title, data: [goal] },
+    { name: 'Projects', mock: useProjectsMock, blank: 'No projects', row: 'Demo', data: allProjects },
+    { name: 'Tasks', mock: useAllTasksMock, blank: 'No tasks', row: 'a task', data: allTasks },
+  ]
+  const section = (name: string) =>
+    screen.getByRole('heading', { level: 2, name }).closest('section')!
+
+  // [F1224-760]
+  it.each(sections)('a failed read is not an empty list: $name', async ({ name, mock, blank, row, data }) => {
+    const refetch = vi.fn()
+    mock.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch })
+    const user = userEvent.setup()
+    const { unmount } = renderPage()
+
+    const failed = within(section(name))
+    expect(failed.getByRole('alert')).toHaveTextContent('Failed to load')
+    expect(failed.queryByText(blank)).toBeNull()
+    // The other two sections are as before.
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    await user.click(failed.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+    unmount()
+
+    // What was already read stays on screen when a later read fails.
+    mock.mockReturnValue({ data, isLoading: false, isError: true, refetch })
+    renderPage()
+    expect(within(section(name)).getAllByText(row).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

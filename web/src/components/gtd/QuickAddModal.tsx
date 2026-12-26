@@ -31,6 +31,17 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
   const [dueDate, setDueDate] = useState('')
   const [formError, setFormError] = useState('')
 
+  // [F1224-762] As in GoalModal: typed work is not thrown away without asking.
+  const isDirty =
+    title.length > 0 ||
+    description.length > 0 ||
+    projectId !== '' ||
+    dueDate.length > 0 ||
+    priority !== 3
+  // A ref, so the dialog's cancel handler always sees the latest answer.
+  const isDirtyRef = useRef(isDirty)
+  isDirtyRef.current = isDirty
+
   // [F1224-701] Once, when the dialog opens: showModal() moves the focus to the first
   // control (the close button), after React's autoFocus has already run.
   useEffect(() => {
@@ -50,10 +61,47 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
       onClose()
     }
     dialog.addEventListener('close', handleClose)
+    // [F1224-762] Escape. The key is stopped as well as `cancel`: a second Escape in a row
+    // closes the dialog even when `cancel` was prevented. An Escape that only ends an
+    // input-method composition is not a request to close.
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || !isDirtyRef.current) return
+      e.preventDefault()
+      if (window.confirm(t('common.errors.unsavedChanges'))) {
+        dialog.close()
+      }
+    }
+    dialog.addEventListener('keydown', onKeyDown)
+    const onCancel = (e: Event) => {
+      if (!isDirtyRef.current) return
+      e.preventDefault()
+      if (window.confirm(t('common.errors.unsavedChanges'))) {
+        dialog.close()
+      }
+    }
+    dialog.addEventListener('cancel', onCancel)
     return () => {
       dialog.removeEventListener('close', handleClose)
+      dialog.removeEventListener('cancel', onCancel)
+      dialog.removeEventListener('keydown', onKeyDown)
     }
-  }, [onClose])
+  }, [onClose, t])
+
+  // [F1224-762] The backdrop, the close button and Cancel.
+  function attemptClose() {
+    if (!isDirtyRef.current || window.confirm(t('common.errors.unsavedChanges'))) {
+      dialogRef.current?.close()
+    }
+  }
+
+  // [F1224-762] Only the status picks the sentence; the server's own text is not shown.
+  function mapServerError(err: unknown): string {
+    if (err instanceof Error) {
+      if (err.message.startsWith('429')) return t('common.errors.rateLimited')
+      if (err.message.startsWith('400')) return t('common.errors.invalidInput')
+    }
+    return t('common.errors.saveFailed')
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -75,14 +123,14 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
       await createTask.mutateAsync(payload)
       addToast({ type: 'success', message: t('gtd.taskCreated') })
       dialogRef.current?.close()
-    } catch {
-      setFormError(t('error.loadFailed'))
+    } catch (err) {
+      setFormError(mapServerError(err))
     }
   }
 
   const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
     if (e.target === dialogRef.current) {
-      dialogRef.current?.close()
+      attemptClose()
     }
   }
 
@@ -115,9 +163,9 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
           </h2>
           <button
             type="button"
-            onClick={() => dialogRef.current?.close()}
+            onClick={attemptClose}
             aria-label={t('common.close')}
-            className="flex items-center justify-center w-8 h-8 rounded-md transition-colors"
+            className="flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 rounded-md transition-colors"
             style={{ color: 'var(--color-text-muted)' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -144,7 +192,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t('modal.addTask.titlePlaceholder')}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -196,7 +244,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               id="task-project"
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -224,7 +272,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
                   key={lvl}
                   type="button"
                   onClick={() => setPriority(lvl)}
-                  className="flex-1 py-1.5 rounded-md text-caption font-mono transition-colors"
+                  className="flex-1 min-h-11 sm:min-h-0 py-1.5 rounded-md text-caption font-mono transition-colors"
                   style={{
                     border: `1px solid ${priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-border)'}`,
                     background: priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-bg-input)',
@@ -251,7 +299,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -262,14 +310,14 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
           </div>
 
           {formError && (
-            <p className="text-body-sm" style={{ color: 'var(--color-error)' }}>{formError}</p>
+            <p role="alert" className="text-body-sm" style={{ color: 'var(--color-error)' }}>{formError}</p>
           )}
 
           <div className="flex gap-3 mt-2">
             <button
               type="button"
-              onClick={() => dialogRef.current?.close()}
-              className="flex-1 py-2 rounded-md text-body transition-colors"
+              onClick={attemptClose}
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body transition-colors"
               style={{
                 border: '1px solid var(--color-border)',
                 color: 'var(--color-text-muted)',
@@ -282,7 +330,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               ref={submitRef}
               type="submit"
               disabled={createTask.isPending}
-              className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body font-medium transition-colors"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',

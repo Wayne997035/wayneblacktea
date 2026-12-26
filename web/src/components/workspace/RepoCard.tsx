@@ -44,6 +44,7 @@ export function RepoCard({ repo }: RepoCardProps) {
 
   // The card is keyboard-activatable: Enter / Space triggers navigation.
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return // [F1224-761] a key on a button inside is that button's
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       goToDetail()
