@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useCreateTask } from '../../hooks/useTasks'
 import { useToastStore } from '../../stores/toastStore'
+import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import type { Project, CreateTaskRequest } from '../../types/api'
 
 interface QuickAddModalProps {
@@ -21,6 +22,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
   )
   const { addToast } = useToastStore()
   const createTask = useCreateTask()
+  const submitRef = useRefocusOnFailure(createTask.isError) // [F1224-704]
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -277,6 +279,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               {t('common.cancel')}
             </button>
             <button
+              ref={submitRef}
               type="submit"
               disabled={createTask.isPending}
               className="flex-1 py-2 rounded-md text-body font-medium transition-colors"

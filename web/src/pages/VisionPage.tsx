@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { uiLocale } from '../utils/locale'
 import { useVision, useCreateVision, useUpdateVision } from '../hooks/useVision'
+import { useRefocusOnFailure } from '../hooks/useRefocusOnFailure'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 import type { VisionItemSummary, VisionStatus } from '../types/api'
@@ -141,6 +142,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
   const [titleError, setTitleError] = useState(false)
   const [whyError, setWhyError] = useState(false)
   const { mutate: create, isPending, isError } = useCreateVision()
+  const submitRef = useRefocusOnFailure(isError) // [F1224-704]
   // [F1224-702] The same native dialog as GoalModal.
   const dialogRef = useRef<HTMLDialogElement>(null)
   const triggerRef = useRef<HTMLElement | null>(
@@ -318,6 +320,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               {t('common.cancel')}
             </button>
             <button
+              ref={submitRef}
               type="submit"
               disabled={isPending}
               className="px-4 py-2 rounded-md text-body-sm"

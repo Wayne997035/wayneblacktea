@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useLogDecision } from '../../hooks/useDecisions'
 import { useToastStore } from '../../stores/toastStore'
+import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import type { Project } from '../../types/api'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
@@ -42,6 +43,7 @@ export function DecisionCreateModal({
   )
   const { addToast } = useToastStore()
   const logDecision = useLogDecision()
+  const submitRef = useRefocusOnFailure(logDecision.isError) // [F1224-704]
 
   const [title, setTitle] = useState('')
   const [context, setContext] = useState('')
@@ -436,6 +438,7 @@ export function DecisionCreateModal({
               {t('common.cancel')}
             </button>
             <button
+              ref={submitRef}
               type="submit"
               disabled={logDecision.isPending}
               className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
