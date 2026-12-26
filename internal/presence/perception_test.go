@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/oned"
+	"github.com/makiuchi-d/gozxing/qrcode"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -195,4 +196,60 @@ func TestPresencePerception_ResultCarriesIt(t *testing.T) {
 			t.Errorf("after a stop: %s", p)
 		}
 	})
+}
+
+// [F1224-584] Nothing of what was seen is stored, logged or told to later
+// turns.
+func TestPresencePerception_NothingPersisted(t *testing.T) {
+	const (
+		code, text  = "SENTINELCODE", "SENTINELTEXT"
+		name, doubt = "SENTINELNAME", "SENTINELDOUBT"
+		reply       = `{"answer":"fine","text":["` + text + `"],"entities":[{"name":"` + name +
+			`","basis":"label"}],"uncertainty":["` + doubt + `"]}`
+	)
+	logs := captureLog(t)
+	st := newStore(t)
+	starter := replies(t, reply)
+	env := imageEnv(t, Config{Starter: starter, Store: st}, true)
+	conn, id := env.mustConnect()
+	got := askImage(t, conn, "what is it?",
+		env.upload(codeJPEG(t, qrcode.NewQRCodeWriter(), gozxing.BarcodeFormat_QR_CODE, code)))
+	sentinels := []string{code, text, name, doubt}
+	for _, s := range sentinels {
+		if !strings.Contains(string(got.raw), s) {
+			t.Fatalf("the result lacks %s, the check would be empty: %s", s, got.raw)
+		}
+	}
+
+	rec, ok := row(t, st, id)
+	if !ok || len(rec.Turns) != 1 {
+		t.Fatalf("row = %v %+v, want the one turn", ok, rec)
+	}
+	stored, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatalf("marshal row: %v", err)
+	}
+	ask(t, conn, "and?")
+	history, err := json.Marshal(starter.history(2))
+	if err != nil {
+		t.Fatalf("marshal history: %v", err)
+	}
+	env.leave(conn, id)
+	_, frames := env.resume(id)
+	summary, err := json.Marshal(summaryOf(t, frames))
+	if err != nil {
+		t.Fatalf("marshal summary: %v", err)
+	}
+	for place, held := range map[string]string{
+		"row": string(stored), "log": logs.String(), "history": string(history), "summary": string(summary),
+	} {
+		if place != "log" && !strings.Contains(held, "what is it?") {
+			t.Errorf("%s does not hold the turn, the check would be empty: %s", place, held)
+		}
+		for _, s := range sentinels {
+			if strings.Contains(held, s) {
+				t.Errorf("the %s holds %s: %s", place, s, held)
+			}
+		}
+	}
 }
