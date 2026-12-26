@@ -62,14 +62,20 @@ describe('ReplyFooter', () => {
     const previous = screen.getByRole('button', { name: en.presence.reanswer.previous })
     const next = screen.getByRole('button', { name: en.presence.reanswer.next })
     expect(screen.getByText('2 / 2')).toBeInTheDocument()
-    expect(next).toBeDisabled()
+    // [F1224-744] at its end a button keeps the focus, so it is not `disabled`
+    expect(next).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(next)
+    expect(second.props.onSelect).not.toHaveBeenCalled()
     for (const button of [previous, next]) expect(button).toHaveClass('min-h-11', 'min-w-11')
     fireEvent.click(previous)
     expect(second.props.onSelect).toHaveBeenCalledWith(1)
     second.unmount()
 
     const first = footer({ offerRetry: false, selected: 1, total: 2 })
-    expect(screen.getByRole('button', { name: en.presence.reanswer.previous })).toBeDisabled()
+    const atStart = screen.getByRole('button', { name: en.presence.reanswer.previous })
+    expect(atStart).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(atStart)
+    expect(first.props.onSelect).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.next }))
     expect(first.props.onSelect).toHaveBeenCalledWith(2)
   })
@@ -84,5 +90,64 @@ describe('ReplyFooter', () => {
 
     footer({ notice: 'refused' })
     expect(screen.getByRole('status')).toHaveTextContent(en.presence.reanswer.refused)
+  })
+
+  const versionBtn = (name: 'previous' | 'next') => screen.getByRole('button', { name: en.presence.reanswer[name] })
+
+  // [F1224-744]
+  it('the last version keeps the focus', () => {
+    const view = footer({ offerRetry: false, selected: 2, total: 2 })
+    const previous = versionBtn('previous')
+    previous.focus()
+    fireEvent.click(previous)
+    view.rerender(<ReplyFooter {...view.props} selected={1} />)
+    expect(document.activeElement).toBe(previous)
+    expect(previous).not.toHaveAttribute('disabled')
+    expect(previous).toHaveAttribute('aria-disabled', 'true')
+    vi.mocked(view.props.onSelect).mockClear()
+    fireEvent.click(previous)
+    expect(view.props.onSelect).not.toHaveBeenCalled()
+    expect(versionBtn('next')).not.toHaveAttribute('aria-disabled')
+  })
+
+  /** What a browser does when the focused button is disabled; jsdom does not. */
+  const dropFocus = () => {
+    const passing = document.createElement('button')
+    document.body.append(passing)
+    passing.focus()
+    passing.remove()
+  }
+
+  /** Presses the re-answer button and shows the footer while the answer is on its way. */
+  function askAgain() {
+    const view = footer()
+    retryBtn()!.focus()
+    fireEvent.click(retryBtn()!)
+    dropFocus()
+    view.rerender(<ReplyFooter {...view.props} asking retryDisabled />)
+    expect(document.activeElement).toBe(document.body)
+    return view
+  }
+
+  // [F1224-744]
+  it('a finished re-answer hands the focus on', () => {
+    const succeeded = askAgain()
+    succeeded.rerender(<ReplyFooter {...succeeded.props} offerRetry={false} selected={2} total={2} />)
+    expect(document.activeElement).toBe(versionBtn('previous'))
+    succeeded.unmount()
+
+    const failed = askAgain()
+    failed.rerender(<ReplyFooter {...failed.props} notice="failed" />)
+    expect(document.activeElement).toBe(retryBtn())
+    failed.unmount()
+
+    // the user has moved on meanwhile
+    const field = document.createElement('input')
+    document.body.append(field)
+    const elsewhere = askAgain()
+    field.focus()
+    elsewhere.rerender(<ReplyFooter {...elsewhere.props} notice="failed" />)
+    expect(document.activeElement).toBe(field)
+    field.remove()
   })
 })

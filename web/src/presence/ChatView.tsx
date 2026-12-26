@@ -575,7 +575,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           {/* [F1224-417] */}
           <button
             type="button"
-            onClick={() => startNew()}
+            // [F1224-744] by keyboard only: focusing would pop up a phone's keyboard
+            onClick={(e) => {
+              if (startNew() && e.detail === 0) inputRef.current?.focus()
+            }}
             disabled={status !== 'open'}
             className="rounded-md px-3 min-h-11 text-sm disabled:opacity-50"
             style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}

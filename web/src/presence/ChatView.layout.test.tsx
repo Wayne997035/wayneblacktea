@@ -221,4 +221,20 @@ describe('ChatView layout', () => {
     await frame('context.updated', { summary: [{ user: 'earlier', assistant: 'then', proposal: false }], recent_runs: [] })
     expect(screen.getByRole('log')).toHaveClass(FIXED)
   })
+
+  // [F1224-744] the button disables itself, which drops the focus
+  it('a new conversation from the keyboard leaves the focus in the message box', async () => {
+    await setup()
+    const button = () => screen.getByRole('button', { name: en.presence.newConversation })
+
+    button().focus()
+    fireEvent.click(button(), { detail: 1 })
+    await tick()
+    expect(document.activeElement).not.toBe(textbox())
+
+    act(() => lastSocket().open())
+    button().focus()
+    fireEvent.click(button(), { detail: 0 })
+    expect(document.activeElement).toBe(textbox())
+  })
 })
