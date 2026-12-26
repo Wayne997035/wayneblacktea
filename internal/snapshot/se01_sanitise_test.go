@@ -2,6 +2,7 @@ package snapshot_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,5 +39,15 @@ func TestSE01_SnapshotGenerator_Generate_NoRawSDKError(t *testing.T) {
 	}
 	if !strings.Contains(got, "request_id=req_x") {
 		t.Errorf("err lacks request_id=req_x: %q", got)
+	}
+}
+
+// [F1224-657] Sanitising a provider error keeps the cancellation identity.
+func TestSE01_SnapshotErrorKeepsCancelIdentity(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := snapshot.NewGenerator("k").Generate(ctx, "slug", capDecStore{}, capGTDStore{})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want errors.Is context.Canceled", err)
 	}
 }
