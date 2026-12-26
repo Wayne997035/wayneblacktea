@@ -50,9 +50,9 @@ _DSN_CRED = (
 _DSN_PASSWORD = re.compile(
     r"""(?is)://(?![^@]*[?&](?:ssl)?password=)[^:/@]*:(.*)@"""
     r"""|[?&](?:ssl)?password=([^&]*(?:&(?!\w+=)[^&]*)*)"""
-    r"""|(?:^|[\s'"])(?:ssl)?password\s*=\s*('(?:\\.|[^'\\])*'|\S+(?:\s+(?!\w+\s*=)\S+)*)""")
-# Where psql cuts a DSN it misreads: URI separators, "=" and white space.
-_PSQL_CUT = re.compile(r"[@/:=?&,\s]")
+    r"""|(?:^|[\s'"])(?:ssl)?password\s*=\s*('(?:\\.|[^'\\]|'(?!\s|$))*'|\S+(?:\s+(?!\w+\s*=)\S+)*)""")
+# Where psql cuts a DSN it misreads: URI separators, "=", a quote and white space.
+_PSQL_CUT = re.compile(r"[@/:=?&,'\s]")
 # Anything shorter would also match ordinary words in the message.
 _MIN_SECRET_LEN = 6
 
@@ -65,9 +65,10 @@ def _redact_dsn(text: str, dsn: str) -> str:
 
     The password is then replaced on its own: for a bad percent-encoding psql
     prints only `invalid percent-encoded token: "<password>"`, which neither the
-    whole-DSN match nor any pattern can recognise. Its pieces are replaced too:
-    after an unencoded separator libpq reads the rest as a host, port, option or
-    database name and prints that piece, percent-decoded for a URI.
+    whole-DSN match nor any pattern can recognise. Everything between two
+    separators in it is replaced too, the longest first: after an unencoded
+    separator libpq reads the rest as a host, port, option or database name and
+    prints that part, percent-decoded for a URI.
     """
     if not dsn:
         return text
@@ -75,9 +76,11 @@ def _redact_dsn(text: str, dsn: str) -> str:
         text = text.replace(spelling, "<DATABASE_URL redacted>")
     for written in ("".join(groups) for groups in _DSN_PASSWORD.findall(dsn)):
         for password in (written, unquote(written)):
-            for secret in (password, *_PSQL_CUT.split(password)):
-                if len(secret.strip("'")) >= _MIN_SECRET_LEN:
-                    text = text.replace(secret.strip("'"), "***")
+            ends = {0, len(password), *(end for cut in _PSQL_CUT.finditer(password) for end in cut.span())}
+            parts = {password[a:b].strip("'") for a in ends for b in ends if a < b}
+            for secret in sorted(parts, key=len, reverse=True):
+                if len(secret) >= _MIN_SECRET_LEN:
+                    text = text.replace(secret, "***")
     return text
 
 
