@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import i18next from 'i18next'
@@ -100,7 +100,188 @@ afterEach(async () => {
   await i18next.changeLanguage('en')
 })
 
+// A fresh panel showing one operator.
+async function cardFor(over: Partial<OperatorView> = {}) {
+  cleanup()
+  client = newClient()
+  respond = () => ok(list([op(over)]))
+  open()
+  return screen.findByRole('article')
+}
+
+// The card's first list holds its facts.
+const lines = (card: HTMLElement) =>
+  within(within(card).getAllByRole('list')[0])
+    .getAllByRole('listitem')
+    .map((li) => li.textContent)
+
+const timeIn = (lng: string, iso: string) =>
+  new Intl.DateTimeFormat(lng, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
+
 describe('OperatorPanel', () => {
+  // [F1224-611]
+  it('words an operator in both languages', async () => {
+    const last = EXAMPLE.last_run!
+    const retryAt = EXAMPLE.backoff_until!
+    const ran = (lng: string) => timeIn(lng, last.finished_at)
+    const cases = [
+      {
+        lng: 'zh-TW',
+        title: '操作員',
+        hint: '定時替你整理資料的背景工作。它們只會提出提案，要你在提案頁同意才會存下來。',
+        today: '今天全部操作員花了 $0.0026，每天的上限是 $0.1000。',
+        name: '每週回顧',
+        about: '把最近 7 天的活動與決策整理成 0 到 5 則知識提案。',
+        status: '開啟',
+        failedPrefix: '上次失敗，',
+        schedule: '每週六 23:00（台北時間）',
+        sunday: '每週日 06:05（台北時間）',
+        backoff: `上次失敗，${timeIn('zh-TW', retryAt)} 再試一次`,
+        next: `下次：${timeIn('zh-TW', retryAt)}`,
+        lastHead: `上次：${ran('zh-TW')} · `,
+        failed: '失敗 · 2 則提案 · $0.0013',
+        link: '2 則提案',
+        reason: '提案沒有存成功（write_failed）',
+        streak: '連續失敗 1 次',
+        spent: '今天花了 $0.0026',
+        never: '還沒跑過',
+        none: '沒有提案',
+        one: '1 則提案',
+        outcomes: {
+          succeeded: '完成 · 沒有提案',
+          nothing_to_do: '資料不夠，沒有問模型',
+          no_new_input: '沒有新資料，沒有問模型',
+          failed: '失敗',
+          cancelled: '已停止',
+          interrupted: '被中斷，伺服器重新啟動了',
+        },
+        others: [
+          ['activity_digest', '活動彙整', '把最近 30 天的活動依來源合併成知識提案。'],
+          ['knowledge_digest', '知識整併', '把標籤重疊的知識合併成一則提案。'],
+          ['playbook_review', '做法歸納', '從最近 30 天的決策歸納出做事慣例的提案。'],
+        ],
+      },
+      {
+        lng: 'en',
+        title: 'Operators',
+        hint: 'Background jobs that tidy up your data on a schedule. They only make proposals; nothing is saved until you accept it on the proposals page.',
+        today: 'All operators spent $0.0026 today. The daily limit is $0.1000.',
+        name: 'Weekly review',
+        about: 'Turns the last 7 days of activity and decisions into up to 5 knowledge proposals.',
+        status: 'On',
+        failedPrefix: 'The last run failed.',
+        schedule: 'Every Saturday at 23:00 (Taipei time)',
+        sunday: 'Every Sunday at 06:05 (Taipei time)',
+        backoff: `The last run failed. Trying again at ${timeIn('en', retryAt)}`,
+        next: `Next: ${timeIn('en', retryAt)}`,
+        lastHead: `Last: ${ran('en')} · `,
+        failed: 'failed · 2 proposals · $0.0013',
+        link: '2 proposals',
+        reason: 'A proposal could not be saved (write_failed)',
+        streak: 'Failures in a row: 1',
+        spent: 'Spent today: $0.0026',
+        never: 'Has not run yet',
+        none: 'no proposals',
+        one: '1 proposal',
+        outcomes: {
+          succeeded: 'completed · no proposals',
+          nothing_to_do: 'not enough data, the model was not asked',
+          no_new_input: 'nothing new, the model was not asked',
+          failed: 'failed',
+          cancelled: 'stopped',
+          interrupted: 'interrupted by a server restart',
+        },
+        others: [
+          ['activity_digest', 'Activity digest', 'Merges the last 30 days of activity into knowledge proposals, one source at a time.'],
+          ['knowledge_digest', 'Knowledge digest', 'Merges knowledge items that share tags into one proposal.'],
+          ['playbook_review', 'Playbook review', 'Drafts playbook proposals from the last 30 days of decisions.'],
+        ],
+      },
+    ]
+
+    for (const c of cases) {
+      await i18next.changeLanguage(c.lng)
+
+      // The contract's example: a failed run whose retry is the next run.
+      let card = await cardFor()
+      expect(screen.getByRole('heading', { level: 2 }).textContent).toBe(c.title)
+      expect(screen.getByRole('region', { name: c.title })).toContainElement(card)
+      expect(screen.getByText(c.hint, { exact: true })).toBeInTheDocument()
+      expect(screen.getByText(c.today, { exact: true })).toBeInTheDocument()
+      expect(card).toHaveAccessibleName(c.name)
+      expect(within(card).getByText(c.status, { exact: true })).toBeInTheDocument()
+      expect(within(card).getByText(c.about, { exact: true })).toBeInTheDocument()
+      expect(lines(card)).toEqual([
+        c.schedule,
+        c.backoff,
+        `${c.lastHead}${c.failed}`,
+        c.reason,
+        c.streak,
+        c.spent,
+      ])
+      expect(within(card).getByRole('link', { name: c.link })).toHaveAttribute('href', '/proposals')
+
+      card = await cardFor({
+        manifest: { ...EXAMPLE.manifest, schedule: { weekday: 0, hour: 6, minute: 5, timezone: 'Asia/Taipei' } },
+        failure_streak: 0,
+        next_run_at: undefined,
+        backoff_until: undefined,
+        last_run: undefined,
+      })
+      expect(lines(card)).toEqual([c.sunday, c.never, c.spent])
+
+      for (const [outcome, words] of Object.entries(c.outcomes)) {
+        card = await cardFor({ last_run: { ...last, outcome, proposals: 0 } })
+        expect(lines(card), outcome).toContain(`${c.lastHead}${words} · $0.0013`)
+        expect(within(card).queryByRole('link'), outcome).toBeNull()
+        // Only a failed run has a reason.
+        expect(within(card).queryByText(c.reason) !== null, outcome).toBe(outcome === 'failed')
+      }
+      expect(c.outcomes.succeeded.endsWith(c.none)).toBe(true)
+
+      card = await cardFor({ last_run: { ...last, proposals: 1 } })
+      expect(within(card).getByRole('link', { name: c.one })).toBeInTheDocument()
+
+      // [F1224-611] Which "next" line, if any.
+      card = await cardFor({ lifecycle: 'paused', status: 'paused', next_run_at: undefined })
+      expect(lines(card)).not.toContain(c.backoff)
+      expect(lines(card)).not.toContain(c.next)
+      card = await cardFor({ backoff_until: undefined })
+      expect(lines(card)).toContain(c.next)
+      card = await cardFor({ last_run: { ...last, outcome: 'interrupted' } })
+      expect(lines(card)).toContain(c.next)
+      expect(lines(card)).not.toContain(c.backoff)
+      card = await cardFor({
+        backoff_until: '2026-12-26T02:15:00.000Z',
+        last_run: { ...last, error_code: 'daily_budget_exceeded' },
+      })
+      expect(lines(card)).toContain(c.next)
+      expect(lines(card).join('\n')).not.toContain(c.failedPrefix)
+
+      for (const [key, name, about] of c.others) {
+        card = await cardFor({ key })
+        expect(card).toHaveAccessibleName(name)
+        expect(within(card).getByText(about, { exact: true })).toBeInTheDocument()
+      }
+    }
+
+    // Words the server sends that have no wording here are shown as they are.
+    let card = await cardFor({
+      key: 'new_one',
+      status: 'odd',
+      next_run_at: 'nope',
+      backoff_until: undefined,
+      last_run: { ...last, finished_at: 'nope', outcome: 'strange', proposals: 0 },
+    })
+    expect(card).toHaveAccessibleName('new_one')
+    expect(within(card).getByText('odd', { exact: true })).toBeInTheDocument()
+    expect(within(card).getByText(EXAMPLE.manifest.objective, { exact: true })).toBeInTheDocument()
+    expect(lines(card)).toContain('Next: —')
+    expect(lines(card)).toContain('Last: — · strange · $0.0013')
+    card = await cardFor({ last_run: { ...last, error_code: 'brand_new' } })
+    expect(lines(card)).toContain('brand_new')
+  })
+
   // [F1224-610]
   it('polls while something runs', async () => {
     vi.useFakeTimers()
