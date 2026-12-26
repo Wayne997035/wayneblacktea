@@ -139,6 +139,7 @@ var knownProposalTypes = []proposal.Type{
 	proposal.TypeKnowledge,
 	proposal.TypePlaybook,
 	proposal.TypeDecision,
+	proposal.TypeConceptStatus, // [F1224-697]
 }
 
 func run(args []string) error {

@@ -440,6 +440,7 @@ func TestBaseline_Accept_ErrorTexts(t *testing.T) {
 	for _, typ := range []proposal.Type{
 		proposal.TypeGoal, proposal.TypeProject, proposal.TypeConcept, proposal.TypeDecision,
 		proposal.TypeKnowledge, proposal.TypeTask, proposal.TypePlaybook,
+		proposal.TypeConceptStatus, // [F1224-697]
 	} {
 		t.Run("decode failure "+string(typ), func(t *testing.T) {
 			t.Parallel()
