@@ -468,6 +468,43 @@ describe('OperatorPanel', () => {
     expect(elsewhere).toHaveFocus()
   })
 
+  // [F1224-612] Every status has its label; a capability with no wording stays as sent.
+  it('labels every status', async () => {
+    const labels: [string, Record<string, string>][] = [
+      [
+        'zh-TW',
+        {
+          active: '開啟',
+          running: '執行中',
+          paused: '已暫停',
+          degraded: '連續失敗，已停止排程',
+          disabled: '已停用',
+          not_configured: '未設定模型金鑰',
+        },
+      ],
+      [
+        'en',
+        {
+          active: 'On',
+          running: 'Running',
+          paused: 'Paused',
+          degraded: 'Kept failing, schedule stopped',
+          disabled: 'Disabled',
+          not_configured: 'No model key set',
+        },
+      ],
+    ]
+    for (const [lng, words] of labels) {
+      await i18next.changeLanguage(lng)
+      for (const [status, label] of Object.entries(words)) {
+        const card = await cardFor({ status })
+        expect(within(card).getByText(label, { exact: true }), status).toBeInTheDocument()
+      }
+    }
+    const card = await cardFor({ manifest: { ...EXAMPLE.manifest, capabilities: ['propose_playbook', 'brand_new'] } })
+    expect(within(card).getByText('Propose a playbook, brand_new', { exact: true })).toBeInTheDocument()
+  })
+
   // [F1224-613]
   it('disable asks first', async () => {
     const cases = [

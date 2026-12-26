@@ -82,7 +82,7 @@ export function reasonText({ outcome, error_code: code }: { outcome: string; err
 /** [F1224-614] Local wording only: the server's own text is never shown. */
 export function controlErrorText(code: string): string {
   const key = `operators.error.${code}`
-  return i18n.t(code && i18n.exists(key) ? key : 'operators.error.generic')
+  return code && i18n.exists(key) ? i18n.t(key) : i18n.t('operators.error.generic')
 }
 
 export const operatorName = (key: string): string =>
