@@ -160,7 +160,6 @@ func run() error {
 	hub.SetRetryStarter(newReanswerStarter(stores, gateway))
 	// [F1224-428] Conversation summaries, so a reload or a restart resumes.
 	hub.SetRecovery(stores.PresenceSession(), stores.WorkspaceID())
-	// [F1224-530] Pictures need a candidate that reads them (Claude).
 	hub.SetImages(seesImages(runner, runtimeCands))
 	// Unauthenticated, minimal LLM status for an external uptime monitor.
 	// MUST be registered on the root `e`, never on `api` (GTD decision 39604c84).
