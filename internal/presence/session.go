@@ -684,15 +684,25 @@ func (r *registry) add(s *Session) error {
 	r.sessions[s.id] = s
 	r.mu.Unlock()
 
-	time.AfterFunc(r.reapAfter, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !s.connected && !s.closed {
-			s.closed = true
-			r.remove(s.id)
-		}
-	})
+	time.AfterFunc(r.reapAfter, func() { r.reap(s) })
 	return nil
+}
+
+// reap is the timer of s. A session nobody holds is removed. One that is held
+// but has no connection is in its handshake, which may still fail, so it is
+// looked at again. closed is checked first: a closed session has no connection
+// either, and its id may belong to a resumed session by now. [F1224-664]
+func (r *registry) reap(s *Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.closed:
+	case !s.connected:
+		s.closed = true
+		r.remove(s.id)
+	case s.conn == nil:
+		time.AfterFunc(r.reapAfter, func() { r.reap(s) })
+	}
 }
 
 func (r *registry) get(id uuid.UUID) (*Session, bool) {

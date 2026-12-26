@@ -1150,3 +1150,88 @@ func TestPresenceChannel_RateLimitedIsNotUse(t *testing.T) {
 		t.Fatalf("touches = %d, want 6", n)
 	}
 }
+
+// blockedHandshake is a credential whose first check waits until release is
+// called and then answers valid.
+func blockedHandshake(t *testing.T, valid bool) (cred *fakeCredential, entered <-chan struct{}, release func()) {
+	t.Helper()
+	in, out := make(chan struct{}), make(chan struct{})
+	release = sync.OnceFunc(func() { close(out) })
+	cred = &fakeCredential{verify: func(n int) (bool, error) {
+		if n > 1 {
+			return true, nil
+		}
+		close(in)
+		<-out
+		return valid, nil
+	}}
+	return cred, in, release
+}
+
+// dialInBackground starts a handshake that is going to block.
+func dialInBackground(env *testEnv, id string) <-chan *websocket.Conn {
+	url := "ws" + strings.TrimPrefix(env.srv.URL, "http") + "/api/presence/sessions/" + id + "/control"
+	h := apiKeyHeader()
+	h.Set("Origin", testOrigin)
+	done := make(chan *websocket.Conn, 1)
+	go func() {
+		conn, resp, err := websocket.DefaultDialer.Dial(url, h)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil {
+			conn = nil
+		}
+		done <- conn
+	}()
+	return done
+}
+
+// [F1224-664] A session that is in its handshake when its reaper fires is
+// looked at again later: it keeps its slot until the handshake ends, and gives
+// it back if the handshake fails.
+func TestPresenceChannel_HandshakeAcrossReapIsReapedLater(t *testing.T) {
+	const reapAfter = 200 * time.Millisecond
+	setup := func(t *testing.T, valid bool) (*testEnv, <-chan *websocket.Conn, func()) {
+		t.Helper()
+		cred, entered, release := blockedHandshake(t, valid)
+		env := newEnv(t, Config{
+			ReapAfter: reapAfter, MaxSessions: 1, PingInterval: time.Hour, Credential: cred.source,
+			Starter: &recorder{fn: echoAnswers},
+		})
+		// Without it a failed assertion would leave srv.Close waiting forever.
+		t.Cleanup(release)
+		done := dialInBackground(env, env.mustCreate())
+		<-entered
+		time.Sleep(2 * reapAfter) // past the first reaper
+		if code, _ := env.createSession(apiKeyHeader()); code != http.StatusTooManyRequests {
+			t.Fatalf("create during the handshake = %d, want 429", code)
+		}
+		return env, done, release
+	}
+
+	t.Run("refused: the slot comes back", func(t *testing.T) {
+		env, done, release := setup(t, false)
+		release()
+		if conn := <-done; conn != nil {
+			t.Fatal("the handshake was accepted")
+		}
+		waitFor(t, "the slot", func() bool {
+			code, _ := env.createSession(apiKeyHeader())
+			return code == http.StatusCreated
+		})
+	})
+
+	t.Run("accepted: the session stays", func(t *testing.T) {
+		_, done, release := setup(t, true)
+		release()
+		conn := <-done
+		if conn == nil {
+			t.Fatal("the handshake was refused")
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		readFrame(t, conn) // READY
+		time.Sleep(3 * reapAfter)
+		wantAnswered(t, conn, "still here")
+	})
+}
