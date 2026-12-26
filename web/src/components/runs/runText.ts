@@ -4,6 +4,9 @@ import type { RunAction, RunStep } from '../../types/api'
 // Pure wording helpers for RunCard. Every string that comes from the server is
 // returned as plain text; a component renders it in a React text node only.
 
+/** [F1224-575] The filters the server knows besides "everything". */
+export const RUN_FILTERS = ['failed', 'awaiting', 'denied'] as const
+
 /** [F1224-571] The wording for a server code, or the code itself when there is none. */
 export function worded(prefix: string, code: string): string {
   const key = `${prefix}.${code}`
