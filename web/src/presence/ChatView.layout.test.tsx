@@ -124,6 +124,12 @@ afterEach(() => {
 
 describe('ChatView layout', () => {
   // [F1224-741]
+  // [F1224-768] jsdom has no widths: the effect itself was measured in a browser.
+  it('the title stays on one line next to the buttons', async () => {
+    await setup()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('shrink-0', 'whitespace-nowrap')
+  })
+
   it('the message box is the last thing on the page and sticks to the bottom', async () => {
     actions = [card('a')]
     const view = await setup()
