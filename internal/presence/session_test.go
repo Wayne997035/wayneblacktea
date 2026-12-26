@@ -188,33 +188,49 @@ func TestPresenceSession_HistoryCappedAtMaxMessages(t *testing.T) { // [F1209-29
 	}
 }
 
-func TestPresenceSession_FailedRunNotAddedToHistory(t *testing.T) { // [F1209-29]
+// [F1224-721] Only a failed run leaves its question, under one of two codes; a
+// refusal drops every unanswered question and a cancelled run leaves none.
+func TestPresenceSession_FailedRunInHistory(t *testing.T) {
+	failed := func(code string) (runtime.Run, error) {
+		return runtime.Run{Status: runtime.StatusFailed, ErrorCode: code}, nil
+	}
 	rec := &recorder{fn: func(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
 		switch n {
 		case 1:
-			return runtime.Run{Status: runtime.StatusFailed, ErrorCode: "model_error"}, nil
+			return failed("model_error")
 		case 2:
 			return runtime.Run{Status: runtime.StatusCancelled}, nil
 		case 3:
 			return runtime.Run{}, fmt.Errorf("provider down")
+		case 4:
+			return failed("model_refused")
+		case 5:
+			return failed("provider_said_so")
 		default:
 			return completedRun(fmt.Sprintf("a%d", n), 0), nil
 		}
 	}}
 	env := newEnv(t, Config{Starter: rec})
 	conn, _ := env.mustConnect()
-	for i := 1; i <= 5; i++ {
+	for i := 1; i <= 7; i++ {
 		sendText(t, conn, fmt.Sprintf("t%d", i))
 		readRun(t, conn)
 	}
-	for call := 2; call <= 4; call++ {
-		if h := rec.history(call); len(h) != 0 {
-			t.Fatalf("call %d history = %+v: failed/cancelled/errored run leaked into history", call, h)
-		}
+	t1 := failedMsg("model_error", "t1")
+	t5 := failedMsg("runtime_error", "t5")
+	want := [][]runtime.ChatMessage{
+		nil,
+		{t1},
+		{t1},
+		{t1, failedMsg("runtime_error", "t3")},
+		nil,
+		{t5},
+		{t5, userMsg("t6"), botMsg("a6")},
 	}
-	got := rec.history(5)
-	if len(got) != 2 || got[0].Content != "t4" || got[1].Content != "a4" {
-		t.Fatalf("call 5 history = %+v, want only run 4's pair", got)
+	for i, w := range want {
+		if got := rec.history(i + 1); !slices.Equal(got, w) {
+			t.Fatalf("call %d history = %+v, want %+v", i+1, got, w)
+		}
 	}
 }
 

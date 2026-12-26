@@ -497,7 +497,7 @@ func proposed(run runtime.Run) bool {
 	return run.FinishReason == runtime.FinishReasonApprovalRequired
 }
 
-// finishRun does, inside ONE critical section: append history (completed only)
+// finishRun does, inside ONE critical section: append history (completed or failed)
 // -> store the summary -> runtime.step per turn -> runtime.result ->
 // presence.state READY -> release the in-flight guard. A user.text sent right after the result waits for this
 // lock, so it sees neither a false busy nor a missing history, and its
@@ -523,6 +523,9 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 		p[fieldTurnID], p[fieldVersion] = turnID.String(), 1
 		p[fieldCanReanswer] = s.canRetry && !proposed(run)
 		s.sent = &sentAnswer{turnID: turnID, version: 1, runID: run.ID, proposal: proposed(run)} // [F1224-499]
+	}
+	if status == string(runtime.StatusFailed) {
+		s.appendFailedLocked(text, code) // [F1224-721]
 	}
 	s.addPerceptionLocked(p, status, run)
 	s.recordRunLocked(status, run)

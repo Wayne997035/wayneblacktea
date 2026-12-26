@@ -63,6 +63,17 @@ const imageNote = "(This message had an image you can no longer see. " +
 const failedNote = "(This message got no answer: the reply failed with code %s. " +
 	"If the user asks to try again, this is the message to answer.) "
 
+// The failure codes of internal/runtime that are treated on their own; every
+// other one is recorded as errCodeRuntimeErr. [F1224-721]
+const (
+	codeModelError   = "model_error"
+	codeModelRefused = "model_refused"
+)
+
+// maxFailedInRow bounds the unanswered questions that follow one another.
+// [F1224-721]
+const maxFailedInRow = 3
+
 // flattenHistory is the conversation as a model reads it: each question with
 // the selected answer, then any proposal made by the other answer, and the
 // unanswered questions and notes in place; the newest runtime.MaxHistoryMessages. The result is a new
@@ -137,9 +148,35 @@ func (s *Session) appendTurnLocked(question string, answer answerVersion) uuid.U
 
 // appendFailedLocked records a question whose run failed with code. It takes
 // the picture flag of the run in progress. Caller holds s.mu. [F1224-720]
+//
+// A refused question is not kept, and it takes every other unanswered one with
+// it: refused content left in the history gets the later requests refused too,
+// and the refused request carried them. Of several in a row the first, which is
+// the real question, and the newest ones stay. [F1224-721]
 func (s *Session) appendFailedLocked(question, code string) {
+	if code == codeModelRefused {
+		s.history = slices.DeleteFunc(s.history, func(e historyEntry) bool { return e.failed != "" })
+		return
+	}
+	if code != codeModelError {
+		code = errCodeRuntimeErr
+	}
 	hasImage := s.run != nil && s.run.image != uuid.Nil
 	s.history = append(s.history, historyEntry{question: question, failed: code, hasImage: hasImage})
+	start := s.failedStartLocked()
+	if len(s.history)-start > maxFailedInRow {
+		s.history = slices.Delete(s.history, start+1, len(s.history)-(maxFailedInRow-1))
+	}
+}
+
+// failedStartLocked is where the unanswered questions at the end of the history
+// begin, len(s.history) when it does not end with one. [F1224-721]
+func (s *Session) failedStartLocked() int {
+	at := len(s.history)
+	for at > 0 && s.history[at-1].failed != "" {
+		at--
+	}
+	return at
 }
 
 // appendNoteLocked records a sentence the server said. Caller holds s.mu.
