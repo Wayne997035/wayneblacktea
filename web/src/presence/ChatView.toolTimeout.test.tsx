@@ -19,7 +19,7 @@ import { apiFetch } from '../lib/api'
 
 const ctor = FakeWebSocket as unknown as WebSocketCtor
 const EN = 'A tool timed out, so this reply may be incomplete.'
-const ZH = '有一個工具逾時,回覆可能不完整。'
+const ZH = '有一個工具逾時，回覆可能不完整。'
 const emptyBlock = { items: [], total: 0, truncated: false }
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
