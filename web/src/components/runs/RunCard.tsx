@@ -53,7 +53,8 @@ export function RunCard({ run }: RunCardProps) {
         </h3>
         <span
           className="text-label rounded-full px-2 py-0.5 min-w-0 break-words"
-          style={STATUS_STYLES[run.status] ?? OTHER_STATUS_STYLE}
+          // [F1224-705] Own keys only: "constructor" or "__proto__" is not a style.
+          style={Object.prototype.hasOwnProperty.call(STATUS_STYLES, run.status) ? STATUS_STYLES[run.status] : OTHER_STATUS_STYLE}
         >
           {worded('runs.status', run.status)}
         </span>

@@ -95,7 +95,7 @@ describe('LLMHealthBanner', () => {
     render(<LLMHealthBanner />)
     const text = screen.getByRole('alert').textContent ?? ''
     expect(text).toContain('LLM 無法使用')
-    expect(text).toContain('groq(no-such-model) 失敗:http_404')
+    expect(text).toContain('groq（no-such-model） 失敗：http_404')
     expect(text).not.toContain('LLM unavailable')
     expect(text).not.toContain('failing:')
   })
@@ -106,7 +106,7 @@ describe('LLMHealthBanner', () => {
     render(<LLMHealthBanner />)
     const text = screen.getByRole('status').textContent ?? ''
     expect(text).toContain('LLM 服務降級 — groq(m1)')
-    expect(text).toContain('(使用備援中)')
+    expect(text).toContain('（使用備援中）')
   })
 
   it('F1207-41 zh-TW empty list copy', async () => {
@@ -117,7 +117,7 @@ describe('LLMHealthBanner', () => {
     first.unmount()
     ret({ status: 'impaired', providers: noneSustained })
     render(<LLMHealthBanner />)
-    expect(screen.getByRole('status').textContent).toBe('LLM 服務降級(使用備援中)')
+    expect(screen.getByRole('status').textContent).toBe('LLM 服務降級（使用備援中）')
   })
 
   it('F1207-41 en and zh-TW llmHealth keys match', () => {

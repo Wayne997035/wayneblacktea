@@ -1,10 +1,11 @@
 // [F1224-162] The vision page is fully translated.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, act } from '@testing-library/react'
+import { render, screen, act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import i18next from 'i18next'
 import { VisionPage } from './VisionPage'
+import { useToastStore } from '../stores/toastStore'
 
 const item = {
   id: 'v1',
@@ -83,6 +84,98 @@ describe('VisionPage', () => {
     renderPage()
     expect(await screen.findByRole('alert')).toHaveTextContent('願景項目載入失敗')
     expectNoEnglish()
+  })
+
+  // [F1224-702]
+  it('the new vision dialog behaves like the others', async () => {
+    let answer: (res: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          return new Promise<Response>((resolve) => {
+            answer = resolve
+          })
+        }
+        return Promise.resolve(new Response(JSON.stringify([item]), { status: 200 }))
+      }),
+    )
+    // A show() stand-in too, so that using it fails on the showModal assertion below.
+    const proto: { show?: () => void } = HTMLDialogElement.prototype
+    const hadShow = 'show' in proto
+    proto.show ??= function show(this: HTMLDialogElement) {
+      this.setAttribute('open', '')
+    }
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('整理工作流程')
+    const add = screen.getByRole('button', { name: '建立新的願景項目' })
+    const dialog = () => screen.getByRole<HTMLDialogElement>('dialog')
+    const gone = () => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(add).toHaveFocus()
+    }
+    const cancelKey = () => {
+      const e = new Event('cancel', { cancelable: true })
+      act(() => {
+        dialog().dispatchEvent(e)
+      })
+      return e
+    }
+
+    await user.click(add)
+    expect(dialog().tagName).toBe('DIALOG')
+    expect(dialog()).toHaveAttribute('open')
+    expect(showModal).toHaveBeenCalled()
+    expect(dialog()).toHaveAccessibleName('新增願景項目')
+    // Escape on an untouched form: the browser's default closes it.
+    expect(cancelKey().defaultPrevented).toBe(false)
+    expect(confirm).not.toHaveBeenCalled()
+    act(() => dialog().close())
+    gone()
+
+    await user.click(add)
+    await user.click(dialog()) // the backdrop
+    gone()
+
+    await user.click(add)
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    gone()
+
+    await user.click(add)
+    await user.type(screen.getByLabelText(/標題/), '新的方向')
+    expect(cancelKey().defaultPrevented).toBe(true)
+    expect(confirm).toHaveBeenLastCalledWith('確定要捨棄修改？')
+    expect(dialog()).toHaveAttribute('open')
+    await user.click(dialog())
+    expect(dialog()).toHaveAttribute('open')
+    confirm.mockReturnValue(true)
+    cancelKey()
+    gone()
+
+    // A failed save stays in the dialog and never shows the server's words.
+    useToastStore.setState({ toasts: [] })
+    await user.click(add)
+    await user.type(screen.getByLabelText(/標題/), '新的方向')
+    await user.type(screen.getByLabelText(/卡住原因/), '等待決定')
+    await user.click(screen.getByRole('button', { name: '建立' }))
+    await act(async () => answer(new Response('zz-server-words', { status: 500 })))
+    expect(await screen.findByRole('alert')).toHaveTextContent('儲存失敗，請重試。')
+    expect(dialog()).toHaveAttribute('open')
+    const { toasts } = useToastStore.getState()
+    const toast = toasts[toasts.length - 1]
+    expect(toast?.message).toBe(i18next.t('vision.createFailed'))
+    expect(toast?.message).not.toContain('zz-server-words')
+
+    await user.click(screen.getByRole('button', { name: '建立' }))
+    await act(async () => answer(new Response('{}', { status: 201 })))
+    await waitFor(gone)
+
+    if (!hadShow) delete proto.show
+    showModal.mockRestore()
+    confirm.mockRestore()
   })
 
   // [F1224-163]

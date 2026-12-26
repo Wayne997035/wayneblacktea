@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useCreateTask } from '../../hooks/useTasks'
 import { useToastStore } from '../../stores/toastStore'
+import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import type { Project, CreateTaskRequest } from '../../types/api'
 
 interface QuickAddModalProps {
@@ -13,8 +14,15 @@ interface QuickAddModalProps {
 export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
   const { t } = useTranslation()
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  )
   const { addToast } = useToastStore()
   const createTask = useCreateTask()
+  const submitRef = useRefocusOnFailure(createTask.isError) // [F1224-704]
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -23,16 +31,27 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
   const [dueDate, setDueDate] = useState('')
   const [formError, setFormError] = useState('')
 
+  // [F1224-701] Once, when the dialog opens: showModal() moves the focus to the first
+  // control (the close button), after React's autoFocus has already run.
+  useEffect(() => {
+    dialogRef.current?.showModal()
+    titleRef.current?.focus()
+  }, [])
+
+  // [F1224-701] As in GoalModal: give the focus back to whatever opened the dialog.
   useEffect(() => {
     const dialog = dialogRef.current
-    if (dialog) {
-      dialog.showModal()
-      dialog.addEventListener('close', onClose)
-    }
-    return () => {
-      if (dialog) {
-        dialog.removeEventListener('close', onClose)
+    if (!dialog) return
+    const handleClose = () => {
+      const trigger = triggerRef.current
+      if (trigger && document.contains(trigger)) {
+        trigger.focus()
       }
+      onClose()
+    }
+    dialog.addEventListener('close', handleClose)
+    return () => {
+      dialog.removeEventListener('close', handleClose)
     }
   }, [onClose])
 
@@ -119,6 +138,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
             </label>
             <input
               id="task-title"
+              ref={titleRef}
               type="text"
               autoFocus
               value={title}
@@ -259,6 +279,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               {t('common.cancel')}
             </button>
             <button
+              ref={submitRef}
               type="submit"
               disabled={createTask.isPending}
               className="flex-1 py-2 rounded-md text-body font-medium transition-colors"

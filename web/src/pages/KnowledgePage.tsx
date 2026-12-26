@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Search, Plus, X } from 'lucide-react'
 import { useKnowledge, useKnowledgeSearch, useCreateKnowledge } from '../hooks/useKnowledge'
+import { useRefocusOnFailure } from '../hooks/useRefocusOnFailure'
 import { KnowledgeCard } from '../components/knowledge/KnowledgeCard'
 import { PendingProposalsSection } from '../components/knowledge/PendingProposalsSection'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
@@ -54,6 +55,7 @@ export function KnowledgePage() {
   const { data: listData, isLoading: listLoading, isError: listError } = useKnowledge()
   const { data: searchData, isLoading: searchLoading, isError: searchError } = useKnowledgeSearch(debouncedSearch)
   const createMutation = useCreateKnowledge()
+  const submitRef = useRefocusOnFailure(createMutation.isError) // [F1224-704]
 
   const items = isSearching ? (searchData ?? []) : (listData ?? [])
   const isLoading = isSearching ? searchLoading : listLoading
@@ -277,6 +279,7 @@ export function KnowledgePage() {
                 {t('common.cancel')}
               </button>
               <button
+                ref={submitRef}
                 type="submit"
                 disabled={createMutation.isPending || !form.title.trim() || !form.content.trim()}
                 className="rounded-md px-4 py-2 text-body-sm transition-opacity"

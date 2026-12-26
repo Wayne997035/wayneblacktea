@@ -2,6 +2,7 @@ import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { GraduationCap, Plus, X, Sparkles } from 'lucide-react'
 import { useReviews, useCreateConcept, useLearningSuggestions, useCreateConceptFromKnowledge } from '../hooks/useReviews'
+import { useRefocusOnFailure } from '../hooks/useRefocusOnFailure'
 import { ReviewCard } from '../components/reviews/ReviewCard'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -200,6 +201,7 @@ export function ReviewsPage() {
   const { t } = useTranslation()
   const { data: reviews, isLoading, isError } = useReviews()
   const createConcept = useCreateConcept()
+  const submitRef = useRefocusOnFailure(createConcept.isError) // [F1224-704]
 
   const [formOpen, setFormOpen] = useState(false)
   const [form, setForm] = useState<AddConceptForm>(EMPTY_FORM)
@@ -412,6 +414,7 @@ export function ReviewsPage() {
                   {t('common.cancel')}
                 </button>
                 <button
+                  ref={submitRef}
                   type="submit"
                   disabled={createConcept.isPending || !form.title.trim() || !form.content.trim()}
                   className="rounded-md px-4 text-body font-medium transition-opacity"

@@ -26,8 +26,9 @@ export function useCreateVision() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['vision'] })
     },
-    onError: (err) => {
-      addToast({ type: 'error', message: err.message ?? i18n.t('vision.createFailed') })
+    onError: () => {
+      // [F1224-702] The server's own words stay off the screen.
+      addToast({ type: 'error', message: i18n.t('vision.createFailed') })
     },
   })
 }

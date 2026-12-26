@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import type { ChangeEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RefreshCw } from 'lucide-react'
@@ -41,6 +41,15 @@ export function WorkspacePage() {
     const id = setTimeout(() => setSaveState(null), 4000)
     return () => clearTimeout(id)
   }, [saveState])
+
+  // [F1224-704] The select saves on change and is disabled meanwhile: put the focus
+  // back when the save fails, unless the user has moved on.
+  const modelRef = useRef<HTMLSelectElement>(null)
+  useEffect(() => {
+    if (updateSettings.isError && document.activeElement === document.body) {
+      modelRef.current?.focus({ preventScroll: true })
+    }
+  }, [updateSettings.isError])
 
   const onModelChange = (e: ChangeEvent<HTMLSelectElement>) => {
     const value = e.target.value
@@ -99,6 +108,7 @@ export function WorkspacePage() {
           </label>
           <select
             id="model-pref"
+            ref={modelRef}
             value={selectedModel}
             onChange={onModelChange}
             disabled={updateSettings.isPending}
