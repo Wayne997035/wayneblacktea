@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useAiCost } from '../../hooks/useAiCost'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import type { AiCostRow } from '../../types/api'
 
 function formatCost(usd: number): string {
@@ -52,7 +53,7 @@ function ModelRow({ row }: ModelRowProps) {
 
 export function AiCostCard() {
   const { t } = useTranslation()
-  const { data, isLoading, isError } = useAiCost()
+  const { data, isLoading, isError, refetch } = useAiCost()
 
   if (isLoading) {
     return (
@@ -78,7 +79,8 @@ export function AiCostCard() {
     )
   }
 
-  if (isError) {
+  // [F1224-770]
+  if (isError && data === undefined) {
     return (
       <div
         className="rounded-lg p-4"
@@ -90,7 +92,7 @@ export function AiCostCard() {
         <div className="text-label mb-2" style={{ color: 'var(--color-text-muted)' }}>
           {t('dashboard.aiCost.title')}
         </div>
-        <EmptyState messageKey="error.loadFailed" />
+        <LoadFailed onRetry={refetch} />
       </div>
     )
   }

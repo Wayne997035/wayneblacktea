@@ -4,6 +4,7 @@ import { taipeiDay } from '../utils/dueDate'
 import { uiLocale } from '../utils/locale'
 import { useLearningHistory } from '../hooks/useLearningHistory'
 import { useLearningStats } from '../hooks/useLearningStats'
+import { LoadFailed } from '../components/ui/LoadFailed'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import type { ConceptHistoryItem, ConceptLearningStatus } from '../types/api'
 
@@ -346,6 +347,9 @@ export function LearningHistoryPage() {
   const statsQuery = useLearningStats()
 
   const items = historyQuery.data ?? []
+  // [F1224-770]
+  const historyFailed = historyQuery.isError && historyQuery.data === undefined
+  const statsFailed = statsQuery.isError && statsQuery.data === undefined
 
   return (
     <div className="p-6 max-w-[960px] mx-auto">
@@ -355,16 +359,22 @@ export function LearningHistoryPage() {
       </h1>
 
       {/* Stats bar */}
-      <StatsBar
-        isLoading={statsQuery.isLoading}
-        totalReviews={statsQuery.data?.total_reviews ?? null}
-        streakDays={statsQuery.data?.streak_days ?? null}
-        mastered={statsQuery.data?.mastered ?? null}
-        totalConcepts={statsQuery.data?.total_concepts ?? null}
-      />
+      {statsFailed ? (
+        <div className="mb-6">
+          <LoadFailed onRetry={statsQuery.refetch} />
+        </div>
+      ) : (
+        <StatsBar
+          isLoading={statsQuery.isLoading}
+          totalReviews={statsQuery.data?.total_reviews ?? null}
+          streakDays={statsQuery.data?.streak_days ?? null}
+          mastered={statsQuery.data?.mastered ?? null}
+          totalConcepts={statsQuery.data?.total_concepts ?? null}
+        />
+      )}
 
-      {/* 90-day heatmap (all items, not filtered) */}
-      {historyQuery.isLoading ? (
+      {/* 90-day heatmap (all items, not filtered); without the list there is nothing to draw */}
+      {historyFailed ? null : historyQuery.isLoading ? (
         <LoadingSkeleton className="h-40 w-full rounded-lg mb-6" />
       ) : (
         <Heatmap items={items} />
@@ -407,18 +417,8 @@ export function LearningHistoryPage() {
             <LoadingSkeleton key={i} className="h-24 w-full rounded-lg" />
           ))}
         </div>
-      ) : historyQuery.isError ? (
-        <div
-          className="rounded-md p-3 text-body-sm"
-          style={{
-            background: 'var(--color-error-bg)', // [F0925-25]
-            border: '1px solid var(--color-error)',
-            color: 'var(--color-error)',
-          }}
-          role="alert"
-        >
-          {t('error.loadFailed')}
-        </div>
+      ) : historyFailed ? (
+        <LoadFailed onRetry={historyQuery.refetch} />
       ) : items.length === 0 ? (
         <div
           className="text-body-sm py-12 text-center"
