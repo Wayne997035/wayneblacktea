@@ -1100,37 +1100,39 @@ func TestPresenceChannel_RateLimitedMessageRejected(t *testing.T) {
 		wantLimited(t, conn, "q")
 	})
 
-	t.Run("what is refused earlier costs nothing", func(t *testing.T) {
-		release := make(chan struct{})
-		normal := &recorder{fn: func(n int, hist []runtime.ChatMessage) (runtime.Run, error) {
-			if n == 1 {
-				<-release
-			}
-			return echoAnswers(n, hist)
-		}}
-		env := newEnv(t, Config{Starter: normal, Retry: &recorder{fn: echoAnswers}})
-		useMessageLimit(env)
-		conn, _ := env.mustConnect()
-		for range 10 {
-			sendText(t, conn, "  ")
-			wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeInvalidText})
-			refused(t, conn, uuid.NewString(), errCodeReanswerUnavailable)
+	t.Run("what is refused earlier costs nothing", refusedEarlierCostsNothing)
+}
+
+func refusedEarlierCostsNothing(t *testing.T) {
+	release := make(chan struct{})
+	normal := &recorder{fn: func(n int, hist []runtime.ChatMessage) (runtime.Run, error) {
+		if n == 1 {
+			<-release
 		}
-		sendText(t, conn, "slow")
-		if f := readFrame(t, conn); f.state() != StateReasoning {
-			t.Fatalf("frame = %s", f.raw)
-		}
-		for range 10 {
-			sendText(t, conn, "meanwhile")
-			wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeBusy})
-		}
-		close(release)
-		readRun(t, conn)
-		for range 5 {
-			wantAnswered(t, conn, "q")
-		}
-		wantLimited(t, conn, "q")
-	})
+		return echoAnswers(n, hist)
+	}}
+	env := newEnv(t, Config{Starter: normal, Retry: &recorder{fn: echoAnswers}})
+	useMessageLimit(env)
+	conn, _ := env.mustConnect()
+	for range 10 {
+		sendText(t, conn, "  ")
+		wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeInvalidText})
+		refused(t, conn, uuid.NewString(), errCodeReanswerUnavailable)
+	}
+	sendText(t, conn, "slow")
+	if f := readFrame(t, conn); f.state() != StateReasoning {
+		t.Fatalf("frame = %s", f.raw)
+	}
+	for range 10 {
+		sendText(t, conn, "meanwhile")
+		wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeBusy})
+	}
+	close(release)
+	readRun(t, conn)
+	for range 5 {
+		wantAnswered(t, conn, "q")
+	}
+	wantLimited(t, conn, "q")
 }
 
 // [F1224-660] A message over the budget is not use of the credential.

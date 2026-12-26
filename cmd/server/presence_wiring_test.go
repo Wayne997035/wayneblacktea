@@ -218,7 +218,7 @@ func TestWiring_MessageLimitIsOn(t *testing.T) {
 	for i := range 12 {
 		got := frameResultOf(t, conn, "user.text", map[string]any{"text": "hello"})
 		switch {
-		case got["status"] == "completed":
+		case got["status"] == string(wbtruntime.StatusCompleted):
 			answered++
 		case got["error_code"] != "rate_limited":
 			t.Fatalf("message %d = %v", i+1, got)
