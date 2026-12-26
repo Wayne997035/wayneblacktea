@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import i18next from 'i18next'
@@ -478,6 +478,15 @@ describe('ProjectModal — delete', () => {
 const twoFrames = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 
+// [F1224-646] A browser drops the focus of a button that becomes disabled. jsdom keeps
+// it there and ignores blur() on it, so take the focus away and remove its holder.
+function dropFocus() {
+  const holder = document.body.appendChild(document.createElement('input'))
+  holder.focus()
+  holder.remove()
+  expect(document.body).toHaveFocus()
+}
+
 // [F1224-643] Nothing to retry when the project is already gone.
 describe('ProjectModal — delete something already gone', () => {
   beforeEach(() => {
@@ -524,5 +533,64 @@ describe('ProjectModal — delete something already gone', () => {
     expect(onDeleted).not.toHaveBeenCalled()
     expect(toasts()).toEqual([])
     expect(document.activeElement).not.toBe(heading)
+  })
+})
+
+// [F1224-646]
+describe('ProjectModal — focus after a slow failure', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('gives the focus back to the delete button', async () => {
+    let fail = () => {}
+    stubFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          fail = () => resolve(new Response('{"error":"boom"}', { status: 500 }))
+        }),
+    )
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    renderForDelete()
+    const remove = screen.getByRole('button', { name: 'Delete project' })
+
+    remove.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(remove).toBeDisabled())
+    dropFocus()
+    fail()
+    await waitFor(() => expect(remove).toHaveFocus())
+
+    // Control: someone who moved on is left where they are.
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(remove).toBeDisabled())
+    const title = screen.getByLabelText(/Title/i, { selector: 'input' })
+    title.focus()
+    fail()
+    await waitFor(() => expect(remove).toBeEnabled())
+    await twoFrames()
+    expect(title).toHaveFocus()
+  })
+
+  it('gives the focus back to the save button', async () => {
+    const mutation = { mutateAsync: updateMutateAsync, isPending: false, isError: false }
+    useUpdateProjectMock.mockImplementation(() => mutation)
+    const user = userEvent.setup()
+    renderEditModal()
+    const title = screen.getByLabelText(/Title/i, { selector: 'input' })
+    await user.type(title, '!')
+    const save = screen.getByRole('button', { name: 'Save changes' })
+
+    save.focus()
+    mutation.isPending = true
+    fireEvent.change(title, { target: { value: 'a' } }) // re-render
+    expect(screen.getByRole('button', { name: /Saving|Submitting/ })).toBeDisabled()
+    dropFocus()
+    mutation.isPending = false
+    mutation.isError = true
+    fireEvent.change(title, { target: { value: 'ab' } })
+
+    expect(save).toHaveFocus()
   })
 })

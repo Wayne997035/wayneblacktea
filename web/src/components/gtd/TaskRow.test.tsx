@@ -114,6 +114,15 @@ describe('TaskRow due date', () => {
 const twoFrames = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 
+// [F1224-646] A browser drops the focus of a button that becomes disabled. jsdom keeps
+// it there and ignores blur() on it, so take the focus away and remove its holder.
+function dropFocus() {
+  const holder = document.body.appendChild(document.createElement('input'))
+  holder.focus()
+  holder.remove()
+  expect(document.body).toHaveFocus()
+}
+
 describe('TaskRow delete', () => {
   let calls: { method: string; url: string }[] = []
   let onDelete: () => Promise<Response>
@@ -229,6 +238,36 @@ describe('TaskRow delete', () => {
     await user.click(button())
 
     await waitFor(() => expect(toasts()).toEqual([{ type: 'error', message: 'Could not delete. Try again.' }]))
+  })
+
+  // [F1224-646]
+  it('gives the focus back when a slow delete fails', async () => {
+    let fail = () => {}
+    onDelete = () =>
+      new Promise<Response>((resolve) => {
+        fail = () => resolve(new Response('{"error":"boom"}', { status: 500 }))
+      })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<input aria-label="Elsewhere" />)
+    renderExpanded()
+
+    button().focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button()).toBeDisabled())
+    dropFocus()
+    fail()
+    await waitFor(() => expect(button()).toBeEnabled())
+    await waitFor(() => expect(button()).toHaveFocus())
+
+    // Control: someone who moved on is left where they are.
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button()).toBeDisabled())
+    screen.getByLabelText('Elsewhere').focus()
+    fail()
+    await waitFor(() => expect(button()).toBeEnabled())
+    await twoFrames()
+    expect(screen.getByLabelText('Elsewhere')).toHaveFocus()
   })
 
   // [F1224-643] [F1224-644]

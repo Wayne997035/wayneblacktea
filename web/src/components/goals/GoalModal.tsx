@@ -5,6 +5,7 @@ import { useCreateGoal, useDeleteGoal, useUpdateGoal } from '../../hooks/useGoal
 import { useToastStore } from '../../stores/toastStore'
 import type { Goal, GoalStatus } from '../../types/api'
 import { focusHeading } from '../../utils/focusHeading'
+import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, inputDateStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
 
@@ -50,6 +51,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
   const updateGoal = useUpdateGoal()
   const deleteGoal = useDeleteGoal()
   const isDeleting = deleteGoal.isPending
+  const deleteRef = useRefocusOnFailure(deleteGoal.isError) // [F1224-646]
 
   // Initial values derived from entity (Edit) or defaults (Create)
   const initial = useMemo(
@@ -88,6 +90,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
   isDirtyRef.current = isDirty
 
   const isPending = isEdit ? updateGoal.isPending : createGoal.isPending
+  const saveRef = useRefocusOnFailure(isEdit ? updateGoal.isError : createGoal.isError)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -435,6 +438,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
               {t('common.cancel')}
             </button>
             <button
+              ref={saveRef}
               type="submit"
               disabled={isPending || isDeleting || (isEdit && !isDirty)}
               className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
@@ -457,6 +461,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
           {isEdit && (
             <div className="flex justify-center">
               <button
+                ref={deleteRef}
                 type="button"
                 onClick={() => { void handleDelete() }}
                 disabled={isDeleting || isPending}

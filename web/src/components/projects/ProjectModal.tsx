@@ -5,6 +5,7 @@ import { useCreateProject, useDeleteProject, useUpdateProject } from '../../hook
 import { useToastStore } from '../../stores/toastStore'
 import type { Goal, Project, ProjectStatus } from '../../types/api'
 import { focusHeading } from '../../utils/focusHeading'
+import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
 
@@ -58,6 +59,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
   const updateProject = useUpdateProject()
   const deleteProject = useDeleteProject()
   const isDeleting = deleteProject.isPending
+  const deleteRef = useRefocusOnFailure(deleteProject.isError) // [F1224-646]
 
   // Initial values derived from entity (Edit) or defaults (Create)
   const initial = useMemo(
@@ -103,6 +105,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
   isDirtyRef.current = isDirty
 
   const isPending = isEdit ? updateProject.isPending : createProject.isPending
+  const saveRef = useRefocusOnFailure(isEdit ? updateProject.isError : createProject.isError)
 
   const suggestedSlug = useMemo(() => slugify(title), [title])
   const showSuggestion =
@@ -535,6 +538,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
               {t('common.cancel')}
             </button>
             <button
+              ref={saveRef}
               type="submit"
               disabled={isPending || isDeleting || (isEdit && !isDirty)}
               className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
@@ -557,6 +561,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
           {isEdit && (
             <div className="flex justify-center">
               <button
+                ref={deleteRef}
                 type="button"
                 onClick={() => { void handleDelete() }}
                 disabled={isDeleting || isPending}
