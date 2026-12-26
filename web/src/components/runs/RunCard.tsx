@@ -1,0 +1,62 @@
+import { useId } from 'react'
+import { useTranslation } from 'react-i18next'
+import { uiLocale } from '../../utils/locale'
+import type { RunSummary } from '../../types/api'
+import { costText, worded } from './runText'
+
+interface RunCardProps {
+  run: RunSummary
+}
+
+const STATUS_STYLES: Record<string, React.CSSProperties> = {
+  completed: { background: 'var(--color-status-active-bg)', color: 'var(--color-status-active-text)' },
+  failed: { background: 'var(--color-error-bg)', color: 'var(--color-error)' },
+}
+
+const OTHER_STATUS_STYLE: React.CSSProperties = {
+  background: 'var(--color-status-archived-bg)',
+  color: 'var(--color-status-archived-text)',
+}
+
+// [F1224-571]
+function startedText(startedAt: string): string {
+  const date = new Date(startedAt)
+  if (Number.isNaN(date.getTime())) return '—'
+  return new Intl.DateTimeFormat(uiLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}
+
+// [F1224-571] One run.
+export function RunCard({ run }: RunCardProps) {
+  const { t } = useTranslation()
+  const headingId = useId()
+
+  const summary = [
+    run.models.join(', ') || t('runs.noModel'),
+    t('runs.steps', { count: run.step_count }),
+    costText(run.cost_micro_usd),
+  ].join(' · ')
+
+  return (
+    <article
+      aria-labelledby={headingId}
+      className="rounded-md p-4 min-w-0 flex flex-col gap-2"
+      style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 id={headingId} className="text-card-title min-w-0 break-words">
+          <time dateTime={run.started_at}>{startedText(run.started_at)}</time>
+          {` · ${worded('runs.trigger', run.trigger_type)}`}
+        </h3>
+        <span
+          className="text-label rounded-full px-2 py-0.5 min-w-0 break-words"
+          style={STATUS_STYLES[run.status] ?? OTHER_STATUS_STYLE}
+        >
+          {worded('runs.status', run.status)}
+        </span>
+      </div>
+      <p className="text-caption min-w-0 break-words" style={{ color: 'var(--color-text-muted)' }}>
+        {summary}
+      </p>
+    </article>
+  )
+}
