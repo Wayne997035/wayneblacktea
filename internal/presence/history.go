@@ -3,6 +3,7 @@ package presence
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -132,6 +133,7 @@ func (s *Session) appendTurnLocked(question string, answer answerVersion) uuid.U
 	if s.run != nil && s.run.image != uuid.Nil { // [F1224-535]
 		entry.hasImage, entry.imageID = true, s.run.image
 	}
+	s.dropFailedLocked(question, entry.hasImage) // answered now [F1224-722]
 	s.history = append(s.history, entry)
 	turns := 0
 	for i := len(s.history) - 1; i >= 0; i-- {
@@ -162,11 +164,33 @@ func (s *Session) appendFailedLocked(question, code string) {
 		code = errCodeRuntimeErr
 	}
 	hasImage := s.run != nil && s.run.image != uuid.Nil
+	// The same question is kept once. As the first of the unanswered ones at the
+	// end it stays where it is: a resend would otherwise move it behind a "try
+	// again" and let the limit drop it. Anywhere else it moves to the end, as
+	// the question that just failed. [F1224-722]
+	if at := s.failedStartLocked(); at < len(s.history) && s.history[at].sameFailed(question, hasImage) {
+		s.history[at].failed = code
+		return
+	}
+	s.dropFailedLocked(question, hasImage)
 	s.history = append(s.history, historyEntry{question: question, failed: code, hasImage: hasImage})
 	start := s.failedStartLocked()
 	if len(s.history)-start > maxFailedInRow {
 		s.history = slices.Delete(s.history, start+1, len(s.history)-(maxFailedInRow-1))
 	}
+}
+
+// sameFailed reports whether e is that question, unanswered: the same words,
+// leading and trailing space aside, with a picture or without one alike.
+// [F1224-722]
+func (e historyEntry) sameFailed(question string, hasImage bool) bool {
+	return e.failed != "" && e.hasImage == hasImage && strings.TrimSpace(e.question) == strings.TrimSpace(question)
+}
+
+// dropFailedLocked removes that question from the unanswered ones. Caller holds
+// s.mu. [F1224-722]
+func (s *Session) dropFailedLocked(question string, hasImage bool) {
+	s.history = slices.DeleteFunc(s.history, func(e historyEntry) bool { return e.sameFailed(question, hasImage) })
 }
 
 // failedStartLocked is where the unanswered questions at the end of the history

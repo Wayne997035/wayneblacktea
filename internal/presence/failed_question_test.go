@@ -88,6 +88,41 @@ func TestHistory_FailedQuestionsKept(t *testing.T) {
 			[]step{errs("q1"), answers("q2", "a2"), errs("q3"), fails("again", "model_refused")},
 			[]runtime.ChatMessage{userMsg("q2"), botMsg("a2")},
 		},
+		{ // [F1224-722] from here to the end: one question is never kept twice
+			"the same question again, spaces aside",
+			[]step{errs("q"), errs("again"), errs(" again ")},
+			[]runtime.ChatMessage{lost("q"), lost(" again ")},
+		},
+		{
+			"answered at once",
+			[]step{errs("q"), answers("q", "a")},
+			[]runtime.ChatMessage{userMsg("q"), botMsg("a")},
+		},
+		{
+			"a later one answered",
+			[]step{errs("q"), errs("again"), answers("again", "a")},
+			[]runtime.ChatMessage{lost("q"), userMsg("again"), botMsg("a")},
+		},
+		{
+			"the same words with a picture are another question",
+			[]step{errs("q"), withPicture(answers("q", "a"))},
+			[]runtime.ChatMessage{lost("q"), userMsg(imageNote + "q"), botMsg("a")},
+		},
+		{
+			"the first of a row keeps its place and takes the new code",
+			[]step{errs("q"), errs("again"), fails("q", "runtime_error"), errs("retry"), errs("once more")},
+			[]runtime.ChatMessage{failedMsg("runtime_error", "q"), lost("retry"), lost("once more")},
+		},
+		{
+			"from before an answered turn it moves to the end",
+			[]step{errs("q"), answers("x", "a"), errs("q")},
+			[]runtime.ChatMessage{userMsg("x"), botMsg("a"), lost("q")},
+		},
+		{
+			"from before a sentence of the server it moves to the end",
+			[]step{errs("q"), says("Approved."), errs("q")},
+			[]runtime.ChatMessage{botMsg("Approved."), lost("q")},
+		},
 		{
 			"only two codes are written",
 			[]step{fails("q1", "provider_said_so"), fails("q2", "")},
