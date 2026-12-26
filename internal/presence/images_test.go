@@ -563,10 +563,15 @@ func TestPresenceImages_DailyLimit(t *testing.T) {
 	conn, _ := env.mustConnect()
 	imageID := env.upload(jpegOf(t, 8, 8))
 
+	var last rframe
 	for i := 1; i <= 100; i++ {
-		if f := askImage(t, conn, "again", imageID); f.str("status") != "completed" {
-			t.Fatalf("question %d = %s", i, f.raw)
+		if last = askImage(t, conn, "again", imageID); last.str("status") != "completed" {
+			t.Fatalf("question %d = %s", i, last.raw)
 		}
+	}
+	refused(t, conn, last.str("turn_id"), "image_daily_limit")
+	if n := strong.calls(); n != 0 {
+		t.Errorf("stronger model called %d times over the limit, want 0", n)
 	}
 	wantRefused(t, conn, "one too many", imageID, "image_daily_limit")
 	if with, plain := starter.seen(); with != 100 || plain != 0 {
@@ -574,5 +579,62 @@ func TestPresenceImages_DailyLimit(t *testing.T) {
 	}
 
 	store.setNow(morning)
-	wantResult(t, askImage(t, conn, "next day", imageID), map[string]any{"status": "completed"})
+	next := askImage(t, conn, "next day", imageID)
+	wantResult(t, next, map[string]any{"status": "completed"})
+	wantResult(t, retryTurn(t, conn, next.str("turn_id")), map[string]any{"status": "completed"})
+	if n := store.adopted(); n != 2 {
+		t.Errorf("counted %d today, want 2: a re-answer is one look", n)
+	}
+}
+
+// [F1224-535] The stronger model re-answers with the same picture, or says it
+// is gone; it never answers from the text alone.
+func TestPresenceImages_RetryCarriesImage(t *testing.T) {
+	setup := func(t *testing.T, cfg Config) (*imageRecorder, *imageRecorder, *testEnv, *websocket.Conn) {
+		t.Helper()
+		normal, strong := newImageRecorder(), newImageRecorder()
+		cfg.Starter, cfg.Retry = normal, strong
+		env := imageEnv(t, cfg, true)
+		conn, _ := env.mustConnect()
+		return normal, strong, env, conn
+	}
+
+	t.Run("same picture and question", func(t *testing.T) {
+		normal, strong, env, conn := setup(t, Config{})
+		first := askImage(t, conn, "total?", env.upload(jpegOf(t, 20, 30)))
+		wantResult(t, first, map[string]any{"can_reanswer": true})
+		wantResult(t, retryTurn(t, conn, first.str("turn_id")),
+			map[string]any{"status": "completed", "retry": true, "version": 2})
+		if with, plain := strong.seen(); with != 1 || plain != 0 {
+			t.Fatalf("stronger model = %d with a picture, %d without, want 1 and 0", with, plain)
+		}
+		if !bytes.Equal(strong.image(1).Data, normal.image(1).Data) {
+			t.Error("the stronger model got another picture")
+		}
+		if q := strong.question(1); q != "total?" {
+			t.Errorf("question = %q, want total?", q)
+		}
+	})
+	t.Run("expired", func(t *testing.T) {
+		normal, strong, env, conn := setup(t, Config{ImageTTL: 500 * time.Millisecond})
+		imageID := env.upload(jpegOf(t, 8, 8))
+		first := askImage(t, conn, "total?", imageID)
+		waitFor(t, "expiry", func() bool { return !env.hub.routes.images.has(uuid.MustParse(imageID)) })
+		refused(t, conn, first.str("turn_id"), "image_expired")
+		if n := strong.calls(); n != 0 {
+			t.Errorf("stronger model called %d times, want 0", n)
+		}
+		ask(t, conn, "and now?")
+		if hist := normal.history(2); len(hist) != 2 || hist[1].Content != "a1" {
+			t.Errorf("history = %+v, want the first answer kept", hist)
+		}
+	})
+	t.Run("without a picture", func(t *testing.T) {
+		_, strong, _, conn := setup(t, Config{})
+		first := ask(t, conn, "no picture")
+		wantResult(t, retryTurn(t, conn, first.str("turn_id")), map[string]any{"status": "completed"})
+		if with, plain := strong.seen(); with != 0 || plain != 1 {
+			t.Errorf("stronger model = %d with a picture, %d without, want 0 and 1", with, plain)
+		}
+	})
 }

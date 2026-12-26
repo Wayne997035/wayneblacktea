@@ -308,7 +308,7 @@ func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok b
 			return nil, false
 		}
 		return func(ctx context.Context, wg *sync.WaitGroup) bool {
-			return s.handleRetry(ctx, wg, h.cfg.Retry, p.TurnID)
+			return s.handleRetry(ctx, wg, h.cfg.Retry, h.pictures(), p.TurnID)
 		}, true
 	case frameAnswerSelect:
 		var p answerSelectPayload

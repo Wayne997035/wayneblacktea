@@ -313,9 +313,12 @@ func (s *Session) handleText(
 
 // handleRetry processes one answer.retry: the question of turn rawID goes to
 // the stronger model with the history from before that turn, so it never sees
-// the first answer. A refused request calls no model. It reports whether the
-// request was admitted. [F1224-351] [F1224-352]
-func (s *Session) handleRetry(ctx context.Context, wg *sync.WaitGroup, starter RunStarter, rawID string) bool {
+// the first answer. A turn with a picture is re-answered with that picture or
+// not at all. A refused request calls no model. It reports whether the request
+// was admitted. [F1224-351] [F1224-352] [F1224-535]
+func (s *Session) handleRetry(
+	ctx context.Context, wg *sync.WaitGroup, starter RunStarter, images *imageStore, rawID string,
+) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sent = nil // as in handleText
@@ -332,7 +335,16 @@ func (s *Session) handleRetry(ctx context.Context, wg *sync.WaitGroup, starter R
 		s.rejectRetryLocked(rawID, errCodeReanswerUnavailable)
 		return false
 	}
+	var picture uuid.UUID
+	if turn := s.history[at]; turn.hasImage {
+		var code string
+		if starter, picture, code = withImage(starter, images, turn.imageID.String()); code != "" {
+			s.rejectRetryLocked(rawID, code)
+			return false
+		}
+	}
 	runCtx, h := s.beginRunLocked(ctx)
+	h.image = picture
 	question := s.history[at].question
 	hist := flattenHistory(s.history[:at])
 	s.setStateLocked(StateReasoning)

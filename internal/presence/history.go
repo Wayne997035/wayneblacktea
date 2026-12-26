@@ -27,6 +27,11 @@ type historyEntry struct {
 
 	note string
 
+	// hasImage says the question carried a picture; imageID names it, uuid.Nil
+	// on a restored turn. [F1224-535] [F1224-536]
+	hasImage bool
+	imageID  uuid.UUID
+
 	// restored marks a turn rebuilt from a stored summary. [F1224-427]
 	// pinned is a proposal sentence no version holds: that of a restored turn,
 	// or of a re-answer the user stopped. A turn with one cannot be
@@ -79,12 +84,15 @@ func flattenHistory(entries []historyEntry) []runtime.ChatMessage {
 }
 
 // appendTurnLocked records a completed turn and returns its id. Entries older
-// than the newest MaxHistoryTurns turns are dropped. Caller holds s.mu.
+// than the newest MaxHistoryTurns turns are dropped. The turn takes the
+// picture of the run in progress. Caller holds s.mu.
 func (s *Session) appendTurnLocked(question string, answer answerVersion) uuid.UUID {
 	id := uuid.New()
-	s.history = append(s.history, historyEntry{
-		turnID: id, question: question, versions: []answerVersion{answer}, selected: 1,
-	})
+	entry := historyEntry{turnID: id, question: question, versions: []answerVersion{answer}, selected: 1}
+	if s.run != nil && s.run.image != uuid.Nil { // [F1224-535]
+		entry.hasImage, entry.imageID = true, s.run.image
+	}
+	s.history = append(s.history, entry)
 	turns := 0
 	for i := len(s.history) - 1; i >= 0; i-- {
 		if !s.history[i].isTurn() {
