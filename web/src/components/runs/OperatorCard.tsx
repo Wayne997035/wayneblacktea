@@ -1,13 +1,13 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import {
   buttonsFor,
   controlErrorText,
-  lastReasonText,
   nextText,
   operatorAbout,
   operatorName,
+  reasonText,
   scheduleText,
   showsProposals,
   spentText,
@@ -16,7 +16,7 @@ import {
   type OperatorAction,
 } from './operatorText'
 import { worded } from './runText'
-import type { OperatorLastRun, OperatorView } from '../../types/api'
+import type { OperatorDryRun, OperatorLastRun, OperatorManifest, OperatorView } from '../../types/api'
 
 const PAIR = (name: string): React.CSSProperties => ({
   background: `var(--color-status-${name}-bg)`,
@@ -61,6 +61,71 @@ function LastRun({ last }: { last: OperatorLastRun }) {
   )
 }
 
+// [F1224-615] What the operator may do and how far one run may go.
+function Settings({ manifest, version }: { manifest: OperatorManifest; version: number }) {
+  const { t } = useTranslation()
+  const { max_calls: calls, max_cost_micro_usd, max_duration_seconds, max_input_chars: chars } = manifest.budget
+  const limits = t('operators.setting.limitsText', {
+    calls,
+    cost: spentText(max_cost_micro_usd),
+    minutes: max_duration_seconds / 60,
+    chars,
+  })
+  const rows = [
+    ['can', manifest.capabilities.map((code) => worded('runs.capability', code)).join(', ')],
+    ['limits', limits],
+    ['version', String(version)],
+  ]
+  return (
+    <dl className="min-w-0">
+      {rows.map(([term, value]) => (
+        <div key={term} className="min-w-0">
+          <dt className="text-label min-w-0 break-words">{t(`operators.setting.${term}`)}</dt>
+          <dd className="min-w-0 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+// [F1224-615] A preview of the latest dry run. The model wrote these strings:
+// they are React text nodes only, never links or markup.
+function DryRun({ dryRun }: { dryRun: OperatorDryRun }) {
+  const { t } = useTranslation()
+  const headingId = useId()
+  const reason = reasonText(dryRun)
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="rounded-md p-3 min-w-0 flex flex-col gap-2 text-body-sm"
+      style={{ border: '1px dashed var(--color-border)' }}
+    >
+      <h4 id={headingId} className="text-label min-w-0 break-words">
+        {t('operators.dry.title', { time: timeText(dryRun.finished_at), cost: spentText(dryRun.cost_micro_usd) })}
+      </h4>
+      <p className="min-w-0 break-words" style={{ color: 'var(--color-text-muted)' }}>
+        {t('operators.dry.note')}
+      </p>
+      {dryRun.items.length > 0 ? (
+        <ul className="flex flex-col gap-2 min-w-0">
+          {dryRun.items.map((item, i) => (
+            <li key={i} className="min-w-0">
+              <p className="text-caption min-w-0 break-words">{worded('proposals.typeSingle', item.type)}</p>
+              <p className="text-label min-w-0 break-words">{item.title}</p>
+              <p className="min-w-0 whitespace-pre-wrap break-words">{item.content}</p>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <>
+          <p className="min-w-0 break-words">{worded('operators.dry', dryRun.outcome)}</p>
+          {reason && <p className="min-w-0 break-words">{reason}</p>}
+        </>
+      )}
+    </section>
+  )
+}
+
 // [F1224-612] A browser drops the focus of a button that is disabled while its
 // request runs. When the answer is in, give it back, unless the user moved on.
 function useFocusBack(busy: boolean) {
@@ -99,9 +164,11 @@ export function OperatorCard({ operator, busy, error, onSend }: OperatorCardProp
   const headingId = useId()
   const buttonId = useId()
   const noteId = useId()
+  const panelId = useId()
+  const [open, setOpen] = useState(false)
   const { heading, pressed } = useFocusBack(busy)
   const next = nextText(operator)
-  const reason = operator.last_run ? lastReasonText(operator.last_run) : null
+  const reason = operator.last_run ? reasonText(operator.last_run) : null
 
   return (
     <article
@@ -168,12 +235,29 @@ export function OperatorCard({ operator, busy, error, onSend }: OperatorCardProp
             )}
           </span>
         ))}
+        {/* [F1224-615] Sends nothing, so it stays usable while a control is out. */}
+        <button
+          type="button"
+          id={`${buttonId}-settings`}
+          aria-labelledby={`${buttonId}-settings ${headingId}`}
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((v) => !v)}
+          className="rounded-md px-3 min-h-11 min-w-0 break-words text-body-sm"
+          style={{ border: '1px solid var(--color-border)' }}
+        >
+          {t('operators.settings')}
+        </button>
+      </div>
+      <div id={panelId} hidden={!open} className="min-w-0 text-body-sm">
+        <Settings manifest={operator.manifest} version={operator.version} />
       </div>
       {error !== undefined && (
         <p className="text-body-sm min-w-0 break-words" style={{ color: 'var(--color-error)' }} role="alert">
           {controlErrorText(error)}
         </p>
       )}
+      {operator.dry_run && <DryRun dryRun={operator.dry_run} />}
     </article>
   )
 }

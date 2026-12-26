@@ -318,13 +318,13 @@ describe('OperatorPanel', () => {
     ]
     for (const [status, lifecycle, buttons] of states) {
       const card = await cardFor({ status, lifecycle })
-      expect(shownButtons(card), `${status}/${lifecycle}`).toEqual(buttons)
+      expect(shownButtons(card), `${status}/${lifecycle}`).toEqual([...buttons, 'Settings'])
     }
     await i18next.changeLanguage('zh-TW')
     let card = await cardFor({ status: 'running', lifecycle: 'disabled' })
     expect(within(card).getByText('正在停止', { exact: true })).toBeInTheDocument()
     card = await cardFor({ status: 'degraded', lifecycle: 'degraded' })
-    expect(shownButtons(card)).toEqual(['暫停', '繼續', '跑一次', '試跑', '停用'])
+    expect(shownButtons(card)).toEqual(['暫停', '繼續', '跑一次', '試跑', '停用', '看設定'])
     expect(within(card).getByRole('button', { name: '跑一次 每週回顧' })).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '試跑 每週回顧' })).toHaveAccessibleDescription(
       '試跑會花少量費用，不會寫入。',
@@ -394,6 +394,7 @@ describe('OperatorPanel', () => {
     const off = (card: HTMLElement) =>
       within(card)
         .getAllByRole('button')
+        .filter((b) => b.textContent !== 'Settings')
         .map((b) => (b as HTMLButtonElement).disabled)
     const user = userEvent.setup()
     await user.click(within(first).getByRole('button', { name: 'Run once Weekly review' }))
@@ -442,14 +443,14 @@ describe('OperatorPanel', () => {
     let pressed = await press('Pause')
     dropFocus()
     await pressed.answer(ok(paused), paused)
-    await waitFor(() => expect(within(pressed.card).getByRole('heading')).toHaveFocus())
+    await waitFor(() => expect(within(pressed.card).getByRole('heading', { level: 3 })).toHaveFocus())
 
     // Success, and the button is there but cannot be pressed.
     const running = op({ status: 'running' })
     pressed = await press('Run once')
     dropFocus()
     await pressed.answer(ok(running, 202), running)
-    await waitFor(() => expect(within(pressed.card).getByRole('heading')).toHaveFocus())
+    await waitFor(() => expect(within(pressed.card).getByRole('heading', { level: 3 })).toHaveFocus())
 
     // Failure: back to the button.
     pressed = await press('Run once')
@@ -580,6 +581,104 @@ describe('OperatorPanel', () => {
     fail = false
     await user.click(within(second).getByRole('button', { name: 'Pause Activity digest' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  // [F1224-615]
+  it('shows settings and a dry run as a preview', async () => {
+    const dry = EXAMPLE.dry_run!
+    const HOSTILE = '<img src=x onerror=alert(1)> [a](http://b)'
+    const cases = [
+      {
+        lng: 'zh-TW',
+        settings: '看設定 每週回顧',
+        facts: [
+          ['能做的事', '提出知識提案'],
+          ['一次的上限', '問模型 5 次、花 $0.0300、跑 5 分鐘，每次最多給模型 40000 個字'],
+          ['版本', '1'],
+        ],
+        title: `試跑結果：${timeIn('zh-TW', dry.finished_at)}，花費 $0.0013`,
+        note: '這些只是預覽，沒有存下來。',
+        type: '知識',
+        empty: {
+          succeeded: '模型這次沒有提出任何提案。',
+          nothing_to_do: '資料不夠，現在跑也不會有提案。',
+          no_new_input: '沒有新資料，現在跑也不會有新的提案。',
+          failed: '試跑失敗。',
+          cancelled: '試跑被停止了。',
+          interrupted: '試跑被中斷，伺服器重新啟動了。',
+        },
+        reason: '模型沒有成功回答（model_error）',
+      },
+      {
+        lng: 'en',
+        settings: 'Settings Weekly review',
+        facts: [
+          ['Can do', 'Propose knowledge'],
+          ['Limits per run', '5 model calls, $0.0300, 5 minutes, and 40000 characters sent per call'],
+          ['Version', '1'],
+        ],
+        title: `Dry run: ${timeIn('en', dry.finished_at)}, cost $0.0013`,
+        note: 'This is only a preview. Nothing was saved.',
+        type: 'Knowledge',
+        empty: {
+          succeeded: 'The model made no proposals this time.',
+          nothing_to_do: 'Not enough data. A run now would propose nothing.',
+          no_new_input: 'Nothing new. A run now would add no proposals.',
+          failed: 'The dry run failed.',
+          cancelled: 'The dry run was stopped.',
+          interrupted: 'The dry run was interrupted by a server restart.',
+        },
+        reason: 'The model did not answer (model_error)',
+      },
+    ]
+    const user = userEvent.setup()
+    for (const c of cases) {
+      await i18next.changeLanguage(c.lng)
+      let card = await cardFor()
+      const toggle = within(card).getByRole('button', { name: c.settings })
+      const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      expect(panel).not.toBeVisible()
+      toggle.focus()
+      await user.keyboard('{Enter}')
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      expect(panel).toBeVisible()
+      const terms = [...panel.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent])
+      expect(terms).toEqual(c.facts)
+      await user.keyboard(' ')
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      expect(panel).not.toBeVisible()
+
+      const preview = within(card).getByRole('region', { name: c.title })
+      expect(within(preview).getByText(c.note, { exact: true })).toBeInTheDocument()
+      for (const text of [c.type, dry.items[0].title, dry.items[0].content]) {
+        expect(within(preview).getByText(text, { exact: true })).toBeInTheDocument()
+      }
+
+      // What the model wrote is shown as written; a run in progress keeps the last preview.
+      card = await cardFor({
+        status: 'running',
+        dry_run: { ...dry, items: [{ type: 'mystery', title: HOSTILE, content: HOSTILE }] },
+      })
+      expect(within(card).getAllByText(HOSTILE, { exact: true })).toHaveLength(2)
+      expect(within(card).getByText('mystery', { exact: true })).toBeInTheDocument()
+      expect(card.querySelector('img')).toBeNull()
+      expect(within(card).getAllByRole('link')).toHaveLength(1) // the proposal count of the last run
+
+      for (const [outcome, sentence] of Object.entries(c.empty)) {
+        card = await cardFor({
+          last_run: undefined,
+          dry_run: { ...dry, outcome, error_code: outcome === 'failed' ? 'model_error' : undefined, items: [] },
+        })
+        const region = within(card).getByRole('region', { name: c.title })
+        expect(within(region).getByText(sentence, { exact: true }), outcome).toBeInTheDocument()
+        expect(within(region).queryByText(c.reason) !== null, outcome).toBe(outcome === 'failed')
+        expect(within(region).queryByRole('list')).toBeNull()
+      }
+
+      card = await cardFor({ dry_run: undefined })
+      expect(within(card).queryByRole('region')).toBeNull()
+    }
   })
 
   // [F1224-610]
