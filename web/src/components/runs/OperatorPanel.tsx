@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useOperators } from '../../hooks/useOperators'
+import { useOperatorControls, useOperators } from '../../hooks/useOperators'
 import { OperatorCard } from './OperatorCard'
 import { spentText } from './operatorText'
 
@@ -9,6 +9,7 @@ export function OperatorPanel() {
   const { t } = useTranslation()
   const headingId = useId()
   const { data } = useOperators()
+  const { sending, send } = useOperatorControls()
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3 min-w-0">
@@ -29,7 +30,11 @@ export function OperatorPanel() {
           <ul className="flex flex-col gap-3 min-w-0">
             {data.operators.map((operator) => (
               <li key={operator.key} className="min-w-0">
-                <OperatorCard operator={operator} />
+                <OperatorCard
+                  operator={operator}
+                  busy={sending.has(operator.key)}
+                  onSend={(action) => void send(operator.key, action)}
+                />
               </li>
             ))}
           </ul>

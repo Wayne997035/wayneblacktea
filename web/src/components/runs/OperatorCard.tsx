@@ -1,7 +1,8 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import {
+  buttonsFor,
   lastReasonText,
   nextText,
   operatorAbout,
@@ -11,6 +12,7 @@ import {
   spentText,
   statusText,
   timeText,
+  type OperatorAction,
 } from './operatorText'
 import { worded } from './runText'
 import type { OperatorLastRun, OperatorView } from '../../types/api'
@@ -58,10 +60,43 @@ function LastRun({ last }: { last: OperatorLastRun }) {
   )
 }
 
+// [F1224-612] A browser drops the focus of a button that is disabled while its
+// request runs. When the answer is in, give it back, unless the user moved on.
+function useFocusBack(busy: boolean) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const pressed = useRef<HTMLButtonElement | null>(null)
+  const wasBusy = useRef(false)
+
+  useEffect(() => {
+    if (busy) {
+      wasBusy.current = true
+      return
+    }
+    if (!wasBusy.current) return
+    wasBusy.current = false
+    if (document.activeElement !== document.body) return
+    const button = pressed.current
+    const target = button && button.isConnected && !button.disabled ? button : heading.current
+    target?.focus({ preventScroll: true })
+  }, [busy])
+
+  return { heading, pressed }
+}
+
+interface OperatorCardProps {
+  operator: OperatorView
+  /** A control of this card is on its way. */
+  busy: boolean
+  onSend: (action: OperatorAction) => void
+}
+
 // [F1224-611] One operator.
-export function OperatorCard({ operator }: { operator: OperatorView }) {
+export function OperatorCard({ operator, busy, onSend }: OperatorCardProps) {
   const { t } = useTranslation()
   const headingId = useId()
+  const buttonId = useId()
+  const noteId = useId()
+  const { heading, pressed } = useFocusBack(busy)
   const next = nextText(operator)
   const reason = operator.last_run ? lastReasonText(operator.last_run) : null
 
@@ -72,7 +107,7 @@ export function OperatorCard({ operator }: { operator: OperatorView }) {
       style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h3 id={headingId} className="text-card-title min-w-0 break-words">
+        <h3 ref={heading} tabIndex={-1} id={headingId} className="text-card-title min-w-0 break-words">
           {operatorName(operator.key)}
         </h3>
         <span
@@ -101,6 +136,33 @@ export function OperatorCard({ operator }: { operator: OperatorView }) {
           {t('operators.spentToday', { cost: spentText(operator.today_spent_micro_usd) })}
         </li>
       </ul>
+      {/* [F1224-612] Each name carries the heading, so no two cards share one. */}
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        {buttonsFor(operator).map(({ action, label, disabled }) => (
+          <span key={action} className="flex flex-wrap items-center gap-2 min-w-0">
+            <button
+              type="button"
+              id={`${buttonId}-${action}`}
+              aria-labelledby={`${buttonId}-${action} ${headingId}`}
+              aria-describedby={action === 'dry-run' ? noteId : undefined}
+              disabled={disabled || busy}
+              onClick={(event) => {
+                pressed.current = event.currentTarget
+                onSend(action)
+              }}
+              className="rounded-md px-3 min-h-11 min-w-0 break-words text-body-sm disabled:opacity-50"
+              style={{ border: '1px solid var(--color-border)' }}
+            >
+              {t(`operators.${label}`)}
+            </button>
+            {action === 'dry-run' && (
+              <span id={noteId} className="text-caption min-w-0 break-words" style={{ color: 'var(--color-text-muted)' }}>
+                {t('operators.dryRunNote')}
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
     </article>
   )
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import i18next from 'i18next'
@@ -51,6 +52,7 @@ const list = (operators: OperatorView[]): OperatorsResponse => ({
 const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
 let calls: string[] = []
+let bodies: unknown[] = []
 let respond: (method: string, path: string) => Response | Promise<Response>
 let client: QueryClient
 
@@ -71,6 +73,16 @@ function open() {
 }
 
 const gets = () => calls.filter((c) => c === 'GET /api/operators').length
+const posts = () => calls.filter((c) => c.startsWith('POST '))
+
+// A response the test lets go of later.
+function held() {
+  let release: (response: Response) => void = () => {}
+  const promise = new Promise<Response>((resolve) => {
+    release = resolve
+  })
+  return { promise, release: (response: Response) => act(async () => release(response)) }
+}
 // The second step lets the answer to a request sent by the first one be drawn.
 const tick = (ms: number) =>
   act(async () => {
@@ -80,6 +92,7 @@ const tick = (ms: number) =>
 
 beforeEach(() => {
   calls = []
+  bodies = []
   client = newClient()
   respond = () => ok(list([op()]))
   vi.stubGlobal(
@@ -88,6 +101,7 @@ beforeEach(() => {
       const method = init?.method ?? 'GET'
       const path = String(input)
       calls.push(`${method} ${path}`)
+      if (method === 'POST') bodies.push(init?.body)
       return Promise.resolve(respond(method, path))
     }),
   )
@@ -96,6 +110,7 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup()
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   await i18next.changeLanguage('en')
 })
@@ -280,6 +295,175 @@ describe('OperatorPanel', () => {
     expect(lines(card)).toContain('Last: — · strange · $0.0013')
     card = await cardFor({ last_run: { ...last, error_code: 'brand_new' } })
     expect(lines(card)).toContain('brand_new')
+  })
+
+  // [F1224-612]
+  it('buttons follow state', async () => {
+    const shownButtons = (card: HTMLElement) =>
+      within(card)
+        .getAllByRole('button')
+        .map((b) => `${b.textContent}${(b as HTMLButtonElement).disabled ? ' (off)' : ''}`)
+    const idle = ['Run once', 'Dry run']
+    const off = ['Run once (off)', 'Dry run (off)']
+    const states: [string, string, string[]][] = [
+      ['active', 'active', ['Pause', ...idle, 'Disable']],
+      ['paused', 'paused', ['Resume', ...idle, 'Disable']],
+      ['degraded', 'degraded', ['Pause', 'Resume', ...idle, 'Disable']],
+      ['disabled', 'disabled', ['Enable', ...off]],
+      ['not_configured', 'active', ['Pause', ...off, 'Disable']],
+      ['running', 'active', ['Pause', ...off, 'Disable']],
+      ['running', 'paused', ['Resume', ...off, 'Disable']],
+      ['running', 'disabled', ['Enable', ...off]],
+      ['odd', 'odd', ['Disable']],
+    ]
+    for (const [status, lifecycle, buttons] of states) {
+      const card = await cardFor({ status, lifecycle })
+      expect(shownButtons(card), `${status}/${lifecycle}`).toEqual(buttons)
+    }
+    await i18next.changeLanguage('zh-TW')
+    let card = await cardFor({ status: 'running', lifecycle: 'disabled' })
+    expect(within(card).getByText('正在停止', { exact: true })).toBeInTheDocument()
+    card = await cardFor({ status: 'degraded', lifecycle: 'degraded' })
+    expect(shownButtons(card)).toEqual(['暫停', '繼續', '跑一次', '試跑', '停用'])
+    expect(within(card).getByRole('button', { name: '跑一次 每週回顧' })).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '試跑 每週回顧' })).toHaveAccessibleDescription(
+      '試跑會花少量費用，不會寫入。',
+    )
+    await i18next.changeLanguage('en')
+
+    // The five paths, word for word; `Enable` is `resume`.
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const presses: [string, string, string][] = [
+      ['active', 'Pause', 'pause'],
+      ['paused', 'Resume', 'resume'],
+      ['active', 'Run once', 'run'],
+      ['active', 'Dry run', 'dry-run'],
+      ['active', 'Disable', 'disable'],
+      ['disabled', 'Enable', 'resume'],
+    ]
+    const user = userEvent.setup()
+    for (const [state, label, action] of presses) {
+      card = await cardFor({ status: state, lifecycle: state })
+      respond = (method) =>
+        method === 'GET' ? ok(list([op({ status: state, lifecycle: state })])) : ok(op(), 202)
+      calls = []
+      await user.click(within(card).getByRole('button', { name: `${label} Weekly review` }))
+      await waitFor(() => expect(gets()).toBe(1))
+      expect(posts()).toEqual([`POST /api/operators/activity_review/${action}`])
+    }
+    expect(bodies).toEqual(presses.map(() => undefined))
+
+    card = await cardFor({ key: 'a b/c' })
+    calls = []
+    await user.click(within(card).getByRole('button', { name: 'Run once a b/c' }))
+    await waitFor(() => expect(posts()).toEqual(['POST /api/operators/a%20b%2Fc/run']))
+
+    // What the server answered is drawn without waiting for the next read.
+    card = await cardFor()
+    let reading = false
+    respond = (method) => {
+      if (method === 'POST') return ok(op({ status: 'running' }), 202)
+      reading = true
+      return new Promise<Response>(() => {})
+    }
+    await user.click(within(card).getByRole('button', { name: 'Run once Weekly review' }))
+    await waitFor(() => expect(within(card).getByText('Running', { exact: true })).toBeInTheDocument())
+    expect(reading).toBe(true)
+
+    // Twice before anything is redrawn is still once.
+    card = await cardFor()
+    calls = []
+    const run = within(card).getByRole('button', { name: 'Run once Weekly review' })
+    respond = (method) => (method === 'GET' ? ok(list([op()])) : ok(op(), 202))
+    await act(async () => {
+      run.click()
+      run.click()
+    })
+    await waitFor(() => expect(gets()).toBe(1))
+    expect(posts()).toHaveLength(1)
+  })
+
+  // [F1224-612]
+  it('holds one card while its control is on the way', async () => {
+    const degraded = { status: 'degraded', lifecycle: 'degraded' }
+    const two = [op(degraded), op({ ...degraded, key: 'activity_digest' })]
+    const answer = held()
+    respond = (method) => (method === 'GET' ? ok(list(two)) : answer.promise)
+    open()
+    const [first, second] = await screen.findAllByRole('article')
+    const off = (card: HTMLElement) =>
+      within(card)
+        .getAllByRole('button')
+        .map((b) => (b as HTMLButtonElement).disabled)
+    const user = userEvent.setup()
+    await user.click(within(first).getByRole('button', { name: 'Run once Weekly review' }))
+    expect(off(first)).toEqual([true, true, true, true, true])
+    expect(off(second)).toEqual([false, false, false, false, false])
+    await user.click(within(second).getByRole('button', { name: 'Pause Activity digest' }))
+    expect(posts()).toEqual([
+      'POST /api/operators/activity_review/run',
+      'POST /api/operators/activity_digest/pause',
+    ])
+    await answer.release(ok(op(degraded)))
+    await waitFor(() => expect(off(first)).toEqual([false, false, false, false, false]))
+  })
+
+  // [F1224-612]
+  it('gives the focus back after a control', async () => {
+    // jsdom keeps the focus on a button that gets disabled; a browser does not.
+    const dropFocus = () => {
+      const other = document.createElement('button')
+      document.body.append(other)
+      other.focus()
+      other.remove()
+      expect(document.body).toHaveFocus()
+    }
+    const user = userEvent.setup()
+    const press = async (label: string) => {
+      const card = await cardFor()
+      const answer = held()
+      let now = op()
+      respond = (method) => (method === 'GET' ? ok(list([now, op({ key: 'activity_digest' })])) : answer.promise)
+      await act(async () => void (await client.invalidateQueries({ queryKey: ['operators'] })))
+      const button = within(card).getByRole('button', { name: `${label} Weekly review` })
+      await user.click(button)
+      return {
+        card,
+        button,
+        answer: (response: Response, next: OperatorView = now) => {
+          now = next
+          return answer.release(response)
+        },
+      }
+    }
+
+    // Success, and the button is gone: the card's title takes the focus.
+    const paused = op({ status: 'paused', lifecycle: 'paused' })
+    let pressed = await press('Pause')
+    dropFocus()
+    await pressed.answer(ok(paused), paused)
+    await waitFor(() => expect(within(pressed.card).getByRole('heading')).toHaveFocus())
+
+    // Success, and the button is there but cannot be pressed.
+    const running = op({ status: 'running' })
+    pressed = await press('Run once')
+    dropFocus()
+    await pressed.answer(ok(running, 202), running)
+    await waitFor(() => expect(within(pressed.card).getByRole('heading')).toHaveFocus())
+
+    // Failure: back to the button.
+    pressed = await press('Run once')
+    dropFocus()
+    await pressed.answer(ok({ error: 'already_running' }, 409))
+    await waitFor(() => expect(pressed.button).toHaveFocus())
+
+    // The user went elsewhere: left alone.
+    pressed = await press('Run once')
+    const elsewhere = screen.getByRole('button', { name: 'Run once Activity digest' })
+    elsewhere.focus()
+    await pressed.answer(ok(op(), 202))
+    await waitFor(() => expect(pressed.button).toBeEnabled())
+    expect(elsewhere).toHaveFocus()
   })
 
   // [F1224-610]

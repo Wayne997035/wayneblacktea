@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { notifyManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../lib/api'
-import type { OperatorsResponse } from '../types/api'
+import type { OperatorAction } from '../components/runs/operatorText'
+import type { OperatorsResponse, OperatorView } from '../types/api'
 
 const OPERATORS_KEY = ['operators'] as const
 
@@ -40,4 +41,41 @@ export function useOperators() {
   }, [operators, queryClient])
 
   return query
+}
+
+/** [F1224-612] One control at a time per operator; the answer replaces its row. */
+export function useOperatorControls() {
+  const queryClient = useQueryClient()
+  // The ref blocks a second click before React has re-rendered; the state draws it.
+  const inFlight = useRef(new Set<string>())
+  const [sending, setSending] = useState<ReadonlySet<string>>(new Set())
+
+  const control = useMutation({
+    mutationFn: ({ key, action }: { key: string; action: OperatorAction }) =>
+      apiFetch<OperatorView>(`/api/operators/${encodeURIComponent(key)}/${action}`, { method: 'POST' }),
+    onSuccess: (view) =>
+      queryClient.setQueryData<OperatorsResponse>(
+        OPERATORS_KEY,
+        (old) => old && { ...old, operators: old.operators.map((o) => (o.key === view.key ? view : o)) },
+      ),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: OPERATORS_KEY }),
+  })
+
+  const send = async (key: string, action: OperatorAction) => {
+    if (inFlight.current.has(key)) return
+    inFlight.current.add(key)
+    setSending(new Set(inFlight.current))
+    try {
+      await control.mutateAsync({ key, action })
+    } catch {
+      // The card stays as the server last described it.
+    }
+    // react-query draws new data a moment later; the card must not be given back
+    // before it shows the answer, or the focus lands on a button about to go.
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve))
+    inFlight.current.delete(key)
+    setSending(new Set(inFlight.current))
+  }
+
+  return { sending, send }
 }

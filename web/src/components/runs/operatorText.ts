@@ -3,6 +3,40 @@ import { uiLocale } from '../../utils/locale'
 import { costText, withCode, worded } from './runText'
 import type { OperatorLastRun, OperatorView } from '../../types/api'
 
+export type OperatorAction = 'pause' | 'resume' | 'disable' | 'run' | 'dry-run'
+
+export interface OperatorButton {
+  action: OperatorAction
+  /** Under `operators.`. */
+  label: 'pause' | 'resume' | 'enable' | 'run' | 'dryRun' | 'disable'
+  disabled: boolean
+}
+
+const LIFECYCLES = ['active', 'paused', 'degraded', 'disabled']
+
+/**
+ * [F1224-612] Which controls a card offers. `lifecycle` decides which buttons
+ * there are, because `status` says "running" over it; `status` and `lifecycle`
+ * decide whether a run can be asked for.
+ */
+export function buttonsFor({ status, lifecycle }: OperatorView): OperatorButton[] {
+  const button = (action: OperatorAction, label: OperatorButton['label'], disabled = false) => ({
+    action,
+    label,
+    disabled,
+  })
+  if (!LIFECYCLES.includes(lifecycle)) return [button('disable', 'disable')]
+  const noRun = status === 'running' || status === 'not_configured' || lifecycle === 'disabled'
+  return [
+    ...(lifecycle === 'active' || lifecycle === 'degraded' ? [button('pause', 'pause')] : []),
+    ...(lifecycle === 'paused' || lifecycle === 'degraded' ? [button('resume', 'resume')] : []),
+    ...(lifecycle === 'disabled' ? [button('resume', 'enable')] : []),
+    button('run', 'run', noRun),
+    button('dry-run', 'dryRun', noRun),
+    ...(lifecycle !== 'disabled' ? [button('disable', 'disable')] : []),
+  ]
+}
+
 // Pure wording helpers for the operator cards. Every string from the server is
 // returned as plain text; a component renders it in a React text node only.
 
