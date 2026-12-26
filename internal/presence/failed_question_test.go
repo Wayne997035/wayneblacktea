@@ -178,3 +178,23 @@ func TestPresenceSummary_LeavesOutFailedQuestion(t *testing.T) {
 	ask(t, conn, "q4")
 	wantHistory(t, after.history(1), userMsg("q2"), botMsg("a2"), botMsg("Approved."))
 }
+
+// [F1224-724] Re-answering a "try again" shows the stronger model what was to be
+// tried again, and nothing that failed later.
+func TestSession_Retry_SeesFailedQuestion(t *testing.T) {
+	normal := &recorder{fn: func(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
+		if n == 2 {
+			return completedRun("a2", 1), nil
+		}
+		return runtime.Run{Status: runtime.StatusFailed, ErrorCode: "model_error"}, nil
+	}}
+	strong := &recorder{fn: answersWith("s", "claude-sonnet-5-6")}
+	env := newEnv(t, Config{Starter: normal, Retry: strong})
+	conn, _ := env.mustConnect()
+	ask(t, conn, "q1")
+	id := ask(t, conn, "try again").str("turn_id")
+	ask(t, conn, "q3")
+
+	wantResult(t, retryTurn(t, conn, id), map[string]any{"version": 2, "text": "s1"})
+	wantHistory(t, strong.history(1), failedMsg("model_error", "q1"))
+}
