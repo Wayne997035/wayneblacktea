@@ -72,7 +72,7 @@ export function RecentDecisionsCard({ onSeeAll }: RecentDecisionsCardProps) {
           <button
             type="button"
             aria-label={t('dashboard.a11y.seeAllDecisions')}
-            className="text-caption rounded px-2 py-1 transition-colors"
+            className="min-h-11 sm:min-h-0 text-caption rounded px-2 py-1 transition-colors"
             style={{ color: 'var(--color-accent-blue)', background: 'transparent', border: 'none', cursor: 'pointer' }}
             onClick={onSeeAll}
             onMouseEnter={(e) => {

@@ -162,8 +162,8 @@ export function GlobalSearch({ isOpen, onClose }: GlobalSearchProps) {
             type="button"
             aria-label={t('search.close')}
             onClick={onClose}
-            className="flex items-center justify-center rounded"
-            style={{ color: 'var(--color-text-muted)', width: '28px', height: '28px', flexShrink: 0 }}
+            className="flex items-center justify-center w-11 h-11 sm:w-7 sm:h-7 rounded"
+            style={{ color: 'var(--color-text-muted)', flexShrink: 0 }}
           >
             <X size={16} aria-hidden="true" />
           </button>

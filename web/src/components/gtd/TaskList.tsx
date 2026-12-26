@@ -133,7 +133,7 @@ export function TaskList({ projects, linkedTaskId }: TaskListProps) {
         <select
           value={shownProjectId}
           onChange={(e) => setSelectedProjectId(e.target.value)}
-          className="rounded-md px-3 py-2 text-body"
+          className="min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
           style={{
             background: 'var(--color-bg-input)',
             border: '1px solid var(--color-border)',

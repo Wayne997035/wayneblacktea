@@ -85,7 +85,7 @@ export function ProjectCard({ project, variant = 'compact', onClick, onEdit }: P
                 onEdit(project)
               }}
               aria-label={t('projects.card.edit')}
-              className="flex items-center justify-center w-7 h-7 rounded-md transition-colors"
+              className="flex items-center justify-center w-11 h-11 sm:w-7 sm:h-7 rounded-md transition-colors"
               style={{ color: 'var(--color-text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}

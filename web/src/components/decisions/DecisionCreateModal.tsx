@@ -208,7 +208,7 @@ export function DecisionCreateModal({
             type="button"
             onClick={attemptClose}
             aria-label={t('common.close')}
-            className="flex items-center justify-center w-8 h-8 rounded-md transition-colors"
+            className="flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 rounded-md transition-colors"
             style={{ color: 'var(--color-text-muted)' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -244,7 +244,7 @@ export function DecisionCreateModal({
               maxLength={TITLE_MAX}
               aria-required="true"
               aria-describedby={fieldErrors.title ? 'decision-create-title-err' : undefined}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={inputBaseStyle}
               onFocus={onInputFocus}
               onBlur={onInputBlur}
@@ -390,7 +390,7 @@ export function DecisionCreateModal({
                   placeholder={t('decisions.modal.repoPlaceholder')}
                   maxLength={REPO_MAX}
                   aria-describedby={fieldErrors.repoName ? 'decision-create-repo-err' : undefined}
-                  className="w-full rounded-md px-3 py-2 text-body"
+                  className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
                   style={inputBaseStyle}
                   onFocus={onInputFocus}
                   onBlur={onInputBlur}
@@ -406,7 +406,7 @@ export function DecisionCreateModal({
                   id="decision-create-project"
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
-                  className="w-full rounded-md px-3 py-2 text-body"
+                  className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
                   style={{
                     background: 'var(--color-bg-input)',
                     border: '1px solid var(--color-border)',
@@ -436,7 +436,7 @@ export function DecisionCreateModal({
             <button
               type="button"
               onClick={attemptClose}
-              className="flex-1 py-2 rounded-md text-body transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body transition-colors"
               style={{
                 border: '1px solid var(--color-border)',
                 color: 'var(--color-text-muted)',
@@ -449,7 +449,7 @@ export function DecisionCreateModal({
               ref={submitRef}
               type="submit"
               disabled={logDecision.isPending}
-              className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body font-medium transition-colors"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',

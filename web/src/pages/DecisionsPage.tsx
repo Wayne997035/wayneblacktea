@@ -79,7 +79,7 @@ export function DecisionsPage() {
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
+          className="flex items-center gap-2 min-h-11 sm:min-h-0 px-4 py-2 rounded-md text-body-sm transition-colors"
           style={{
             background: 'var(--color-accent-blue)',
             color: 'var(--color-bg-base)',
@@ -98,7 +98,7 @@ export function DecisionsPage() {
         <select
           value={projectFilter}
           onChange={(e) => setProjectFilter(e.target.value)}
-          className="rounded-md px-3 py-2 text-body h-9"
+          className="rounded-md px-3 py-2 text-body h-11 sm:h-9"
           style={inputStyle}
           aria-label={t('decisions.allProjects')}
         >
@@ -112,7 +112,7 @@ export function DecisionsPage() {
         <select
           value={repoFilter}
           onChange={(e) => setRepoFilter(e.target.value)}
-          className="rounded-md px-3 py-2 text-body h-9"
+          className="rounded-md px-3 py-2 text-body h-11 sm:h-9"
           style={inputStyle}
           aria-label={t('decisions.allRepos')}
         >
@@ -136,7 +136,7 @@ export function DecisionsPage() {
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            className="rounded-md px-3 py-2 text-body h-9"
+            className="rounded-md px-3 py-2 text-body h-11 sm:h-9"
             style={{ ...inputStyle, colorScheme: 'dark' }}
             aria-label={t('decisions.dateFrom')}
           />
@@ -156,7 +156,7 @@ export function DecisionsPage() {
             type="date"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            className="rounded-md px-3 py-2 text-body h-9"
+            className="rounded-md px-3 py-2 text-body h-11 sm:h-9"
             style={{ ...inputStyle, colorScheme: 'dark' }}
             aria-label={t('decisions.dateTo')}
           />
@@ -175,7 +175,7 @@ export function DecisionsPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('decisions.searchPlaceholder')}
-            className="rounded-md pl-9 pr-3 py-2 h-9 text-body"
+            className="rounded-md pl-9 pr-3 py-2 h-11 sm:h-9 text-body"
             style={{ ...inputStyle, width: '224px', outline: 'none' }}
             onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-border-focus)' }}
             onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
@@ -217,7 +217,7 @@ export function DecisionsPage() {
               <button
                 type="button"
                 onClick={() => void fetchNextPage()}
-                className="rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80"
+                className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80"
                 style={{
                   background: 'var(--color-error)',
                   color: 'var(--color-bg-base)', // [F1224-760]
@@ -235,7 +235,7 @@ export function DecisionsPage() {
                 onClick={() => void fetchNextPage()}
                 disabled={isFetchingNextPage}
                 aria-busy={isFetchingNextPage}
-                className="rounded-md px-4 py-2 text-body-sm transition-colors"
+                className="min-h-11 sm:min-h-0 rounded-md px-4 py-2 text-body-sm transition-colors"
                 style={{
                   background: 'var(--color-bg-input)',
                   border: '1px solid var(--color-border)',

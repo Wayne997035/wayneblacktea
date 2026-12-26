@@ -61,7 +61,17 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
       onClose()
     }
     dialog.addEventListener('close', handleClose)
-    // [F1224-762] Escape
+    // [F1224-762] Escape. The key is stopped as well as `cancel`: a second Escape in a row
+    // closes the dialog even when `cancel` was prevented. An Escape that only ends an
+    // input-method composition is not a request to close.
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || !isDirtyRef.current) return
+      e.preventDefault()
+      if (window.confirm(t('common.errors.unsavedChanges'))) {
+        dialog.close()
+      }
+    }
+    dialog.addEventListener('keydown', onKeyDown)
     const onCancel = (e: Event) => {
       if (!isDirtyRef.current) return
       e.preventDefault()
@@ -73,6 +83,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
     return () => {
       dialog.removeEventListener('close', handleClose)
       dialog.removeEventListener('cancel', onCancel)
+      dialog.removeEventListener('keydown', onKeyDown)
     }
   }, [onClose, t])
 
@@ -154,7 +165,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
             type="button"
             onClick={attemptClose}
             aria-label={t('common.close')}
-            className="flex items-center justify-center w-8 h-8 rounded-md transition-colors"
+            className="flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 rounded-md transition-colors"
             style={{ color: 'var(--color-text-muted)' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -181,7 +192,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t('modal.addTask.titlePlaceholder')}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -233,7 +244,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               id="task-project"
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -261,7 +272,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
                   key={lvl}
                   type="button"
                   onClick={() => setPriority(lvl)}
-                  className="flex-1 py-1.5 rounded-md text-caption font-mono transition-colors"
+                  className="flex-1 min-h-11 sm:min-h-0 py-1.5 rounded-md text-caption font-mono transition-colors"
                   style={{
                     border: `1px solid ${priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-border)'}`,
                     background: priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-bg-input)',
@@ -288,7 +299,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -306,7 +317,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
             <button
               type="button"
               onClick={attemptClose}
-              className="flex-1 py-2 rounded-md text-body transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body transition-colors"
               style={{
                 border: '1px solid var(--color-border)',
                 color: 'var(--color-text-muted)',
@@ -319,7 +330,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               ref={submitRef}
               type="submit"
               disabled={createTask.isPending}
-              className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body font-medium transition-colors"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',

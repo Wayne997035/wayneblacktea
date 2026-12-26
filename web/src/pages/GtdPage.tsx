@@ -233,7 +233,7 @@ export function GtdPage() {
               type="button"
               role="menuitem"
               onClick={() => openModal(type)}
-              className="flex items-center gap-2 px-4 py-2 rounded-full text-body-sm font-medium transition-all"
+              className="flex items-center gap-2 min-h-11 sm:min-h-0 px-4 py-2 rounded-full text-body-sm font-medium transition-all"
               style={{
                 background: 'var(--color-bg-card)',
                 border: '1px solid var(--color-accent-blue)',

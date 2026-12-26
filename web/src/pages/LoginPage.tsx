@@ -60,7 +60,7 @@ export function LoginPage() {
             onChange={(e) => setKey(e.target.value)}
             autoComplete="current-password"
             required
-            className="w-full px-4 py-2 rounded-lg text-sm outline-none"
+            className="w-full min-h-11 sm:min-h-0 px-4 py-2 rounded-lg text-sm outline-none"
             style={{
               background: 'var(--color-bg-input)',
               border: '1px solid var(--color-border)',
@@ -81,7 +81,7 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={loading || key.length === 0}
-            className="w-full py-2 rounded-lg text-sm font-medium transition-opacity disabled:opacity-50"
+            className="w-full min-h-11 sm:min-h-0 py-2 rounded-lg text-sm font-medium transition-opacity disabled:opacity-50"
             style={{
               background: 'var(--color-accent-blue)',
               color: 'var(--color-bg-base)', // [F0925-25]

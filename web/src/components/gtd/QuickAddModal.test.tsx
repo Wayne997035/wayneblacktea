@@ -112,6 +112,32 @@ describe('QuickAddModal keeps what was typed', () => {
     expect(typed.onClose).toHaveBeenCalledTimes(1)
   })
 
+  // [F1224-762] A browser stops honouring a prevented `cancel` when Escape is pressed again
+  // with nothing in between, so the key itself is stopped and no `cancel` follows.
+  it('asks before throwing away what was typed: every time Escape is pressed', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { onClose, dialog } = renderModal()
+    const escape = (init: KeyboardEventInit = {}) => fireEvent.keyDown(titleField(), { key: 'Escape', ...init })
+
+    expect(escape()).toBe(true)
+    expect(confirm).not.toHaveBeenCalled()
+
+    type(titleField(), 'half a thought')
+    expect(escape()).toBe(false)
+    expect(escape()).toBe(false)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(dialog).toHaveAttribute('open')
+
+    // Control: Escape that only ends an input-method composition is left alone.
+    expect(escape({ isComposing: true })).toBe(true)
+    expect(confirm).toHaveBeenCalledTimes(2)
+
+    confirm.mockReturnValue(true)
+    escape()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
   // [F1224-762] Any one field is enough; the priority counts only when it is not the default.
   it.each([
     ['the title', () => type(titleField(), 'x')],

@@ -113,7 +113,7 @@ export function ProjectDetailPage() {
                 type="button"
                 onClick={() => setEditModalOpen(true)}
                 aria-label={t('projects.card.edit')}
-                className="flex items-center justify-center w-8 h-8 rounded-md transition-colors flex-shrink-0"
+                className="flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 rounded-md transition-colors flex-shrink-0"
                 style={{ color: 'var(--color-text-muted)', background: 'transparent', border: '1px solid var(--color-border)', cursor: 'pointer' }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
