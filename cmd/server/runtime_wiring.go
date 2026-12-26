@@ -41,7 +41,7 @@ func buildRuntime(
 	stores storage.ServerStores, cands []llm.GenerateClient, gateway *capability.Gateway,
 ) (*wbtruntime.Runner, *wbtsqlite.AICostRecorder) {
 	if len(cands) == 0 {
-		slog.Warn("runtime: no LLM provider key configured, conversation runtime disabled")
+		slog.Warn("runtime: chat has neither Claude nor Groq to use, conversation runtime disabled")
 		return nil, nil
 	}
 	router, err := llm.NewRouter(llm.RouterConfig{
