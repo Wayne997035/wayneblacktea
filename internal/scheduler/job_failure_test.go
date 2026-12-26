@@ -17,8 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// secretError stands for an error text that carries a credential.
-var secretError = errors.New(`Post "https://secret@x": connection refused`)
+// errSecret stands for an error text that carries a credential.
+var errSecret = errors.New(`post "https://secret@x": connection refused`)
 
 type recordedFailure struct {
 	actor, action, notes string
@@ -85,11 +85,11 @@ type failingPruneStore struct{}
 func (failingPruneStore) MarkAndDeleteStaleProposals(
 	context.Context, time.Duration, time.Duration, time.Duration, string,
 ) (int64, int64, error) {
-	return 0, 0, secretError
+	return 0, 0, errSecret
 }
 
 func (failingPruneStore) MarkStaleGoalFamilyProposals(context.Context, time.Duration, string, bool) (int64, error) {
-	return 0, secretError
+	return 0, errSecret
 }
 
 // unreachablePool fails every statement without needing a database.
@@ -116,7 +116,7 @@ func reviewableConcepts() []learning.ConceptForReview {
 
 // [F1224-452]
 func TestJobFailure_RecordsNameOnly(t *testing.T) {
-	writer := &fakeNotionWriter{err: secretError}
+	writer := &fakeNotionWriter{err: errSecret}
 	rec := &fakeRecorder{}
 	s := &Scheduler{notion: writer, briefingStores: fakeBriefingStores{}}
 	s.SetFailureRecorder(rec)
@@ -143,7 +143,7 @@ func TestJobFailure_RecordsNameOnly(t *testing.T) {
 func TestJobFailure_RecorderProblemsAreHarmless(t *testing.T) {
 	run := func(t *testing.T, rec FailureRecorder) {
 		t.Helper()
-		writer := &fakeNotionWriter{err: secretError}
+		writer := &fakeNotionWriter{err: errSecret}
 		s := &Scheduler{notion: writer, briefingStores: fakeBriefingStores{}}
 		if rec != nil {
 			s.SetFailureRecorder(rec)
@@ -179,7 +179,7 @@ func reviewReminderCases() []failureCase {
 			return &Scheduler{learning: &stubLearningStore{dueCountErr: errStoreFailure}}, run
 		}, job, 1},
 		{"reminder: send fails", func(*testing.T) (*Scheduler, func(*Scheduler)) {
-			return &Scheduler{learning: &stubLearningStore{}, discord: &stubDiscordSender{sendErr: secretError}}, run
+			return &Scheduler{learning: &stubLearningStore{}, discord: &stubDiscordSender{sendErr: errSecret}}, run
 		}, job, 1},
 	}
 }
@@ -189,10 +189,10 @@ func notionBriefingCases() []failureCase {
 	const job = "daily-notion-briefing"
 	return []failureCase{
 		{"briefing: build fails", func(*testing.T) (*Scheduler, func(*Scheduler)) {
-			return &Scheduler{notion: &fakeNotionWriter{}, briefingStores: fakeBriefingStores{tasksErr: secretError}}, run
+			return &Scheduler{notion: &fakeNotionWriter{}, briefingStores: fakeBriefingStores{tasksErr: errSecret}}, run
 		}, job, 1},
 		{"briefing: upsert fails", func(*testing.T) (*Scheduler, func(*Scheduler)) {
-			return &Scheduler{notion: &fakeNotionWriter{err: secretError}, briefingStores: fakeBriefingStores{}}, run
+			return &Scheduler{notion: &fakeNotionWriter{err: errSecret}, briefingStores: fakeBriefingStores{}}, run
 		}, job, 1},
 	}
 }

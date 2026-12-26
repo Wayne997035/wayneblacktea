@@ -42,6 +42,9 @@ var errRecoveryUnavailable = errors.New("presence: recovery unavailable")
 
 // dbContext is deliberately not derived from the connection: the write of a run
 // that a disconnect cancelled must still happen. [F1224-421]
+//
+// contextcheck itself reads the nolint marks of the functions below, so
+// nolintlint sees nothing left to silence and would call them unused.
 func dbContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), dbTimeout)
 }
@@ -58,7 +61,7 @@ func (s *Session) persistTo(st store.Store, ws *uuid.UUID) {
 // next one carries everything again. Caller holds s.mu, so no write can follow
 // the delete of a discarded conversation. [F1224-421] [F1224-426]
 //
-//nolint:contextcheck // the write must outlive the connection's context, see dbContext
+//nolint:contextcheck,nolintlint // the write must outlive the connection's context, see dbContext
 func (s *Session) checkpointLocked() {
 	if s.discarded || s.store == nil {
 		return
@@ -123,7 +126,7 @@ func (s *Session) addNote(text string) {
 // discard forgets the conversation for good: its row is deleted and nothing
 // writes it again. [F1224-426]
 //
-//nolint:contextcheck // the delete must outlive the connection's context, see dbContext
+//nolint:contextcheck,nolintlint // the delete must outlive the connection's context, see dbContext
 func (s *Session) discard() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

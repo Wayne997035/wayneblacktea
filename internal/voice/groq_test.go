@@ -38,6 +38,7 @@ func TestVoiceTranscribe_ForwardsToProvider(t *testing.T) {
 				if got := r.Header.Get("Authorization"); got != "Bearer "+testKey || r.Method != http.MethodPost {
 					t.Errorf("method %s, authorization ok = %v", r.Method, got == "Bearer "+testKey)
 				}
+				r.Body = http.MaxBytesReader(w, r.Body, 1<<21)
 				if err := r.ParseMultipartForm(1 << 21); err != nil {
 					t.Errorf("multipart: %v", err)
 					return

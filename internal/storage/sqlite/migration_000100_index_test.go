@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// queryPlan returns SQLite's plan for query, one step per line.
-func queryPlan(t *testing.T, conn *sql.DB, query string, args ...any) string {
+// queryPlan returns what an EXPLAIN QUERY PLAN statement says, one step per line.
+func queryPlan(t *testing.T, conn *sql.DB, explain string, args ...any) string {
 	t.Helper()
-	rows, err := conn.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+query, args...)
+	rows, err := conn.QueryContext(context.Background(), explain, args...)
 	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}
@@ -45,7 +45,8 @@ func TestMigration000100_LatestActionAtUsesTheIndex(t *testing.T) {
 			t.Fatalf("migrate to %d: %v", tc.version, err)
 		}
 		for _, workspace := range []any{nil, "00000000-0000-0000-0000-000000000001"} {
-			plan := queryPlan(t, conn, latestActionAtQuery, "job_failed:daily-notion-briefing", workspace)
+			plan := queryPlan(t, conn, "EXPLAIN QUERY PLAN "+latestActionAtQuery,
+				"job_failed:daily-notion-briefing", workspace)
 			got := strings.Contains(plan, step) && !strings.Contains(plan, "TEMP B-TREE")
 			if got != tc.want {
 				t.Errorf("version %d, workspace %v: served by the index = %v, want %v; plan:\n%s",
