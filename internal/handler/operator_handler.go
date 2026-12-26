@@ -83,7 +83,7 @@ func (h *OperatorHandler) Run(c echo.Context) error {
 	return operatorControl(c, http.StatusAccepted, h.svc.Run)
 }
 
-// DryRun starts a run in the background that stores no proposal.
+// DryRun starts a run in the background that stores no proposal. [F1224-607]
 func (h *OperatorHandler) DryRun(c echo.Context) error {
 	return operatorControl(c, http.StatusAccepted, h.svc.DryRun)
 }
