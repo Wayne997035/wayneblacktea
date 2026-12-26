@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed — wbt-3.0 (breaking for some callers)
 
+- The weekly concept review no longer changes concepts by itself: it raises `concept_status` proposals, and a concept changes only when one is accepted. `GET /api/proposals` lists them and accepts `type=concept_status`.
+- Four weekly scheduler jobs (reflection, consolidation, knowledge consolidation, playbook promotion) are now run by the standing operators at the same times.
 - Signing in on the web creates a session of 30 days that can be ended from the workspace page. Everyone signs in once more after the upgrade.
 - A write authorised by the browser cookie must send an `Origin` that equals one entry of `ALLOWED_ORIGINS` exactly; otherwise it answers 403 `bad_origin`.
 - The chat uses only Claude and Groq, Claude first. `AI_FALLBACK_PROVIDERS` can narrow that set but not add to it, and a model without a price in the rate table is left out with a warning at startup.
@@ -24,7 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Chat: one picture per question, from a file, a paste, a drop or the camera. It is resized in the page, kept in memory only, and read by Claude; at most 100 looks a day.
 - Chat: one QR code and one linear barcode per picture are read by a decoder on the server, apart from what the model says it sees, and can be copied.
 - Chat: a persona with six settings (`GET` and `PUT /api/control/persona`).
-- Run history at `/runs` and `GET /api/runtime/runs`: what each conversation run did, how it ended, which models it used and what it cost. Kept for 30 days.
+- Chat: a question whose reply failed can be sent again with one button, and stays in the conversation so that "try again" means that question.
+- Run history at `/runs` and `GET /api/runtime/runs`: what each conversation and operator run did, how it ended, which models it used and what it cost. Kept for 30 days.
+- Four standing operators on the run history page (`GET /api/operators` and five controls): activity review, activity digest, knowledge digest and playbook review. Each can be paused, turned off, run now or tried without saving anything. A run is limited to US$0.03, five model calls and five minutes, all four together to US$0.10 a day, and an operator that fails three times in a row stops. They only create proposals.
+- Discord: one message at nine in the morning, Taipei time, with what is due today, how many concepts wait for review and which scheduled jobs failed. No message when there is nothing to say.
+- Knowledge search compares Chinese by pairs of neighbouring characters, so a whole question finds the notes about it. Nothing is sent to a provider for this.
 
 ### Security — wbt-3.0
 
@@ -34,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal — wbt-3.0
 
-- Migrations 000093 to 000102 on both backends. They only add tables and one index.
+- Migrations 000093 to 000103 on both backends. They add tables, one index and one proposal type.
 
 ### Changed — wbt-2.0 close-out (breaking for some callers)
 
