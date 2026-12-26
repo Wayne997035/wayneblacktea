@@ -619,7 +619,7 @@ func (s *Server) acceptProposal(ctx context.Context, id uuid.UUID) (*mcp.CallToo
 		proposal.TypeConcept, proposal.TypeDecision, // [F1223-30] [F1223-31]
 		proposal.TypeConceptStatus, // [F1224-697]
 		proposal.TypeTask,          // [F1223-50]
-		proposal.TypeKnowledge: // [F1223-54] one row per proposal, no heading fan-out
+		proposal.TypeKnowledge:     // [F1223-54] one row per proposal, no heading fan-out
 		return s.acceptViaSeam(ctx, prop)
 	default: // [F1223-62]
 		return mcp.NewToolResultError(fmt.Sprintf("unknown proposal type %q", prop.Type)), nil

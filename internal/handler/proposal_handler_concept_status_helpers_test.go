@@ -215,7 +215,7 @@ func runCSAccept(t *testing.T, newBackend func(*testing.T) csBackend) {
 
 		rec := postConfirm(h, propID, acceptBody)
 
-		requireErrorBody(t, rec, http.StatusInternalServerError, "internal error")
+		requireErrorBody(t, rec, http.StatusInternalServerError, taskBatchInternalError)
 		if got := be.snapshot(t, id); got != before {
 			t.Errorf("concept changed:\nbefore %s\nafter  %s", before, got)
 		}

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -107,12 +108,14 @@ func (s *Scheduler) proposeConceptStatus(ctx context.Context, c learning.Concept
 		ReviewCount:    c.ReviewCount,
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("encoding concept_status payload: %w", err)
 	}
-	_, err = s.proposals.Create(ctx, proposal.CreateParams{
+	if _, err := s.proposals.Create(ctx, proposal.CreateParams{
 		Type:       proposal.TypeConceptStatus,
 		Payload:    payload,
 		ProposedBy: conceptReviewProposer,
-	})
-	return err
+	}); err != nil {
+		return fmt.Errorf("creating concept_status proposal: %w", err)
+	}
+	return nil
 }

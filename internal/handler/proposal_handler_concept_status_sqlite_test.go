@@ -25,15 +25,11 @@ func newSQLiteCSBackend(t *testing.T) csBackend {
 	propStore := wbtsqlite.NewProposalStore(sdb)
 	learningStore := wbtsqlite.NewLearningStore(sdb)
 	deps := wbtsqlite.AcceptDeps{Proposal: propStore, Learning: learningStore}
-	exec := func(t *testing.T, query string, args ...any) {
+	must := func(t *testing.T, err error) {
 		t.Helper()
-		if err := sdb.ExecContext(ctx, query, args...); err != nil {
-			t.Fatalf("%s: %v", query, err)
+		if err != nil {
+			t.Fatalf("exec: %v", err)
 		}
-	}
-	one := func(t *testing.T, query string, id uuid.UUID) string {
-		t.Helper()
-		return scanOneString(t, sdb.QueryRowContext(ctx, query, id.String()).Scan)
 	}
 	return csBackend{
 		newHandler: func(t *testing.T, wrap func(proposal.AcceptAdapter) proposal.AcceptAdapter) *handler.ProposalHandler {
@@ -53,37 +49,43 @@ func newSQLiteCSBackend(t *testing.T) csBackend {
 			if err != nil {
 				t.Fatalf("CreateConcept: %v", err)
 			}
-			exec(t, `UPDATE concepts SET status = ?, updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?`,
-				status, c.ID.String())
+			must(t, sdb.ExecContext(ctx,
+				`UPDATE concepts SET status = ?, updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?`,
+				status, c.ID.String()))
 			if otherWorkspace {
-				exec(t, `UPDATE concepts SET workspace_id = ? WHERE id = ?`, uuid.NewString(), c.ID.String())
+				must(t, sdb.ExecContext(ctx, `UPDATE concepts SET workspace_id = ? WHERE id = ?`,
+					uuid.NewString(), c.ID.String()))
 			}
 			return c.ID
 		},
 		snapshot: func(t *testing.T, id uuid.UUID) string {
 			t.Helper()
-			return one(t, `SELECT json_object('id', id, 'title', title, 'content', content, 'tags', tags,
-				'created_at', created_at, 'updated_at', updated_at, 'workspace_id', workspace_id, 'status', status,
-				'importance', importance, 'recall_count', recall_count, 'last_recalled_at', last_recalled_at,
-				'base_lambda', base_lambda, 'archived_at', archived_at) FROM concepts WHERE id = ?`, id)
+			return scanOneString(t, sdb.QueryRowContext(ctx, `SELECT json_object('id', id, 'title', title,
+				'content', content, 'tags', tags, 'created_at', created_at, 'updated_at', updated_at,
+				'workspace_id', workspace_id, 'status', status, 'importance', importance, 'recall_count', recall_count,
+				'last_recalled_at', last_recalled_at, 'base_lambda', base_lambda, 'archived_at', archived_at)
+				FROM concepts WHERE id = ?`, id.String()).Scan)
 		},
 		schedule: func(t *testing.T, id uuid.UUID) string {
 			t.Helper()
-			return one(t, `SELECT json_object('id', id, 'stability', stability, 'difficulty', difficulty,
-				'due_date', due_date, 'last_review_at', last_review_at, 'review_count', review_count,
-				'updated_at', updated_at) FROM review_schedule WHERE concept_id = ?`, id)
+			return scanOneString(t, sdb.QueryRowContext(ctx, `SELECT json_object('id', id, 'stability', stability,
+				'difficulty', difficulty, 'due_date', due_date, 'last_review_at', last_review_at,
+				'review_count', review_count, 'updated_at', updated_at)
+				FROM review_schedule WHERE concept_id = ?`, id.String()).Scan)
 		},
 		remove: func(t *testing.T, id uuid.UUID) {
 			t.Helper()
-			exec(t, `DELETE FROM concepts WHERE id = ?`, id.String())
+			must(t, sdb.ExecContext(ctx, `DELETE FROM concepts WHERE id = ?`, id.String()))
 		},
 		archive: func(t *testing.T, id uuid.UUID) {
 			t.Helper()
-			exec(t, `UPDATE concepts SET archived_at = '2021-01-01T00:00:00.000Z' WHERE id = ?`, id.String())
+			must(t, sdb.ExecContext(ctx,
+				`UPDATE concepts SET archived_at = '2021-01-01T00:00:00.000Z' WHERE id = ?`, id.String()))
 		},
 		reviewed: func(t *testing.T, id uuid.UUID) {
 			t.Helper()
-			exec(t, `UPDATE review_schedule SET review_count = 99 WHERE concept_id = ?`, id.String())
+			must(t, sdb.ExecContext(ctx,
+				`UPDATE review_schedule SET review_count = 99 WHERE concept_id = ?`, id.String()))
 		},
 		create: func(t *testing.T, typ proposal.Type, payload []byte) uuid.UUID {
 			t.Helper()
@@ -141,11 +143,11 @@ func TestConceptStatus_AdapterNotWired_FailsClosed(t *testing.T) {
 	}}
 	h := handler.NewProposalHandler(store)
 
-	requireErrorBody(t, postConfirm(h, id, acceptBody), http.StatusInternalServerError, "internal error")
+	requireErrorBody(t, postConfirm(h, id, acceptBody), http.StatusInternalServerError, taskBatchInternalError)
 
 	entry := decodeBatchResultEntry(t, postConfirmBatch(t, h, batchActionAccept, id).Body.Bytes(), id.String())
-	if entry.OK || entry.Skipped || entry.Error != "internal error" {
-		t.Errorf("batch entry = %+v, want ok:false error %q", entry, "internal error")
+	if entry.OK || entry.Skipped || entry.Error != taskBatchInternalError {
+		t.Errorf("batch entry = %+v, want ok:false error %q", entry, taskBatchInternalError)
 	}
 	if store.resolves != 0 {
 		t.Errorf("Resolve called %d times, want 0", store.resolves)
