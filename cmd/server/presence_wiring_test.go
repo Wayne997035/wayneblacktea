@@ -14,6 +14,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -203,5 +204,27 @@ func TestRegisterPresence_SocketClosesWithSessionCookie(t *testing.T) {
 	}
 	if conn, status := a.dial(t, token); conn != nil || status != http.StatusUnauthorized {
 		t.Fatalf("expired cookie: conn=%v status=%d, want 401", conn != nil, status)
+	}
+}
+
+// [F1224-660] The routes wired as run() does have the message budget: of 12
+// messages sent in a row, the 6 saved up are answered, plus one for every 5s
+// the sending took.
+func TestWiring_MessageLimitIsOn(t *testing.T) {
+	a := newRealApp(t, wiringStores(t), []llm.GenerateClient{&toolCand{}})
+	conn := dialReanswer(t, a, a.login(t))
+	start := time.Now()
+	answered := 0
+	for i := range 12 {
+		got := frameResultOf(t, conn, "user.text", map[string]any{"text": "hello"})
+		switch {
+		case got["status"] == "completed":
+			answered++
+		case got["error_code"] != "rate_limited":
+			t.Fatalf("message %d = %v", i+1, got)
+		}
+	}
+	if most := 6 + int(time.Since(start)/(5*time.Second)) + 1; answered < 6 || answered > most {
+		t.Fatalf("answered = %d, want 6 to %d", answered, most)
 	}
 }

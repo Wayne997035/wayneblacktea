@@ -712,3 +712,19 @@ func TestPresenceImages_HistoryAndSummary(t *testing.T) {
 		}
 	})
 }
+
+// [F1224-660] A question refused for being over the message budget does not
+// use up one of the day's looks at a picture.
+func TestPresenceImages_RateLimitedKeepsDailyCount(t *testing.T) {
+	env := imageEnv(t, Config{Starter: newImageRecorder()}, true)
+	useMessageLimit(env)
+	conn, _ := env.mustConnect()
+	imageID := env.upload(jpegOf(t, 8, 8))
+	for range 6 {
+		wantResult(t, askImage(t, conn, "look", imageID), map[string]any{"status": string(runtime.StatusCompleted)})
+	}
+	wantRefused(t, conn, "look", imageID, "rate_limited")
+	if n := env.hub.routes.images.adopted(); n != 6 {
+		t.Errorf("counted %d today, want 6", n)
+	}
+}

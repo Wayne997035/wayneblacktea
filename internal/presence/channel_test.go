@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 	echomw "github.com/labstack/echo/v4/middleware"
+	"golang.org/x/time/rate"
 
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
@@ -115,6 +117,9 @@ func newEnv(t *testing.T, cfg Config) *testEnv {
 	e.Use(echomw.Recover())
 	api := e.Group("/api", apimw.APIKeyMiddleware(testAPIKey, cookieSessions{}, cfg.AllowedOrigins, nil))
 	hub := RegisterRoutes(api, cfg)
+	// Tests send far more than the production budget; the ones about the budget
+	// put a real one back with useMessageLimit. [F1224-660]
+	hub.routes.limit = &messageLimit{limiter: rate.NewLimiter(rate.Inf, 0), now: time.Now}
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
 	return &testEnv{t: t, srv: srv, hub: hub}
@@ -964,4 +969,184 @@ func TestPresenceChannel_RetryAndSelectRequireVerify(t *testing.T) {
 			t.Fatalf("touches = %d, strong = %d, want 0", n, strong.Load())
 		}
 	})
+}
+
+// fakeClock is the clock of a message budget under test.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// useMessageLimit puts the production budget, on a clock that only the test
+// moves, in place of the unlimited one of newEnv. Call it before connecting.
+func useMessageLimit(env *testEnv) *fakeClock {
+	clock := &fakeClock{t: time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)}
+	env.hub.routes.limit = newMessageLimit(clock.now)
+	return clock
+}
+
+// wantLimited sends text and reads the single frame that refuses it for being
+// over the budget.
+func wantLimited(t *testing.T, conn *websocket.Conn, text string) {
+	t.Helper()
+	sendText(t, conn, text)
+	f := readFrame(t, conn)
+	if f.Type != frameResult {
+		t.Fatalf("frame = %s, want the rejection", f.raw)
+	}
+	wantResult(t, f, map[string]any{
+		"status": statusRejected, "error_code": "rate_limited", "text": "", "turn_id": "", "retry": false,
+	})
+}
+
+// wantAnswered sends text and requires a completed run.
+func wantAnswered(t *testing.T, conn *websocket.Conn, text string) rframe {
+	t.Helper()
+	f := ask(t, conn, text)
+	if f.str("status") != string(runtime.StatusCompleted) {
+		t.Fatalf("%q = %s, want completed", text, f.raw)
+	}
+	return f
+}
+
+// [F1224-660] All sessions share one budget of 12 messages a minute, 6 at
+// once, re-answers included; a refused message reaches no model and no history.
+func TestPresenceChannel_RateLimitedMessageRejected(t *testing.T) {
+	setup := func(t *testing.T) (normal, strong *recorder, env *testEnv, clock *fakeClock) {
+		t.Helper()
+		normal, strong = &recorder{fn: echoAnswers}, &recorder{fn: echoAnswers}
+		env = newEnv(t, Config{Starter: normal, Retry: strong})
+		return normal, strong, env, useMessageLimit(env)
+	}
+
+	t.Run("shared by sessions, refills one every 5s", func(t *testing.T) {
+		normal, strong, env, clock := setup(t)
+		one, _ := env.mustConnect()
+		two, _ := env.mustConnect()
+		var turnOfTwo string
+		for i := range 3 {
+			wantAnswered(t, one, fmt.Sprintf("one-%d", i))
+			turnOfTwo = wantAnswered(t, two, fmt.Sprintf("two-%d", i)).str("turn_id")
+		}
+		wantLimited(t, one, "over the budget")
+		// The next frame is the answer to this one: no state frame came with the refusal.
+		sendText(t, one, " ")
+		wantResult(t, readFrame(t, one), map[string]any{"error_code": errCodeInvalidText})
+		sendRetry(t, two, turnOfTwo)
+		wantResult(t, readFrame(t, two), map[string]any{
+			"status": statusRejected, "error_code": "rate_limited", "turn_id": turnOfTwo, "retry": true,
+		})
+		if n, s := normal.calls(), strong.calls(); n != 6 || s != 0 {
+			t.Fatalf("calls = %d and %d, want 6 and 0", n, s)
+		}
+
+		clock.advance(4999 * time.Millisecond)
+		wantLimited(t, one, "over the budget")
+		clock.advance(time.Millisecond)
+		wantAnswered(t, one, "over the budget")
+		for _, m := range normal.history(7) {
+			if m.Content == "over the budget" {
+				t.Fatalf("history holds the refused message: %+v", normal.history(7))
+			}
+		}
+		wantLimited(t, one, "again")
+	})
+
+	t.Run("saves up no more than 6", func(t *testing.T) {
+		normal, _, env, clock := setup(t)
+		conn, _ := env.mustConnect()
+		clock.advance(time.Hour)
+		send := func() {
+			sendText(t, conn, "q")
+			f := readFrame(t, conn)
+			if f.Type == frameResult {
+				wantResult(t, f, map[string]any{"error_code": "rate_limited"})
+				return
+			}
+			readRun(t, conn)
+		}
+		for range 10 {
+			send()
+		}
+		for range 60 {
+			clock.advance(time.Second)
+			send()
+		}
+		if n := normal.calls(); n != 18 {
+			t.Fatalf("answered = %d, want 18", n)
+		}
+	})
+
+	t.Run("a re-answer counts", func(t *testing.T) {
+		_, _, env, _ := setup(t)
+		conn, _ := env.mustConnect()
+		var turn string
+		for range 5 {
+			turn = wantAnswered(t, conn, "q").str("turn_id")
+		}
+		wantResult(t, retryTurn(t, conn, turn), map[string]any{"status": string(runtime.StatusCompleted)})
+		wantLimited(t, conn, "q")
+	})
+
+	t.Run("what is refused earlier costs nothing", func(t *testing.T) {
+		release := make(chan struct{})
+		normal := &recorder{fn: func(n int, hist []runtime.ChatMessage) (runtime.Run, error) {
+			if n == 1 {
+				<-release
+			}
+			return echoAnswers(n, hist)
+		}}
+		env := newEnv(t, Config{Starter: normal, Retry: &recorder{fn: echoAnswers}})
+		useMessageLimit(env)
+		conn, _ := env.mustConnect()
+		for range 10 {
+			sendText(t, conn, "  ")
+			wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeInvalidText})
+			refused(t, conn, uuid.NewString(), errCodeReanswerUnavailable)
+		}
+		sendText(t, conn, "slow")
+		if f := readFrame(t, conn); f.state() != StateReasoning {
+			t.Fatalf("frame = %s", f.raw)
+		}
+		for range 10 {
+			sendText(t, conn, "meanwhile")
+			wantResult(t, readFrame(t, conn), map[string]any{"error_code": errCodeBusy})
+		}
+		close(release)
+		readRun(t, conn)
+		for range 5 {
+			wantAnswered(t, conn, "q")
+		}
+		wantLimited(t, conn, "q")
+	})
+}
+
+// [F1224-660] A message over the budget is not use of the credential.
+func TestPresenceChannel_RateLimitedIsNotUse(t *testing.T) {
+	cred := &fakeCredential{}
+	env := newEnv(t, Config{Starter: &recorder{fn: echoAnswers}, PingInterval: time.Hour, Credential: cred.source})
+	useMessageLimit(env)
+	conn, _ := env.mustConnect()
+	for range 6 {
+		wantAnswered(t, conn, "q")
+	}
+	wantLimited(t, conn, "q")
+	wantLimited(t, conn, "q")
+	sendText(t, conn, "")
+	readFrame(t, conn) // by now the two before it were dispatched in full
+	if n := cred.touched(); n != 6 {
+		t.Fatalf("touches = %d, want 6", n)
+	}
 }
