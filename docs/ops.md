@@ -58,6 +58,25 @@ log 裡每次失敗都有 `discord bot: Start failed` 前綴、成功有 `discor
 
 ⚠ **event handler goroutine 的 panic 仍未涵蓋**。discordgo 每個回呼跑在自己的 goroutine(`event.go` 的 `go eh.eventHandler.Handle(...)`),而該 library 全樹 `recover()` 零命中;`echolog.Recover()` 是 echo middleware,接不到那些 goroutine。那條路還是會殺掉整台 server。
 
+### 退回上一版:資料庫已經升級過時
+
+伺服器啟動時會自己跑 migration。舊版程式不認得新版加的 migration,直接部署回去會開不起來:`auto-migrate: … no migration found for version <N>`。`WBT_AUTO_MIGRATE=false` 讓它跳過這一步。
+
+⚠ **NEVER 按 Railway 的 Rollback**:它把環境變數也退回那次部署當時的值,剛設的 `WBT_AUTO_MIGRATE` 會不見(https://docs.railway.com/guides/deployment-actions )。要從舊版原始碼重新部署,用現在的變數:
+
+```bash
+railway variable set 'WBT_AUTO_MIGRATE=false' --skip-deploys
+railway variable set 'WBT_VERSION=<要退回的那一版的版號>' --skip-deploys
+git worktree add /tmp/wbt-rollback <要退回的 tag>
+cd /tmp/wbt-rollback && railway link && railway up
+```
+
+部署完讀 `wayneblacktea://system/build-info` 確認版號與 commit,log 要有 `auto-migrate disabled via WBT_AUTO_MIGRATE`。新版的表與資料原封不動留著,舊版不會去讀。
+
+再升回新版之前 MUST 先 `railway variable set 'WBT_AUTO_MIGRATE=true' --skip-deploys`:沒改回來,之後每一版的新 migration 都不會跑,而且啟動時不會報錯。NEVER 用 `railway variable delete`:它沒有 `--skip-deploys`,會先讓舊版在沒有這個變數的狀態下重新部署。
+
+**這個做法只在新版的 migration 全是「新增」時成立**(加表、加索引、放寬檢查)。有刪欄位、改欄位型別或改寫資料的 migration,退版前要先決定怎麼還原資料。3.0(migration 93 起)全是新增;2.6.238 與 3.0 之間來回走過一遍,兩版寫入的資料都在。
+
 ## Aiven PostgreSQL — 本機連線
 
 `.env.local` 有兩個必要 env:`DATABASE_URL`(含 `?sslmode=require`)與 `PGSSLROOTCERT`(指向 repo 根的 `ca.pem`)。**MUST 同時帶 `PGSSLROOTCERT`**,否則 SSL certificate verify failed:
