@@ -10,6 +10,7 @@ import { useDecisions } from '../../hooks/useDecisions'
 import { useDeleteTask } from '../../hooks/useTasks'
 import { useToastStore } from '../../stores/toastStore'
 import { safeHref } from '../../lib/safeHref'
+import { focusHeading } from '../../utils/focusHeading'
 import type { Task, Project, ProjectStatus } from '../../types/api'
 
 interface TaskRowProps {
@@ -132,6 +133,7 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
     try {
       await deleteTask.mutateAsync(task.id)
       addToast({ type: 'success', message: t('gtd.taskDeletedToast') })
+      focusHeading('gtd-tasks-heading') // [F1224-644]
     } catch (err) {
       const rateLimited = err instanceof Error && err.message.startsWith('429')
       addToast({
