@@ -557,7 +557,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                 {entry.role === 'user' && entry.preview && (
                   <img src={entry.preview} alt={t('image.sentAlt')} className="mb-2 block max-h-24 max-w-full rounded-md" />
                 )}
-                {entry.role === 'user' ? entry.text :answer?.proposal ? t('approvals.chatProposed') : answer?.text}
+                {entry.role === 'user' ? entry.text : answer?.proposal ? t('approvals.chatProposed') : answer?.text}
                 {entry.role === 'assistant' && (
                   <ReplyFooter
                     model={answer?.model ?? ''}
