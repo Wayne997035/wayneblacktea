@@ -63,7 +63,7 @@ func splitHan(query string) (pairs []string, rest string) {
 	for _, r := range query {
 		if !isHan(r) {
 			prev = 0
-			if r > unicode.MaxASCII && unicode.IsPunct(r) {
+			if r > unicode.MaxASCII && (unicode.IsPunct(r) || unicode.IsSymbol(r)) {
 				r = ' '
 			}
 			other.WriteRune(r)

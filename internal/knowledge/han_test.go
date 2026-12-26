@@ -31,6 +31,7 @@ func TestSplitHan(t *testing.T) { // [F1224-710]
 		"one letter or digit":    {"A 方案第 3 版", []string{"方案", "案第"}, ""},
 		"one letter and a comma": {"方案 A, B", []string{"方案"}, ""},
 		"only marks left":        {"備份?! -- (還原)", []string{"備份", "還原"}, ""},
+		"wide symbols":           {"pgx～備份，SQL＝SQLite", []string{"備份"}, "pgx SQL SQLite"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pairs, rest := splitHan(tc.query)
