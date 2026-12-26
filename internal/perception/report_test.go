@@ -80,3 +80,98 @@ func TestReport_Schema(t *testing.T) {
 		}
 	}
 }
+
+// [F1224-582] What is taken from a reply, how it is graded and capped, and what
+// survives a cut off one.
+func TestReport_Parse(t *testing.T) {
+	parse := func(t *testing.T, output string) (string, Report) {
+		t.Helper()
+		answer, r, err := Parse(output)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", output, err)
+		}
+		return answer, r
+	}
+	encoded := func(t *testing.T, r Report) string {
+		t.Helper()
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return string(b)
+	}
+	const empty = `{"codes":[],"text":[],"entities":[],"uncertainty":[]}`
+	wantFields := func(t *testing.T, output, answer, fields string) {
+		t.Helper()
+		got, r := parse(t, output)
+		if got != answer {
+			t.Errorf("answer = %q, want %q", got, answer)
+		}
+		if s := encoded(t, r); s != fields {
+			t.Errorf("fields = %s, want %s", s, fields)
+		}
+	}
+
+	t.Run("complete", func(t *testing.T) {
+		wantFields(t, `{"answer":"oats","text":["500 g","a\nb",""],"entities":[{"name":"oats","basis":"label"},`+
+			`{"name":" ","basis":"label"}],"uncertainty":["date"]}`, "oats",
+			`{"codes":[],"text":["500 g","a b"],"entities":[{"name":"oats","basis":"label"}],"uncertainty":["date"]}`)
+	})
+	t.Run("basis", func(t *testing.T) {
+		wantFields(t, `{"answer":"a","text":["t"],"entities":[{"name":"x","basis":"Label"},{"name":"y","basis":"guess"}]}`,
+			"a", `{"codes":[],"text":["t"],"entities":[{"name":"x","basis":"label"},`+
+				`{"name":"y","basis":"appearance"}],"uncertainty":[]}`)
+	})
+	t.Run("label without text", func(t *testing.T) {
+		wantFields(t, `{"answer":"a","text":[""],"entities":[{"name":"x","basis":"label"}]}`, "a",
+			`{"codes":[],"text":[],"entities":[{"name":"x","basis":"appearance"}],"uncertainty":[]}`)
+	})
+	t.Run("order", func(t *testing.T) {
+		_, r := parse(t, `{"answer":"a","text":["t"],"entities":[{"name":"1","basis":"appearance"},`+
+			`{"name":"2","basis":"label"},{"name":"3","basis":"code"},{"name":"4","basis":"appearance"},`+
+			`{"name":"5","basis":"label"},{"name":"6","basis":"code"}]}`)
+		var names strings.Builder
+		for _, e := range r.Entities {
+			names.WriteString(e.Name)
+		}
+		if names.String() != "362514" {
+			t.Errorf("order = %s, want 362514", names.String())
+		}
+	})
+	t.Run("caps", func(t *testing.T) {
+		many := func(n int, item string) string {
+			return "[" + strings.TrimSuffix(strings.Repeat(item+",", n), ",") + "]"
+		}
+		long := func(n int) string { return `"` + strings.Repeat("a", n) + `"` }
+		_, r := parse(t, `{"answer":"a","text":`+many(21, long(201))+
+			`,"entities":`+many(11, `{"name":`+long(121)+`,"basis":"code"}`)+
+			`,"uncertainty":`+many(6, long(201))+`}`)
+		if len(r.Text) != 20 || len(r.Entities) != 10 || len(r.Uncertainty) != 5 {
+			t.Fatalf("counts = %d %d %d, want 20 10 5", len(r.Text), len(r.Entities), len(r.Uncertainty))
+		}
+		for got, want := range map[string]int{r.Text[0]: 200, r.Entities[0].Name: 120, r.Uncertainty[0]: 200} {
+			if got != strings.Repeat("a", want)+"…" {
+				t.Errorf("item of %d runes, want %d and the mark", len([]rune(got)), want)
+			}
+		}
+	})
+	t.Run("cut off after the answer", func(t *testing.T) {
+		wantFields(t, `{"answer":"done","text":["ha`, "done", empty)
+		wantFields(t, `{"answer":"done"`, "done", empty)
+	})
+	t.Run("plain text", func(t *testing.T) {
+		wantFields(t, "just words {", "just words {", empty)
+	})
+	for name, output := range map[string]string{
+		"cut off in the answer": `{"answer":"SENTINEL-HALF`,
+		"empty answer":          `{"answer":""}`,
+		"no answer":             `{"text":["SENTINEL-HALF"]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer, _, err := Parse(output)
+			if err == nil || answer != "" || strings.Contains(err.Error(), "SENTINEL") {
+				t.Errorf("answer = %q, err = %v, want an error without the reply", answer, err)
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
 )
 
 // Trigger records what started a run. Type is one of "user_intent",
@@ -73,6 +74,9 @@ type Run struct {
 	// Capabilities are the Gateway outcomes of the run, in call order; they
 	// become the capability trace spans. [F1224-231]
 	Capabilities []CapabilityRecord
+	// Perception is the fields of the last reply about a picture, nil without
+	// one. In memory only, like FinalOutput. [F1224-582]
+	Perception *perception.Report
 }
 
 // RunParams is the input to RunLoop. RepoName and WorkspaceID select the

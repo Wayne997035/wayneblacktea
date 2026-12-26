@@ -17,6 +17,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
 )
@@ -198,6 +199,9 @@ type GenerateResponse struct {
 	OutputTokens int
 	// Intents are the tool calls the model asked for. [F1224-25]
 	Intents []Intent
+	// Perception is the fields of a reply about a picture, nil without one. In
+	// memory only. [F1224-582]
+	Perception *perception.Report
 }
 
 // ModelCaller produces one model turn.
@@ -680,6 +684,7 @@ func runTurns(
 
 		// [F1124-30] Carry the model output forward as the user-visible answer.
 		run.FinalOutput = resp.Output
+		run.Perception = resp.Perception // [F1224-582]
 
 		if resp.FinishReason != "" {
 			finish(StatusCompleted, resp.FinishReason)

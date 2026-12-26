@@ -204,7 +204,10 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 	if len(req.Tools) > 0 {
 		resp, done, err := c.generateWithTools(ctx, gen, route, req.Tools, justFailed, req.Persona)
 		if done {
-			return resp, err
+			if err != nil {
+				return resp, err
+			}
+			return readImageReply(resp, req.Image)
 		}
 		failed, lastErr = resp, err
 	}
@@ -220,7 +223,7 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 		}
 		res, err := c.call(ctx, client, gen, req.Persona)
 		if err == nil {
-			return mapResult(res, false), nil
+			return readImageReply(mapResult(res, false), req.Image)
 		}
 		lastErr = fmt.Errorf("runtime: provider %s: %w", client.Name(), err)
 		failed = failedResponse(client)
@@ -230,6 +233,22 @@ func (c *RouterModelCaller) Generate(ctx context.Context, req GenerateRequest) (
 		}
 		tried[client.Name()] = struct{}{}
 	}
+}
+
+// readImageReply splits the reply to a picture into Output, the answer, and
+// Perception; the reply to anything else is returned as it is. A reply that
+// cannot be read is a failed call: the ledger already has its row. [F1224-582]
+func readImageReply(resp GenerateResponse, image *llm.Image) (GenerateResponse, error) {
+	if image == nil {
+		return resp, nil
+	}
+	answer, report, err := perception.Parse(resp.Output)
+	if err != nil {
+		return GenerateResponse{Provider: resp.Provider, Model: resp.Model},
+			fmt.Errorf("runtime: provider %s: %w", resp.Provider, err)
+	}
+	resp.Output, resp.Perception = answer, &report
+	return resp, nil
 }
 
 // selectDeferring picks a provider outside tried, preferring one that is not in
