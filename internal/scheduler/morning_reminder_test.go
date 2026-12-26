@@ -98,15 +98,39 @@ func TestSendDailyReviewReminder_Morning(t *testing.T) {
 		sent     []string
 		failures int
 	}{
-		{"content", stubLearningStore{dueCount: 2}, fakeMorning{m: due}, nil,
-			[]string{dueText + "\n有 2 個概念該複習了。"}, 0},
+		{
+			"content",
+			stubLearningStore{dueCount: 2},
+			fakeMorning{m: due},
+			nil,
+			[]string{dueText + "\n有 2 個概念該複習了。"},
+			0,
+		},
 		{"nothing", stubLearningStore{}, fakeMorning{}, nil, nil, 0},
-		{"count_fails", stubLearningStore{dueCount: 2, dueCountErr: errStoreFailure}, fakeMorning{m: due}, nil,
-			[]string{dueText}, 1},
-		{"morning_partly_fails", stubLearningStore{}, fakeMorning{m: due, err: errStoreFailure}, nil,
-			[]string{dueText}, 1},
-		{"everything_fails", stubLearningStore{dueCountErr: errStoreFailure},
-			fakeMorning{m: due, err: errStoreFailure}, errSecret, []string{dueText}, 1},
+		{
+			"count_fails",
+			stubLearningStore{dueCount: 2, dueCountErr: errStoreFailure},
+			fakeMorning{m: due},
+			nil,
+			[]string{dueText},
+			1,
+		},
+		{
+			"morning_partly_fails",
+			stubLearningStore{},
+			fakeMorning{m: due, err: errStoreFailure},
+			nil,
+			[]string{dueText},
+			1,
+		},
+		{
+			"everything_fails",
+			stubLearningStore{dueCountErr: errStoreFailure},
+			fakeMorning{m: due, err: errStoreFailure},
+			errSecret,
+			[]string{dueText},
+			1,
+		},
 		{"send_fails", stubLearningStore{}, fakeMorning{m: due}, errSecret, []string{dueText}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

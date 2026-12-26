@@ -3,7 +3,6 @@ package today
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
@@ -49,9 +48,7 @@ func (s *Service) Morning(ctx context.Context, now time.Time) (Morning, error) {
 	errs := []error{taskErr}
 	for _, job := range WatchedJobs {
 		_, failed, err := s.jobFailure(ctx, job, now, muted)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("today: failure of %s: %w", job, err))
-		}
+		errs = append(errs, err)
 		if failed {
 			m.FailedJobs = append(m.FailedJobs, job)
 		}

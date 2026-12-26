@@ -3,6 +3,7 @@ package today
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -216,8 +217,11 @@ func (s *Service) jobFailure(
 	ctx context.Context, job string, now time.Time, muted silencer,
 ) (key string, failed bool, err error) {
 	at, err := s.clock.LatestActionAt(ctx, JobFailedAction+job)
-	if err != nil || at == nil || now.Sub(*at) > failureWindow {
-		return "", false, err
+	if err != nil {
+		return "", false, fmt.Errorf("today: failure of %s: %w", job, err)
+	}
+	if at == nil || now.Sub(*at) > failureWindow {
+		return "", false, nil
 	}
 	key = jobKey(job, at.In(zone).Format(time.DateOnly))
 	return key, !muted(kindJobFailed, key), nil
