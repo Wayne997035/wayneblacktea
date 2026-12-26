@@ -827,7 +827,10 @@
       "invalid_text": "That message could not be sent. Check its length and try again.",
       "model_error": "The model failed to answer. Please try again.",
       "runtime_unavailable": "The assistant is not available right now.",
-      "generic": "Something went wrong. Please try again."
+      "generic": "Something went wrong. Please try again.",
+      "image_expired": "The image has expired. Please attach it again.",
+      "image_unavailable": "No model that can read images is available. Please use text.",
+      "image_daily_limit": "Today's image limit has been reached. Try again tomorrow."
     },
     "core": {
       "label": "Presence state",

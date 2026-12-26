@@ -87,6 +87,17 @@ export function useImageAttachment() {
     setError(null)
   }, [setSlot])
 
+  /**
+   * [F1224-546] Puts an already uploaded image back. Does nothing once the user
+   * has attached another one, uploaded or still on its way.
+   */
+  const put = useCallback(
+    (image: AttachedImage) => {
+      if (slotRef.current.status === 'none') setSlot({ status: 'ready', image })
+    },
+    [setSlot],
+  )
+
   /** [F1224-544] What a send finds right now. */
   const peek = useCallback(() => slotRef.current, [])
 
@@ -98,6 +109,7 @@ export function useImageAttachment() {
     error,
     attach,
     remove,
+    put,
     peek,
   }
 }

@@ -27,7 +27,16 @@ import { useImageAttachment, type AttachedImage } from '../image/useImageAttachm
 const MAX_TEXT_RUNES = 4000
 
 // Codes with a dedicated sentence; everything else uses presence.error.generic.
-const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set(['busy', 'invalid_text', 'model_error', 'runtime_unavailable'])
+const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
+  'busy',
+  'invalid_text',
+  'model_error',
+  'runtime_unavailable',
+  // [F1224-546]
+  'image_expired',
+  'image_unavailable',
+  'image_daily_limit',
+])
 
 interface Answer {
   text: string
@@ -66,7 +75,13 @@ interface Question {
   proposed?: boolean
 }
 
-type Entry = Question | { id: number; role: 'error'; code: string } | Turn
+interface PendingQuestion {
+  id: number
+  text: string
+  image: AttachedImage | null
+}
+
+type Entry = Question |{ id: number; role: 'error'; code: string } | Turn
 
 type ResultPayload = Partial<Record<keyof RuntimeResultPayload, unknown>>
 
@@ -108,8 +123,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   // [F1224-416]
   const [restoreFailed, setRestoreFailed] = useState(false)
   const nextId = useRef(1)
-  /** Entry id of the question still waiting for its answer. */
-  const pendingRef = useRef<number | null>(null)
+  /** The question still waiting for its answer. [F1224-546] with what it was made of */
+  const pendingRef = useRef<PendingQuestion | null>(null)
+  const images = useImageAttachment()
+  const { put: putImage } = images
   const inputRef = useRef<HTMLTextAreaElement>(null)
   /** [F1224-509] Turn id of the last re-answer asked for. */
   const retriedRef = useRef('')
@@ -162,6 +179,18 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     [clearTranscript],
   )
 
+  // [F1224-546] No answer came: the words and the image go back where they were
+  // typed, unless something newer is there. Only for questions with an image.
+  const giveBack = useCallback(
+    ({ text, image }: PendingQuestion, code?: unknown) => {
+      if (!image) return
+      setDraft((prev) => (prev.trim() === '' ? text : prev))
+      // the server no longer has it: the user has to attach it again
+      if (code !== 'image_expired') putImage(image)
+    },
+    [putImage],
+  )
+
   // [F1224-416] the question in flight stays, marked; a re-answer is just dropped
   const onDisconnect = useCallback(() => {
     const pending = pendingRef.current
@@ -172,8 +201,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     setStep(null)
     setAskingTurn(null)
     if (pending === null) return
-    setEntries((prev) => prev.map((e) => (e.id === pending && e.role === 'user' ? { ...e, unfinished: true } : e)))
-  }, [])
+    setEntries((prev) => prev.map((e) => (e.id === pending.id && e.role === 'user' ? { ...e, unfinished: true } : e)))
+    giveBack(pending)
+  }, [giveBack])
 
   const onFrame = useCallback((frame: ServerFrame) => {
     if (frame.type === 'presence.state') {
@@ -218,6 +248,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     const turnId = asString(payload.turn_id)
     const retried = payload.retry === true
     if (retried) setAskingTurn((prev) => (prev === turnId ? null : prev))
+    const asked = pendingRef.current
     // [F1224-361] a busy rejection means another run still holds the lock
     if (!(retried && status === 'rejected' && code === 'busy')) {
       runningRef.current = false
@@ -257,7 +288,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // failed / cancelled / rejected / anything else: localized line only, never payload text.
     setEntries((prev) => [...prev, { id, role: 'error', code: typeof code === 'string' ? code : '' }])
     if (status === 'failed') setFailed(true)
-  }, [refreshToday, refreshApprovals, patchTurn, clearTranscript])
+    // [F1224-546]
+    if (asked) giveBack(asked, code)
+  }, [refreshToday, refreshApprovals, patchTurn, clearTranscript, giveBack])
 
   const { status, send, retry, select, interrupt, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
 
@@ -290,7 +323,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     const pending = pendingRef.current
     pendingRef.current = null
     // [F1224-509] no question waiting means the run is a re-answer
-    stoppedRef.current.push(pending ?? retriedRef.current)
+    stoppedRef.current.push(pending?.id ?? retriedRef.current)
     runningRef.current = false
     setRunning(false)
     setStep(null)
@@ -302,7 +335,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // Not for pointers: focusing would pop up a phone's keyboard.
     if (byKeyboard) inputRef.current?.focus()
     if (pending === null) return
-    setEntries((prev) => prev.map((e) => (e.id === pending && e.role === 'user' ? { ...e, stopped: true } : e)))
+    setEntries((prev) => prev.map((e) => (e.id === pending.id && e.role === 'user' ? { ...e, stopped: true } : e)))
   }
 
   // [F1224-363] no re-answer at or before a turn that proposed a write
@@ -313,7 +346,6 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     -1,
   )
 
-  const images = useImageAttachment()
   const runeCount = Array.from(draft).length
   // [F1224-544] an image alone is enough to send, one still uploading is not
   const canSend =
@@ -340,7 +372,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       return false
     }
     const id = nextId.current++
-    pendingRef.current = id
+    pendingRef.current = { id, text, image }
     setEntries((prev) => [...prev, { id, role: 'user', text, preview: image?.preview }])
     if (image) images.remove()
     setRestoreFailed(false)
@@ -362,7 +394,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     if (!runningRef.current) return sendText(text)
     // read before stop(), which forgets it
     const pending = pendingRef.current
-    const asked = entries.find((e): e is Question => e.role === 'user' && e.id === pending)
+    const asked = entries.find((e): e is Question => e.role === 'user' && e.id === pending?.id)
     stop(false)
     const joined = asked ? `${asked.text}\n${text}` : text
     return sendText(Array.from(joined).length > MAX_TEXT_RUNES ? text : joined)

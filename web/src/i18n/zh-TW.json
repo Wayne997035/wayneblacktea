@@ -823,7 +823,10 @@
       "invalid_text": "這則訊息無法送出,請檢查長度後再試。",
       "model_error": "模型回答失敗,請再試一次。",
       "runtime_unavailable": "助理目前無法使用。",
-      "generic": "發生錯誤,請再試一次。"
+      "generic": "發生錯誤,請再試一次。",
+      "image_expired": "圖片已經過期,請再附一次。",
+      "image_unavailable": "目前沒有能看圖的模型,請改用文字。",
+      "image_daily_limit": "今天看圖的次數用完了,明天再試。"
     },
     "core": {
       "label": "對話狀態",

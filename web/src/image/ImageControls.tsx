@@ -63,11 +63,12 @@ export function ImageRow({ images, disabled }: ImageRowProps) {
           </button>
         </>
       )}
-      {images.onlyOne && (
-        <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
-          {t('image.onlyOne')}
-        </p>
-      )}
+      {/* [F1224-549] always there, so that a change in it is read out */}
+      <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+        {images.preparing && <span>{t('image.preparing')} </span>}
+        {images.image !== null && <span>{t('image.ready')} </span>}
+        {images.onlyOne && <span>{t('image.onlyOne')}</span>}
+      </p>
       {/* [F1224-545] */}
       {images.error !== null && (
         <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>

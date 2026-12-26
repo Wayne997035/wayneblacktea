@@ -61,7 +61,9 @@ const uploads = () =>
 const png = (name = 'a.png') => new File(['x'], name, { type: 'image/png' })
 const thumbnail = (copy = en) => screen.getByRole('img', { name: copy.image.previewAlt })
 const queryThumbnail = () => screen.queryByRole('img', { name: en.image.previewAlt })
-const fileInput = () => document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement
+/** The line about the attachment; the page has other status lines. */
+const imageStatus = () => attachButton().parentElement?.querySelector('[role="status"]') as HTMLElement
+const fileInput =() => document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement
 
 /** Chooses a file through the button's file field. */
 async function pick(file: File) {
@@ -111,6 +113,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   browser.restore()
   await i18next.changeLanguage('en')
 })
@@ -295,6 +298,118 @@ describe('ChatView images', () => {
     await drop([png()])
     expect(screen.queryByText(en.image.tooLarge)).toBeNull()
     expect(thumbnail()).toBeInTheDocument()
+  })
+
+  // [F1224-546]
+  it('gives the question back when there is no answer', async () => {
+    const fail = () => reply({ status: 'failed', error_code: 'model_error' })
+    const fresh = async () => {
+      FakeWebSocket.reset()
+      localStorage.clear()
+      vi.mocked(apiFetch).mockClear()
+      upload = (n) => Promise.resolve({ image_id: `img-${n}` })
+      return setup()
+    }
+    const ask = async (text = '這是什麼?') => {
+      await drop([png()])
+      type(text)
+      await enter()
+    }
+
+    for (const [name, lose] of [
+      ['failed', fail],
+      ['daily limit', () => reply({ status: 'rejected', error_code: 'image_daily_limit' })],
+      ['disconnect', async () => act(() => lastSocket().serverClose())],
+    ] as const) {
+      vi.useFakeTimers()
+      const view = await fresh()
+      await ask()
+      const preview = screen.getByRole('img', { name: en.image.sentAlt }).getAttribute('src')
+      expect(queryThumbnail(), name).toBeNull()
+      await lose()
+      expect(textbox().value, name).toBe('這是什麼?')
+      expect(thumbnail(), name).toHaveAttribute('src', preview)
+      if (name === 'disconnect') {
+        await act(() => vi.advanceTimersByTimeAsync(1000))
+        act(() => lastSocket().open())
+      }
+      await enter()
+      expect(sent().at(-1), name).toEqual({ type: 'user.text', payload: { text: '這是什麼?', image_id: 'img-1' } })
+      vi.useRealTimers()
+      view.unmount()
+    }
+
+    // the server no longer has the image: only the words come back
+    let view = await fresh()
+    await ask()
+    await reply({ status: 'rejected', error_code: 'image_expired' })
+    expect(textbox().value).toBe('這是什麼?')
+    expect(queryThumbnail()).toBeNull()
+    view.unmount()
+
+    // something else has been typed meanwhile
+    view = await fresh()
+    await ask()
+    type('別的字')
+    await fail()
+    expect(textbox().value).toBe('別的字')
+    expect(thumbnail()).toBeInTheDocument()
+    view.unmount()
+
+    // another image has been attached meanwhile
+    view = await fresh()
+    await ask()
+    await drop([png()])
+    const newer = thumbnail().getAttribute('src')
+    await fail()
+    expect(thumbnail()).toHaveAttribute('src', newer)
+    view.unmount()
+
+    // another image is still on its way
+    view = await fresh()
+    await ask('舊題')
+    const slow = held()
+    upload = () => slow.promise
+    await drop([png()])
+    const signal = uploads()[1][1]?.signal as AbortSignal
+    await fail()
+    expect(textbox().value).toBe('舊題')
+    expect(imageStatus()).toHaveTextContent(en.image.preparing)
+    expect(queryThumbnail()).toBeNull()
+    expect(sendButton()).toBeDisabled()
+    await enter()
+    expect(sent()).toHaveLength(1)
+    expect(signal.aborted).toBe(false)
+    slow.resolve({ image_id: 'img-newer' })
+    await tick()
+    await enter()
+    expect(sent()[1]).toEqual({ type: 'user.text', payload: { text: '舊題', image_id: 'img-newer' } })
+    view.unmount()
+
+    // the user's own stop gives nothing back
+    view = await fresh()
+    await ask()
+    fireEvent.click(screen.getByRole('button', { name: en.presence.stop }))
+    expect(textbox().value).toBe('')
+    expect(queryThumbnail()).toBeNull()
+    view.unmount()
+
+    // a question without an image behaves as before
+    view = await fresh()
+    type('沒有圖')
+    await enter()
+    await fail()
+    expect(textbox().value).toBe('')
+    view.unmount()
+
+    for (const code of ['image_expired', 'image_unavailable', 'image_daily_limit'] as const) {
+      view = await fresh()
+      await ask()
+      await reply({ status: 'rejected', error_code: code })
+      expect(screen.getByText(en.presence.error[code]), code).toBeInTheDocument()
+      expect(screen.queryByText(en.presence.error.generic), code).toBeNull()
+      view.unmount()
+    }
   })
 
   // [F1224-544]
