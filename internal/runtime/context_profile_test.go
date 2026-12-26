@@ -1,7 +1,11 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -161,6 +165,53 @@ func TestContextCompiler_PresenceTurn_UsesCompactProfile_BelowRealtimeBudget(t *
 				t.Errorf("ports = %v, want %v", ports, tc.ports)
 			}
 		})
+	}
+}
+
+// [F1224-559] One run logs one line with the run id and three sizes, and no
+// content, however many turns it takes.
+func TestRuntimeLoop_ContextCompiled_LogsSizesOnly(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	assembler, log := newFakeAssemblerWithLog(t)
+	log.bulk = true
+	var reqs []GenerateRequest
+	run, err := RunLoop(context.Background(), twoTurnCaller(&reqs), RunParams{
+		Trigger: Trigger{Type: "user_intent"}, Budget: NewInteractiveBudget(),
+		Objective: "SECRET-OBJ", ContextProfile: contextpack.ProfileCompact,
+	}, LoopOptions{ContextAssembler: assembler})
+	if err != nil || len(reqs) != 2 {
+		t.Fatalf("err = %v, turns = %d, want nil and 2", err, len(reqs))
+	}
+	if all := logs.String(); strings.Contains(all, "SECRET") || strings.Contains(all, "字字") {
+		t.Errorf("the log carries content: %s", all)
+	}
+
+	var compiled []map[string]any
+	for _, line := range strings.FieldsFunc(logs.String(), func(r rune) bool { return r == '\n' }) {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if rec["msg"] == "runtime: context compiled" {
+			compiled = append(compiled, rec)
+		}
+	}
+	if len(compiled) != 1 {
+		t.Fatalf("context compiled records = %d, want 1: %s", len(compiled), logs.String())
+	}
+	got := compiled[0]
+	delete(got, slog.TimeKey)
+	delete(got, slog.LevelKey)
+	delete(got, slog.MessageKey)
+	want := map[string]any{
+		"run_id": run.ID.String(), "budget_chars": float64(6000), "used_chars": float64(6000), "items": float64(12),
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("fields = %v, want exactly %v", got, want)
 	}
 }
 

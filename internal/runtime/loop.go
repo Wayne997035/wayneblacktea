@@ -510,6 +510,9 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		StartedAt:         start,
 		ContextCompiledAt: compiledAt,
 	}
+	// [F1224-559] How much context each run sends: sizes only, never content.
+	slog.Info("runtime: context compiled", "run_id", run.ID,
+		"budget_chars", pack.BudgetChars, "used_chars", pack.UsedChars, "items", len(pack.Items))
 
 	// [F1127-43] The single finalization point: every created-Run termination
 	// below comes back through runTurns, so attach runs exactly once and no
