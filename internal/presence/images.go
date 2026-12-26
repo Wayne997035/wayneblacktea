@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"image/jpeg"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -29,6 +31,10 @@ const (
 	// jpegQuality is high because the browser already compressed once and text
 	// must stay readable.
 	jpegQuality = 95
+	// maxStoreBytes is what all held pictures may add up to.
+	maxStoreBytes = 32 << 20
+	// defaultImageTTL is how long an unused picture is kept.
+	defaultImageTTL = 30 * time.Minute
 )
 
 // The codes of a refused upload or of a message with a picture.
@@ -37,24 +43,105 @@ const (
 	errCodeImageTooLarge    = "image_too_large"
 	errCodeUnsupportedImage = "unsupported_image"
 	errCodeImageUnavailable = "image_unavailable"
+	errCodeImageExpired     = "image_expired"
 )
 
-// imageStore holds the uploaded pictures of this process.
+// imageStore holds the uploaded pictures of this process. A picture goes ttl
+// after it was last used, and all of them together stay within maxStoreBytes,
+// the least recently used going first. [F1224-532]
 type imageStore struct {
 	mu      sync.Mutex
-	entries map[uuid.UUID][]byte
+	ttl     time.Duration
+	now     func() time.Time
+	entries map[uuid.UUID]*imageEntry
+	total   int    // bytes held
+	uses    uint64 // orders the entries by last use
 }
 
-func newImageStore() *imageStore {
-	return &imageStore{entries: make(map[uuid.UUID][]byte)}
+type imageEntry struct {
+	data    []byte // never changed after put
+	expires time.Time
+	used    uint64
+	timer   *time.Timer
 }
 
+// newImageStore returns an empty store; ttl <= 0 means defaultImageTTL.
+func newImageStore(ttl time.Duration) *imageStore {
+	if ttl <= 0 {
+		ttl = defaultImageTTL
+	}
+	return &imageStore{ttl: ttl, now: time.Now, entries: make(map[uuid.UUID]*imageEntry)}
+}
+
+// put keeps data, which the caller must not change afterwards, and returns its
+// new id.
 func (s *imageStore) put(data []byte) uuid.UUID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for s.total+len(data) > maxStoreBytes && len(s.entries) > 0 {
+		s.dropLocked(s.leastUsedLocked())
+	}
 	id := uuid.New()
-	s.entries[id] = data
+	e := &imageEntry{data: data}
+	s.entries[id] = e
+	s.total += len(data)
+	s.useLocked(e)
+	e.timer = time.AfterFunc(s.ttl, func() { s.expire(id) })
 	return id
+}
+
+// take hands out the picture of id and keeps it for another ttl. A non-empty
+// code is why it cannot be had; nothing changes then. The bytes stay valid
+// after the store drops the picture.
+func (s *imageStore) take(id uuid.UUID) ([]byte, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[id]
+	if !ok || !s.now().Before(e.expires) {
+		return nil, errCodeImageExpired
+	}
+	s.useLocked(e)
+	return e.data, ""
+}
+
+func (s *imageStore) useLocked(e *imageEntry) {
+	s.uses++
+	e.used, e.expires = s.uses, s.now().Add(s.ttl)
+}
+
+// expire runs on the timer of id. The expiry is compared again under the lock:
+// a use after the timer was set puts it off.
+func (s *imageStore) expire(id uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[id]
+	if !ok {
+		return
+	}
+	if left := e.expires.Sub(s.now()); left > 0 {
+		e.timer.Reset(left)
+		return
+	}
+	s.dropLocked(id)
+}
+
+func (s *imageStore) leastUsedLocked() uuid.UUID {
+	var oldest uuid.UUID
+	least := uint64(math.MaxUint64)
+	for id, e := range s.entries {
+		if e.used < least {
+			oldest, least = id, e.used
+		}
+	}
+	return oldest
+}
+
+func (s *imageStore) dropLocked(id uuid.UUID) {
+	if e, ok := s.entries[id]; ok {
+		e.timer.Stop()
+		s.total -= len(e.data)
+		delete(s.entries, id)
+	}
 }
 
 // registerImageRoutes mounts the picture routes on g, so both need the group's

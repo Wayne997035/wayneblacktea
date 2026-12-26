@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -192,5 +193,62 @@ func TestPresenceImages_RejectsBadInput(t *testing.T) {
 	}
 	t.Run("largest accepted", func(t *testing.T) {
 		imageEnv(t, Config{}, true).upload(jpegOf(t, 1568, 1568))
+	})
+}
+
+// has reports whether the store still holds id, without using it.
+func (s *imageStore) has(id uuid.UUID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.entries[id]
+	return ok
+}
+
+func (s *imageStore) size() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.total
+}
+
+// [F1224-532] A picture lives in memory until it has not been used for the TTL,
+// and all of them together stay within the cap.
+func TestPresenceImages_ExpireAndEvict(t *testing.T) {
+	t.Run("expiry", func(t *testing.T) {
+		env := imageEnv(t, Config{ImageTTL: time.Second}, true)
+		store := env.hub.routes.images
+		data := jpegOf(t, 8, 8)
+		idle, used := uuid.MustParse(env.upload(data)), uuid.MustParse(env.upload(data))
+		for range 8 {
+			time.Sleep(200 * time.Millisecond)
+			if _, code := store.take(used); code != "" {
+				t.Fatalf("take of a picture in use = %s", code)
+			}
+		}
+		if store.has(idle) {
+			t.Error("the unused picture is still held after the TTL")
+		}
+		if !store.has(used) {
+			t.Error("the picture in use was dropped")
+		}
+		waitFor(t, "expiry of the picture no longer used", func() bool { return !store.has(used) })
+		if n := store.size(); n != 0 {
+			t.Errorf("size = %d after everything expired, want 0", n)
+		}
+	})
+	t.Run("cap", func(t *testing.T) {
+		store := newImageStore(0)
+		data := make([]byte, 12<<20)
+		first, second := store.put(data), store.put(data)
+		if _, code := store.take(first); code != "" {
+			t.Fatalf("take = %s", code)
+		}
+		third := store.put(data)
+		if !store.has(first) || store.has(second) || !store.has(third) {
+			t.Errorf("held = first %v second %v third %v, want only the second dropped",
+				store.has(first), store.has(second), store.has(third))
+		}
+		if n := store.size(); n > 32<<20 {
+			t.Errorf("size = %d, over 32 MiB", n)
+		}
 	})
 }

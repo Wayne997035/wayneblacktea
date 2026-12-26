@@ -66,6 +66,9 @@ type Config struct {
 	// upload and every message with a picture. A server that already
 	// registered the routes hands it over with Hub.SetImages. [F1224-530]
 	Images bool
+	// ImageTTL is how long an unused picture is kept; zero means 30 minutes.
+	// [F1224-532]
+	ImageTTL time.Duration
 	// AllowedOrigins is the comma-separated list used for CORS (same string
 	// returned by resolveAllowedOrigins).
 	AllowedOrigins string
@@ -126,7 +129,7 @@ func RegisterRoutes(g *echo.Group, cfg Config) *Hub {
 	h := &handler{
 		cfg:    cfg,
 		reg:    newRegistry(cfg.MaxSessions, cfg.ReapAfter),
-		images: newImageStore(),
+		images: newImageStore(cfg.ImageTTL),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
