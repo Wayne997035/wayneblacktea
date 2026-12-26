@@ -18,6 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
@@ -76,6 +77,7 @@ type ImageStarter interface {
 type imageRun struct {
 	starter ImageStarter
 	img     llm.Image
+	codes   []perception.Code // of the picture [F1224-583]
 }
 
 func (r imageRun) Run(
@@ -100,11 +102,12 @@ func withImage(starter RunStarter, images *imageStore, rawID string) (RunStarter
 	if err != nil {
 		return nil, uuid.Nil, errCodeImageExpired
 	}
-	data, code := images.take(id)
+	data, codes, code := images.takeRead(id)
 	if code != "" {
 		return nil, uuid.Nil, code
 	}
-	return imageRun{starter: sees, img: llm.Image{MediaType: mediaTypeJPEG, Data: data}}, id, ""
+	img := llm.Image{MediaType: mediaTypeJPEG, Data: data, Note: perception.Note(codes)}
+	return imageRun{starter: sees, img: img, codes: codes}, id, ""
 }
 
 // frame is the server -> client envelope. seq is strictly increasing from 1

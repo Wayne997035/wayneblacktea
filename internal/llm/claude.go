@@ -374,8 +374,18 @@ func userBlocks(req GenerateRequest) []anthropic.ContentBlockParamUnion {
 	return []anthropic.ContentBlockParamUnion{
 		anthropic.NewTextBlock(safetext.AttachedImageMarkerStart),
 		anthropic.NewImageBlockBase64(req.Image.MediaType, base64.StdEncoding.EncodeToString(req.Image.Data)),
-		anthropic.NewTextBlock(safetext.AttachedImageMarkerEnd + "\n\n" + req.User),
+		anthropic.NewTextBlock(afterImage(req)),
 	}
+}
+
+// afterImage is the block after the picture: the note, still inside the fence,
+// the closing marker and the question. [F1224-580]
+func afterImage(req GenerateRequest) string {
+	text := safetext.AttachedImageMarkerEnd + "\n\n" + req.User
+	if req.Image.Note != "" {
+		text = req.Image.Note + "\n" + text
+	}
+	return text
 }
 
 // toClaudeTools converts ToolDefs to SDK params. Any invalid schema fails the

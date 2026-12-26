@@ -54,6 +54,9 @@ type Usage struct {
 type Image struct {
 	MediaType string
 	Data      []byte
+	// Note is what a program read in the picture, sent inside its fence; ""
+	// sends nothing. [F1224-580]
+	Note string
 }
 
 // GenerateRequest is the provider-neutral input to Generate. Text, plus at most
