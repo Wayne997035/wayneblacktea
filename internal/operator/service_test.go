@@ -1,0 +1,494 @@
+package operator_test
+
+// The Service against real stores. The clock is Options.Now and missions are
+// held and released through channels; nothing waits by sleeping.
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/operator"
+	"github.com/google/uuid"
+)
+
+const opWait = 20 * time.Second // only bounds a test that is already broken
+
+var opTaipei = time.FixedZone("tpe", 8*60*60)
+
+// opStart is Monday noon in Taipei; the next slots are the following weekend.
+var opStart = time.Date(2027, 1, 4, 12, 0, 0, 0, opTaipei)
+
+type opClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *opClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *opClock) Set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = t
+}
+
+func (c *opClock) Add(d time.Duration) { c.Set(c.Now().Add(d)) }
+
+// opSpy passes through to a real store and reports what was written.
+type opSpy struct {
+	operator.Store
+	finished   chan string   // a run's token was cleared
+	beats      chan struct{} // a write that kept the token
+	syncFails  atomic.Int32
+	failWrites atomic.Bool
+	gate       func() // called before every Update
+}
+
+func newSpy(s operator.Store) *opSpy {
+	return &opSpy{Store: s, finished: make(chan string, 100), beats: make(chan struct{}, 100)}
+}
+
+var errSpy = errors.New("spy: store unavailable")
+
+func (s *opSpy) Sync(ctx context.Context, ms []operator.Manifest, now time.Time, initial func(operator.Manifest) operator.State) error {
+	if s.syncFails.Add(-1) >= 0 {
+		return errSpy
+	}
+	return s.Store.Sync(ctx, ms, now, initial)
+}
+
+func (s *opSpy) Update(ctx context.Context, key string, fn func(*operator.State) error) error {
+	if s.gate != nil {
+		s.gate()
+	}
+	if s.failWrites.Load() {
+		return errSpy
+	}
+	var before, after *uuid.UUID
+	err := s.Store.Update(ctx, key, func(st *operator.State) error {
+		before = st.RunToken
+		err := fn(st)
+		after = st.RunToken
+		return err
+	})
+	if err == nil && before != nil {
+		if after == nil {
+			s.finished <- key
+		} else {
+			select {
+			case s.beats <- struct{}{}:
+			default:
+			}
+		}
+	}
+	return err
+}
+
+func opReceive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(opWait):
+		t.Fatalf("timed out waiting for %s", what)
+		panic("unreachable")
+	}
+}
+
+type opRun struct {
+	ctx context.Context
+	rc  operator.RunContext
+}
+
+// opHeld is a mission the test holds: every run announces itself on started and
+// returns what the test sends on done.
+type opHeld struct {
+	started chan opRun
+	done    chan operator.Result
+	runs    atomic.Int32
+}
+
+// newHeld is followed by t.Cleanup(h.release) after the Services are built, so
+// that held missions return before the Services shut down.
+func newHeld() *opHeld {
+	return &opHeld{started: make(chan opRun, 100), done: make(chan operator.Result)}
+}
+
+func (h *opHeld) release() { close(h.done) }
+
+func (h *opHeld) mission(ctx context.Context, rc operator.RunContext) operator.Result {
+	h.runs.Add(1)
+	h.started <- opRun{ctx: ctx, rc: rc}
+	return <-h.done
+}
+
+var opKeys = []string{
+	operator.KeyActivityReview, operator.KeyActivityDigest, operator.KeyKnowledgeDigest, operator.KeyPlaybookReview,
+}
+
+// opAll gives every operator the same mission.
+func opAll(m operator.Mission) map[string]operator.Mission {
+	out := map[string]operator.Mission{}
+	for _, k := range opKeys {
+		out[k] = m
+	}
+	return out
+}
+
+// opService builds a Service that is shut down with the test.
+func opService(t *testing.T, o operator.Options) *operator.Service {
+	t.Helper()
+	if o.ShutdownWait == 0 {
+		o.ShutdownWait = opWait
+	}
+	s := operator.NewService(o)
+	t.Cleanup(s.Shutdown)
+	return s
+}
+
+func opSync(t *testing.T, s *operator.Service) {
+	t.Helper()
+	if err := s.Sync(context.Background()); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+}
+
+type opControl func(context.Context, string) (operator.View, error)
+
+func opDo(t *testing.T, control opControl, key string) operator.View {
+	t.Helper()
+	v, err := control(context.Background(), key)
+	if err != nil {
+		t.Fatalf("control %s: %v", key, err)
+	}
+	return v
+}
+
+func opRecord(t *testing.T, s operator.Store, key string) operator.State {
+	t.Helper()
+	recs, err := s.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, r := range recs {
+		if r.Key == key {
+			return r.State
+		}
+	}
+	t.Fatalf("no operator %s in %d records", key, len(recs))
+	return operator.State{}
+}
+
+func opView(t *testing.T, s *operator.Service, key string) operator.View {
+	t.Helper()
+	o, err := s.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, v := range o.Operators {
+		if v.Key == key {
+			return v
+		}
+	}
+	t.Fatalf("no operator %s", key)
+	return operator.View{}
+}
+
+func opSucceeded() operator.Result { return operator.Result{Outcome: operator.OutcomeSucceeded} }
+
+// [F1224-591] Sync creates active operators, and a later Sync leaves what the
+// user set. Workspaces do not see each other.
+func TestOperatorSync_CreatesActiveAndKeepsUserState(t *testing.T) {
+	opEachBackend(t, func(t *testing.T, open opOpen) {
+		storeOf, _ := open(t)
+		ws, other := uuid.New(), uuid.New()
+		store := storeOf(&ws)
+		clk := &opClock{now: opStart}
+		first := opService(t, operator.Options{Store: store, Now: clk.Now})
+		opSync(t, first)
+
+		recs, err := store.List(context.Background())
+		if err != nil || len(recs) != 4 {
+			t.Fatalf("records = %d, %v; want 4", len(recs), err)
+		}
+		saturday := time.Date(2027, 1, 9, 23, 0, 0, 0, opTaipei)
+		slots := map[string]time.Time{
+			operator.KeyActivityReview:  saturday,
+			operator.KeyActivityDigest:  saturday,
+			operator.KeyKnowledgeDigest: time.Date(2027, 1, 10, 1, 0, 0, 0, opTaipei),
+			operator.KeyPlaybookReview:  time.Date(2027, 1, 10, 3, 0, 0, 0, opTaipei),
+		}
+		for _, r := range recs {
+			next := r.State.NextRunAt
+			if r.ID != operator.RowID(ws, r.Key) || r.State.Lifecycle != operator.LifecycleActive ||
+				next == nil || !next.Equal(slots[r.Key]) || next.Location() != time.UTC {
+				t.Errorf("new %s = %+v", r.Key, r)
+			}
+		}
+
+		opDo(t, first.Pause, operator.KeyActivityReview)
+		opDo(t, first.Disable, operator.KeyActivityDigest)
+		before, err := store.List(context.Background())
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		clk.Add(30 * 24 * time.Hour)
+		opSync(t, opService(t, operator.Options{Store: store, Now: clk.Now}))
+		after, err := store.List(context.Background())
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("a second sync changed the state:\n before %+v\n after  %+v", before, after)
+		}
+		if got := opRecord(t, store, operator.KeyActivityReview).Lifecycle; got != operator.LifecyclePaused {
+			t.Errorf("paused operator = %s", got)
+		}
+		if got := opRecord(t, store, operator.KeyActivityDigest).Lifecycle; got != operator.LifecycleDisabled {
+			t.Errorf("disabled operator = %s", got)
+		}
+
+		theirs := storeOf(&other)
+		if recs, err := theirs.List(context.Background()); err != nil || len(recs) != 0 {
+			t.Fatalf("another workspace before its sync = %d, %v", len(recs), err)
+		}
+		opSync(t, opService(t, operator.Options{Store: theirs, Now: clk.Now}))
+		if got := opRecord(t, theirs, operator.KeyActivityDigest).Lifecycle; got != operator.LifecycleActive {
+			t.Errorf("another workspace = %s", got)
+		}
+		err = theirs.Update(context.Background(), "unknown", func(*operator.State) error { return nil })
+		if !errors.Is(err, operator.ErrUnknownOperator) {
+			t.Errorf("Update of an unknown key = %v", err)
+		}
+	})
+}
+
+// [F1224-593] Twenty callers over two Services start exactly one run. Every
+// Update waits until all of them have passed the pre-check, so only the claim
+// can tell them apart.
+func TestOperatorClaim_ConcurrentSingleWinner(t *testing.T) {
+	const callers = 20
+	opEachBackend(t, func(t *testing.T, open opOpen) {
+		storeOf, _ := open(t)
+		ws := uuid.New()
+		store := storeOf(&ws)
+		var listed atomic.Int32
+		all := make(chan struct{})
+		counting := &opCounting{Store: store, onList: func() {
+			if listed.Add(1) == callers {
+				close(all)
+			}
+		}}
+		spy := newSpy(counting)
+		spy.gate = func() {
+			select {
+			case <-all:
+			case <-time.After(opWait):
+			}
+		}
+		clk := &opClock{now: opStart}
+		h := newHeld()
+		services := make([]*operator.Service, 2)
+		for i := range services {
+			services[i] = opService(t, operator.Options{Store: spy, Missions: opAll(h.mission), Now: clk.Now})
+			opSync(t, services[i])
+		}
+		t.Cleanup(h.release)
+
+		errs := make(chan error, callers)
+		for i := range callers {
+			go func() {
+				_, err := services[i%2].Run(context.Background(), operator.KeyActivityReview)
+				errs <- err
+			}()
+		}
+		var won, running int
+		for range callers {
+			switch err := opReceive(t, errs, "a Run"); {
+			case err == nil:
+				won++
+			case errors.Is(err, operator.ErrAlreadyRunning):
+				running++
+			default:
+				t.Errorf("Run = %v", err)
+			}
+		}
+		if won != 1 || running != callers-1 {
+			t.Fatalf("won = %d, already running = %d", won, running)
+		}
+		opReceive(t, h.started, "the mission")
+		h.done <- opSucceeded()
+		opReceive(t, spy.finished, "the finish")
+		for _, s := range services {
+			s.Shutdown()
+		}
+		if got := h.runs.Load(); got != 1 {
+			t.Errorf("mission runs = %d", got)
+		}
+	})
+}
+
+// opCounting reports every List.
+type opCounting struct {
+	operator.Store
+	onList func()
+}
+
+func (c *opCounting) List(ctx context.Context) ([]operator.Record, error) {
+	defer c.onList()
+	return c.Store.List(ctx)
+}
+
+// [F1224-593] The heartbeat moves the lease on; once someone else holds the
+// token the run is cancelled and its end is not written over the new one.
+func TestOperatorHeartbeat_KeepsAndLosesLease(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	clk := &opClock{now: opStart}
+	h := newHeld()
+	s := opService(t, operator.Options{Store: spy, Missions: opAll(h.mission), Now: clk.Now, Heartbeat: 2 * time.Millisecond})
+	t.Cleanup(h.release)
+	key := operator.KeyActivityReview
+	opDo(t, s.Run, key)
+	run := opReceive(t, h.started, "the mission")
+
+	clk.Add(time.Hour)
+	for len(spy.beats) > 0 {
+		<-spy.beats
+	}
+	// The first beat after the drain may have read the clock before the Add.
+	opReceive(t, spy.beats, "a heartbeat")
+	opReceive(t, spy.beats, "a second heartbeat")
+	if got, want := opRecord(t, spy, key).LeaseUntil, clk.Now().Add(2*time.Minute); got == nil || !got.Equal(want) {
+		t.Fatalf("lease = %v, want %v", got, want)
+	}
+	if run.ctx.Err() != nil {
+		t.Fatalf("a run with its lease was cancelled: %v", context.Cause(run.ctx))
+	}
+
+	theirs := uuid.New()
+	err := spy.Store.Update(context.Background(), key, func(st *operator.State) error {
+		st.RunToken = &theirs
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("replace the token: %v", err)
+	}
+	opReceive(t, run.ctx.Done(), "the run to be cancelled")
+	outcome, code, stopped := operator.StopReason(run.ctx, nil)
+	if !stopped || outcome != operator.OutcomeInterrupted || code != operator.CodeInterrupted {
+		t.Errorf("StopReason = %s %s %v", outcome, code, stopped)
+	}
+	h.done <- opSucceeded()
+	s.Shutdown() // waits for the finish
+	st := opRecord(t, spy, key)
+	if st.RunToken == nil || *st.RunToken != theirs || st.LastOutcome != "" {
+		t.Errorf("the old run wrote over the new one: %+v", st)
+	}
+}
+
+// [F1224-593] Pausing does not stop the run in progress, and its end does not
+// undo the pause.
+func TestOperatorPause_DuringRun_KeepsResultAndStaysPaused(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	clk := &opClock{now: opStart}
+	h := newHeld()
+	s := opService(t, operator.Options{Store: spy, Missions: opAll(h.mission), Now: clk.Now})
+	t.Cleanup(h.release)
+	key := operator.KeyActivityReview
+	if v := opDo(t, s.Run, key); v.Status != "running" {
+		t.Errorf("view of a started run = %+v", v)
+	}
+	run := opReceive(t, h.started, "the mission")
+	if err := run.rc.Allow(); err != nil {
+		t.Fatalf("Allow: %v", err)
+	}
+	if v := opDo(t, s.Pause, key); v.Lifecycle != operator.LifecyclePaused || v.Status != "running" {
+		t.Errorf("view after pause = %+v", v)
+	}
+	if err := run.rc.CanWrite(); err != nil {
+		t.Errorf("CanWrite of a paused run = %v", err)
+	}
+	if run.ctx.Err() != nil {
+		t.Errorf("pause cancelled the run: %v", context.Cause(run.ctx))
+	}
+	res := opSucceeded()
+	res.Proposals = 2
+	h.done <- res
+	opReceive(t, spy.finished, "the finish")
+	v := opView(t, s, key)
+	if v.Lifecycle != operator.LifecyclePaused || v.Status != "paused" || v.NextRunAt != nil ||
+		v.LastRun == nil || v.LastRun.Proposals != 2 || v.LastRun.Outcome != operator.OutcomeSucceeded {
+		t.Errorf("view after the run = %+v %+v", v, v.LastRun)
+	}
+}
+
+// [F1224-593] Disabling stops the run: at once in the same process, and at the
+// next Allow or CanWrite when another process disabled it.
+func TestOperatorDisable_DuringRun_StopsWrites(t *testing.T) {
+	setup := func(t *testing.T) (s, other *operator.Service, spy *opSpy, h *opHeld, run opRun) {
+		t.Helper()
+		storeOf, _ := opSQLiteBackend(t)(t)
+		spy = newSpy(storeOf(nil))
+		clk := &opClock{now: opStart}
+		h = newHeld()
+		s = opService(t, operator.Options{Store: spy, Missions: opAll(h.mission), Now: clk.Now})
+		other = opService(t, operator.Options{Store: spy.Store, Now: clk.Now})
+		t.Cleanup(h.release)
+		opDo(t, s.Run, operator.KeyActivityReview)
+		return s, other, spy, h, opReceive(t, h.started, "the mission")
+	}
+	cancelled := func(t *testing.T, run opRun, err error) {
+		t.Helper()
+		outcome, code, stopped := operator.StopReason(run.ctx, err)
+		if !stopped || outcome != operator.OutcomeCancelled || code != "" {
+			t.Errorf("StopReason = %s %q %v", outcome, code, stopped)
+		}
+	}
+
+	t.Run("same process", func(t *testing.T) {
+		s, _, spy, h, run := setup(t)
+		if err := run.rc.Allow(); err != nil {
+			t.Fatalf("first Allow: %v", err)
+		}
+		opDo(t, s.Disable, operator.KeyActivityReview)
+		opReceive(t, run.ctx.Done(), "the run to be cancelled")
+		cancelled(t, run, nil)
+		if run.rc.Allow() == nil || run.rc.CanWrite() == nil {
+			t.Error("a disabled run may still call or write")
+		}
+		h.done <- operator.Result{Outcome: operator.OutcomeCancelled}
+		opReceive(t, spy.finished, "the finish")
+		v := opView(t, s, operator.KeyActivityReview)
+		if v.Lifecycle != operator.LifecycleDisabled || v.LastRun.Outcome != operator.OutcomeCancelled {
+			t.Errorf("view after the run = %+v %+v", v, v.LastRun)
+		}
+	})
+	t.Run("another process, CanWrite only", func(t *testing.T) {
+		_, other, _, _, run := setup(t)
+		opDo(t, other.Disable, operator.KeyActivityReview)
+		err := run.rc.CanWrite()
+		if err == nil {
+			t.Fatal("CanWrite after another process disabled = nil")
+		}
+		cancelled(t, run, err)
+	})
+	t.Run("another process, Allow only", func(t *testing.T) {
+		_, other, _, _, run := setup(t)
+		opDo(t, other.Disable, operator.KeyActivityReview)
+		err := run.rc.Allow()
+		if err == nil {
+			t.Fatal("Allow after another process disabled = nil")
+		}
+		cancelled(t, run, err)
+	})
+}
