@@ -83,6 +83,19 @@ describe('RunCard', () => {
     }
   })
 
+  // [F1224-705] A status that is also the name of an Object property is just unknown.
+  it('an odd status still draws the card', () => {
+    const badge = (status: string) => {
+      show({ status, actions: [] })
+      return screen.getByText(status, { exact: true }).getAttribute('style')
+    }
+    const unknown = badge('paused')
+    expect(unknown).toContain('--color-status-archived-bg')
+    for (const status of ['constructor', '__proto__', 'toString']) {
+      expect(badge(status), status).toBe(unknown)
+    }
+  })
+
   // [F1224-572]
   it('words the cost', async () => {
     const complete: [number, string][] = [
