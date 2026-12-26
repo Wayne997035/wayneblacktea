@@ -36,8 +36,10 @@ export function CalendarControls({
   const { t } = useTranslation()
   return (
     <div
-      className="sticky top-0 z-10 flex flex-wrap items-center gap-3 px-4 py-3 mb-4"
+      className="sticky z-10 flex flex-wrap items-center gap-3 px-4 py-3 mb-4"
       style={{
+        // [F1224-740] below the page header, which is sticky too
+        top: 'var(--spacing-header)',
         background: 'var(--color-bg-base)',
         borderBottom: '1px solid var(--color-border)',
       }}

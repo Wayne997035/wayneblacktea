@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { X, Menu } from 'lucide-react'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { LanguageToggle } from '../ui/LanguageToggle'
@@ -7,9 +8,11 @@ import { useTranslation } from 'react-i18next'
 interface HeaderProps {
   onMenuClick?: () => void;
   sidebarOpen?: boolean;
+  /** [F1224-740] where the focus goes when the menu closes */
+  menuButtonRef?: Ref<HTMLButtonElement>;
 }
 
-export function Header({ onMenuClick, sidebarOpen = false }: HeaderProps) {
+export function Header({ onMenuClick, sidebarOpen = false, menuButtonRef }: HeaderProps) {
   const { t } = useTranslation()
   const { isSuccess, isError } = useApiPing()
   const apiConnected = isSuccess && !isError
@@ -26,11 +29,12 @@ export function Header({ onMenuClick, sidebarOpen = false }: HeaderProps) {
       <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         {/* Hamburger: visible on mobile + tablet (< lg), hidden on desktop */}
         <button
+          ref={menuButtonRef}
           type="button"
           onClick={onMenuClick}
           aria-label={sidebarOpen ? t('nav.closeMenu') : t('nav.openMenu')}
           aria-expanded={sidebarOpen}
-          className="lg:hidden flex items-center justify-center w-10 h-10 rounded-md transition-colors"
+          className="lg:hidden flex shrink-0 items-center justify-center w-11 h-11 rounded-md transition-colors"
           style={{ background: 'transparent' }}
           onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
           onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
