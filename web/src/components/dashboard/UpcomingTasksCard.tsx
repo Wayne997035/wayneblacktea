@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { formatDueDate } from '../../utils/dateFormat'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import {
   useDashboardUpcomingTasks,
   type UpcomingTaskItem,
@@ -65,7 +66,7 @@ function BucketBlock({ label, tasks }: { label: string; tasks: UpcomingTaskItem[
 
 export function UpcomingTasksCard({ days = 7 }: UpcomingTasksCardProps) {
   const { t } = useTranslation()
-  const { data, isLoading } = useDashboardUpcomingTasks(days)
+  const { data, isLoading, isError, refetch } = useDashboardUpcomingTasks(days)
 
   if (isLoading) {
     return (
@@ -118,7 +119,9 @@ export function UpcomingTasksCard({ days = 7 }: UpcomingTasksCardProps) {
         </span>
       </div>
 
-      {!hasAnyTask ? (
+      {isError && data === undefined ? (
+        <LoadFailed onRetry={refetch} /> // [F1224-760]
+      ) : !hasAnyTask ? (
         <EmptyState messageKey="dashboard.noUpcomingTasks" />
       ) : (
         <div>

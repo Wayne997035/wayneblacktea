@@ -22,6 +22,7 @@ import { AiCostCard } from '../components/dashboard/AiCostCard'
 import { StaleBadge } from '../components/ui/StaleBadge'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { LoadFailed } from '../components/ui/LoadFailed'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -44,7 +45,9 @@ function formatDate(date: Date): string {
 export function DashboardPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { data, isLoading, isError } = useContextToday()
+  const { data, isLoading, isError, refetch } = useContextToday()
+  // [F1224-760] Three sections are fed by this read; without it they are not shown at all.
+  const todayFailed = isError && data === undefined
   const pingQuery = useApiPing()
   const statsQuery = useDashboardStats()
   const healthQuery = useAutomationHealth()
@@ -70,16 +73,9 @@ export function DashboardPage() {
         </span>
       </div>
 
-      {isError && (
-        <div
-          className="rounded-md p-3 mb-6 text-body-sm flex items-center justify-between"
-          style={{
-            background: 'var(--color-error-bg)', // [F0925-25]
-            border: '1px solid var(--color-error)',
-            color: 'var(--color-error)',
-          }}
-        >
-          <span>{t('error.loadFailed')}</span>
+      {todayFailed && (
+        <div className="mb-6">
+          <LoadFailed onRetry={refetch} />
         </div>
       )}
 
@@ -87,31 +83,33 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-[60%_40%] gap-6">
         {/* Left column: Active Projects + D1 Next Task + D2 Recent Decisions */}
         <div className="flex flex-col gap-6">
-          <section>
-            <div className="text-label mb-3" style={{ color: 'var(--color-text-muted)' }}>
-              {t('dashboard.sections.activeProjects')}
-            </div>
-            {isLoading ? (
-              <div className="flex flex-col gap-3">
-                {Array.from({ length: 3 }, (_, i) => (
-                  <LoadingSkeleton key={i} className="w-full" style={{ height: '96px' }} />
-                ))}
+          {!todayFailed && (
+            <section>
+              <div className="text-label mb-3" style={{ color: 'var(--color-text-muted)' }}>
+                {t('dashboard.sections.activeProjects')}
               </div>
-            ) : activeProjects.length === 0 ? (
-              <EmptyState messageKey="dashboard.noProjects" />
-            ) : (
-              <div className="flex flex-col gap-3">
-                {activeProjects.map((project) => (
-                  <ProjectCard
-                    key={project.id}
-                    project={project}
-                    variant="compact"
-                    onClick={() => { if (UUID_RE.test(project.id)) navigate(`/workspace/projects/${project.id}`) }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
+              {isLoading ? (
+                <div className="flex flex-col gap-3">
+                  {Array.from({ length: 3 }, (_, i) => (
+                    <LoadingSkeleton key={i} className="w-full" style={{ height: '96px' }} />
+                  ))}
+                </div>
+              ) : activeProjects.length === 0 ? (
+                <EmptyState messageKey="dashboard.noProjects" />
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {activeProjects.map((project) => (
+                    <ProjectCard
+                      key={project.id}
+                      project={project}
+                      variant="compact"
+                      onClick={() => { if (UUID_RE.test(project.id)) navigate(`/workspace/projects/${project.id}`) }}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* D1: Next Task */}
           <section>
@@ -142,36 +140,40 @@ export function DashboardPage() {
 
         {/* Right column: Progress + Handoff + Stats + Health */}
         <div className="flex flex-col gap-6">
-          {/* Weekly Progress */}
-          <section>
-            <div className="text-label mb-3" style={{ color: 'var(--color-text-muted)' }}>
-              {t('dashboard.sections.weeklyProgress')}
-            </div>
-            {isLoading ? (
-              <LoadingSkeleton className="w-[80px] h-[80px] mx-auto rounded-full" />
-            ) : weeklyProgress.total === 0 ? (
-              <EmptyState messageKey="dashboard.noTasksThisWeek" />
-            ) : (
-              <div className="flex justify-center">
-                <GoalProgress
-                  completed={weeklyProgress.completed}
-                  total={weeklyProgress.total}
-                />
-              </div>
-            )}
-          </section>
+          {!todayFailed && (
+            <>
+              {/* Weekly Progress */}
+              <section>
+                <div className="text-label mb-3" style={{ color: 'var(--color-text-muted)' }}>
+                  {t('dashboard.sections.weeklyProgress')}
+                </div>
+                {isLoading ? (
+                  <LoadingSkeleton className="w-[80px] h-[80px] mx-auto rounded-full" />
+                ) : weeklyProgress.total === 0 ? (
+                  <EmptyState messageKey="dashboard.noTasksThisWeek" />
+                ) : (
+                  <div className="flex justify-center">
+                    <GoalProgress
+                      completed={weeklyProgress.completed}
+                      total={weeklyProgress.total}
+                    />
+                  </div>
+                )}
+              </section>
 
-          {/* Handoff */}
-          <section>
-            <div className="text-label mb-3" style={{ color: 'var(--color-text-muted)' }}>
-              {t('dashboard.sections.nextSession')}
-            </div>
-            {isLoading ? (
-              <LoadingSkeleton className="w-full" style={{ height: '120px' }} />
-            ) : (
-              <HandoffCard handoff={data?.pending_handoff ?? null} />
-            )}
-          </section>
+              {/* Handoff */}
+              <section>
+                <div className="text-label mb-3" style={{ color: 'var(--color-text-muted)' }}>
+                  {t('dashboard.sections.nextSession')}
+                </div>
+                {isLoading ? (
+                  <LoadingSkeleton className="w-full" style={{ height: '120px' }} />
+                ) : (
+                  <HandoffCard handoff={data?.pending_handoff ?? null} />
+                )}
+              </section>
+            </>
+          )}
 
           {/* D3: Pending Proposals */}
           <section>

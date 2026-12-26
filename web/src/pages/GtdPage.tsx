@@ -13,6 +13,7 @@ import { GoalModal } from '../components/goals/GoalModal'
 import { ProjectModal } from '../components/projects/ProjectModal'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { LoadFailed } from '../components/ui/LoadFailed'
 import type { Goal, Project } from '../types/api'
 
 type ModalType = 'task' | 'goal' | 'project' | 'editGoal' | 'editProject' | null
@@ -115,6 +116,8 @@ export function GtdPage() {
               <LoadingSkeleton key={i} className="h-40 w-full" />
             ))}
           </div>
+        ) : goalsQuery.isError && goalsQuery.data === undefined ? (
+          <LoadFailed onRetry={goalsQuery.refetch} /> // [F1224-760]
         ) : goals.length === 0 ? (
           <EmptyState messageKey="gtd.noGoals" ctaLabelKey="gtd.addGoal" onCta={() => openModal('goal')} />
         ) : (
@@ -149,6 +152,8 @@ export function GtdPage() {
               <LoadingSkeleton key={i} className="h-24 w-full" />
             ))}
           </div>
+        ) : projectsQuery.isError && projectsQuery.data === undefined ? (
+          <LoadFailed onRetry={projectsQuery.refetch} /> // [F1224-760]
         ) : (
           <ProjectList
             projects={projects}

@@ -122,3 +122,25 @@ describe('DecisionsPage load-more / next-page-error branches', () => {
     expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument()
   })
 })
+
+describe('DecisionsPage when the first read fails', () => {
+  // [F1224-760]
+  it('a failed read is not an empty list', async () => {
+    const refetch = vi.fn()
+    useDecisionsFeedMock.mockReturnValue({ ...baseFeed(), data: undefined, hasNextPage: false, isError: true, refetch })
+    const user = userEvent.setup()
+    const first = render(<DecisionsPage />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to load')
+    expect(screen.queryByText('No decisions recorded')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+    expect(fetchNextPageMock).not.toHaveBeenCalled()
+    first.unmount()
+
+    mockFeed({ isError: true })
+    render(<DecisionsPage />)
+    expect(screen.getByText('Decision One')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

@@ -274,3 +274,37 @@ describe('GtdPage focus after a delete', () => {
     for (const focus of focused) expect(focus.mock.calls).toEqual([[{ preventScroll: true }]])
   })
 })
+
+// [F1224-760] A read that failed is not a list with nothing in it.
+describe('GtdPage when a read fails', () => {
+  const sections = [
+    { name: 'Goals', mock: useGoalsMock, blank: 'No goals', row: goal.title, data: [goal] },
+    { name: 'Projects', mock: useProjectsMock, blank: 'No projects', row: 'Demo', data: allProjects },
+    { name: 'Tasks', mock: useAllTasksMock, blank: 'No tasks', row: 'a task', data: allTasks },
+  ]
+  const section = (name: string) =>
+    screen.getByRole('heading', { level: 2, name }).closest('section')!
+
+  // [F1224-760]
+  it.each(sections)('a failed read is not an empty list: $name', async ({ name, mock, blank, row, data }) => {
+    const refetch = vi.fn()
+    mock.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch })
+    const user = userEvent.setup()
+    const { unmount } = renderPage()
+
+    const failed = within(section(name))
+    expect(failed.getByRole('alert')).toHaveTextContent('Failed to load')
+    expect(failed.queryByText(blank)).toBeNull()
+    // The other two sections are as before.
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    await user.click(failed.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+    unmount()
+
+    // What was already read stays on screen when a later read fails.
+    mock.mockReturnValue({ data, isLoading: false, isError: true, refetch })
+    renderPage()
+    expect(within(section(name)).getAllByText(row).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

@@ -9,6 +9,7 @@ import { DayDrawer } from '../components/calendar/DayDrawer'
 import { DEFAULT_KINDS } from '../components/calendar/eventStyles'
 import { buildMonthMatrix, mondayOf } from '../components/calendar/dateUtils'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
+import { LoadFailed } from '../components/ui/LoadFailed'
 import type { TimelineEvent, TimelineKind } from '../types/api'
 
 /**
@@ -47,7 +48,7 @@ export function CalendarPage() {
     return [start, sunday]
   }, [view, selectedDate])
 
-  const { data, isLoading, isError } = useTimeline(from, to)
+  const { data, isLoading, isError, refetch } = useTimeline(from, to)
   const events = useMemo(() => data?.events ?? [], [data])
 
   // Collect sorted unique repo names from the fetched events for the filter dropdown.
@@ -142,21 +143,10 @@ export function CalendarPage() {
       />
 
       <div className="px-4">
-        {isError && (
-          <div
-            className="rounded-md p-3 mb-4 text-body-sm"
-            style={{
-              background: 'var(--color-error-bg)', // [F0925-25]
-              border: '1px solid var(--color-error)',
-              color: 'var(--color-error)',
-            }}
-          >
-            {t('calendar.errors.loadFailed')}
-          </div>
-        )}
-
         {isLoading ? (
           <LoadingSkeleton className="w-full" style={{ height: '480px' }} />
+        ) : isError && data === undefined ? (
+          <LoadFailed onRetry={refetch} /> // [F1224-760] no view is drawn without events
         ) : view === 'month' ? (
           <MonthGrid
             anchor={selectedDate}

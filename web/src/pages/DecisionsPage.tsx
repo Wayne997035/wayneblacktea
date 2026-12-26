@@ -8,6 +8,7 @@ import { DecisionTimeline } from '../components/decisions/DecisionTimeline'
 import { DecisionCreateModal } from '../components/decisions/DecisionCreateModal'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { LoadFailed } from '../components/ui/LoadFailed'
 
 function threeMonthsAgo(): string {
   const d = new Date()
@@ -42,6 +43,7 @@ export function DecisionsPage() {
     isFetchingNextPage,
     isFetchNextPageError,
     fetchNextPage,
+    refetch,
   } = useDecisionsFeed({
     projectId: projectFilter === 'all' ? undefined : projectFilter,
     repoName: repoFilter === 'all' ? undefined : repoFilter,
@@ -182,26 +184,14 @@ export function DecisionsPage() {
         </div>
       </div>
 
-      {isError && (
-        <div
-          className="rounded-md p-3 mb-6 text-body-sm"
-          style={{
-            background: 'var(--color-error-bg)', // [F0925-25]
-            border: '1px solid var(--color-error)',
-            color: 'var(--color-error)',
-          }}
-          role="alert"
-        >
-          {t('error.loadFailed')}
-        </div>
-      )}
-
       {isLoading ? (
         <div className="ml-4 pl-4 border-l-2 space-y-6" style={{ borderColor: 'var(--color-border)' }}>
           {Array.from({ length: 4 }, (_, i) => (
             <LoadingSkeleton key={i} className="h-20 w-full" />
           ))}
         </div>
+      ) : isError && data === undefined ? (
+        <LoadFailed onRetry={refetch} /> // [F1224-760]
       ) : (
         <>
           {filtered.length === 0 ? (
@@ -212,7 +202,7 @@ export function DecisionsPage() {
 
           {/* [F1003-13] next-page failure keeps the loaded rows above and
               shows a distinct, page-scoped error — never conflated with the
-              first-page isError banner above. */}
+              first-page LoadFailed above. */}
           {isFetchNextPageError ? (
             <div
               className="rounded-md p-3 mt-4 text-body-sm flex items-center justify-between"
@@ -230,7 +220,7 @@ export function DecisionsPage() {
                 className="rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80"
                 style={{
                   background: 'var(--color-error)',
-                  color: 'var(--color-white)', // [F0925-25]
+                  color: 'var(--color-bg-base)', // [F1224-760]
                   border: 'none',
                   cursor: 'pointer',
                 }}

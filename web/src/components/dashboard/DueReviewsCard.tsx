@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import { useDueReviewsDashboard } from '../../hooks/useDueReviewsDashboard'
 
 interface DueReviewsCardProps {
@@ -9,7 +10,7 @@ interface DueReviewsCardProps {
 
 export function DueReviewsCard({ onClick }: DueReviewsCardProps) {
   const { t } = useTranslation()
-  const { data, isLoading } = useDueReviewsDashboard()
+  const { data, isLoading, isError, refetch } = useDueReviewsDashboard()
 
   if (isLoading) {
     return (
@@ -31,6 +32,21 @@ export function DueReviewsCard({ onClick }: DueReviewsCardProps) {
         <div className="mt-2">
           <LoadingSkeleton style={{ width: '80%', height: '12px' }} />
         </div>
+      </div>
+    )
+  }
+
+  // [F1224-760]
+  if (isError && data === undefined) {
+    return (
+      <div
+        className="rounded-lg p-4"
+        style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+      >
+        <div className="text-label mb-2" style={{ color: 'var(--color-text-muted)' }}>
+          {t('dashboard.widgets.dueReviews')}
+        </div>
+        <LoadFailed onRetry={refetch} />
       </div>
     )
   }
