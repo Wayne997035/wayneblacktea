@@ -37,6 +37,19 @@ func userContent(t *testing.T, body map[string]any) []map[string]any {
 	return out
 }
 
+// wantJPEGBlock checks blk is a base64 image block holding data.
+func wantJPEGBlock(t *testing.T, blk map[string]any, data []byte) {
+	t.Helper()
+	source, _ := blk["source"].(map[string]any)
+	if blk["type"] != "image" || source["type"] != "base64" || source["media_type"] != "image/jpeg" {
+		t.Fatalf("block = %v, want a base64 jpeg image", blk["type"])
+	}
+	encoded, _ := source["data"].(string)
+	if got, err := base64.StdEncoding.DecodeString(encoded); err != nil || !bytes.Equal(got, data) {
+		t.Errorf("image data does not decode back to the sent bytes (err=%v)", err)
+	}
+}
+
 // [F1224-537] The picture travels between the two fence markers, before the
 // question; without a picture the request holds one unfenced text block.
 func TestClaudeProvider_Generate_ImageFenced(t *testing.T) {
@@ -53,19 +66,12 @@ func TestClaudeProvider_Generate_ImageFenced(t *testing.T) {
 	if len(blocks) != 3 {
 		t.Fatalf("content = %d blocks, want 3: %v", len(blocks), blocks)
 	}
-	if blocks[0]["type"] != "text" || blocks[0]["text"] != safetext.AttachedImageMarkerStart {
+	if blocks[0]["type"] != blockTypeText || blocks[0]["text"] != safetext.AttachedImageMarkerStart {
 		t.Errorf("block 0 = %v, want the start marker", blocks[0])
 	}
-	source, _ := blocks[1]["source"].(map[string]any)
-	if blocks[1]["type"] != "image" || source["type"] != "base64" || source["media_type"] != "image/jpeg" {
-		t.Fatalf("block 1 = %v, want a base64 jpeg image", blocks[1]["type"])
-	}
-	encoded, _ := source["data"].(string)
-	if got, err := base64.StdEncoding.DecodeString(encoded); err != nil || !bytes.Equal(got, data) {
-		t.Errorf("image data does not decode back to the sent bytes (err=%v)", err)
-	}
+	wantJPEGBlock(t, blocks[1], data)
 	wantText := safetext.AttachedImageMarkerEnd + "\n\nhow much?"
-	if blocks[2]["type"] != "text" || blocks[2]["text"] != wantText {
+	if blocks[2]["type"] != blockTypeText || blocks[2]["text"] != wantText {
 		t.Errorf("block 2 = %v, want %q", blocks[2], wantText)
 	}
 
@@ -73,7 +79,7 @@ func TestClaudeProvider_Generate_ImageFenced(t *testing.T) {
 		t.Fatalf("Generate: %v", err)
 	}
 	plain := userContent(t, capt.last(t))
-	if len(plain) != 1 || plain[0]["type"] != "text" || plain[0]["text"] != "how much?" {
+	if len(plain) != 1 || plain[0]["type"] != blockTypeText || plain[0]["text"] != "how much?" {
 		t.Errorf("content without a picture = %v, want one plain text block", plain)
 	}
 }

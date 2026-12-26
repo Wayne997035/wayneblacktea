@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"go/parser"
 	"go/token"
@@ -152,15 +153,15 @@ func TestPresenceImages_Upload(t *testing.T) {
 
 // withDimensions rewrites the frame header of a baseline JPEG and cuts the file
 // right after the scan header: the header can be read, the pixels cannot.
-func withDimensions(t *testing.T, data []byte, w, h int) []byte {
+func withDimensions(t *testing.T, data []byte, w, h uint16) []byte {
 	t.Helper()
 	at := bytes.Index(data, []byte{0xFF, 0xC0})
 	if at < 0 {
 		t.Fatal("no SOF0 marker")
 	}
 	out := slices.Clone(data)
-	out[at+5], out[at+6] = byte(h>>8), byte(h)
-	out[at+7], out[at+8] = byte(w>>8), byte(w)
+	binary.BigEndian.PutUint16(out[at+5:], h)
+	binary.BigEndian.PutUint16(out[at+7:], w)
 	scan := bytes.Index(out, []byte{0xFF, 0xDA})
 	if scan < 0 {
 		t.Fatal("no SOS marker")
@@ -328,7 +329,7 @@ func TestPresenceImages_QuestionCarriesImage(t *testing.T) {
 	conn, _ := env.mustConnect()
 	imageID := env.upload(jpegOf(t, 24, 10))
 
-	wantResult(t, askImage(t, conn, "how much is this?", imageID), map[string]any{"status": "completed"})
+	wantResult(t, askImage(t, conn, "how much is this?", imageID), map[string]any{"status": string(runtime.StatusCompleted)})
 	if with, plain := starter.seen(); with != 1 || plain != 0 {
 		t.Fatalf("calls = %d with a picture, %d without, want 1 and 0", with, plain)
 	}
@@ -347,7 +348,7 @@ func TestPresenceImages_QuestionCarriesImage(t *testing.T) {
 	if with, plain := starter.seen(); with != 1 || plain != 3 {
 		t.Errorf("calls = %d with a picture, %d without, want 1 and 3", with, plain)
 	}
-	wantResult(t, askImage(t, conn, "look once more", imageID), map[string]any{"status": "completed"})
+	wantResult(t, askImage(t, conn, "look once more", imageID), map[string]any{"status": string(runtime.StatusCompleted)})
 	if with, _ := starter.seen(); with != 2 {
 		t.Errorf("calls with a picture = %d, want 2: an id can be used again", with)
 	}
@@ -384,7 +385,7 @@ func TestPresenceImages_RejectedCodes(t *testing.T) {
 		if n := starter.calls(); n != 0 {
 			t.Errorf("starter called %d times by a refused message, want 0", n)
 		}
-		wantResult(t, ask(t, conn, "plain"), map[string]any{"status": "completed"})
+		wantResult(t, ask(t, conn, "plain"), map[string]any{"status": string(runtime.StatusCompleted)})
 	}
 
 	for name, imageID := range map[string]string{"unknown id": uuid.NewString(), "not a uuid": "../etc/passwd"} {
@@ -504,8 +505,11 @@ func TestPresenceImages_NothingPersisted(t *testing.T) {
 // exifSegment is an APP1 segment holding sentinel.
 func exifSegment(sentinel string) []byte {
 	body := append([]byte("Exif\x00\x00"), sentinel...)
-	n := len(body) + 2
-	return append([]byte{0xFF, 0xE1, byte(n >> 8), byte(n)}, body...)
+	length := uint16(2) // the length field counts itself
+	for range body {
+		length++
+	}
+	return append(binary.BigEndian.AppendUint16([]byte{0xFF, 0xE1}, length), body...)
 }
 
 // [F1224-531] What the model gets is a re-encoded picture: no position data and
@@ -565,7 +569,7 @@ func TestPresenceImages_DailyLimit(t *testing.T) {
 
 	var last rframe
 	for i := 1; i <= 100; i++ {
-		if last = askImage(t, conn, "again", imageID); last.str("status") != "completed" {
+		if last = askImage(t, conn, "again", imageID); last.str("status") != string(runtime.StatusCompleted) {
 			t.Fatalf("question %d = %s", i, last.raw)
 		}
 	}
@@ -580,8 +584,8 @@ func TestPresenceImages_DailyLimit(t *testing.T) {
 
 	store.setNow(morning)
 	next := askImage(t, conn, "next day", imageID)
-	wantResult(t, next, map[string]any{"status": "completed"})
-	wantResult(t, retryTurn(t, conn, next.str("turn_id")), map[string]any{"status": "completed"})
+	wantResult(t, next, map[string]any{"status": string(runtime.StatusCompleted)})
+	wantResult(t, retryTurn(t, conn, next.str("turn_id")), map[string]any{"status": string(runtime.StatusCompleted)})
 	if n := store.adopted(); n != 2 {
 		t.Errorf("counted %d today, want 2: a re-answer is one look", n)
 	}
@@ -604,7 +608,7 @@ func TestPresenceImages_RetryCarriesImage(t *testing.T) {
 		first := askImage(t, conn, "total?", env.upload(jpegOf(t, 20, 30)))
 		wantResult(t, first, map[string]any{"can_reanswer": true})
 		wantResult(t, retryTurn(t, conn, first.str("turn_id")),
-			map[string]any{"status": "completed", "retry": true, "version": 2})
+			map[string]any{"status": string(runtime.StatusCompleted), "retry": true, "version": 2})
 		if with, plain := strong.seen(); with != 1 || plain != 0 {
 			t.Fatalf("stronger model = %d with a picture, %d without, want 1 and 0", with, plain)
 		}
@@ -632,7 +636,7 @@ func TestPresenceImages_RetryCarriesImage(t *testing.T) {
 	t.Run("without a picture", func(t *testing.T) {
 		_, strong, _, conn := setup(t, Config{})
 		first := ask(t, conn, "no picture")
-		wantResult(t, retryTurn(t, conn, first.str("turn_id")), map[string]any{"status": "completed"})
+		wantResult(t, retryTurn(t, conn, first.str("turn_id")), map[string]any{"status": string(runtime.StatusCompleted)})
 		if with, plain := strong.seen(); with != 0 || plain != 1 {
 			t.Errorf("stronger model = %d with a picture, %d without, want 0 and 1", with, plain)
 		}

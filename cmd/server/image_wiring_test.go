@@ -16,6 +16,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
 // uploadPicture posts one JPEG as the logged-in page and returns its id.
@@ -90,11 +91,11 @@ func TestImagesWiring_ProductionRequest(t *testing.T) {
 
 	first := frameResultOf(t, conn, "user.text",
 		map[string]any{"text": "what does it say?", "image_id": uploadPicture(t, app, cookie)})
-	if first["status"] != "completed" {
+	if first["status"] != string(wbtruntime.StatusCompleted) {
 		t.Fatalf("result = %v", first)
 	}
 	again := frameResultOf(t, conn, "answer.retry", map[string]any{"turn_id": first["turn_id"]})
-	if again["status"] != "completed" {
+	if again["status"] != string(wbtruntime.StatusCompleted) {
 		t.Fatalf("retry = %v", again)
 	}
 
@@ -117,17 +118,11 @@ func TestImagesWiring_ProductionRequest(t *testing.T) {
 		t.Error("the re-answer got another picture")
 	}
 
-	for _, query := range []string{
-		`SELECT COUNT(*) FROM tasks`,
-		`SELECT COUNT(*) FROM decisions`,
-		`SELECT COUNT(*) FROM knowledge_items`,
-		`SELECT COUNT(*) FROM pending_proposals`,
-		`SELECT COUNT(*) FROM action_approval_requests`,
-		`SELECT COUNT(*) FROM runtime_actions`,
-	} {
-		if n := scanCount(t, stores.SqliteDB().SqlConn().QueryRowContext(context.Background(), query)); n != 0 {
-			t.Errorf("%s = %d, want 0", query, n)
-		}
+	const written = `SELECT (SELECT COUNT(*) FROM tasks) + (SELECT COUNT(*) FROM decisions) +
+		(SELECT COUNT(*) FROM knowledge_items) + (SELECT COUNT(*) FROM pending_proposals) +
+		(SELECT COUNT(*) FROM action_approval_requests) + (SELECT COUNT(*) FROM runtime_actions)`
+	if n := scanCount(t, stores.SqliteDB().SqlConn().QueryRowContext(context.Background(), written)); n != 0 {
+		t.Errorf("rows written by the replies = %d, want 0", n)
 	}
 }
 
