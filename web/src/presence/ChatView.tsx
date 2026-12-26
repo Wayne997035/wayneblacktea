@@ -206,6 +206,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     setRunning(false)
     setStep(null)
     setAskingTurn(null)
+    // [F1224-671] a dropped line is the next thing that happened
+    setFailed(false)
     if (pending === null) return
     setEntries((prev) => prev.map((e) => (e.id === pending.id && e.role === 'user' ? { ...e, unfinished: true } : e)))
     giveBack(pending)
@@ -213,8 +215,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
 
   const onFrame = useCallback((frame: ServerFrame) => {
     if (frame.type === 'presence.state') {
+      // [F1224-671] not the lamp: the server says READY right after a failure
       if (typeof frame.payload.state === 'string') setServerState(frame.payload.state)
-      setFailed(false)
       return
     }
     if (frame.type === 'runtime.step') {
@@ -311,6 +313,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       return
     }
     retriedRef.current = turnId
+    setFailed(false)
     setAskingTurn(turnId)
     patchTurn(turnId, () => ({ notice: null }))
   }
@@ -384,6 +387,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     setEntries((prev) => [...prev, { id, role: 'user', text, preview: image?.preview }])
     if (image) images.remove()
     setRestoreFailed(false)
+    setFailed(false)
     return true
   }
 

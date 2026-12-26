@@ -157,4 +157,52 @@ describe('ChatView polish', () => {
     fireEvent.load(thumbnail)
     expect(box.scrollTop).toBe(100)
   })
+
+  // [F1224-671]
+  it('keeps the error lamp until the next action', async () => {
+    await setup()
+    const lamp = () => screen.getByRole('status', { name: en.presence.core.label }).getAttribute('data-visual')
+    const ready = () => frame('presence.state', { state: 'READY' })
+    const fail = () => {
+      send('broken')
+      frame('runtime.result', { status: 'failed', error_code: 'model_error' })
+      ready()
+    }
+
+    ready()
+    send('first')
+    frame('runtime.result', { status: 'rejected', error_code: 'busy' })
+    expect(lamp()).toBe('READY')
+
+    completed('A1', { turn_id: 't1', can_reanswer: true })
+    fail()
+    expect(lamp()).toBe('ERROR')
+    frame('presence.state', { state: 'REASONING' })
+    expect(lamp()).toBe('ERROR')
+    ready()
+    send('next')
+    expect(lamp()).toBe('READY')
+    completed('A2')
+
+    // asking again
+    fail()
+    fireEvent.click(screen.getByRole('button', { name: en.presence.reanswer.button }))
+    expect(lamp()).toBe('READY')
+    completed('A1 again', { turn_id: 't1', retry: true })
+
+    // a new conversation
+    fail()
+    expect(lamp()).toBe('ERROR')
+    fireEvent.click(screen.getByRole('button', { name: en.presence.newConversation }))
+    expect(lamp()).toBe('CONNECTING')
+    await tick()
+    act(() => lastSocket().open())
+    ready()
+
+    // a dropped line, with no question waiting
+    fail()
+    expect(lamp()).toBe('ERROR')
+    act(() => lastSocket().serverClose())
+    expect(lamp()).toBe('CONNECTING')
+  })
 })
