@@ -460,12 +460,69 @@ describe('ProjectModal — delete', () => {
     const calls = stubFetch(rejected(404, 'project not found'))
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
-    renderForDelete()
+    const { onClose } = renderForDelete()
     await waitFor(() => expect(reads(calls, '/api/projects')).toBe(1))
 
     await user.click(screen.getByRole('button', { name: '刪除專案' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('刪除失敗，請重試。')
+    // [F1224-643] A 404 means it is already gone: say so and close.
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(useToastStore.getState().toasts.map(({ type, message }) => ({ type, message }))).toEqual([
+      { type: 'info', message: '這筆資料已經不存在。' },
+    ])
     await waitFor(() => expect(reads(calls, '/api/projects')).toBe(2))
+  })
+})
+
+// focusHeading runs one frame later; wait two before saying focus did not move.
+const twoFrames = () =>
+  new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+
+// [F1224-643] Nothing to retry when the project is already gone.
+describe('ProjectModal — delete something already gone', () => {
+  beforeEach(() => {
+    useToastStore.setState({ toasts: [] })
+  })
+
+  afterEach(async () => {
+    vi.unstubAllGlobals()
+    await i18next.changeLanguage('en')
+  })
+
+  async function deleteWith(status: number) {
+    stubFetch(rejected(status, 'nope'))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    const onDeleted = vi.fn()
+    render(<h2 id="gtd-projects-heading" tabIndex={-1}>Projects</h2>)
+    const heading = screen.getByRole('heading', { name: 'Projects' })
+    const { onClose } = renderForDelete(onDeleted)
+    await user.click(screen.getByRole('button', { name: 'Delete project' }))
+    return { onClose, onDeleted, heading }
+  }
+
+  const toasts = () => useToastStore.getState().toasts.map(({ type, message }) => ({ type, message }))
+
+  // [F1224-643] [F1224-644]
+  it('closes when the item is already gone', async () => {
+    const { onClose, onDeleted, heading } = await deleteWith(404)
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+    expect(toasts()).toEqual([{ type: 'info', message: 'It no longer exists.' }])
+    expect(screen.queryByText(/Try again/)).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+  })
+
+  // [F1224-643] Control: any other failure stays in the dialog.
+  it('stays open when the delete fails for another reason', async () => {
+    const { onClose, onDeleted, heading } = await deleteWith(500)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not delete. Try again.')
+    await twoFrames()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(onDeleted).not.toHaveBeenCalled()
+    expect(toasts()).toEqual([])
+    expect(document.activeElement).not.toBe(heading)
   })
 })

@@ -235,6 +235,14 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
       focusHeading('gtd-projects-heading') // [F1224-644]
       onDeleted?.()
     } catch (err) {
+      // [F1224-643] 404: it is already gone, so leave as a successful delete would.
+      if (err instanceof Error && err.message.startsWith('404')) {
+        addToast({ type: 'info', message: t('common.errors.alreadyGone') })
+        dialogRef.current?.close()
+        focusHeading('gtd-projects-heading')
+        onDeleted?.()
+        return
+      }
       setGlobalError(mapDeleteError(err))
     }
   }

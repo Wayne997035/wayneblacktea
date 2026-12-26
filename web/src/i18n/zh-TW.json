@@ -212,7 +212,8 @@
       "invalidInput": "部分欄位有誤。",
       "rateLimited": "請求過於頻繁，請稍後再試。",
       "unsavedChanges": "確定要捨棄修改？",
-      "deleteFailed": "刪除失敗，請重試。"
+      "deleteFailed": "刪除失敗，請重試。",
+      "alreadyGone": "這筆資料已經不存在。"
     },
     "today": "今天",
     "tomorrow": "明天",

@@ -212,7 +212,8 @@
       "invalidInput": "Some fields are invalid.",
       "rateLimited": "Too many requests. Try again in a moment.",
       "unsavedChanges": "Discard your changes?",
-      "deleteFailed": "Could not delete. Try again."
+      "deleteFailed": "Could not delete. Try again.",
+      "alreadyGone": "It no longer exists."
     },
     "today": "Today",
     "tomorrow": "Tomorrow",

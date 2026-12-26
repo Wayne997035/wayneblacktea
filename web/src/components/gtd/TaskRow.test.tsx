@@ -110,6 +110,10 @@ describe('TaskRow due date', () => {
   })
 })
 
+// focusHeading runs one frame later; wait two before saying focus did not move.
+const twoFrames = () =>
+  new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+
 describe('TaskRow delete', () => {
   let calls: { method: string; url: string }[] = []
   let onDelete: () => Promise<Response>
@@ -225,5 +229,34 @@ describe('TaskRow delete', () => {
     await user.click(button())
 
     await waitFor(() => expect(toasts()).toEqual([{ type: 'error', message: 'Could not delete. Try again.' }]))
+  })
+
+  // [F1224-643] [F1224-644]
+  it('says so when the task is already gone', async () => {
+    await i18next.changeLanguage('zh-TW')
+    onDelete = () => Promise.resolve(new Response('{"error":"task not found"}', { status: 404 }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<h2 id="gtd-tasks-heading" tabIndex={-1}>Tasks</h2>)
+    const heading = screen.getByRole('heading', { name: 'Tasks' })
+    renderExpanded()
+
+    await user.click(screen.getByRole('button', { name: '刪除任務' }))
+
+    await waitFor(() => expect(toasts()).toEqual([{ type: 'info', message: '這筆資料已經不存在。' }]))
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+
+    // Control: any other failure still asks to retry and leaves focus where it was.
+    useToastStore.setState({ toasts: [] })
+    heading.blur()
+    onDelete = () => Promise.resolve(new Response('{"error":"boom"}', { status: 500 }))
+    await user.click(screen.getByRole('button', { name: '刪除任務' }))
+
+    await waitFor(() => expect(toasts()).toEqual([{ type: 'error', message: '刪除失敗，請重試。' }]))
+    await twoFrames()
+    expect(document.activeElement).not.toBe(heading)
+    await act(async () => {
+      await i18next.changeLanguage('en')
+    })
   })
 })

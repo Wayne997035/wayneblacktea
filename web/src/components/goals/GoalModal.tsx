@@ -206,6 +206,13 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
       dialogRef.current?.close()
       focusHeading('gtd-goals-heading') // [F1224-644]
     } catch (err) {
+      // [F1224-643] 404: it is already gone, so there is nothing to retry.
+      if (err instanceof Error && err.message.startsWith('404')) {
+        addToast({ type: 'info', message: t('common.errors.alreadyGone') })
+        dialogRef.current?.close()
+        focusHeading('gtd-goals-heading')
+        return
+      }
       setGlobalError(mapDeleteError(err))
     }
   }
