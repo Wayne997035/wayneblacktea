@@ -459,6 +459,16 @@ describe('OperatorPanel', () => {
     await pressed.answer(ok({ error: 'already_running' }, 409))
     await waitFor(() => expect(pressed.button).toHaveFocus())
 
+    // The read that follows a failure can take the button away again: the title then.
+    pressed = await press('Run once')
+    dropFocus()
+    const read = held()
+    respond = () => read.promise
+    await pressed.answer(ok({ error: 'already_running' }, 409))
+    await waitFor(() => expect(pressed.button).toHaveFocus())
+    await read.release(ok(list([running, op({ key: 'activity_digest' })])))
+    await waitFor(() => expect(within(pressed.card).getByRole('heading', { level: 3 })).toHaveFocus())
+
     // The user went elsewhere: left alone.
     pressed = await press('Run once')
     const elsewhere = screen.getByRole('button', { name: 'Run once Activity digest' })

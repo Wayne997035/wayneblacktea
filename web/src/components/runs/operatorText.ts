@@ -72,6 +72,9 @@ export function showsProposals({ outcome, proposals }: OperatorLastRun): boolean
 /** [F1224-611] The cost of one run or of one day; these are always complete sums. */
 export const spentText = (microUsd: number): string => costText(microUsd, true)
 
+// [F1224-617] The run history words the same capabilities and codes from
+// `runs.capability.*` and `runs.reason.*`: a new one needs wording in both places.
+
 /** [F1224-611] Why a failed run or dry run failed; a code with no wording is shown alone. */
 export function reasonText({ outcome, error_code: code }: { outcome: string; error_code?: string }): string | null {
   if (outcome !== 'failed' || !code) return null

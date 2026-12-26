@@ -132,19 +132,32 @@ function useFocusBack(busy: boolean) {
   const heading = useRef<HTMLHeadingElement>(null)
   const pressed = useRef<HTMLButtonElement | null>(null)
   const wasBusy = useRef(false)
+  const returned = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     if (busy) {
       wasBusy.current = true
+      returned.current = null
       return
     }
     if (!wasBusy.current) return
     wasBusy.current = false
     if (document.activeElement !== document.body) return
     const button = pressed.current
-    const target = button && button.isConnected && !button.disabled ? button : heading.current
+    returned.current = button && button.isConnected && !button.disabled ? button : null
+    const target = returned.current ?? heading.current
     target?.focus({ preventScroll: true })
   }, [busy])
+
+  // The read that follows the answer can take away the button that just got the focus.
+  useEffect(() => {
+    const button = returned.current
+    if (!button || (button.isConnected && !button.disabled)) return
+    returned.current = null
+    if (document.activeElement === button || document.activeElement === document.body) {
+      heading.current?.focus({ preventScroll: true })
+    }
+  })
 
   return { heading, pressed }
 }
