@@ -16,6 +16,9 @@ import (
 const (
 	defaultReviewerModel    = llm.DefaultClaudeModel // [F1210-02]
 	reviewerMaxConceptBatch = 50
+	// reviewerMaxTokens leaves room for one row per concept of a full batch; a cut
+	// off array cannot be parsed. Unused room costs nothing. [F1224-708]
+	reviewerMaxTokens = 4096
 
 	reviewerSystemPrompt = "You are evaluating spaced-repetition flashcards. " +
 		"For each concept, decide if the learner has mastered it (status: mastered) " +
@@ -180,7 +183,7 @@ func (r *ConceptReviewer) reviewViaLLM(ctx context.Context, payload []byte) []Re
 		Task:        "review",
 		System:      reviewerSystemPrompt,
 		User:        string(payload),
-		MaxTokens:   2048,
+		MaxTokens:   reviewerMaxTokens,
 		Temperature: 0.2,
 		// Reviewer expects a JSON array, not an object — JSONMode requests
 		// json_object on providers that support it, which most accept as
@@ -202,7 +205,7 @@ func (r *ConceptReviewer) reviewViaLLM(ctx context.Context, payload []byte) []Re
 func (r *ConceptReviewer) reviewViaSDK(ctx context.Context, payload []byte) []ReviewResult {
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(r.model),
-		MaxTokens: 2048,
+		MaxTokens: reviewerMaxTokens,
 		System: []anthropic.TextBlockParam{
 			{Text: reviewerSystemPrompt},
 		},

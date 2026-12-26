@@ -659,6 +659,35 @@ func TestReviewConcepts_DropsIDsBeyondBatchCap(t *testing.T) {
 	}
 }
 
+// A full batch must fit in the reply: a cut off array cannot be parsed, so the
+// whole week would be lost. Counted at the worst case of one token a character.
+// [F1224-708]
+func TestReviewConcepts_FullBatchFitsTheReply(t *testing.T) {
+	in := make([]ReviewInput, reviewerMaxConceptBatch)
+	rows := make([][2]string, len(in))
+	for i := range in {
+		in[i] = ReviewInput{ID: uuid.New(), Title: "t", Content: "c"}
+		rows[i] = [2]string{in[i].ID.String(), "not_helpful"}
+	}
+	reply := p230aRows(rows...)
+
+	chain := &respReadChain{out: reply}
+	if got := NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in); len(got) != len(in) {
+		t.Errorf("chain: %d results, want %d", len(got), len(in))
+	}
+	if chain.req.MaxTokens < len(reply) {
+		t.Errorf("chain: max tokens = %d, a full reply is %d characters", chain.req.MaxTokens, len(reply))
+	}
+
+	client, rec := respReadStart(t, respReadMessage(t, respReadStopEnd, respReadText(reply)))
+	if got := newConceptReviewerWithClient(client, respReadHaiku45).ReviewConcepts(context.Background(), in); len(got) != len(in) {
+		t.Errorf("sdk: %d results, want %d", len(got), len(in))
+	}
+	if got, _ := rec.last(t)["max_tokens"].(float64); got < float64(len(reply)) {
+		t.Errorf("sdk: max_tokens = %v, a full reply is %d characters", got, len(reply))
+	}
+}
+
 // [F1213-04] ids are compared as uuid values, so an uppercase reply for a sent id is kept.
 func TestReviewConcepts_UUIDCaseInsensitive(t *testing.T) {
 	sent := uuid.New()
