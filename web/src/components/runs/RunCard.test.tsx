@@ -342,4 +342,54 @@ describe('RunCard', () => {
       expect(screen.getByText(c.empty)).toBeVisible()
     }
   })
+
+  // [F1224-748] The trace is a snapshot: what the run did says how it ended.
+  it('a step that needed approval says how it ended', async () => {
+    const step = { type: 'capability', duration_ms: 0, status: 'pending', capability: 'create_task' }
+    const action = (status: string, approval?: string, error_code?: string) => ({
+      capability: 'create_task',
+      status,
+      approval,
+      error_code,
+    })
+    const executed = action('executed', 'approved')
+    const rejected = action('denied', 'rejected', 'user_rejected')
+    const expired = action('pending', 'expired')
+
+    const lines = async (actions: RunSummary['actions'], steps: RunSummary['steps'] = [step]) => {
+      show({ actions, steps })
+      await userEvent.setup().click(screen.getByRole('button'))
+      // the trace is the last list on the card
+      const trace = card().querySelector('ol')!
+      return Array.from(trace.querySelectorAll('li'), (li) => li.textContent)
+    }
+
+    for (const c of [
+      {
+        lng: 'en',
+        still: 'Used a tool · Create a task · needs your approval first',
+        then: 'Used a tool · Create a task · needed your approval, then: ',
+        states: ['done', 'you rejected it', 'expired, not run'],
+      },
+      {
+        lng: 'zh-TW',
+        still: '使用工具 · 建立任務 · 需要你同意才會執行',
+        then: '使用工具 · 建立任務 · 需要你同意才會執行，後來：',
+        states: ['已執行', '你拒絕了', '過期了，沒有執行'],
+      },
+    ]) {
+      await i18next.changeLanguage(c.lng)
+      for (const [i, one] of [executed, rejected, expired].entries()) {
+        expect(await lines([one])).toEqual([c.then + c.states[i]])
+      }
+      expect(await lines([action('pending', 'awaiting')])).toEqual([c.still])
+      expect(await lines([action('pending')])).toEqual([c.still])
+      // the counts differ: no telling which step is which
+      expect(await lines([executed], [step, step])).toEqual([c.still, c.still])
+      expect(await lines([executed, rejected])).toEqual([c.still])
+      // two of a name are matched in order
+      expect(await lines([executed, rejected], [step, step])).toEqual([c.then + c.states[0], c.then + c.states[1]])
+      expect(await lines([rejected, executed], [step, step])).toEqual([c.then + c.states[1], c.then + c.states[0]])
+    }
+  })
 })

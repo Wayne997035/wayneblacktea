@@ -821,6 +821,8 @@
     "tooLongCount": "（目前 {{count}} 字）",
     "reloadHint": "重新整理可接回最近的對話摘要（保留 30 天）",
     "degraded": "連線中斷。請重新整理頁面以重新連線。",
+    "lost": "連線中斷。網路恢復或你回到這個分頁時會自動接回，也可以現在重新連線。",
+    "reconnect": "重新連線",
     "reconnecting": "重新連線中…",
     "unfinished": "未完成",
     "resumeFailed": "無法接回之前的對話（可能已超過 30 天，或已在別處清除），已開始新的對話。",
@@ -884,6 +886,9 @@
   },
   "approvals": {
     "region": "等待你的核准",
+    "settledRegion": "已處理的請求",
+    "settledToggle": "過去 24 小時處理過的 {{count}} 筆",
+    "settledTitle": "{{name}}：{{title}}",
     "capability": {
       "create_task": "建立任務"
     },
@@ -952,6 +957,7 @@
       "failed": "失敗",
       "denied": "被擋下",
       "proposed": "需要你同意才會執行",
+      "proposedThen": "需要你同意才會執行，後來：{{state}}",
       "unknown": "沒有留下結果"
     },
     "withCode": "{{text}}（{{code}}）",

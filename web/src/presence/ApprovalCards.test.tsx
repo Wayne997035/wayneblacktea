@@ -75,6 +75,9 @@ const noButtons = () => {
   expect(screen.queryByRole('button', { name: en.approvals.reject })).toBeNull()
 }
 const shown = () => screen.findByRole('article')
+/** The button that holds the requests handled before the page was opened. */
+const foldToggle = () => screen.findByRole('button', { name: /handled in the past 24 hours/ })
+const unfold = async () => fireEvent.click(await foldToggle())
 const value = (field: string) => screen.getByRole('article').querySelector(`[data-field="${field}"]`)!
 
 // [F1224-320] The card shows everything the server sent, as plain text.
@@ -173,16 +176,19 @@ describe('ApprovalCards states', () => {
   ] as const)('%s shows its result and no buttons', async (state, text) => {
     list = [card({ state })]
     renderCards()
-    const article = await shown()
-    expect(within(article).getByRole('status')).toHaveTextContent(text)
+    await unfold()
+    expect(screen.getByText(text)).toBeVisible()
     noButtons()
   })
 
   it('links a created task to the task page', async () => {
     list = [card({ state: 'executed', task_id: 't1' })]
     renderCards()
-    await shown()
-    expect(screen.getByRole('link', { name: en.approvals.openTasks })).toHaveAttribute('href', '/gtd')
+    await unfold()
+    const link = screen.getByRole('link', { name: en.approvals.openTasks })
+    expect(link).toHaveAttribute('href', '/gtd')
+    // [F1224-749]
+    expect(link).toHaveClass('min-h-11')
   })
 
   it('disables both buttons when an open page passes the deadline', async () => {
@@ -341,5 +347,115 @@ describe('ApprovalCards load failure', () => {
       await vi.advanceTimersByTimeAsync(10)
     })
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+// [F1224-743] A request that is over takes one line.
+describe('ApprovalCards handled requests', () => {
+  const lineOf = (id: string) => document.querySelector<HTMLElement>(`[data-approval="${id}"]`)!
+
+  it('a handled request is one line and older ones are folded', async () => {
+    const title = '<b>bold</b> https://example.com'
+    list = [
+      card({ id: 'old', state: 'executed', args: { title } }),
+      card({ id: 'odd', state: 'rejected', args: ['hidden'] }),
+      card({ id: 'new' }),
+    ]
+    post = () => {
+      list = [list[0], list[1], card({ id: 'new', state: 'executed' })]
+      return Promise.resolve(list[2])
+    }
+    renderCards()
+    const toggle = await screen.findByRole('button', { name: '2 handled in the past 24 hours' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(lineOf('old')).not.toBeVisible()
+    // only the card that waits is a card
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(lineOf('old')).toBeVisible()
+    expect(within(lineOf('old')).getByText(`Create task: ${title}`)).toBeInTheDocument()
+    expect(lineOf('old').querySelector('b, button, dl')).toBeNull()
+    expect(lineOf('old').querySelectorAll('a')).toHaveLength(1)
+    expect(lineOf('odd').textContent).toBe(`Create task ${en.approvals.rejected}`)
+    fireEvent.click(toggle)
+
+    // handled here: the line stays out in the open
+    fireEvent.click(approveBtn())
+    await waitFor(() => expect(screen.queryByRole('article')).toBeNull())
+    expect(lineOf('new')).toBeVisible()
+    expect(lineOf('old')).not.toBeVisible()
+    expect(toggle).toHaveTextContent('2 handled')
+    expect(screen.getByRole('region', { name: en.approvals.settledRegion })).toContainElement(lineOf('new'))
+    expect(screen.queryByRole('region', { name: en.approvals.region })).toBeNull()
+  })
+
+  /** What a browser does when the focused button is disabled; jsdom does not. */
+  const dropFocus = () => {
+    const passing = document.createElement('button')
+    document.body.append(passing)
+    passing.focus()
+    passing.remove()
+  }
+
+  /** Presses a button and holds the answer until `release` is called. */
+  async function press(button: () => HTMLElement, answer: () => Promise<unknown>, elsewhere?: HTMLElement) {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    post = () => held.then(answer)
+    await shown()
+    button().focus()
+    fireEvent.click(button())
+    dropFocus()
+    expect(document.activeElement).toBe(document.body)
+    elsewhere?.focus()
+    await act(async () => {
+      release()
+      await vi.advanceTimersByTimeAsync(50)
+    })
+  }
+
+  const decidedAs = (state: 'executed' | 'rejected') => () => {
+    list = [card({ state })]
+    return Promise.resolve(list[0])
+  }
+
+  it('the focus goes to the result, or back to the button', async () => {
+    for (const [button, state] of [
+      [approveBtn, 'executed'],
+      [rejectBtn, 'rejected'],
+    ] as const) {
+      list = [card()]
+      const view = renderCards()
+      await press(button, decidedAs(state))
+      await waitFor(() => expect(screen.queryByRole('article')).toBeNull())
+      expect(document.activeElement).toBe(lineOf('a1'))
+      view.unmount()
+    }
+
+    for (const [button, error] of [
+      [approveBtn, httpError(500, 'boom')],
+      [rejectBtn, httpError(500, 'boom')],
+      [approveBtn, httpError(409, 'target_changed')],
+    ] as const) {
+      list = [card()]
+      const view = renderCards()
+      await press(button, () => Promise.reject(error))
+      await waitFor(() => expect(button()).toBeEnabled())
+      expect(document.activeElement).toBe(button())
+      view.unmount()
+    }
+
+    const field = document.createElement('input')
+    document.body.append(field)
+    for (const answer of [decidedAs('executed'), () => Promise.reject(httpError(500, 'boom'))]) {
+      list = [card()]
+      const view = renderCards()
+      await press(approveBtn, answer, field)
+      expect(document.activeElement).toBe(field)
+      view.unmount()
+    }
+    field.remove()
   })
 })

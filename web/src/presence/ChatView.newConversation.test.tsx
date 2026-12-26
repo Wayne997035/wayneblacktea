@@ -175,7 +175,7 @@ describe('ChatView new conversation', () => {
     await tick()
     expect(screen.getByText(en.presence.reconnecting)).toBeInTheDocument()
     await tick(60_000)
-    expect(screen.getByRole('alert')).toHaveTextContent(en.presence.degraded)
+    expect(screen.getByRole('alert')).toHaveTextContent(en.presence.lost)
     expect(screen.queryByText('q1')).toBeNull()
     expect(screen.queryByText('A1')).toBeNull()
     expect(posts()).toHaveLength(7)

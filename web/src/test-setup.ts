@@ -47,3 +47,6 @@ if (typeof proto.close !== 'function') {
     this.dispatchEvent(new Event('close'))
   }
 }
+
+// [F1224-742] jsdom only prints "not implemented" for scrollBy.
+window.scrollBy = () => {}

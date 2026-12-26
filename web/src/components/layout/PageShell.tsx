@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Sidebar } from './Sidebar'
@@ -16,10 +16,46 @@ function isEditableTarget(el: Element | null): boolean {
   return false
 }
 
+/** A side rail stays below the header while the page scrolls past it. */
+const railStyle = {
+  top: 'var(--spacing-header)',
+  height: 'calc(100dvh - var(--spacing-header))',
+}
+
 export function PageShell() {
   const { t } = useTranslation()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const { searchOpen, closeSearch, toggleSearch } = useUiStore()
+
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+
+  // [F1224-740] Opening takes the focus into the menu; closing hands it back, unless
+  // the user has put it somewhere else meanwhile.
+  useEffect(() => {
+    if (sidebarOpen) {
+      drawerRef.current?.querySelector('a')?.focus({ preventScroll: true })
+    } else if (wasOpen.current) {
+      const active = document.activeElement
+      if (active === document.body || drawerRef.current?.contains(active)) {
+        menuButtonRef.current?.focus({ preventScroll: true })
+      }
+    }
+    wasOpen.current = sidebarOpen
+  }, [sidebarOpen])
+
+  // [F1224-740] From this width the drawer and its button are hidden, and an open
+  // menu would leave the page inert with nothing to close it.
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const wide = window.matchMedia('(min-width: 1024px)')
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setSidebarOpen(false)
+    }
+    wide.addEventListener('change', onChange)
+    return () => wide.removeEventListener('change', onChange)
+  }, [])
 
   // Lock body scroll when overlay is open
   useEffect(() => {
@@ -53,18 +89,21 @@ export function PageShell() {
       <Header
         onMenuClick={() => setSidebarOpen((v) => !v)}
         sidebarOpen={sidebarOpen}
+        menuButtonRef={menuButtonRef}
       />
 
       <GlobalSearch isOpen={searchOpen} onClose={closeSearch} />
 
-      <div className="flex flex-1 overflow-hidden" style={{ height: 'calc(100vh - var(--spacing-header))' }}>
+      {/* [F1224-740] The document is what scrolls. An overflow or a fixed height here
+          would stop every `sticky` below from sticking. */}
+      <div className="flex flex-1">
         {/* Desktop: always-visible 240px sidebar */}
-        <div className="hidden lg:block shrink-0" style={{ width: '240px' }}>
+        <div className="hidden lg:block shrink-0 sticky self-start overflow-y-auto" style={{ width: '240px', ...railStyle }}>
           <Sidebar />
         </div>
 
         {/* Tablet: collapsed 56px icon rail */}
-        <div className="hidden sm:block lg:hidden shrink-0" style={{ width: '56px' }}>
+        <div className="hidden sm:block lg:hidden shrink-0 sticky self-start overflow-y-auto" style={{ width: '56px', ...railStyle }}>
           <Sidebar collapsed />
         </div>
 
@@ -84,6 +123,8 @@ export function PageShell() {
 
         {/* Slide-in sidebar — always mounted for smooth animation */}
         <div
+          ref={drawerRef}
+          inert={!sidebarOpen}
           className="fixed left-0 bottom-0 z-50 lg:hidden"
           role="dialog"
           aria-modal="true"
@@ -100,7 +141,10 @@ export function PageShell() {
         </div>
 
         <main
-          className="flex-1 overflow-y-auto"
+          inert={sidebarOpen}
+          // [F1224-740] nothing here scrolls sideways; a select is as wide as its
+          // longest option unless told otherwise
+          className="flex-1 min-w-0 [&_select]:max-w-full"
           style={{ background: 'var(--color-bg-base)' }}
         >
           {/* [F1203-59] */}

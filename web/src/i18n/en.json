@@ -826,6 +826,8 @@
     "tooLongCount": "(now {{count}})",
     "reloadHint": "Reloading restores a short summary of this conversation (kept 30 days)",
     "degraded": "Connection lost. Reload the page to reconnect.",
+    "lost": "Connection lost. It comes back when your network or this tab does, or you can reconnect now.",
+    "reconnect": "Reconnect",
     "reconnecting": "Reconnecting…",
     "unfinished": "Not finished",
     "resumeFailed": "The earlier conversation could not be restored (it may be older than 30 days or cleared elsewhere). A new one has started.",
@@ -889,6 +891,9 @@
   },
   "approvals": {
     "region": "Waiting for your approval",
+    "settledRegion": "Handled requests",
+    "settledToggle": "{{count}} handled in the past 24 hours",
+    "settledTitle": "{{name}}: {{title}}",
     "capability": {
       "create_task": "Create task"
     },
@@ -958,6 +963,7 @@
       "failed": "failed",
       "denied": "blocked",
       "proposed": "needs your approval first",
+      "proposedThen": "needed your approval, then: {{state}}",
       "unknown": "no result recorded"
     },
     "withCode": "{{text}} ({{code}})",

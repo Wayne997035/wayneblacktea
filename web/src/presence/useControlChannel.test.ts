@@ -116,7 +116,7 @@ describe('useControlChannel', () => {
       await tick(1)
       expect(posts()).toHaveLength(++count)
     }
-    expect(first.result.current.status).toBe('degraded')
+    expect(first.result.current.status).toBe('lost')
     await tick(120_000)
     expect(posts()).toHaveLength(6)
     first.unmount()
@@ -132,7 +132,7 @@ describe('useControlChannel', () => {
     }
     expect(second.result.current.status).toBe('reconnecting')
     act(() => lastSocket().serverClose())
-    expect(second.result.current.status).toBe('degraded')
+    expect(second.result.current.status).toBe('lost')
     await tick(120_000)
     expect(FakeWebSocket.instances).toHaveLength(6)
     second.unmount()
@@ -211,7 +211,7 @@ describe('useControlChannel', () => {
       await tick(1)
       expect(posts()).toHaveLength(++count)
     }
-    expect(result.current.status).toBe('degraded')
+    expect(result.current.status).toBe('lost')
     expect(posts().slice(8).some((b) => 'resume_id' in b)).toBe(false)
     unmount()
   })
@@ -352,7 +352,7 @@ describe('useControlChannel', () => {
       FakeWebSocket.reset()
       vi.mocked(apiFetch).mockRejectedValueOnce(err)
       const { result, unmount } = renderHook(() => useControlChannel({ onFrame: () => {}, webSocketCtor: ctor }))
-      await waitFor(() => expect(result.current.status).toBe('degraded'))
+      await waitFor(() => expect(result.current.status).toBe('lost'))
       expect(FakeWebSocket.instances).toHaveLength(0)
       unmount()
     }
@@ -412,5 +412,193 @@ describe('useControlChannel', () => {
     expect(result.current.retry('t1')).toBe(false)
     expect(result.current.select('t1', 2)).toBe(false)
     expect(ws.sent).toHaveLength(2)
+  })
+
+  /** The four things that may bring a line back. */
+  const signals = {
+    online: () => act(() => void window.dispatchEvent(new Event('online'))),
+    focus: () => act(() => void window.dispatchEvent(new Event('focus'))),
+    visible: () => act(() => void document.dispatchEvent(new Event('visibilitychange'))),
+    reconnect: (channel: { current: { reconnect: () => void } }) => act(() => channel.current.reconnect()),
+  }
+  const names = ['online', 'focus', 'visible', 'reconnect'] as const
+  const fireAll = async (channel: { current: { reconnect: () => void } }) => {
+    for (const name of names) signals[name](channel)
+    await tick()
+  }
+  const counts = () => [posts().length, FakeWebSocket.instances.length]
+  const BACKOFF = [1000, 2000, 4000, 8000, 16000]
+
+  /** A new tab on a stored conversation whose line has opened once, at seq 7. */
+  async function connected() {
+    FakeWebSocket.reset()
+    localStorage.setItem(KEY, STORED)
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockResolvedValue({ id: STORED, resumed: true })
+    const hook = await mount()
+    act(() => lastSocket().open())
+    emit('presence.state', 7)
+    return hook
+  }
+  /** Closes every socket before it opens until the five retries are used up. */
+  async function exhaustRetries() {
+    for (const delay of BACKOFF) {
+      act(() => lastSocket().serverClose())
+      await tick(delay)
+    }
+    act(() => lastSocket().serverClose())
+  }
+  async function lost() {
+    const hook = await connected()
+    await exhaustRetries()
+    expect(hook.result.current.status).toBe('lost')
+    return hook
+  }
+
+  // [F1224-746]
+  it('a lost line comes back', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+
+    for (const name of names) {
+      const { result, unmount } = await lost()
+      const before = posts().length
+      signals[name](result)
+      // at once, not after a wait
+      expect(result.current.status).toBe('reconnecting')
+      expect(posts()).toHaveLength(before + 1)
+      expect(posts()[before]).toMatchObject({ resume_id: STORED, last_seq: 7 })
+      await tick()
+      // and failing again, the whole five retries are there again
+      let count = before + 1
+      for (const delay of BACKOFF) {
+        act(() => lastSocket().serverClose())
+        await tick(delay - 1)
+        expect(posts()).toHaveLength(count)
+        await tick(1)
+        expect(posts()).toHaveLength(++count)
+      }
+      act(() => lastSocket().serverClose())
+      expect(result.current.status).toBe('lost')
+      unmount()
+    }
+
+    // waiting for the next retry: only the network and the button cut it short
+    for (const name of ['online', 'reconnect'] as const) {
+      const { result, unmount } = await connected()
+      act(() => lastSocket().serverClose())
+      signals.focus()
+      signals.visible()
+      expect(posts()).toHaveLength(1)
+      signals[name](result)
+      expect(posts()).toHaveLength(2)
+      await tick()
+      const held = counts()
+      await tick(60_000)
+      expect(counts()).toEqual(held)
+      unmount()
+    }
+
+    // a POST on its way, after a loss
+    {
+      const { result, unmount } = await lost()
+      vi.mocked(apiFetch).mockReturnValueOnce(new Promise(() => {}))
+      const before = posts().length
+      for (let i = 0; i < 3; i++) signals.online()
+      expect(posts()).toHaveLength(before + 1)
+      await fireAll(result)
+      expect(posts()).toHaveLength(before + 1)
+      unmount()
+    }
+    // a POST on its way, from a retry
+    {
+      const { result, unmount } = await connected()
+      act(() => lastSocket().serverClose())
+      vi.mocked(apiFetch).mockReturnValueOnce(new Promise(() => {}))
+      await tick(1000)
+      expect(posts()).toHaveLength(2)
+      await fireAll(result)
+      expect(posts()).toHaveLength(2)
+      unmount()
+    }
+
+    // a socket that has not opened yet, after a loss and after a retry
+    {
+      const { result, unmount } = await lost()
+      signals.online()
+      await tick()
+      const held = counts()
+      await fireAll(result)
+      expect(counts()).toEqual(held)
+      unmount()
+    }
+    {
+      const { result, unmount } = await connected()
+      act(() => lastSocket().serverClose())
+      await tick(1000)
+      const held = counts()
+      expect(held).toEqual([2, 2])
+      await fireAll(result)
+      expect(counts()).toEqual(held)
+      unmount()
+    }
+
+    // connected
+    {
+      const { result, unmount } = await connected()
+      const held = counts()
+      await fireAll(result)
+      expect(counts()).toEqual(held)
+      unmount()
+    }
+
+    // waiting out a 409
+    {
+      FakeWebSocket.reset()
+      localStorage.setItem(KEY, STORED)
+      vi.mocked(apiFetch).mockReset()
+      vi.mocked(apiFetch).mockRejectedValue(new ApiError(409, '409'))
+      const { result, unmount } = await mount()
+      await fireAll(result)
+      expect(posts()).toHaveLength(1)
+      await tick(1000)
+      expect(posts()).toHaveLength(2)
+      unmount()
+    }
+
+    // gone
+    {
+      const { result, unmount } = await lost()
+      const held = counts()
+      unmount()
+      await fireAll(result)
+      expect(counts()).toEqual(held)
+    }
+  })
+
+  // [F1224-746]
+  it('a revoked sign-in, an unsupported client and a 401 stay down', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const stays = async (channel: { current: { status: string; reconnect: () => void } }) => {
+      expect(channel.current.status).toBe('degraded')
+      const held = counts()
+      await fireAll(channel)
+      await tick(60_000)
+      expect(counts()).toEqual(held)
+      expect(channel.current.status).toBe('degraded')
+    }
+    for (const reason of ['session revoked', 'unsupported']) {
+      const { result, unmount } = await connected()
+      act(() => lastSocket().serverClose(1008, reason))
+      await stays(result)
+      unmount()
+    }
+    FakeWebSocket.reset()
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockRejectedValue(new ApiError(401, '401'))
+    const { result, unmount } = await mount()
+    await stays(result)
+    unmount()
   })
 })

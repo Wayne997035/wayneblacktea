@@ -234,7 +234,7 @@ describe('ChatView voice', () => {
     icon()
   })
 
-  // [F1224-511]
+  // [F1224-511] [F1224-747] the bar is part of the composer, which stays in view
   it('lamp stays in view while listening', async () => {
     const view = await setup()
     const root = view.container.firstElementChild as HTMLElement
@@ -245,10 +245,11 @@ describe('ChatView voice', () => {
     await act(async () => browser.allow())
     await tick()
     expect(lamps()).toHaveLength(1)
-    let bar: HTMLElement | null = lamps()[0]
-    while (bar && bar.style.position !== 'fixed') bar = bar.parentElement
-    expect(bar).not.toBeNull()
-    expect(root.style.paddingBottom).toBe('128px')
+    expect(lamps()[0].closest('[data-composer]')).not.toBeNull()
+    for (let node: HTMLElement | null = lamps()[0]; node; node = node.parentElement) {
+      expect(node.style.position).not.toBe('fixed')
+    }
+    expect(root.style.paddingBottom).toBe('')
 
     act(() => browser.tracks[0].mute())
     expect(lamps()).toHaveLength(0)

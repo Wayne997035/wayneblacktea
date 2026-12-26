@@ -36,7 +36,8 @@ function ItemText({ row }: { row: Row }) {
     return <span>{SETUP_IDS.has(row.id) ? t(`today.setup.${row.id}`) : row.title}</span>
   }
   return (
-    <Link to={row.kind === 'proposal' ? '/proposals' : '/gtd'} className="hover:underline">
+    // [F1224-749] a touch target of 44
+    <Link to={row.kind === 'proposal' ? '/proposals' : '/gtd'} className="inline-flex items-center min-h-11 min-w-0 [overflow-wrap:anywhere] hover:underline">
       {row.title}
     </Link>
   )
@@ -81,7 +82,8 @@ function BlockView({ id, heading, accent, loading, block }: BlockViewProps) {
           {shown.map((row) => (
             <li
               key={`${row.kind ?? ''}:${row.id}`}
-              className="py-1 break-words"
+              // [F1224-749] two columns, so that a long title wraps beside its label
+              className={`py-1 break-words ${row.kind ? 'grid grid-cols-[auto_minmax(0,1fr)] items-baseline' : ''}`}
               style={{ borderTop: '1px solid var(--color-border)' }}
             >
               {row.kind && (
@@ -92,7 +94,7 @@ function BlockView({ id, heading, accent, loading, block }: BlockViewProps) {
               <ItemText row={row} />
               {row.stale && (
                 <span
-                  className="ml-1 inline-block rounded px-1 text-caption"
+                  className="ml-1 inline-block col-start-2 justify-self-start rounded px-1 text-caption"
                   style={{ color: 'var(--color-warning)', border: '1px solid var(--color-warning)' }}
                 >
                   {t('today.stale')}

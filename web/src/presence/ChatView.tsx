@@ -8,6 +8,8 @@ import { NoticeLine } from './NoticeLine'
 import { ApprovalCards } from './ApprovalCards'
 import { ReplyFooter, TryAgainButton } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
+import { revealAbove } from './revealAbove'
+import { ConnectionLine } from './ConnectionLine'
 import { PersonaPanel } from '../components/persona/PersonaPanel'
 import type { ReanswerNotice } from './ReplyFooter'
 import type { AnswerVersion, InterruptedPayload, Perception, RuntimeResultPayload } from '../types/presence'
@@ -171,6 +173,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const logRef = useRef<HTMLDivElement>(null)
   /** [F1224-670] whether the reader is at the newest entry; scrolled up, they stay put */
   const atBottomRef = useRef(true)
+  const composerRef = useRef<HTMLDivElement>(null)
+  /** [F1224-742] a message was just sent: bring it above the composer, this once */
+  const revealSentRef = useRef(false)
   /** [F1224-491] of the run now reporting its steps; step 1 starts it over */
   const toolTimedOutRef = useRef(false)
   const runningRef = useRef(false)
@@ -334,7 +339,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     if (asked) giveBack(asked, code)
   }, [refreshToday, refreshApprovals, patchTurn, clearTranscript, giveBack])
 
-  const { status, send, retry, select, interrupt, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
+  const { status, send, retry, select, interrupt, startNew, reconnect } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
 
   // [F1224-361] the ref, not the redrawn button, is what stops a second click
   const askAgain = (turnId: string) => {
@@ -420,6 +425,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     pendingRef.current = { id, text, image }
     // [F1224-670] what the user just said is brought into view wherever they were reading
     atBottomRef.current = true
+    revealSentRef.current = true
     setEntries((prev) => [...prev, { id, role: 'user', text, preview: image?.preview }])
     if (image) images.remove()
     setRestoreFailed(false)
@@ -518,12 +524,30 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     const box = logRef.current
     if (box && atBottomRef.current) box.scrollTop = box.scrollHeight
   }
-  useLayoutEffect(followNewest, [entries, summary, step, running])
+  // [F1224-742] Only after the user's own message: an answer, a re-answer or a
+  // version switch never moves the page.
+  const afterContentChange = () => {
+    followNewest()
+    if (!revealSentRef.current) return
+    revealSentRef.current = false
+    if (logRef.current && composerRef.current) revealAbove(logRef.current, composerRef.current, false)
+  }
+  useLayoutEffect(afterContentChange, [entries, summary, step, running])
+
+  // [F1224-742] A card that has just arrived is shown, unless the reader has
+  // scrolled away from the conversation. The focus stays where it is.
+  const onNewCard = (card: HTMLElement) => {
+    const log = logRef.current
+    const composer = composerRef.current
+    if (!log || !composer) return
+    const { bottom } = log.getBoundingClientRect()
+    if (bottom > 0 && bottom <= window.innerHeight) revealAbove(card, composer, true)
+  }
 
   // [F1224-323] Order: disconnected, error, connecting, waiting for approval, server state.
   const awaitingApproval = !running && (approvals ?? []).some((a) => isActionable(a, now))
   const coreState =
-    status === 'degraded'
+    status === 'degraded' || status === 'lost'
       ? 'DISCONNECTED'
       : failed
         ? 'ERROR'
@@ -543,19 +567,22 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                   : serverState
 
   return (
-    // [F1224-511] room under the page, so the floating bar covers no button at the bottom
-    <div
-      className="flex flex-col gap-4 max-w-3xl"
-      style={{ color: 'var(--color-text-primary)', ...(voice.listening ? { paddingBottom: 128 } : {}) }}
-    >
+    // [F1224-741] no room under the page: the composer's own padding is the gap there
+    <div className="flex flex-col gap-4 max-w-3xl p-4 pb-0 sm:p-6 sm:pb-0" style={{ color: 'var(--color-text-primary)' }}>
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">{t('presence.title')}</h1>
+        {/* [F1224-745] the focus lands here when the last reminder is answered */}
+        <h1 id="presence-heading" tabIndex={-1} className="text-xl font-semibold">
+          {t('presence.title')}
+        </h1>
         <div className="flex items-center justify-end gap-3 flex-wrap">
           <TodayMeta />
           {/* [F1224-417] */}
           <button
             type="button"
-            onClick={() => startNew()}
+            // [F1224-744] by keyboard only: focusing would pop up a phone's keyboard
+            onClick={(e) => {
+              if (startNew() && e.detail === 0) inputRef.current?.focus()
+            }}
             disabled={status !== 'open'}
             className="rounded-md px-3 min-h-11 text-sm disabled:opacity-50"
             style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
@@ -570,26 +597,16 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       {/* [F1224-286] the three blocks keep their own query state and never gate the conversation */}
       <TodayPanel />
 
-      {status === 'degraded' && (
-        <div
-          role="alert"
-          className="rounded-md px-4 py-3 text-sm"
-          style={{ background: 'var(--color-error-bg)', color: 'var(--color-error)', border: '1px solid var(--color-error)' }}
-        >
-          {t('presence.degraded')}
-        </div>
-      )}
-      {/* [F1224-416] */}
-      {status === 'reconnecting' && (
-        <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
-          {t('presence.reconnecting')}
-        </p>
-      )}
       {restoreFailed && (
         <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
           {t('presence.resumeFailed')}
         </p>
       )}
+      {/* [F1224-741] above the conversation: the composer has to be the last element */}
+      <PersonaPanel />
+      <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+        {t('presence.reloadHint')}
+      </p>
 
       <div
         ref={logRef}
@@ -603,7 +620,13 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         }}
         // a thumbnail that loads makes the content taller
         onLoadCapture={followNewest}
-        className="flex flex-col gap-3 min-h-64 max-h-[60vh] overflow-y-auto rounded-md p-4"
+        // [F1224-742] One height once there is content: a box that grows would push
+        // its own newest line under the composer.
+        className={`flex flex-col gap-3 overflow-y-auto rounded-md p-4 ${
+          entries.length > 0 || summary !== null
+            ? 'h-[max(16rem,calc(100dvh-var(--spacing-header)-14rem))]'
+            : 'min-h-64'
+        }`}
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
         {summary !== null && <ConversationSummary payload={summary} />}
@@ -684,56 +707,71 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       </div>
 
       {/* [F1224-323] between the transcript and the composer */}
-      <ApprovalCards />
+      <ApprovalCards onNewCard={onNewCard} />
 
-      {/* [F1224-540] above the message box: inside it, a phone has no room */}
-      <ImageRow images={images} disabled={status !== 'open'} />
-
-      <div className="flex gap-2 items-end">
-        <textarea
-          ref={inputRef}
-          aria-label={t('presence.placeholder')}
-          placeholder={t('presence.placeholder')}
-          value={draft}
-          rows={3}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          aria-invalid={tooLong || undefined}
-          aria-describedby={tooLong ? tooLongId : undefined}
-          className="flex-1 rounded-md px-3 py-2 text-sm"
-          style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
-        />
-        <VoiceButton voice={voice} channelOpen={status === 'open'} />
-        <ComposerAction
-          canSend={canSend}
-          onSend={submit}
-          // [F1224-523] [F1224-524] also while reading, unless there is something to send
-          // [F1224-547] an image waiting to go is something to send
-          canStop={(running && status === 'open') || (voice.speaking && draft.trim() === '' && images.image === null)}
-          onStop={(byKeyboard) => {
-            if (runningRef.current) return stop(byKeyboard)
-            // [F1224-523] only the sound: an interrupt now would drop the turn on screen
-            voice.hush()
+      {/* [F1224-741] Stays at the bottom of the window. It must remain the last element
+          of this page: with anything after it, scrolling to the end takes it off screen. */}
+      <div
+        ref={composerRef}
+        data-composer
+        className="flex flex-col gap-2 py-3"
+        style={{ position: 'sticky', bottom: 0, zIndex: 10, background: 'var(--color-bg-base)' }}
+      >
+        {/* [F1224-746] the button goes away once pressed: a keyboard user goes on in
+            the message box. Not for pointers: focusing would pop up a phone's keyboard. */}
+        <ConnectionLine
+          status={status}
+          onReconnect={(byKeyboard) => {
+            reconnect()
             if (byKeyboard) inputRef.current?.focus()
           }}
         />
+        {/* [F1224-747] */}
+        <VoiceBar voice={voice} />
+        {/* [F1224-540] above the message box: inside it, a phone has no room */}
+        <ImageRow images={images} disabled={status !== 'open'} />
+
+        <div className="flex gap-2 items-end">
+          <textarea
+            ref={inputRef}
+            aria-label={t('presence.placeholder')}
+            placeholder={t('presence.placeholder')}
+            value={draft}
+            rows={3}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            aria-invalid={tooLong || undefined}
+            aria-describedby={tooLong ? tooLongId : undefined}
+            className="flex-1 rounded-md px-3 py-2 text-sm"
+            style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
+          />
+          <VoiceButton voice={voice} channelOpen={status === 'open'} />
+          <ComposerAction
+            canSend={canSend}
+            onSend={submit}
+            // [F1224-523] [F1224-524] also while reading, unless there is something to send
+            // [F1224-547] an image waiting to go is something to send
+            canStop={(running && status === 'open') || (voice.speaking && draft.trim() === '' && images.image === null)}
+            onStop={(byKeyboard) => {
+              if (runningRef.current) return stop(byKeyboard)
+              // [F1224-523] only the sound: an interrupt now would drop the turn on screen
+              voice.hush()
+              if (byKeyboard) inputRef.current?.focus()
+            }}
+          />
+        </div>
+        {/* [F1224-672] Always mounted, so that the sentence is announced when it appears; -mt-2
+            cancels the column gap. The count changes per keystroke and is not announced. */}
+        <div className="-mt-2 text-sm" style={{ color: 'var(--color-error)' }}>
+          <p id={tooLongId} role="status">
+            {tooLong ? t('presence.tooLong') : ''}
+          </p>
+          {tooLong && (
+            <span aria-hidden="true">{t('presence.tooLongCount', { count: runeCount.toLocaleString(i18n.language) })}</span>
+          )}
+        </div>
       </div>
-      {/* [F1224-672] Always mounted, so that the sentence is announced when it appears; -mt-4
-          cancels the column gap. The count changes per keystroke and is not announced. */}
-      <div className="-mt-4 text-sm" style={{ color: 'var(--color-error)' }}>
-        <p id={tooLongId} role="status">
-          {tooLong ? t('presence.tooLong') : ''}
-        </p>
-        {tooLong && (
-          <span aria-hidden="true">{t('presence.tooLongCount', { count: runeCount.toLocaleString(i18n.language) })}</span>
-        )}
-      </div>
-      <VoiceBar voice={voice} />
-      <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-        {t('presence.reloadHint')}
-      </p>
-      <PersonaPanel />
     </div>
   )
 }

@@ -13,6 +13,8 @@ let posts: string[] = []
 let postStatus = 204
 /** When set, reads of today after the first wait for it. */
 let holdReread: Promise<void> | null = null
+/** When set, a POST waits for it before answering. */
+let holdPost: Promise<void> | null = null
 
 /** Answers reads of today in order; the last answer repeats. */
 function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -28,7 +30,8 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   }
   if (method === 'POST' && path === '/api/attention/mutes') {
     posts.push(String(init?.body))
-    return Promise.resolve(new Response(postStatus === 204 ? null : 'boom', { status: postStatus }))
+    const answer = new Response(postStatus === 204 ? null : 'boom', { status: postStatus })
+    return (holdPost ?? Promise.resolve()).then(() => answer)
   }
   return Promise.reject(new Error(`unexpected ${method} ${path}`))
 }
@@ -55,6 +58,7 @@ beforeEach(() => {
   posts = []
   postStatus = 204
   holdReread = null
+  holdPost = null
   vi.stubGlobal('fetch', vi.fn(fakeFetch))
 })
 
@@ -153,6 +157,8 @@ async function expectSentence(notice: TodayNotice, sentence: string, to: string 
     expect(link).toBeNull()
   } else {
     expect(link).toHaveAttribute('href', to)
+    // [F1224-749]
+    expect(link).toHaveClass('inline-flex', 'items-center', 'min-h-11')
     // the whole sentence, the count included, is the link
     expect(link?.textContent).toBe(sentence)
   }
@@ -313,5 +319,83 @@ describe('NoticeLine absence', () => {
     await region()
     await act(() => client.invalidateQueries({ queryKey: ['presence', 'today'] }))
     await waitFor(() => expect(view.container).toBeEmptyDOMElement())
+  })
+})
+
+// [F1224-745] The pressed button goes with its notice, or is disabled for a while.
+describe('NoticeLine focus', () => {
+  /** What a browser does when the focused button is disabled; jsdom does not. */
+  const dropFocus = () => {
+    const passing = document.createElement('button')
+    document.body.append(passing)
+    passing.focus()
+    passing.remove()
+  }
+
+  function renderPage() {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <h1 id="presence-heading" tabIndex={-1}>
+            Presence
+          </h1>
+          <input aria-label="elsewhere" />
+          <NoticeLine />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  /** Presses the second button with the next read of today held back. */
+  async function press(next: unknown, moveTo?: () => HTMLElement) {
+    let release = () => {}
+    holdPost = new Promise((resolve) => (release = resolve))
+    holdReread = null
+    todayCount = 0
+    todayReads = [
+      { status: 200, notice: FIRST },
+      { status: 200, notice: next },
+    ]
+    const view = renderPage()
+    await region()
+    button('Remind me tomorrow').focus()
+    fireEvent.click(button('Remind me tomorrow'))
+    await waitFor(() => expect(button('Got it')).toBeDisabled())
+    dropFocus()
+    expect(document.activeElement).toBe(document.body)
+    moveTo?.().focus()
+    release()
+    return view
+  }
+
+  it('the focus moves on after a button', async () => {
+    const toNext = await press(NEXT)
+    await screen.findByText(NEXT_TEXT)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region')))
+    toNext.unmount()
+
+    const toHeading = await press(undefined)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading')))
+    toHeading.unmount()
+
+    // still the same notice after the read: back to the button pressed
+    const same = await press(FIRST)
+    await waitFor(() => expect(button('Got it')).toBeEnabled())
+    expect(document.activeElement).toBe(button('Remind me tomorrow'))
+    same.unmount()
+
+    postStatus = 500
+    const failed = await press(FIRST)
+    await screen.findByRole('alert')
+    await waitFor(() => expect(document.activeElement).toBe(button('Remind me tomorrow')))
+    failed.unmount()
+
+    postStatus = 204
+    const movedAway = await press(NEXT, () => screen.getByRole('textbox'))
+    await screen.findByText(NEXT_TEXT)
+    await act(() => new Promise((r) => setTimeout(r, 50)))
+    expect(document.activeElement).toBe(screen.getByRole('textbox'))
+    movedAway.unmount()
   })
 })
