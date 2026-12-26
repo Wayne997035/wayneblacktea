@@ -9,6 +9,7 @@ import type { WebSocketCtor } from './useControlChannel'
 import { FakeWebSocket } from './fakeWebSocket'
 import { installFakeImageBrowser, type FakeImageBrowser } from '../image/fakeImageBrowser'
 import en from '../i18n/en.json'
+import zhTW from '../i18n/zh-TW.json'
 
 vi.mock('../lib/api', async () => ({
   ...(await vi.importActual<typeof import('../lib/api')>('../lib/api')),
@@ -204,5 +205,51 @@ describe('ChatView polish', () => {
     expect(lamp()).toBe('ERROR')
     act(() => lastSocket().serverClose())
     expect(lamp()).toBe('CONNECTING')
+  })
+
+  // [F1224-672]
+  it('says why an over-long message cannot be sent', async () => {
+    const locales: [string, typeof en][] = [
+      ['en', en],
+      ['zh-TW', zhTW],
+    ]
+    for (const [language, copy] of locales) {
+      await i18next.changeLanguage(language)
+      FakeWebSocket.reset()
+      const view = await setup()
+      const sentence = () => screen.queryByText(copy.presence.tooLong)
+      const count = () => screen.queryByText(copy.presence.tooLongCount.replace('{{count}}', '4,001'))
+      const fits = () => {
+        expect(sentence()).toBeNull()
+        expect(count()).toBeNull()
+        expect(textbox()).not.toHaveAttribute('aria-invalid')
+        expect(textbox()).not.toHaveAttribute('aria-describedby')
+      }
+
+      type('a'.repeat(4000))
+      fits()
+      // the line is there before it has anything to say, so that it is announced
+      const region = () =>
+        screen.getAllByRole('status').filter((el) => el.textContent === copy.presence.tooLong)
+
+      type('a'.repeat(4001))
+      expect(region()).toHaveLength(1)
+      expect(count()?.closest('[aria-hidden="true"]')).not.toBeNull()
+      expect(count()?.closest('[role="status"]')).toBeNull()
+      expect(textbox()).toHaveAttribute('aria-invalid', 'true')
+      expect(textbox()).toHaveAccessibleDescription(copy.presence.tooLong)
+      expect(sendButton(copy)).toBeDisabled()
+
+      type('a'.repeat(4000))
+      fits()
+      expect(sendButton(copy)).toBeEnabled()
+
+      // counted by characters, not by UTF-16 units
+      type('\u{1F600}'.repeat(4000))
+      fits()
+      type('\u{1F600}'.repeat(4001))
+      expect(count()).not.toBeNull()
+      view.unmount()
+    }
   })
 })

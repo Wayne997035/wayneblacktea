@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
@@ -112,7 +112,8 @@ function errorKey(code: unknown): string {
 }
 
 export function ChatView({ webSocketCtor }: ChatViewProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const tooLongId = useId()
   const [entries, setEntries] = useState<Entry[]>([])
   const [draft, setDraft] = useState('')
   const [running, setRunning] = useState(false)
@@ -356,13 +357,15 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   )
 
   const runeCount = Array.from(draft).length
+  // [F1224-672]
+  const tooLong = runeCount > MAX_TEXT_RUNES
   // [F1224-544] an image alone is enough to send, one still uploading is not
   const canSend =
     status === 'open' &&
     !running &&
     !images.preparing &&
     (draft.trim() !== '' || images.image !== null) &&
-    runeCount <= MAX_TEXT_RUNES
+    !tooLong
 
   const attached = (): AttachedImage | null => {
     const slot = images.peek()
@@ -637,6 +640,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={tooLong ? tooLongId : undefined}
           className="flex-1 rounded-md px-3 py-2 text-sm"
           style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
         />
@@ -654,6 +659,16 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
             if (byKeyboard) inputRef.current?.focus()
           }}
         />
+      </div>
+      {/* [F1224-672] Always mounted, so that the sentence is announced when it appears; -mt-4
+          cancels the column gap. The count changes per keystroke and is not announced. */}
+      <div className="-mt-4 text-sm" style={{ color: 'var(--color-error)' }}>
+        <p id={tooLongId} role="status">
+          {tooLong ? t('presence.tooLong') : ''}
+        </p>
+        {tooLong && (
+          <span aria-hidden="true">{t('presence.tooLongCount', { count: runeCount.toLocaleString(i18n.language) })}</span>
+        )}
       </div>
       <VoiceBar voice={voice} />
       <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>

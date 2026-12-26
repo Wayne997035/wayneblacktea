@@ -798,6 +798,8 @@
     "send": "送出",
     "stop": "停止",
     "stopped": "已停止",
+    "tooLong": "超過 4,000 字，送不出去。請刪短，或分成兩句送。",
+    "tooLongCount": "（目前 {{count}} 字）",
     "reloadHint": "重新整理可接回最近的對話摘要(保留 30 天)",
     "degraded": "連線中斷。請重新整理頁面以重新連線。",
     "reconnecting": "重新連線中…",

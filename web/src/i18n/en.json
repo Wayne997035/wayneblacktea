@@ -802,6 +802,8 @@
     "send": "Send",
     "stop": "Stop",
     "stopped": "Stopped",
+    "tooLong": "Over 4,000 characters, so it cannot be sent. Shorten it or split it in two.",
+    "tooLongCount": "(now {{count}})",
     "reloadHint": "Reloading restores a short summary of this conversation (kept 30 days)",
     "degraded": "Connection lost. Reload the page to reconnect.",
     "reconnecting": "Reconnecting…",
