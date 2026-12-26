@@ -391,6 +391,10 @@ func (noopProceduralStore) Query(context.Context, procedural.QueryFilter) ([]pro
 	return nil, nil
 }
 
+func (noopProceduralStore) SearchText(context.Context, procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
+	return nil, nil
+}
+
 func (noopProceduralStore) MarkUsed(context.Context, uuid.UUID) (*procedural.ProceduralMemory, error) {
 	return nil, nil
 }
