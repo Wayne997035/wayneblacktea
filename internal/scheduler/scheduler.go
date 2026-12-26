@@ -331,7 +331,6 @@ type Scheduler struct {
 	atomBridgeDeps        *atomBridgeDeps
 	statusDeps            *statusSnapshotDeps
 	pruner                *decay.Pruner
-	playbookDeps          *playbookDeps
 	// disciplinePool is the pgxpool used by the daily discipline_events
 	// prune job. nil when running under SQLite (or when no pool is wired
 	// in by the caller) — the prune job is skipped in that case because
@@ -586,12 +585,11 @@ func buildSchedulerDeps(
 	gtdStore gtd.StoreIface,
 	decStore decision.StoreIface,
 	propStore proposal.StoreIface,
-	pbStore playbook.StoreIface,
 	snapStore snapshot.StoreIface,
 	snapGen snapshot.GeneratorIface,
 	knowledgeStore knowledge.StoreIface,
 	workspaceID *uuid.UUID,
-) (rDeps *reflectionDeps, cDeps *consolidationDeps, kcDeps *knowledgeConsolidationDeps, pbDeps *playbookDeps, sDeps *statusSnapshotDeps) {
+) (rDeps *reflectionDeps, cDeps *consolidationDeps, kcDeps *knowledgeConsolidationDeps, sDeps *statusSnapshotDeps) {
 	if reflector != nil && gtdStore != nil && decStore != nil && propStore != nil {
 		rDeps = &reflectionDeps{
 			gtd:       gtdStore,
@@ -606,14 +604,6 @@ func buildSchedulerDeps(
 		}
 	}
 	kcDeps = buildKnowledgeConsolidDeps(reflector, propStore, knowledgeStore)
-	if reflector != nil && decStore != nil && propStore != nil && pbStore != nil {
-		pbDeps = &playbookDeps{
-			decision:  decStore,
-			playbook:  pbStore,
-			proposal:  propStore,
-			reflector: reflector,
-		}
-	}
 	if snapStore != nil && snapGen != nil && gtdStore != nil && decStore != nil {
 		sDeps = &statusSnapshotDeps{
 			gtd:         gtdStore,
@@ -623,7 +613,7 @@ func buildSchedulerDeps(
 			workspaceID: workspaceID,
 		}
 	}
-	return rDeps, cDeps, kcDeps, pbDeps, sDeps
+	return rDeps, cDeps, kcDeps, sDeps
 }
 
 // New creates and configures the Scheduler with all registered jobs.
@@ -638,18 +628,18 @@ func buildSchedulerDeps(
 // and a single info-level message is logged at startup.
 //
 // reflector, gtdStore, decStore, propStore are optional together: when any of
-// them is nil the reflection + consolidation Saturday jobs are skipped.
+// them is nil the Saturday status snapshot job is skipped. The reflection,
+// consolidation, knowledge consolidation and playbook jobs are not scheduled
+// here: the standing operators run them (WithOperatorTick). [F1224-603]
 //
 // snapStore, snapGen are optional: when either is nil the Saturday status
 // snapshot job is skipped. Both are set when CLAUDE_API_KEY is configured.
 //
 // pruner is optional: when nil the daily decay soft-prune job is skipped.
 //
-// pbStore is optional: when nil (or when reflector/decStore/propStore is also
-// nil) the Sunday playbook promoter job is skipped.
+// The playbook store is not used any more; the parameter stays for callers.
 //
-// knowledgeStore is optional: when nil (or when reflector/propStore is nil)
-// the Sunday knowledge consolidation job is skipped.
+// knowledgeStore is optional.
 func New(
 	ls learning.StoreIface,
 	dc DiscordSender,
@@ -664,7 +654,7 @@ func New(
 	snapGen snapshot.GeneratorIface,
 	workspaceID *uuid.UUID,
 	pruner *decay.Pruner,
-	pbStore playbook.StoreIface,
+	_ playbook.StoreIface,
 	disciplinePool *pgxpool.Pool,
 	knowledgeStore knowledge.StoreIface,
 ) (*Scheduler, error) {
@@ -678,8 +668,8 @@ func New(
 		return nil, fmt.Errorf("creating gocron scheduler: %w", err)
 	}
 
-	rDeps, cDeps, kcDeps, pbDeps, sDeps := buildSchedulerDeps(
-		reflector, gtdStore, decStore, propStore, pbStore,
+	rDeps, cDeps, kcDeps, sDeps := buildSchedulerDeps(
+		reflector, gtdStore, decStore, propStore,
 		snapStore, snapGen, knowledgeStore, workspaceID,
 	)
 
@@ -695,7 +685,6 @@ func New(
 		knowledgeConsolidDeps: kcDeps,
 		statusDeps:            sDeps,
 		pruner:                pruner,
-		playbookDeps:          pbDeps,
 		disciplinePool:        disciplinePool,
 	}
 
@@ -824,7 +813,8 @@ func (sc *Scheduler) registerDailyJobs(s gocron.Scheduler) error {
 	return nil
 }
 
-// registerWeeklyJobs adds the weekly Sunday AI review and Saturday reflection jobs.
+// registerWeeklyJobs adds the weekly Sunday AI review and the Saturday status
+// snapshot.
 func (sc *Scheduler) registerWeeklyJobs(s gocron.Scheduler) error {
 	if sc.reviewer != nil {
 		_, err := s.NewJob(
@@ -842,53 +832,20 @@ func (sc *Scheduler) registerWeeklyJobs(s gocron.Scheduler) error {
 		slog.Info("scheduler: WeeklyAIConceptReview skipped (Claude API key not configured)")
 	}
 
-	if err := sc.registerSundayPlaybookPromoter(s); err != nil {
-		return err
-	}
-	if err := sc.registerSundayKnowledgeConsolidation(s); err != nil {
-		return err
-	}
-
 	if sc.reflectionDeps == nil {
-		slog.Info("scheduler: SaturdayReflection + SaturdayConsolidation + SaturdayStatusSnapshot skipped (reflector or stores not configured)")
+		slog.Info("scheduler: SaturdayStatusSnapshot skipped (reflector or stores not configured)")
 		return nil
 	}
 	return sc.registerSaturdayJobs(s)
 }
 
-// registerSaturdayJobs adds the Saturday 23:00 reflection + consolidation pair,
-// and optionally the status snapshot job when snapDeps is configured.
+// registerSaturdayJobs adds the Saturday 23:00 status snapshot job when
+// statusDeps is configured.
 func (sc *Scheduler) registerSaturdayJobs(s gocron.Scheduler) error {
 	sat := gocron.WeeklyJob(1, gocron.NewWeekdays(time.Saturday), gocron.NewAtTimes(gocron.NewAtTime(23, 0, 0)))
 
-	_, err := s.NewJob(
-		sat,
-		gocron.NewTask(sc.saturdayReflection),
-		gocron.WithName("saturday-reflection"),
-		// LimitModeReschedule: if a previous run is still executing (Haiku slow),
-		// drop the new trigger instead of piling up goroutines.
-		gocron.WithSingletonMode(gocron.LimitModeReschedule),
-	)
-	if err != nil {
-		return fmt.Errorf("registering Saturday reflection job: %w", err)
-	}
-
-	_, err = s.NewJob(
-		// Same Saturday 23:00 window; gocron orders by registration within the tick.
-		sat,
-		gocron.NewTask(sc.saturdayConsolidation),
-		gocron.WithName("saturday-consolidation"),
-		gocron.WithSingletonMode(gocron.LimitModeReschedule),
-	)
-	if err != nil {
-		return fmt.Errorf("registering Saturday consolidation job: %w", err)
-	}
-	slog.Info("scheduler: SaturdayReflection + SaturdayConsolidation scheduled at Saturday 23:00 Asia/Taipei")
-
 	if sc.statusDeps != nil {
-		_, err = s.NewJob(
-			// Runs after reflection + consolidation; gocron executes same-tick
-			// jobs in registration order.
+		_, err := s.NewJob(
 			sat,
 			gocron.NewTask(sc.saturdayStatusSnapshot),
 			gocron.WithName("saturday-status-snapshot"),
@@ -905,51 +862,29 @@ func (sc *Scheduler) registerSaturdayJobs(s gocron.Scheduler) error {
 	return nil
 }
 
-// registerSundayPlaybookPromoter adds the Sunday 03:00 playbook promoter job.
-func (sc *Scheduler) registerSundayPlaybookPromoter(s gocron.Scheduler) error {
-	if sc.playbookDeps == nil {
-		slog.Info("scheduler: SundayPlaybookPromoter skipped (reflector, decision, proposal or playbook store not configured)")
-		return nil
-	}
-	_, err := s.NewJob(
-		gocron.WeeklyJob(1, gocron.NewWeekdays(time.Sunday), gocron.NewAtTimes(gocron.NewAtTime(3, 0, 0))),
-		gocron.NewTask(sc.sundayPlaybookPromoter),
-		gocron.WithName("sunday-playbook-promoter"),
-		// LimitModeReschedule: drop a run if the previous one is still executing.
+// operatorTickTimeout bounds what one tick reads and writes; the runs it starts
+// have their own time limits.
+const operatorTickTimeout = 30 * time.Second
+
+// WithOperatorTick calls tick right after Start and then every minute: the
+// standing operators decide there what is due. Must be called before Start().
+// [F1224-604]
+func (sc *Scheduler) WithOperatorTick(tick func(ctx context.Context)) error {
+	_, err := sc.s.NewJob(
+		gocron.DurationJob(time.Minute),
+		gocron.NewTask(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), operatorTickTimeout)
+			defer cancel()
+			tick(ctx)
+		}),
+		gocron.WithName("operator-tick"),
+		gocron.WithStartAt(gocron.WithStartImmediately()),
 		gocron.WithSingletonMode(gocron.LimitModeReschedule),
 	)
 	if err != nil {
-		return fmt.Errorf("registering Sunday playbook promoter job: %w", err)
+		return fmt.Errorf("registering operator tick job: %w", err)
 	}
-	slog.Info("scheduler: SundayPlaybookPromoter scheduled at Sunday 03:00 Asia/Taipei")
-	return nil
-}
-
-// sundayPlaybookPromoter wraps runPlaybookPromoter for the scheduler method signature.
-func (s *Scheduler) sundayPlaybookPromoter() {
-	if s.playbookDeps == nil {
-		return
-	}
-	runPlaybookPromoter(*s.playbookDeps)
-}
-
-// registerSundayKnowledgeConsolidation adds the Sunday 01:00 knowledge consolidation job.
-func (sc *Scheduler) registerSundayKnowledgeConsolidation(s gocron.Scheduler) error {
-	if sc.knowledgeConsolidDeps == nil {
-		slog.Info("scheduler: SundayKnowledgeConsolidation skipped (reflector, proposal or knowledge store not configured)")
-		return nil
-	}
-	_, err := s.NewJob(
-		gocron.WeeklyJob(1, gocron.NewWeekdays(time.Sunday), gocron.NewAtTimes(gocron.NewAtTime(1, 0, 0))),
-		gocron.NewTask(sc.sundayKnowledgeConsolidation),
-		gocron.WithName("sunday-knowledge-consolidation"),
-		// LimitModeReschedule: drop a run if the previous one is still executing.
-		gocron.WithSingletonMode(gocron.LimitModeReschedule),
-	)
-	if err != nil {
-		return fmt.Errorf("registering Sunday knowledge consolidation job: %w", err)
-	}
-	slog.Info("scheduler: SundayKnowledgeConsolidation scheduled at Sunday 01:00 Asia/Taipei")
+	slog.Info("scheduler: OperatorTick scheduled every minute")
 	return nil
 }
 

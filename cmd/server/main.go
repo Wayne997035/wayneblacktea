@@ -34,6 +34,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
 	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/notion"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/operator"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
 	presencestore "github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
@@ -123,6 +124,8 @@ func run() error {
 	// production ran a no-fallback chain pointed at a decommissioned model
 	// for three days without a single line of warning.
 	aiw.chain.LogStartup()
+	// [F1224-604] The standing operators; set before anything takes aiw.
+	aiw.operators = newOperatorService(stores, aiw, nil)
 	// [F1209-27] Build the conversation Runner; nil when no provider key is
 	// set. [F1209-37] The presence routes below hand it to /presence.
 	runtimeCands := llm.BuildGenerateClientsFromEnv()
@@ -168,6 +171,8 @@ func run() error {
 	registerSessionRoutes(e, api, handlers.authSession, mutationRL)
 	registerApprovalRoutes(api, newApprovalHandler(gateway, hub), mutationRL)
 	registerRunRoutes(api, newRunHandler(stores)) // [F1224-568]
+	// [F1224-605]
+	registerOperatorRoutes(api, handler.NewOperatorHandler(aiw.operators), mutationRL)
 	// [F1224-377] No LLM key needed: the settings are stored either way.
 	registerPersonaRoutes(api, handler.NewPersonaHandler(stores.Persona()), mutationRL)
 	// [F1224-460] Speech-to-text; off without GROQ_API_KEY.
@@ -346,6 +351,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// [F1224-604] Deferred calls run last first: the scheduler stops, then the
+	// operators' runs end, then the stores close.
+	defer aiw.operators.Shutdown()
 	sched.Start()
 	defer sched.Stop()
 
@@ -884,6 +892,8 @@ type aiWiring struct {
 	conceptReviewer ai.ConceptReviewerIface
 	classifier      *ai.ActivityClassifier
 	reflector       ai.ReflectorIface
+	// operators is set by run() after wireAI; nil means no operator tick.
+	operators *operator.Service
 }
 
 // buildChainFromEnv and newCostRecorder are seams so tests can drive wireAI

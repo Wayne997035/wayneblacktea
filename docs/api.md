@@ -62,7 +62,13 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 | GET | `/api/runtime/actions` | Session cookie | — | Writes proposed in conversation, waiting for or decided by the user |
 | POST | `/api/runtime/actions/:id/approve` | Session cookie | 30/s | Approve one proposed write and run it |
 | POST | `/api/runtime/actions/:id/reject` | Session cookie | 30/s | Reject one proposed write |
-| GET | `/api/runtime/runs` | Session cookie or X-API-Key | — | What each conversation run did, how it ended and what it cost |
+| GET | `/api/runtime/runs` | Session cookie or X-API-Key | — | What each conversation run and operator run did, how it ended and what it cost |
+| GET | `/api/operators` | Session cookie or X-API-Key | — | The four standing operators: state, latest run and spend |
+| POST | `/api/operators/:key/pause` | Session cookie or X-API-Key | 30/s | Stop the schedule of one operator |
+| POST | `/api/operators/:key/resume` | Session cookie or X-API-Key | 30/s | Make a paused, disabled or degraded operator active again |
+| POST | `/api/operators/:key/disable` | Session cookie or X-API-Key | 30/s | Stop the schedule and cancel the run in progress |
+| POST | `/api/operators/:key/run` | Session cookie or X-API-Key | 30/s | Run one operator now, in the background |
+| POST | `/api/operators/:key/dry-run` | Session cookie or X-API-Key | 30/s | Preview what a run would propose; asks the model and costs money |
 | POST | `/api/presence/sessions` | Session cookie or X-API-Key | — | Start a chat session, or resume one |
 | GET | `/api/presence/sessions/:id/control` | Session cookie or X-API-Key | — | WebSocket of that session (`?client_id=` UUID of the page) |
 | GET | `/api/presence/images` | Session cookie or X-API-Key | — | Whether a chat message can carry an image: `{"enabled":bool}` |
@@ -238,7 +244,7 @@ All three endpoints need a browser login session. A request carrying only `X-API
 
 ### Run history: /api/runtime/runs
 
-`GET /api/runtime/runs?filter=<f>&cursor=<c>` returns `{"runs":[...],"next_cursor":"..."}`: finished conversation runs, at most 20 per page, newest first (`started_at` descending, then `id` descending). There is no page-size parameter. With nothing to show it returns `{"runs":[]}`. Runs are kept for 30 days. A request is bounded to 5 seconds. It never carries conversation text, tool arguments or error messages.
+`GET /api/runtime/runs?filter=<f>&cursor=<c>` returns `{"runs":[...],"next_cursor":"..."}`: finished conversation runs and operator runs (`trigger_type` is `operator`; a run that did not ask the model is not listed), at most 20 per page, newest first (`started_at` descending, then `id` descending). There is no page-size parameter. With nothing to show it returns `{"runs":[]}`. Runs are kept for 30 days. A request is bounded to 5 seconds. It never carries conversation text, tool arguments or error messages.
 
 - `filter`: absent or empty is every run; `failed` is a failed run; `awaiting` has an action waiting for the user that has not expired; `denied` has an action that was blocked or that the user rejected. Anything else is 400.
 - `cursor`: absent or empty is the first page; for the next one send `next_cursor` back unchanged. The key is there only when there is a next page.
@@ -266,6 +272,67 @@ One entry:
 |--------|---------|------|
 | 400 | `invalid_request` | `filter` or `cursor` is not understood |
 | 500 | `runs_unavailable` | the history could not be read |
+
+### Operators: /api/operators
+
+Four standing operators turn stored data into proposals that wait for your confirmation. They write nothing else. Each runs once a week and can also be run, previewed, paused or disabled.
+
+| `key` | Slot (Asia/Taipei) | Proposes |
+|-------|--------------------|----------|
+| `activity_review` | Saturday 23:00 | knowledge, from the last 7 days of activity and decisions |
+| `activity_digest` | Saturday 23:00 | one knowledge entry per source, from the last 30 days of activity |
+| `knowledge_digest` | Sunday 01:00 | one knowledge entry per group of items that share tags |
+| `playbook_review` | Sunday 03:00 | playbooks, from the last 30 days of decisions |
+
+`GET /api/operators` returns `{"operators":[...],"daily_spent_micro_usd":n,"daily_limit_micro_usd":n}`. `operators` always has the four, in the order above. The five controls are `POST` with no body and return that one operator, in the same shape as an entry of the list.
+
+| Route | Success | Effect |
+|-------|---------|--------|
+| `POST /api/operators/:key/pause` | 200 | stops the schedule; a run in progress finishes |
+| `POST /api/operators/:key/resume` | 200 | resumes the schedule from the next slot; also reopens a disabled operator and one stopped by repeated failures |
+| `POST /api/operators/:key/disable` | 200 | stops the schedule, cancels the run in progress; it cannot be run by hand afterwards |
+| `POST /api/operators/:key/run` | 202 | starts one run in the background |
+| `POST /api/operators/:key/dry-run` | 202 | starts one dry run in the background |
+
+Pausing a paused operator, resuming an active one or disabling a disabled one is 200 and changes nothing. A dry run really asks the model and is billed like a run, but stores no proposal: it only replaces the preview in `dry_run`.
+
+Limits: one run sends at most 40,000 characters per model call, makes at most 5 calls, makes no further call once it has spent US$0.03 and lasts at most 5 minutes. No call is made once all operators together have spent US$0.10 in a Taipei day; because spend is checked before each call, the last call can take a total past its limit. A call whose cost is unknown counts as US$0.01. None of these can be changed through the API. A failed run is tried again after 1 hour, then after 6 hours; the third failure in a row stops the schedule (`degraded`) until `resume`. A slot missed while the server was down is made up once. Without `CLAUDE_API_KEY` every operator is `not_configured`.
+
+Example (only one of the four operators shown, with every field set):
+
+```json
+{"operators":[{"key":"activity_review","version":1,"manifest":{"objective":"Turn the last 7 days of activity and decisions into knowledge proposals","schedule":{"weekday":6,"hour":23,"minute":0,"timezone":"Asia/Taipei"},"capabilities":["propose_knowledge"],"budget":{"max_input_chars":40000,"max_calls":5,"max_cost_micro_usd":30000,"max_duration_seconds":300}},"status":"active","lifecycle":"active","failure_streak":1,"next_run_at":"2026-12-26T03:10:04.512Z","backoff_until":"2026-12-26T03:10:04.512Z","last_run":{"started_at":"2026-12-26T02:10:00.123Z","finished_at":"2026-12-26T02:10:04.512Z","outcome":"failed","error_code":"write_failed","proposals":2,"cost_micro_usd":1312,"run_id":"7f0c2a52-8a53-4f0e-9d0e-0d6a3f6f3f11"},"today_spent_micro_usd":2625,"dry_run":{"finished_at":"2026-12-26T01:30:02.007Z","outcome":"succeeded","cost_micro_usd":1313,"items":[{"type":"knowledge","title":"Write the failing test first","content":"All three fixes this week started from a failing test."}]}}],"daily_spent_micro_usd":2625,"daily_limit_micro_usd":100000}
+```
+
+Money is an integer in millionths of a US dollar; times are UTC.
+
+| Field | Meaning |
+|-------|---------|
+| `key`, `version` | which operator, and the version of its manifest |
+| `manifest` | fixed in code. `weekday` 0 is Sunday; `capabilities` is `propose_knowledge` or `propose_playbook` |
+| `status` | the first that applies: `running` (a run holds the lease), `not_configured` (no model key), else `lifecycle` |
+| `lifecycle` | `active`, `paused`, `degraded` (3 failures in a row) or `disabled`. While `status` is `running`, this says which controls apply |
+| `failure_streak` | failures in a row |
+| `next_run_at` | next scheduled run; absent unless `lifecycle` is `active` and a model key is set |
+| `backoff_until` | when a failed run is tried again; absent when empty |
+| `last_run` | the latest run that was not a dry run; absent before the first one |
+| `last_run.outcome`, `dry_run.outcome` | `succeeded`, `nothing_to_do` (too little data, no model call), `no_new_input` (all handled before, no model call), `failed`, `cancelled` (disabled), `interrupted` (the process went away) |
+| `last_run.error_code`, `dry_run.error_code` | for `failed`: `max_turns_exceeded`, `max_cost_exceeded`, `max_duration_exceeded`, `daily_budget_exceeded`, `model_error`, `unusable_reply`, `read_failed`, `write_failed`, `state_unavailable` or `internal_error`; for `interrupted`: `interrupted`; absent otherwise |
+| `last_run.run_id` | the `id` of the entry in `GET /api/runtime/runs`; absent when the run did not ask the model |
+| `today_spent_micro_usd` | spent by this operator today (Taipei), dry runs included |
+| `dry_run` | the latest dry run, replaced by the next; absent before the first one. `items` is `[]` when there is nothing |
+| `daily_spent_micro_usd`, `daily_limit_micro_usd` | the four `today_spent_micro_usd` added up, and the daily limit |
+
+Each request is bounded to 5 seconds. Errors are `{"error":code}` and never carry the underlying error text. A missing credential is 401, a cookie write from another origin is 403 `bad_origin`, and too many writes are 429, as on the other routes.
+
+| Status | `error` | When |
+|--------|---------|------|
+| 404 | `unknown_operator` | no operator has this `key` |
+| 409 | `not_configured` | `run` or `dry-run` without a model key |
+| 409 | `operator_disabled` | `pause`, `run` or `dry-run` of a disabled operator |
+| 409 | `already_running` | `run` or `dry-run` while it is running |
+| 409 | `daily_budget_exceeded` | `run` or `dry-run` after the day's limit was reached |
+| 500 | `operators_unavailable` | reading or writing failed, or the server is shutting down |
 
 ### Chat: re-answering with the stronger model
 
