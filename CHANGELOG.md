@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — wbt-3.0 (breaking for some callers)
+
+- Signing in on the web creates a session of 30 days that can be ended from the workspace page. Everyone signs in once more after the upgrade.
+- A write authorised by the browser cookie must send an `Origin` that equals one entry of `ALLOWED_ORIGINS` exactly; otherwise it answers 403 `bad_origin`.
+- The chat uses only Claude and Groq, Claude first. `AI_FALLBACK_PROVIDERS` can narrow that set but not add to it, and a model without a price in the rate table is left out with a warning at startup.
+
+### Added — wbt-3.0
+
+- Home page: what is in progress, what waits for you and what was done today (`GET /api/today`), with at most one reminder above it that can be dismissed, postponed or turned off by kind.
+- Chat: the assistant can look up progress and recent decisions, and can propose a new task. A proposed write shows a card with every argument and runs only after it is approved; an approval expires after 24 hours.
+- Chat: any reply can be answered again by Claude Sonnet 5.6, and either version can be the one later turns read.
+- Chat: a stop button. An answer that was stopped before it was seen is taken out of the history.
+- Chat: a conversation survives a reload, a dropped connection and a server restart, with a bounded and redacted summary. It can be discarded. The chat WebSocket takes an optional `client_id`, a UUID of the page, that lets that page take its session back.
+- Chat: voice input with Groq transcription, and answers read aloud while voice mode is on. Speaking stops the reading or the reply in progress. Needs `GROQ_API_KEY`.
+- Chat: one picture per question, from a file, a paste, a drop or the camera. It is resized in the page, kept in memory only, and read by Claude; at most 100 looks a day.
+- Chat: one QR code and one linear barcode per picture are read by a decoder on the server, apart from what the model says it sees, and can be copied.
+- Chat: a persona with six settings (`GET` and `PUT /api/control/persona`).
+- Run history at `/runs` and `GET /api/runtime/runs`: what each conversation run did, how it ended, which models it used and what it cost. Kept for 30 days.
+
+### Security — wbt-3.0
+
+- Browser sessions are stored as hashed tokens, can be revoked, and are checked again while a chat connection is open.
+- Limits on the chat: 12 messages a minute with a burst of 6, and US$0.20 for one run.
+- A run that carries a picture is offered no tools.
+
+### Internal — wbt-3.0
+
+- Migrations 000093 to 000102 on both backends. They only add tables and one index.
+
 ### Changed — wbt-2.0 close-out (breaking for some callers)
 
 - `add_vision_item` always returns `{"item": …, "warnings": […]}`; it used to return the bare item when there were no warnings.
