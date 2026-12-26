@@ -1219,8 +1219,9 @@ func registerPresenceSessionPruner(sched *scheduler.Scheduler, sessions presence
 }
 
 // registerApprovalPruners keeps proposals, which carry what the user wrote, for
-// 30 days on both backends. SQLite also gets the token prune here; on Postgres
-// that one is in pgPrunerSpecs. [F1224-314] [F1224-316]
+// 30 days on both backends. SQLite also gets the token prune and the run prune
+// here; on Postgres those are in pgPrunerSpecs. [F1224-314] [F1224-316]
+// [F1224-569]
 func registerApprovalPruners(sched *scheduler.Scheduler, stores storage.ServerStores) error {
 	const retention = 30 * 24 * time.Hour
 	var specs []scheduler.PrunerSpec
@@ -1232,6 +1233,8 @@ func registerApprovalPruners(sched *scheduler.Scheduler, stores storage.ServerSt
 	if d := stores.SqliteDB(); d != nil {
 		specs = append(specs, scheduler.PrunerSpec{
 			Name: "action_approval_sqlite", Store: wbtsqlite.NewApprovalStore(d, nil), Retention: retention, Hour: 5, Minute: 20,
+		}, scheduler.PrunerSpec{
+			Name: "runtime_run_sqlite", Store: wbtsqlite.NewRuntimeStore(d), Retention: retention, Hour: 5, Minute: 35,
 		})
 	}
 	for _, spec := range specs {
