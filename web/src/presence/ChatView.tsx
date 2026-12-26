@@ -9,6 +9,7 @@ import { ApprovalCards } from './ApprovalCards'
 import { ReplyFooter, TryAgainButton } from './ReplyFooter'
 import { ConversationSummary } from './ConversationSummary'
 import { revealAbove } from './revealAbove'
+import { ConnectionLine } from './ConnectionLine'
 import { PersonaPanel } from '../components/persona/PersonaPanel'
 import type { ReanswerNotice } from './ReplyFooter'
 import type { AnswerVersion, InterruptedPayload, Perception, RuntimeResultPayload } from '../types/presence'
@@ -338,7 +339,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     if (asked) giveBack(asked, code)
   }, [refreshToday, refreshApprovals, patchTurn, clearTranscript, giveBack])
 
-  const { status, send, retry, select, interrupt, startNew } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
+  const { status, send, retry, select, interrupt, startNew, reconnect } = useControlChannel({ onFrame, onReset, onDisconnect, webSocketCtor })
 
   // [F1224-361] the ref, not the redrawn button, is what stops a second click
   const askAgain = (turnId: string) => {
@@ -546,7 +547,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   // [F1224-323] Order: disconnected, error, connecting, waiting for approval, server state.
   const awaitingApproval = !running && (approvals ?? []).some((a) => isActionable(a, now))
   const coreState =
-    status === 'degraded'
+    status === 'degraded' || status === 'lost'
       ? 'DISCONNECTED'
       : failed
         ? 'ERROR'
@@ -716,21 +717,15 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
         className="flex flex-col gap-2 py-3"
         style={{ position: 'sticky', bottom: 0, zIndex: 10, background: 'var(--color-bg-base)' }}
       >
-        {status === 'degraded' && (
-          <div
-            role="alert"
-            className="rounded-md px-4 py-3 text-sm"
-            style={{ background: 'var(--color-error-bg)', color: 'var(--color-error)', border: '1px solid var(--color-error)' }}
-          >
-            {t('presence.degraded')}
-          </div>
-        )}
-        {/* [F1224-416] */}
-        {status === 'reconnecting' && (
-          <p role="status" className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
-            {t('presence.reconnecting')}
-          </p>
-        )}
+        {/* [F1224-746] the button goes away once pressed: a keyboard user goes on in
+            the message box. Not for pointers: focusing would pop up a phone's keyboard. */}
+        <ConnectionLine
+          status={status}
+          onReconnect={(byKeyboard) => {
+            reconnect()
+            if (byKeyboard) inputRef.current?.focus()
+          }}
+        />
         {/* [F1224-747] */}
         <VoiceBar voice={voice} />
         {/* [F1224-540] above the message box: inside it, a phone has no room */}

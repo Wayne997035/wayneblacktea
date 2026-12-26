@@ -237,4 +237,43 @@ describe('ChatView layout', () => {
     fireEvent.click(button(), { detail: 0 })
     expect(document.activeElement).toBe(textbox())
   })
+
+  // [F1224-746]
+  it('a lost line says so next to the message box and keeps the draft', async () => {
+    await setup()
+    const lose = async () => {
+      for (const delay of [1000, 2000, 4000, 8000, 16000]) {
+        act(() => lastSocket().serverClose())
+        await tick(delay)
+      }
+      act(() => lastSocket().serverClose())
+    }
+    const posts = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/presence/sessions').length
+    const lamp = () => screen.getByRole('status', { name: en.presence.core.label }).getAttribute('data-visual')
+    const reconnect = () => screen.getByRole('button', { name: en.presence.reconnect })
+    write('half a sentence')
+    await lose()
+
+    expect(composer()).toContainElement(screen.getByText(en.presence.lost))
+    expect(screen.getByRole('alert')).toHaveTextContent(en.presence.lost)
+    expect(composer()).toContainElement(reconnect())
+    expect(reconnect()).toHaveClass('min-h-11')
+    expect(textbox()).toHaveValue('half a sentence')
+    expect(lamp()).toBe('OFFLINE')
+
+    // by pointer: connects at once, and the focus is left alone
+    const before = posts()
+    fireEvent.click(reconnect(), { detail: 1 })
+    expect(posts()).toBe(before + 1)
+    expect(document.activeElement).not.toBe(textbox())
+    await tick()
+    act(() => lastSocket().open())
+    expect(screen.queryByText(en.presence.lost)).toBeNull()
+    expect(textbox()).toHaveValue('half a sentence')
+
+    await lose()
+    reconnect().focus()
+    fireEvent.click(reconnect(), { detail: 0 })
+    expect(document.activeElement).toBe(textbox())
+  })
 })

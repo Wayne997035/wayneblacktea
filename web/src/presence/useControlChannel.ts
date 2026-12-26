@@ -7,7 +7,12 @@ import { readSessionPointer, removeSessionPointerIf, writeSessionPointer } from 
 // over HTTP, then opens the same-origin WebSocket. A line that drops is
 // reconnected on its own, resuming the same conversation.
 
-export type ChannelStatus = 'connecting' | 'reconnecting' | 'open' | 'degraded'
+// [F1224-746] 'lost' comes back by itself (network, tab, button); 'degraded'
+// never does: the sign-in is gone or this client is not supported.
+export type ChannelStatus = 'connecting' | 'reconnecting' | 'open' | 'lost' | 'degraded'
+
+/** What the connection is doing. Only `lost` and `waiting` may be cut short. */
+type Phase = 'posting' | 'opening' | 'open' | 'waiting' | 'conflict' | 'lost' | 'degraded'
 
 // [F1224-676] the one list: the type and the check on arrival both come from it
 const SERVER_FRAME_TYPES = [
@@ -53,6 +58,8 @@ interface ControlChannel {
   interrupt: () => boolean
   /** [F1224-417] Drops this conversation and opens a new one. Same return as send. */
   startNew: () => boolean
+  /** [F1224-746] Connects now if the line is lost or waiting to retry; otherwise nothing. */
+  reconnect: () => void
 }
 
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? ''
@@ -118,6 +125,7 @@ export function useControlChannel({
   /** [F1224-507] Interrupts sent on this socket that the server has not answered yet. */
   const pendingAcksRef = useRef(0)
   const startNewRef = useRef<() => boolean>(() => false)
+  const reconnectRef = useRef<() => void>(() => {})
   const onFrameRef = useRef(onFrame)
   const onResetRef = useRef(onReset)
   const onDisconnectRef = useRef(onDisconnect)
@@ -146,19 +154,37 @@ export function useControlChannel({
     let conflicts = 0
     /** Set once the 409s ran out, until the new conversation has arrived. */
     let takingOver = false
+    let phase: Phase = 'posting'
 
     const degrade = () => {
+      phase = 'degraded'
       if (!disposed) setStatus('degraded')
     }
 
+    const lose = () => {
+      phase = 'lost'
+      if (!disposed) setStatus('lost')
+    }
+
     // [F1224-411] one attempt = POST plus socket; either one failing uses one up
-    const reconnect = () => {
+    const retryLater = () => {
       if (attempts >= RETRY_DELAYS_MS.length) {
-        degrade()
+        lose()
         return
       }
+      phase = 'waiting'
       setStatus('reconnecting')
       retryTimer = setTimeout(connect, RETRY_DELAYS_MS[attempts++])
+    }
+
+    // [F1224-746] Connect now, with all the retries again. Never while a POST or a
+    // socket is on its way: there is only ever one line.
+    const comeBack = (alsoWhileWaiting: boolean) => {
+      if (disposed || !(phase === 'lost' || (alsoWhileWaiting && phase === 'waiting'))) return
+      clearTimeout(retryTimer)
+      attempts = 0
+      setStatus('reconnecting')
+      connect()
     }
 
     const openSocket = (id: string) => {
@@ -168,8 +194,10 @@ export function useControlChannel({
       socketRef.current = ws
       // [F1224-507] an answer owed by the old socket never arrives
       pendingAcksRef.current = 0
+      phase = 'opening'
       ws.onopen = () => {
         if (disposed) return
+        phase = 'open'
         setStatus('open')
         stableTimer = setTimeout(() => {
           attempts = 0
@@ -215,11 +243,12 @@ export function useControlChannel({
           degrade()
           return
         }
-        reconnect()
+        retryLater()
       }
     }
 
     function connect(initial = false) {
+      phase = 'posting'
       const body: SessionRequest = { client_id: CLIENT_ID }
       if (resumeId !== null) {
         body.resume_id = resumeId
@@ -258,15 +287,17 @@ export function useControlChannel({
               takingOver = true
               conflicts = 0
             }
+            phase = 'conflict'
             setStatus('reconnecting')
             retryTimer = setTimeout(connect, CONFLICT_DELAY_MS)
             return
           }
           conflicts = 0
           // 401: apiFetch has already shown the login page. A first load with
-          // nothing to resume keeps failing fast.
-          if ((err instanceof ApiError && err.status === 401) || (initial && sent === undefined)) degrade()
-          else reconnect()
+          // nothing to resume does not retry on a timer.
+          if (err instanceof ApiError && err.status === 401) degrade()
+          else if (initial && sent === undefined) lose()
+          else retryLater()
         })
     }
 
@@ -291,9 +322,24 @@ export function useControlChannel({
       return true
     }
 
+    // [F1224-746] the network or the button may also cut a wait short; a tab that
+    // is looked at again only revives a lost line
+    reconnectRef.current = () => comeBack(true)
+    const onOnline = () => comeBack(true)
+    const onFocus = () => comeBack(false)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') comeBack(false)
+    }
+    window.addEventListener('online', onOnline)
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+
     connect(true)
 
     return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
       disposed = true
       clearTimeout(retryTimer)
       clearTimeout(stableTimer)
@@ -334,6 +380,7 @@ export function useControlChannel({
   }, [post])
 
   const startNew = useCallback(() => startNewRef.current(), [])
+  const reconnect = useCallback(() => reconnectRef.current(), [])
 
-  return { status, send, retry, select, interrupt, startNew }
+  return { status, send, retry, select, interrupt, startNew, reconnect }
 }

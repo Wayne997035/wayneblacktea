@@ -826,6 +826,8 @@
     "tooLongCount": "(now {{count}})",
     "reloadHint": "Reloading restores a short summary of this conversation (kept 30 days)",
     "degraded": "Connection lost. Reload the page to reconnect.",
+    "lost": "Connection lost. It comes back when your network or this tab does, or you can reconnect now.",
+    "reconnect": "Reconnect",
     "reconnecting": "Reconnecting…",
     "unfinished": "Not finished",
     "resumeFailed": "The earlier conversation could not be restored (it may be older than 30 days or cleared elsewhere). A new one has started.",
