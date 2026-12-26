@@ -669,3 +669,320 @@ func TestOperatorDisable_DuringRun_StopsWrites(t *testing.T) {
 		cancelled(t, run, err)
 	})
 }
+
+// opScript runs whatever next is set to when the run starts, and waits for the
+// run to be recorded.
+type opScript struct {
+	t    *testing.T
+	spy  *opSpy
+	next func(context.Context, operator.RunContext) operator.Result
+}
+
+func newScript(t *testing.T, spy *opSpy) *opScript { return &opScript{t: t, spy: spy} }
+
+func (p *opScript) mission(ctx context.Context, rc operator.RunContext) operator.Result {
+	return p.next(ctx, rc)
+}
+
+func (p *opScript) run(control opControl, key string, next operator.Mission) {
+	p.t.Helper()
+	p.next = next
+	opDo(p.t, control, key)
+	opReceive(p.t, p.spy.finished, "the finish")
+}
+
+func opFailed(digests ...string) operator.Result {
+	return operator.Result{Outcome: operator.OutcomeFailed, ErrorCode: operator.CodeModel, Digests: digests}
+}
+
+// [F1224-592] One hour, then six, then no more scheduled runs; a manual success
+// brings the operator back.
+func TestOperatorFailureStreak_DegradesAtThree(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	clk := &opClock{now: opStart}
+	var runs atomic.Int32
+	result := opFailed()
+	s := opService(t, operator.Options{
+		Store: spy, Now: clk.Now,
+		Missions: opOnly(func(context.Context, operator.RunContext) operator.Result {
+			runs.Add(1)
+			return result
+		}),
+	})
+	key := operator.KeyActivityReview
+	opSync(t, s)
+	clk.Set(opSlot)
+	for i, wait := range []time.Duration{time.Hour, 6 * time.Hour} {
+		s.Tick(context.Background())
+		opReceive(t, spy.finished, "the finish")
+		v := opView(t, s, key)
+		due := clk.Now().Add(wait)
+		if v.FailureStreak != i+1 || v.Lifecycle != operator.LifecycleActive || v.BackoffUntil == nil ||
+			!v.BackoffUntil.Equal(due) || v.NextRunAt == nil || !v.NextRunAt.Equal(due) {
+			t.Fatalf("after failure %d = %+v", i+1, v)
+		}
+		clk.Set(due)
+	}
+	s.Tick(context.Background())
+	opReceive(t, spy.finished, "the finish")
+	v := opView(t, s, key)
+	if v.Lifecycle != operator.LifecycleDegraded || v.FailureStreak != 3 || v.NextRunAt != nil || v.BackoffUntil != nil {
+		t.Fatalf("after failure 3 = %+v", v)
+	}
+	clk.Add(14 * 24 * time.Hour)
+	s.Tick(context.Background())
+	if st := opRecord(t, spy, key); st.RunToken != nil || runs.Load() != 3 {
+		t.Fatalf("a degraded operator was claimed: %d runs, %+v", runs.Load(), st)
+	}
+	result = opSucceeded()
+	opDo(t, s.Run, key)
+	opReceive(t, spy.finished, "the finish")
+	if v := opView(t, s, key); v.Lifecycle != operator.LifecycleActive || v.FailureStreak != 0 {
+		t.Errorf("after a manual success = %+v", v)
+	}
+}
+
+// [F1224-592] The digests a run handled are kept however it ended, except by a
+// dry run; the oldest leaves after 100.
+func TestOperatorCursor_KeptOnFailure(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	clk := &opClock{now: opStart}
+	script := newScript(t, spy)
+	options := operator.Options{Store: spy, Missions: opOnly(script.mission), Now: clk.Now, ShutdownWait: opWait}
+	s := opService(t, options)
+	key := operator.KeyActivityReview
+
+	var seen []string
+	report := func(res operator.Result) operator.Mission {
+		return func(_ context.Context, rc operator.RunContext) operator.Result {
+			seen = rc.Cursor
+			return res
+		}
+	}
+	wantSeen := func(want ...string) {
+		t.Helper()
+		if !reflect.DeepEqual(seen, want) {
+			t.Errorf("cursor = %v, want %v", seen, want)
+		}
+	}
+	script.run(s.Run, key, report(opFailed("failed")))
+	script.run(s.Run, key, func(_ context.Context, rc operator.RunContext) operator.Result {
+		seen = rc.Cursor
+		opDo(t, s.Disable, key)
+		return operator.Result{Outcome: operator.OutcomeCancelled, Digests: []string{"cancelled"}}
+	})
+	wantSeen("failed")
+	opDo(t, s.Resume, key)
+
+	started := make(chan struct{})
+	script.next = func(ctx context.Context, rc operator.RunContext) operator.Result {
+		seen = rc.Cursor
+		close(started)
+		<-ctx.Done()
+		return operator.Result{Outcome: operator.OutcomeInterrupted, ErrorCode: operator.CodeInterrupted, Digests: []string{"interrupted"}}
+	}
+	opDo(t, s.Run, key)
+	opReceive(t, started, "the mission")
+	s.Shutdown()
+	opReceive(t, spy.finished, "the finish")
+	wantSeen("cancelled", "failed")
+
+	s = opService(t, options)
+	script.run(s.DryRun, key, report(operator.Result{Outcome: operator.OutcomeSucceeded, Digests: []string{"dry"}}))
+	wantSeen("interrupted", "cancelled", "failed")
+	many := make([]string, 98)
+	for i := range many {
+		many[i] = uuid.NewString()
+	}
+	res := opSucceeded()
+	res.Digests = many
+	script.run(s.Run, key, report(res))
+	wantSeen("interrupted", "cancelled", "failed")
+	script.run(s.Run, key, report(opSucceeded()))
+	if len(seen) != 100 || seen[0] != many[0] || seen[98] != "interrupted" || seen[99] != "cancelled" {
+		t.Errorf("cursor after 101 digests = %d, ends %v", len(seen), seen[max(0, len(seen)-3):])
+	}
+}
+
+// opStopped is what StopReason says about an error from Allow.
+type opStopped struct {
+	outcome operator.Outcome
+	code    string
+}
+
+func opReason(ctx context.Context, err error) opStopped {
+	outcome, code, _ := operator.StopReason(ctx, err)
+	return opStopped{outcome, code}
+}
+
+// [F1224-595] Five calls a run, US$0.03 a run, and a time limit.
+func TestOperatorBudget_PerRunCallsAndCost(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	clk := &opClock{now: opStart}
+	script := newScript(t, spy)
+	options := operator.Options{Store: spy, Missions: opOnly(script.mission), Now: clk.Now}
+	s := opService(t, options)
+	key := operator.KeyActivityReview
+
+	// spendEach asks for six calls and spends micro on each it gets.
+	spendEach := func(micro int64) (int, opStopped) {
+		var calls int
+		var stopped opStopped
+		script.run(s.Run, key, func(ctx context.Context, rc operator.RunContext) operator.Result {
+			for range 6 {
+				if err := rc.Allow(); err != nil {
+					stopped = opReason(ctx, err)
+					break
+				}
+				calls++
+				if err := rc.AddSpend(micro); err != nil {
+					t.Errorf("AddSpend: %v", err)
+				}
+			}
+			return opSucceeded()
+		})
+		return calls, stopped
+	}
+	if calls, got := spendEach(0); calls != 5 || got != (opStopped{operator.OutcomeFailed, operator.CodeMaxCalls}) {
+		t.Errorf("free calls = %d, %+v", calls, got)
+	}
+	if calls, got := spendEach(16_000); calls != 2 || got != (opStopped{operator.OutcomeFailed, operator.CodeMaxCost}) {
+		t.Errorf("calls of 16000 = %d, %+v", calls, got)
+	}
+	// Exactly the limit is spent.
+	if calls, got := spendEach(15_000); calls != 2 || got.code != operator.CodeMaxCost {
+		t.Errorf("calls of 15000 = %d, %+v", calls, got)
+	}
+
+	options.MaxDuration = 20 * time.Millisecond
+	s = opService(t, options)
+	var got opStopped
+	var allowed opStopped
+	script.run(s.Run, key, func(ctx context.Context, rc operator.RunContext) operator.Result {
+		select {
+		case <-ctx.Done():
+		case <-time.After(opWait):
+		}
+		got = opReason(ctx, nil)
+		allowed = opReason(ctx, rc.Allow())
+		return operator.Result{Outcome: got.outcome, ErrorCode: got.code}
+	})
+	want := opStopped{operator.OutcomeFailed, operator.CodeMaxDuration}
+	if got != want || allowed != want {
+		t.Errorf("past the time limit = %+v, Allow %+v", got, allowed)
+	}
+}
+
+// [F1224-595] The day's US$0.10 is shared by all operators and starts over at
+// midnight in Taipei.
+func TestOperatorBudget_DailyCapAcrossOperators(t *testing.T) {
+	opEachBackend(t, func(t *testing.T, open opOpen) {
+		storeOf, _ := open(t)
+		ws := uuid.New()
+		spy := newSpy(storeOf(&ws))
+		// Sunday: Taipei is still on the same UTC date at 10:00, and on the
+		// date before it at 00:30 on Monday.
+		clk := &opClock{now: time.Date(2027, 1, 10, 0, 0, 0, 0, opTaipei)}
+		var spending atomic.Int64
+		reasons := make(chan opStopped, 10)
+		s := opService(t, operator.Options{
+			Store: spy, Now: clk.Now,
+			Missions: opAll(func(ctx context.Context, rc operator.RunContext) operator.Result {
+				got := opReason(ctx, rc.Allow())
+				reasons <- got
+				if got != (opStopped{}) {
+					return operator.Result{Outcome: got.outcome, ErrorCode: got.code}
+				}
+				if err := rc.AddSpend(spending.Load()); err != nil {
+					t.Errorf("AddSpend: %v", err)
+				}
+				return opSucceeded()
+			}),
+		})
+		opSync(t, s)
+		clk.Set(time.Date(2027, 1, 10, 10, 0, 0, 0, opTaipei))
+		run := func(key string, micro int64) {
+			t.Helper()
+			spending.Store(micro)
+			opDo(t, s.Run, key)
+			opReceive(t, spy.finished, "the finish")
+			if got := opReceive(t, reasons, "the reason"); got != (opStopped{}) {
+				t.Fatalf("Allow of %s = %+v", key, got)
+			}
+		}
+		run(operator.KeyActivityReview, 60_000)
+		run(operator.KeyActivityDigest, 40_000)
+
+		third := operator.KeyKnowledgeDigest
+		if _, err := s.Run(context.Background(), third); !errors.Is(err, operator.ErrDailyBudget) {
+			t.Errorf("Run with the day spent = %v", err)
+		}
+		s.Tick(context.Background()) // knowledge_digest and playbook_review are due
+		spent := opStopped{operator.OutcomeFailed, operator.CodeDailyBudget}
+		for range 2 {
+			if got := opReceive(t, reasons, "a scheduled run"); got != spent {
+				t.Fatalf("Allow with the day spent = %+v", got)
+			}
+			opReceive(t, spy.finished, "the finish")
+		}
+		v := opView(t, s, third)
+		if v.Lifecycle != operator.LifecycleActive || v.FailureStreak != 0 || v.LastRun == nil ||
+			v.LastRun.ErrorCode != operator.CodeDailyBudget || v.NextRunAt == nil ||
+			!v.NextRunAt.Equal(time.Date(2027, 1, 17, 1, 0, 0, 0, opTaipei)) {
+			t.Errorf("the third operator = %+v %+v", v, v.LastRun)
+		}
+
+		clk.Set(time.Date(2027, 1, 11, 0, 30, 0, 0, opTaipei))
+		o, err := s.List(context.Background())
+		if err != nil || o.DailySpentMicroUSD != 0 || o.DailyLimitMicroUSD != 100_000 {
+			t.Errorf("overview after midnight = %+v, %v", o, err)
+		}
+		run(third, 1)
+	})
+}
+
+// [F1224-595] A model without a price is charged, never counted as free.
+func TestOperatorBudget_UnpricedModelCounted(t *testing.T) {
+	cases := []struct {
+		model string
+		want  int64
+	}{
+		{"a-model-nobody-priced", 10_000},
+		{"", 10_000},
+		{"claude-haiku-5-5", 200},
+		{"openrouter/free", 0},
+	}
+	for _, c := range cases {
+		if got := operator.CallCost(c.model, 1000, 200); got != c.want {
+			t.Errorf("CallCost(%q) = %d, want %d", c.model, got, c.want)
+		}
+	}
+}
+
+// [F1224-595] A cost that cannot be written down fails AddSpend and ends the run.
+func TestOperatorBudget_SpendFailureStopsRun(t *testing.T) {
+	storeOf, _ := opSQLiteBackend(t)(t)
+	spy := newSpy(storeOf(nil))
+	clk := &opClock{now: opStart}
+	script := newScript(t, spy)
+	s := opService(t, operator.Options{Store: spy, Missions: opOnly(script.mission), Now: clk.Now})
+	script.run(s.Run, operator.KeyActivityReview, func(ctx context.Context, rc operator.RunContext) operator.Result {
+		if err := rc.Allow(); err != nil {
+			t.Errorf("first Allow: %v", err)
+		}
+		spy.failWrites.Store(true)
+		err := rc.AddSpend(5)
+		spy.failWrites.Store(false)
+		if err == nil {
+			t.Error("AddSpend that could not write = nil")
+		}
+		want := opStopped{operator.OutcomeFailed, operator.CodeState}
+		if got := opReason(ctx, rc.Allow()); got != want {
+			t.Errorf("Allow after the failed AddSpend = %+v", got)
+		}
+		return operator.Result{Outcome: operator.OutcomeFailed, ErrorCode: operator.CodeState}
+	})
+}
