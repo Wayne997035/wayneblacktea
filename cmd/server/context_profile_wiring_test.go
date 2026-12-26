@@ -73,7 +73,7 @@ func TestWiring_ChatTurnSendsCompactContext(t *testing.T) {
 	cand := &proposeCand{}
 	a := reanswerApp(t, stores, []llm.GenerateClient{cand})
 	conn := dialReanswer(t, a, a.login(t))
-	if got := frameResultOf(t, conn, "user.text", map[string]any{"text": "hello"}); got["status"] != "completed" {
+	if got := frameResultOf(t, conn, "user.text", map[string]any{"text": "hello"}); got["status"] != string(wbtruntime.StatusCompleted) {
 		t.Fatalf("turn = %v", got)
 	}
 	prompts := cand.seen()
@@ -114,7 +114,7 @@ func TestWiring_ReanswerSendsFullContext(t *testing.T) {
 	first := frameResultOf(t, conn, "user.text", map[string]any{"text": "hello"})
 	got := frameResultOf(t, conn, "answer.retry", map[string]any{"turn_id": first["turn_id"]})
 	reqs := stub.requests()
-	if got["status"] != "completed" || len(reqs) != 1 {
+	if got["status"] != string(wbtruntime.StatusCompleted) || len(reqs) != 1 {
 		t.Fatalf("retry = %v, requests = %d", got, len(reqs))
 	}
 	messages, err := json.Marshal(reqs[0]["messages"])

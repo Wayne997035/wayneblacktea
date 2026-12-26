@@ -156,21 +156,21 @@ func TestCompactProfile_DropsDecisionsFirst(t *testing.T) {
 
 // rankID gives rank 1 the largest id, so ordering by id would reverse the
 // search ranking.
-func rankID(rank int) uuid.UUID { return uuid.UUID{15: byte(100 - rank)} }
+func rankID(rank byte) uuid.UUID { return uuid.UUID{15: 100 - rank} }
 
 // [F1224-556] Within one type the search rank decides, after the score.
 func TestCompactProfile_KeepsSourceRank(t *testing.T) {
 	f := newFakes()
-	for rank := 1; rank <= 7; rank++ {
+	for rank := byte(1); rank <= 7; rank++ {
 		f.knowledge.searchResults = append(f.knowledge.searchResults, db.KnowledgeItem{
-			ID: rankID(rank), Title: "note", Content: strconv.Itoa(rank), CreatedAt: tsNow(),
+			ID: rankID(rank), Title: "note", Content: strconv.Itoa(int(rank)), CreatedAt: tsNow(),
 		})
 		title := "choice"
 		if rank == 7 {
 			title = "release"
 		}
 		f.decision.all = append(f.decision.all, db.Decision{
-			ID: rankID(rank), Title: title, Decision: strconv.Itoa(rank), CreatedAt: tsNow(),
+			ID: rankID(rank), Title: title, Decision: strconv.Itoa(int(rank)), CreatedAt: tsNow(),
 		})
 	}
 	pack, err := f.assembler().Assemble(context.Background(),
