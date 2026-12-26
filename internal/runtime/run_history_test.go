@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -186,5 +187,42 @@ func TestRunHistory_Summary(t *testing.T) {
 			t.Errorf("%s = %d steps cost %d complete %v, want %d %d %v",
 				name, got.StepCount, got.CostMicroUSD, got.CostComplete, c.steps, c.cost, c.complete)
 		}
+	}
+}
+
+// [F1224-567] A proposal is awaiting only before its expiry, and an action that
+// needed no approval has no approval key.
+func TestRunHistory_ApprovalState(t *testing.T) {
+	runs := historyRuns(1)
+	action := func(state string, expires time.Duration) runtime.ActionRow {
+		a := runtime.ActionRow{RunID: runs[0].ID, Capability: "create_task", Status: "pending", ApprovalState: state}
+		if state != "" {
+			a.ExpiresAt = historyNow.Add(expires)
+		}
+		return a
+	}
+	f := &historyFake{runs: runs, actions: []runtime.ActionRow{
+		action("awaiting", time.Millisecond),
+		action("awaiting", 0),
+		action("awaiting", -time.Millisecond),
+		action("executed", -time.Hour),
+		action("rejected", -time.Hour),
+		action("", 0),
+	}}
+	got := historyPage(t, f, "").Runs[0].Actions
+	var states []string
+	for _, a := range got {
+		states = append(states, a.Approval)
+	}
+	want := []string{"awaiting", "expired", "expired", "executed", "rejected", ""}
+	if !slices.Equal(states, want) {
+		t.Fatalf("approvals = %q, want %q", states, want)
+	}
+	plain, err := json.Marshal(got[5])
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if string(plain) != `{"capability":"create_task","status":"pending"}` {
+		t.Errorf("action without a proposal = %s", plain)
 	}
 }

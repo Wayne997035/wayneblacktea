@@ -26,6 +26,9 @@ const (
 )
 
 const (
+	runApprovalAwaiting = "awaiting"
+	runApprovalExpired  = "expired"
+
 	runPageSize = 20
 	// maxCursorMillis is the end of the year 9999; a larger value overflows the
 	// time the database is asked for.
@@ -226,7 +229,7 @@ func parseRunCursor(s string) (RunCursor, bool) {
 
 // summarizeRun is what one run did. Steps, models and cost come from the spans:
 // a failed model call has a span but no runtime_turns row. [F1224-566]
-func summarizeRun(r RunRow, spans []SpanRow, _ []ActionRow, _ time.Time) RunSummary {
+func summarizeRun(r RunRow, spans []SpanRow, actions []ActionRow, now time.Time) RunSummary {
 	out := RunSummary{
 		ID: r.ID, TriggerType: r.TriggerType, Status: r.Status,
 		FinishReason: r.FinishReason, ErrorCode: r.ErrorCode, StartedAt: r.StartedAt.UTC(),
@@ -254,7 +257,22 @@ func summarizeRun(r RunRow, spans []SpanRow, _ []ActionRow, _ time.Time) RunSumm
 			out.CostComplete = false
 		}
 	}
+	for _, a := range actions {
+		out.Actions = append(out.Actions, RunAction{
+			Capability: a.Capability, Status: a.Status, ErrorCode: a.ErrorCode,
+			Approval: approvalOf(a, now),
+		})
+	}
 	return out
+}
+
+// approvalOf is the proposal state as of now. An awaiting proposal expires at
+// its expires_at, the rule capability.approvalView applies. [F1224-567]
+func approvalOf(a ActionRow, now time.Time) string {
+	if a.ApprovalState == runApprovalAwaiting && !now.Before(a.ExpiresAt) {
+		return runApprovalExpired
+	}
+	return a.ApprovalState
 }
 
 // costKnown reports whether the recorded cost of a call is the whole cost: an
