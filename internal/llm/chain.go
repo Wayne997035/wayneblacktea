@@ -277,8 +277,9 @@ func (c *Chain) CompleteJSON(ctx context.Context, req JSONRequest) (string, erro
 			// [F1203-57] http_400 is retried once against the SAME provider
 			// with the same request (json_object mode kept). Every failed
 			// attempt above was already counted, so the retry cannot hide the
-			// failure rate. Other reasons are never retried.
-			if reason == reasonHTTP400 && !retried && ctx.Err() == nil {
+			// failure rate. Other reasons are never retried. [F1224-654] Once
+			// this provider's own turn has expired the retry could only fail.
+			if reason == reasonHTTP400 && !retried && turnCtx.Err() == nil {
 				retried = true
 				continue
 			}

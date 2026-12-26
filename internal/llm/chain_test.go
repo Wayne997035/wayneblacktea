@@ -1870,3 +1870,33 @@ func TestChain_HTTP400RetryKeepsSubDeadline(t *testing.T) {
 		}
 	}
 }
+
+// [F1224-654] The first provider's own deadline has passed by the time it
+// answers http_400, so there is no same-provider retry: it could only fail.
+func TestChain_HTTP400NoRetryAfterSubDeadline(t *testing.T) {
+	captureLogsSafe(t)
+	a := &deadlineStub{name: "alpha", answers: []seqAnswer{http400()}}
+	b := okDeadlineStub("beta")
+	c := NewChain(a, b)
+	rec := &fakeCostRecorder{}
+	c.SetCostRecorder(rec, nil)
+	// The chain's clock reads 2s before base: 7s remain, so alpha is called,
+	// under a sub deadline of base-1s that has already passed.
+	base := time.Now()
+	c.now = func() time.Time { return base.Add(-2 * time.Second) }
+	ctx, cancel := context.WithDeadline(context.Background(), base.Add(5*time.Second))
+	defer cancel()
+	out, err := c.CompleteJSON(ctx, JSONRequest{Task: "t"})
+	if err != nil || out != reserveOKBody {
+		t.Fatalf("out=%q err=%v, want beta's answer", out, err)
+	}
+	if a.callCount() != 1 {
+		t.Errorf("alpha calls = %d, want 1", a.callCount())
+	}
+	if h := c.Health()[0]; h.Failures != 1 {
+		t.Errorf("alpha failures = %d, want 1", h.Failures)
+	}
+	if rows := len(rec.snapshot()); rows != 2 {
+		t.Errorf("ledger rows = %d, want 2", rows)
+	}
+}
