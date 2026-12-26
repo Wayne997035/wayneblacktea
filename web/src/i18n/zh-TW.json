@@ -58,7 +58,7 @@
     "others": "（另有 {{count}} 件）",
     "jobFailed": "{{job}}在過去 24 小時內執行失敗",
     "job": {
-      "daily-review-reminder": "每日複習提醒",
+      "daily-review-reminder": "早上的提醒",
       "daily-notion-briefing": "Notion 早報",
       "daily-pending-proposals-prune": "每日提案清理",
       "weekly-ai-concept-review": "每週概念複習"

@@ -255,6 +255,10 @@ describe('ChatView polish', () => {
 
   // [F1224-673]
   it('tells what happened for every code it knows', async () => {
+    // [F1224-677]
+    expect(zhTW.notice.job['daily-review-reminder']).toBe('早上的提醒')
+    expect(en.notice.job['daily-review-reminder']).toBe('The morning reminder')
+
     const locales: [string, typeof en][] = [
       ['en', en],
       ['zh-TW', zhTW],

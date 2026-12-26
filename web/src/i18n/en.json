@@ -58,7 +58,7 @@
     "others": " (and {{count}} more)",
     "jobFailed": "{{job}} failed in the last 24 hours",
     "job": {
-      "daily-review-reminder": "The daily review reminder",
+      "daily-review-reminder": "The morning reminder",
       "daily-notion-briefing": "The Notion morning briefing",
       "daily-pending-proposals-prune": "The daily proposal cleanup",
       "weekly-ai-concept-review": "The weekly concept review"
