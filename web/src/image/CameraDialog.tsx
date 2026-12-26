@@ -44,6 +44,11 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
     if (videoRef.current) videoRef.current.srcObject = stream
   }, [stream])
 
+  // [F1224-554] the photo button goes away with the camera and takes the focus with it
+  useEffect(() => {
+    if (error !== null && document.activeElement === document.body) titleRef.current?.focus()
+  }, [error])
+
   // [F1224-553] the camera first, then the dialog; focus goes back after both
   const finish = useCallback(() => {
     // close() below fires the close event, which comes back here
@@ -71,7 +76,8 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
     if (!context) return giveUp()
     context.drawImage(video, 0, 0, canvas.width, canvas.height)
     canvas.toBlob((blob) => {
-      if (goneRef.current) return
+      // after Esc the dialog is closed before the close event comes
+      if (goneRef.current || !dialogRef.current?.open) return
       if (blob === null) return giveUp()
       attach([new File([blob], 'photo.png', { type: 'image/png' })])
       finish()

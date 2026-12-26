@@ -350,6 +350,40 @@ describe('ChatView camera', () => {
     view.unmount()
   })
 
+  // [F1224-553] With Esc the browser closes the dialog first and says so a moment later.
+  it('throws the photo away when Esc has already closed the dialog', async () => {
+    const view = await setup()
+    await openCamera()
+    showPicture()
+    camera.holdPng = true
+    await capture()
+    const closing = dialog() as HTMLDialogElement
+    closing.removeAttribute('open')
+    await act(async () => camera.releasePng())
+    expect(uploads()).toHaveLength(0)
+
+    fireEvent(closing, new Event('close'))
+    await tick()
+    expect(camera.tracks[0].stops).toBeGreaterThan(0)
+    expect(uploads()).toHaveLength(0)
+    expect(cameraButton()).toHaveFocus()
+    view.unmount()
+  })
+
+  // [F1224-554] The photo button goes away with the camera; focus must not go with it.
+  it('keeps the focus in the dialog when the camera stops by itself', async () => {
+    const view = await setup()
+    await openCamera()
+    showPicture()
+    screen.getByRole('button', { name: en.camera.capture }).focus()
+
+    act(() => camera.tracks[0].change('ended', { readyState: 'ended' }))
+
+    expect(screen.queryByRole('button', { name: en.camera.capture })).toBeNull()
+    expect(screen.getByRole('heading', { name: en.camera.open })).toHaveFocus()
+    view.unmount()
+  })
+
   // [F1224-554]
   it('says why the camera is not available', async () => {
     const cases: [string, string][] = [
