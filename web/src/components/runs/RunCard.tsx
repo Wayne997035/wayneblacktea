@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { uiLocale } from '../../utils/locale'
 import type { RunSummary } from '../../types/api'
-import { actionStateText, costText, worded } from './runText'
+import { actionStateText, costText, failureText, worded } from './runText'
 
 interface RunCardProps {
   run: RunSummary
@@ -55,6 +55,12 @@ export function RunCard({ run }: RunCardProps) {
           {worded('runs.status', run.status)}
         </span>
       </div>
+      {/* [F1224-574] Only a failed run needs a reason. */}
+      {run.status === 'failed' && (
+        <p className="text-body-sm min-w-0 break-words" style={{ color: 'var(--color-error)' }}>
+          {failureText(run.error_code, run.finish_reason)}
+        </p>
+      )}
       {/* [F1224-573] What the run did, or asked to do. */}
       {run.actions.length > 0 ? (
         <ul className="text-body-sm min-w-0">

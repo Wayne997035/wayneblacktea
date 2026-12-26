@@ -15,6 +15,15 @@ export function withCode(text: string, code: string | undefined): string {
   return code ? i18n.t('runs.withCode', { text, code }) : text
 }
 
+// [F1224-574] The error code says more than the finish reason; a code with no
+// wording is shown as it is.
+export function failureText(errorCode: string | undefined, finishReason: string | undefined): string {
+  const code = errorCode || finishReason
+  if (!code) return i18n.t('runs.noReason')
+  const key = `runs.reason.${code}`
+  return i18n.exists(key) ? withCode(i18n.t(key), code) : code
+}
+
 // [F1224-573] The first rule that fits wins: what the user was asked to approve
 // says more than the action's own status.
 export function actionStateText(action: Pick<RunAction, 'status' | 'error_code' | 'approval'>): string {

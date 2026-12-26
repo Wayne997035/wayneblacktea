@@ -175,4 +175,61 @@ describe('RunCard', () => {
       }
     }
   })
+
+  // [F1224-574]
+  it('explains a failure with its code', async () => {
+    const codes = [
+      'model_error', 'model_refused', 'max_turns_exceeded', 'max_duration_exceeded', 'max_cost_exceeded',
+      'provider_deadline_exceeded', 'duplicate_call_guard', 'context_compiler_unavailable',
+    ]
+    const cases = [
+      {
+        lng: 'zh-TW',
+        none: '沒有留下原因',
+        lines: [
+          '模型沒有成功回答（model_error）', '模型拒絕回答（model_refused）', '步數用完了還沒答完（max_turns_exceeded）',
+          '超過時間上限（max_duration_exceeded）', '超過花費上限（max_cost_exceeded）',
+          '模型太久沒有回應（provider_deadline_exceeded）', '模型一直重複同樣的回答（duplicate_call_guard）',
+          '背景資料整理失敗（context_compiler_unavailable）',
+        ],
+      },
+      {
+        lng: 'en',
+        none: 'No reason was recorded',
+        lines: [
+          'The model did not answer (model_error)', 'The model refused to answer (model_refused)',
+          'Ran out of steps before finishing (max_turns_exceeded)', 'Took longer than allowed (max_duration_exceeded)',
+          'Cost more than allowed (max_cost_exceeded)',
+          'The model took too long to respond (provider_deadline_exceeded)',
+          'The model kept repeating the same answer (duplicate_call_guard)',
+          'The background information could not be prepared (context_compiler_unavailable)',
+        ],
+      },
+    ]
+    const failed = (over: Partial<RunSummary>) =>
+      show({ status: 'failed', finish_reason: undefined, error_code: undefined, actions: [], ...over })
+    for (const c of cases) {
+      await i18next.changeLanguage(c.lng)
+      codes.forEach((code, i) => {
+        failed({ error_code: code })
+        expect(has(c.lines[i]), code).toBe(true)
+      })
+
+      failed({ finish_reason: 'model_refused' })
+      expect(has(c.lines[1])).toBe(true)
+      failed({ finish_reason: 'model_refused', error_code: 'model_error' })
+      expect(has(c.lines[0])).toBe(true)
+      expect(has(c.lines[1])).toBe(false)
+      failed({ error_code: 'brand_new_code' })
+      expect(has('brand_new_code')).toBe(true)
+      failed({})
+      expect(has(c.none)).toBe(true)
+
+      for (const [status, reason] of [['completed', 'stop'], ['cancelled', 'cancelled']]) {
+        show({ status, finish_reason: reason, error_code: undefined, actions: [] })
+        expect(card().textContent, status).not.toContain(reason)
+        expect(has(c.none), status).toBe(false)
+      }
+    }
+  })
 })
