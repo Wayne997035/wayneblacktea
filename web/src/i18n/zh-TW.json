@@ -906,5 +906,21 @@
     "speakFailed": "這則回答唸不出來,請看文字。",
     "hearing": "聽到你的聲音了…",
     "micOff": "麥克風沒有在收音,請再按一次。"
+  },
+  "image": {
+    "attach": "附上圖片",
+    "remove": "移除圖片",
+    "previewAlt": "準備送出的圖片",
+    "sentAlt": "你附上的圖片",
+    "preparing": "圖片處理中…",
+    "ready": "圖片已附上。送出後會傳給 Claude 判讀,本站不保存。",
+    "onlyOne": "一次只能附一張,已採用第一張。",
+    "unsupported": "這個檔案打不開。請改用 JPEG、PNG、GIF 或 WebP 圖片。",
+    "tooLarge": "圖片太大了,請換一張 20 MB 以內的。",
+    "tooFast": "傳得太快了,請等幾秒再附一次。",
+    "unavailable": "目前沒有能看圖的模型。",
+    "failed": "圖片沒有傳成功,請再附一次。",
+    "defaultQuestion": "這張圖片裡有什麼?",
+    "attachedBefore": "附了一張圖片"
   }
 }

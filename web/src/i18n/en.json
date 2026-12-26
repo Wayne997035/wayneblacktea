@@ -910,5 +910,21 @@
     "speakFailed": "This reply could not be read aloud. Please read it instead.",
     "hearing": "Hearing you…",
     "micOff": "The microphone is off. Press the button to try again."
+  },
+  "image": {
+    "attach": "Attach an image",
+    "remove": "Remove the image",
+    "previewAlt": "Image to be sent",
+    "sentAlt": "Image you attached",
+    "preparing": "Preparing the image…",
+    "ready": "Image attached. It is sent to Claude to be read and is not stored here.",
+    "onlyOne": "Only one image at a time. The first one was used.",
+    "unsupported": "This file could not be opened. Use a JPEG, PNG, GIF or WebP image.",
+    "tooLarge": "The image is too large. Use one under 20 MB.",
+    "tooFast": "Too many images at once. Wait a few seconds and attach it again.",
+    "unavailable": "No model that can read images is available right now.",
+    "failed": "The image was not uploaded. Please attach it again.",
+    "defaultQuestion": "What is in this image?",
+    "attachedBefore": "An image was attached"
   }
 }

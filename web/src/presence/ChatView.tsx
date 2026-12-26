@@ -17,6 +17,8 @@ import { useControlChannel } from './useControlChannel'
 import type { ResetCause, ServerFrame, WebSocketCtor } from './useControlChannel'
 import { useVoiceChat, type VoiceChat } from '../voice/useVoiceChat'
 import { VoiceBar, VoiceButton } from '../voice/VoiceControls'
+import { ImageRow } from '../image/ImageControls'
+import { useImageAttachment } from '../image/useImageAttachment'
 
 // [F1209-34] Presence chat page. TASTE-DEFERRED: layout/colors use existing theme vars.
 // The transcript lives in component state. A reload or a dropped line resumes the
@@ -309,6 +311,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     -1,
   )
 
+  const images = useImageAttachment()
   const runeCount = Array.from(draft).length
   const canSend = status === 'open' && !running && draft.trim() !== '' && runeCount <= MAX_TEXT_RUNES
 
@@ -507,6 +510,9 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
 
       {/* [F1224-323] between the transcript and the composer */}
       <ApprovalCards />
+
+      {/* [F1224-540] above the message box: inside it, a phone has no room */}
+      <ImageRow images={images} disabled={status !== 'open'} />
 
       <div className="flex gap-2 items-end">
         <textarea
