@@ -58,13 +58,17 @@ async function setup() {
 }
 
 const textbox = () => screen.getByRole<HTMLTextAreaElement>('textbox')
-const attachButton = (copy = en) => screen.getByRole('button', { name: copy.image.attach })
+/** The parts of a locale file these tests read; either language. */
+type Copy = Pick<typeof en, 'image' | 'presence'>
+const lastOf = <T,>(list: ArrayLike<T>): T => list[list.length - 1]
+
+const attachButton = (copy: Copy = en) =>screen.getByRole('button', { name: copy.image.attach })
 const queryAttachButton = () => screen.queryByRole('button', { name: en.image.attach })
 const uploads = () =>
   vi.mocked(apiFetch).mock.calls.filter(([path, init]) => path === '/api/presence/images' && init?.method === 'POST')
 
 const png = (name = 'a.png') => new File(['x'], name, { type: 'image/png' })
-const thumbnail = (copy = en) => screen.getByRole('img', { name: copy.image.previewAlt })
+const thumbnail = (copy: Copy = en) =>screen.getByRole('img', { name: copy.image.previewAlt })
 const queryThumbnail = () => screen.queryByRole('img', { name: en.image.previewAlt })
 /** The line about the attachment; the page has other status lines. */
 const imageStatus = () => fileInput().parentElement?.querySelector('[role="status"]') as HTMLElement
@@ -129,13 +133,13 @@ afterEach(async () => {
 })
 
 const sent = () => lastSocket().sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
-const sendButton = (copy = en) => screen.getByRole('button', { name: copy.presence.send })
+const sendButton = (copy: Copy = en) =>screen.getByRole('button', { name: copy.presence.send })
 const type = (text: string) => fireEvent.change(textbox(), { target: { value: text } })
 const enter = async () => {
   fireEvent.keyDown(textbox(), { key: 'Enter' })
   await tick()
 }
-const bubble = () => Array.from(document.querySelectorAll('[data-role="user"]')).at(-1) as HTMLElement
+const bubble = () => lastOf(document.querySelectorAll<HTMLElement>('[data-role="user"]'))
 
 /** A promise the test settles later. */
 function held<T = unknown>() {
@@ -270,7 +274,7 @@ describe('ChatView images', () => {
     // leaving the page stops the upload
     upload = () => held().promise
     await drop([png()])
-    const last = uploads().at(-1)?.[1]?.signal as AbortSignal
+    const last = lastOf(uploads())[1]?.signal as AbortSignal
     view.unmount()
     expect(last.aborted).toBe(true)
   })
@@ -357,7 +361,7 @@ describe('ChatView images', () => {
     await say('這是什麼')
     await drop([png()])
     await say('換這張')
-    expect(sent().at(-1)).toEqual(text('這是什麼\n換這張', 'img-2'))
+    expect(lastOf(sent())).toEqual(text('這是什麼\n換這張', 'img-2'))
     view.unmount()
 
     // the new one is still uploading: the run is left alone, the words are kept
@@ -512,7 +516,7 @@ describe('ChatView images', () => {
         act(() => lastSocket().open())
       }
       await enter()
-      expect(sent().at(-1), name).toEqual({ type: 'user.text', payload: { text: '這是什麼?', image_id: 'img-1' } })
+      expect(lastOf(sent()), name).toEqual({ type: 'user.text', payload: { text: '這是什麼?', image_id: 'img-1' } })
       vi.useRealTimers()
       view.unmount()
     }
@@ -637,7 +641,7 @@ describe('ChatView images', () => {
       expect(sendButton(copy)).toBeEnabled()
       fireEvent.click(sendButton(copy))
       await tick()
-      expect(sent().at(-1)).toEqual({
+      expect(lastOf(sent())).toEqual({
         type: 'user.text',
         payload: { text: copy.image.defaultQuestion, image_id: expect.any(String) },
       })

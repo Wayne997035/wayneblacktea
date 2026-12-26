@@ -68,8 +68,8 @@ export function installFakeImageBrowser(): FakeImageBrowser {
   }
 
   function getContext(this: HTMLCanvasElement) {
-    let context = contexts.get(this)
-    if (context) return context
+    const existing = contexts.get(this)
+    if (existing) return existing
     const made: FakeContext = {
       fillStyle: '#000000',
       imageSmoothingQuality: 'low',
