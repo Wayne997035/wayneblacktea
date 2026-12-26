@@ -392,12 +392,16 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   // [F1224-526] A run that cannot be stopped keeps the lock: false, nothing sent.
   const sendHeard = (text: string): boolean => {
     if (!runningRef.current) return sendText(text)
+    // [F1224-547] before stopping: an image on its way would make the send fail
+    // and leave the first question stopped for nothing
+    if (images.peek().status === 'preparing') return false
     // read before stop(), which forgets it
     const pending = pendingRef.current
     const asked = entries.find((e): e is Question => e.role === 'user' && e.id === pending?.id)
     stop(false)
     const joined = asked ? `${asked.text}\n${text}` : text
-    return sendText(Array.from(joined).length > MAX_TEXT_RUNES ? text : joined)
+    // [F1224-547] a newly attached image, else the one of the interrupted question
+    return sendText(Array.from(joined).length > MAX_TEXT_RUNES ? text : joined, attached() ?? pending?.image ?? null)
   }
   const voice = useVoiceChat({ channelOpen: status === 'open', running, sendText: sendHeard, keepText })
   useEffect(() => {
@@ -613,7 +617,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           canSend={canSend}
           onSend={submit}
           // [F1224-523] [F1224-524] also while reading, unless there is something to send
-          canStop={(running && status === 'open') || (voice.speaking && draft.trim() === '')}
+          // [F1224-547] an image waiting to go is something to send
+          canStop={(running && status === 'open') || (voice.speaking && draft.trim() === '' && images.image === null)}
           onStop={(byKeyboard) => {
             if (runningRef.current) return stop(byKeyboard)
             // [F1224-523] only the sound: an interrupt now would drop the turn on screen

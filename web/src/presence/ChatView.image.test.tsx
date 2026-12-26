@@ -9,6 +9,7 @@ import { ChatView } from './ChatView'
 import type { WebSocketCtor } from './useControlChannel'
 import { FakeWebSocket } from './fakeWebSocket'
 import { installFakeImageBrowser, type FakeImageBrowser } from '../image/fakeImageBrowser'
+import { installFakeVoiceBrowser, type FakeVoiceBrowser } from '../voice/fakeVoiceBrowser'
 import en from '../i18n/en.json'
 import zhTW from '../i18n/zh-TW.json'
 
@@ -26,6 +27,10 @@ let browser: FakeImageBrowser
 let imagesEnabled: () => Promise<unknown>
 /** What POST /api/presence/images answers; `n` counts from 1. */
 let upload: (n: number) => Promise<unknown>
+/** Speech is off unless a test turns it on. */
+let voice: FakeVoiceBrowser | null
+let voiceEnabled: () => Promise<unknown>
+let transcription: () => Promise<unknown>
 
 const lastSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
 /** Lets everything that is not held back finish. */
@@ -95,8 +100,12 @@ beforeEach(() => {
   browser = installFakeImageBrowser()
   imagesEnabled = () => Promise.resolve({ enabled: true })
   upload = (n) => Promise.resolve({ image_id: `img-${n}` })
+  voice = null
+  voiceEnabled = () => Promise.resolve({ enabled: false })
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation((path: string, init?: RequestInit) => {
+    if (path === '/api/voice') return voiceEnabled()
+    if (path.startsWith('/api/voice/transcriptions')) return transcription()
     if (path === '/api/presence/images') return init?.method === 'POST' ? upload(uploads().length) : imagesEnabled()
     if (path === '/api/presence/sessions') return Promise.resolve({ id: 'sess-1' })
     if (path === '/api/runtime/actions') return Promise.resolve({ actions: [] })
@@ -114,6 +123,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.useRealTimers()
+  voice?.restore()
   browser.restore()
   await i18next.changeLanguage('en')
 })
@@ -298,6 +308,89 @@ describe('ChatView images', () => {
     await drop([png()])
     expect(screen.queryByText(en.image.tooLarge)).toBeNull()
     expect(thumbnail()).toBeInTheDocument()
+  })
+
+  // [F1224-547]
+  it('takes the image along when speaking', async () => {
+    vi.useFakeTimers()
+    voice = installFakeVoiceBrowser()
+    let heard = ''
+    voiceEnabled = () => Promise.resolve({ enabled: true })
+    transcription = () => Promise.resolve({ text: heard })
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    /** One spoken segment: a second of voice, then enough silence to end it. */
+    const say = async (text: string) => {
+      heard = text
+      voice!.level = 0.5
+      await wait(1000)
+      voice!.level = 0
+      await wait(1600)
+    }
+    const listen = async () => {
+      FakeWebSocket.reset()
+      localStorage.clear()
+      upload = (n) => Promise.resolve({ image_id: `img-${n}` })
+      vi.mocked(apiFetch).mockClear()
+      const view = await setup()
+      fireEvent.click(screen.getByRole('button', { name: en.voice.start }))
+      await tick()
+      return view
+    }
+    const text = (value: string, image_id?: string) => ({
+      type: 'user.text',
+      payload: image_id ? { text: value, image_id } : { text: value },
+    })
+
+    let view = await listen()
+    await drop([png()])
+    await say('這是什麼')
+    expect(sent()).toEqual([text('這是什麼', 'img-1')])
+    expect(queryThumbnail()).toBeNull()
+    // speaking during the run: the joined question keeps the image
+    await say('仔細看')
+    expect(sent()).toEqual([text('這是什麼', 'img-1'), { type: 'user.interrupt' }, text('這是什麼\n仔細看', 'img-1')])
+    view.unmount()
+
+    // a newly attached image wins over the one being asked about
+    view = await listen()
+    await drop([png()])
+    await say('這是什麼')
+    await drop([png()])
+    await say('換這張')
+    expect(sent().at(-1)).toEqual(text('這是什麼\n換這張', 'img-2'))
+    view.unmount()
+
+    // the new one is still uploading: the run is left alone, the words are kept
+    view = await listen()
+    await drop([png()])
+    await say('這是什麼')
+    upload = () => held().promise
+    await drop([png()])
+    await say('換這張')
+    expect(sent()).toHaveLength(1)
+    expect(textbox().value).toBe('換這張')
+    view.unmount()
+
+    // nothing running, still uploading: nothing goes without the image
+    view = await listen()
+    upload = () => held().promise
+    await drop([png()])
+    await say('這是什麼')
+    expect(sent()).toHaveLength(0)
+    expect(textbox().value).toBe('這是什麼')
+    view.unmount()
+
+    // reading aloud with an image waiting: the button sends
+    view = await listen()
+    await say('問題')
+    await reply({ text: '第一句。第二句。' })
+    // one element for both jobs; read by its text, since jsdom's style cloning
+    // breaks a second role query after the button's style has changed
+    const action = screen.getByRole('button', { name: en.presence.stop })
+    await drop([png()])
+    expect(action).toHaveTextContent(en.presence.send)
+    expect(action).toBeEnabled()
+    view.unmount()
   })
 
   // [F1224-546]
