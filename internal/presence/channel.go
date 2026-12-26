@@ -62,6 +62,13 @@ type Config struct {
 	// means there is none: no answer is offered for it and every request is
 	// refused. [F1224-352]
 	Retry RunStarter
+	// Images says a model that reads pictures is wired. false refuses every
+	// upload and every message with a picture. A server that already
+	// registered the routes hands it over with Hub.SetImages. [F1224-530]
+	Images bool
+	// ImageTTL is how long an unused picture is kept; zero means 30 minutes.
+	// [F1224-532]
+	ImageTTL time.Duration
 	// AllowedOrigins is the comma-separated list used for CORS (same string
 	// returned by resolveAllowedOrigins).
 	AllowedOrigins string
@@ -107,6 +114,7 @@ type handler struct {
 	cfg      Config
 	reg      *registry
 	upgrader websocket.Upgrader
+	images   *imageStore
 }
 
 // RegisterRoutes mounts the presence endpoints on g, so the group's middleware
@@ -119,8 +127,9 @@ func RegisterRoutes(g *echo.Group, cfg Config) *Hub {
 	cfg = cfg.withDefaults()
 	allowed := apimw.ParseOrigins(cfg.AllowedOrigins)
 	h := &handler{
-		cfg: cfg,
-		reg: newRegistry(cfg.MaxSessions, cfg.ReapAfter),
+		cfg:    cfg,
+		reg:    newRegistry(cfg.MaxSessions, cfg.ReapAfter),
+		images: newImageStore(cfg.ImageTTL),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
@@ -129,6 +138,7 @@ func RegisterRoutes(g *echo.Group, cfg Config) *Hub {
 	}
 	g.POST("/presence/sessions", h.create)
 	g.GET("/presence/sessions/:id/control", h.control)
+	h.registerImageRoutes(g)
 	return &Hub{reg: h.reg, routes: h}
 }
 
@@ -216,6 +226,8 @@ type clientEnvelope struct {
 
 type userTextPayload struct {
 	Text string `json:"text"`
+	// ImageID names an uploaded picture; "" means none. [F1224-533]
+	ImageID string `json:"image_id"`
 }
 
 // serve owns one connection until it ends, then tears everything down: the
@@ -288,7 +300,7 @@ func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok b
 			return nil, false
 		}
 		return func(ctx context.Context, wg *sync.WaitGroup) bool {
-			return s.handleText(ctx, wg, h.cfg.Starter, p.Text)
+			return s.handleText(ctx, wg, h.cfg.Starter, h.pictures(), p.Text, p.ImageID)
 		}, true
 	case frameAnswerRetry:
 		var p answerRetryPayload
@@ -296,7 +308,7 @@ func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok b
 			return nil, false
 		}
 		return func(ctx context.Context, wg *sync.WaitGroup) bool {
-			return s.handleRetry(ctx, wg, h.cfg.Retry, p.TurnID)
+			return s.handleRetry(ctx, wg, h.cfg.Retry, h.pictures(), p.TurnID)
 		}, true
 	case frameAnswerSelect:
 		var p answerSelectPayload

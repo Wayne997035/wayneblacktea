@@ -25,6 +25,9 @@ type Turn struct {
 	Assistant string   `json:"assistant"`
 	Proposal  string   `json:"proposal"`
 	Notes     []string `json:"notes"`
+	// Image says the question carried a picture. The picture itself is never
+	// stored. [F1224-536]
+	Image bool `json:"image,omitempty"`
 }
 
 // RecentRun is the outcome of one finished run.

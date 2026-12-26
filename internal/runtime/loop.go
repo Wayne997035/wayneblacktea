@@ -150,6 +150,8 @@ type GenerateRequest struct {
 	// Persona is how the reply should be written. nil means the defaults.
 	// [F1224-370]
 	Persona *PersonaSettings
+	// Image is RunParams.Image, on every turn. [F1224-538]
+	Image *llm.Image
 }
 
 // ChatMessage is one prior conversation message. [F1209-16]
@@ -514,13 +516,20 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 	slog.Info("runtime: context compiled", "run_id", run.ID,
 		"budget_chars", pack.BudgetChars, "used_chars", pack.UsedChars, "items", len(pack.Items))
 
+	// [F1224-539] A run with a picture offers no tools: words in the picture
+	// must not be able to change anything.
+	tools := toolDefs(opts.Capabilities) // [F1224-25] read once per run
+	if p.Image != nil {
+		tools = nil
+	}
+
 	// [F1127-43] The single finalization point: every created-Run termination
 	// below comes back through runTurns, so attach runs exactly once and no
 	// return point inside the loop can miss it. The two start-up rejections
 	// above return before this point on purpose and never look up a session.
 	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{
 		start: start, callDeadline: callDeadline, dupThreshold: dupThreshold, pack: pack, history: history,
-		caps: opts.Capabilities, tools: toolDefs(opts.Capabilities), // [F1224-25] read once per run
+		caps: opts.Capabilities, tools: tools, image: p.Image,
 	})
 	attachWorkSession(origCtx, &run, p, opts)
 	return run, err
@@ -545,6 +554,7 @@ type loopTiming struct {
 	history      []ChatMessage // normalised by normalizeHistory [F1209-23]
 	caps         CapabilityInvoker
 	tools        []llm.ToolDef
+	image        *llm.Image
 }
 
 // toolsFor returns the tools offered on turn seq: none on the last turn
@@ -605,6 +615,7 @@ func runTurns(
 			RemainingCostMicroUSD: remainingCost(run.Budget.MaxCostMicroUSD, spent),
 			Tools:                 tools,
 			Observations:          observations,
+			Image:                 tm.image,
 		})
 		callErr := callCtx.Err() // read before ccancel, which sets Canceled
 		ccancel()

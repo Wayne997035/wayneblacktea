@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
 )
 
 // Trigger records what started a run. Type is one of "user_intent",
@@ -98,6 +99,10 @@ type RunParams struct {
 	// the full pack. A deep analysis run is full whatever this says.
 	// [F1224-557]
 	ContextProfile contextpack.Profile
+	// Image is the picture attached to the current message, nil for none. It
+	// is sent with every call, only to a provider that reads pictures
+	// [F1224-538], and the whole run offers no tools [F1224-539].
+	Image *llm.Image
 }
 
 // triggerDeepAnalysis is the Trigger.Type that always compiles the full

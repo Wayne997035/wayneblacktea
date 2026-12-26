@@ -62,6 +62,51 @@ type RunStarter interface {
 	Run(ctx context.Context, sessionID uuid.UUID, text string, history []runtime.ChatMessage) (runtime.Run, error)
 }
 
+// ImageStarter is a RunStarter that can also run a message with a picture.
+// [F1224-533]
+type ImageStarter interface {
+	RunStarter
+	RunWithImage(
+		ctx context.Context, sessionID uuid.UUID, text string, history []runtime.ChatMessage, img llm.Image,
+	) (runtime.Run, error)
+}
+
+// imageRun is one run of an ImageStarter with its picture, seen as a
+// RunStarter so the run goroutine is the same with and without one.
+type imageRun struct {
+	starter ImageStarter
+	img     llm.Image
+}
+
+func (r imageRun) Run(
+	ctx context.Context, sessionID uuid.UUID, text string, history []runtime.ChatMessage,
+) (runtime.Run, error) {
+	run, err := r.starter.RunWithImage(ctx, sessionID, text, history, r.img)
+	if err != nil {
+		return run, fmt.Errorf("presence: run with image: %w", err)
+	}
+	return run, nil
+}
+
+// withImage returns starter carrying the picture rawID names and that
+// picture's id. A non-empty code refuses the request: it is never run without
+// the picture. images is nil when no model reads pictures. [F1224-533]
+func withImage(starter RunStarter, images *imageStore, rawID string) (RunStarter, uuid.UUID, string) {
+	sees, ok := starter.(ImageStarter)
+	if images == nil || !ok {
+		return nil, uuid.Nil, errCodeImageUnavailable
+	}
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		return nil, uuid.Nil, errCodeImageExpired
+	}
+	data, code := images.take(id)
+	if code != "" {
+		return nil, uuid.Nil, code
+	}
+	return imageRun{starter: sees, img: llm.Image{MediaType: mediaTypeJPEG, Data: data}}, id, ""
+}
+
 // frame is the server -> client envelope. seq is strictly increasing from 1
 // across every frame of a session. [F1209-29]
 type frame struct {
@@ -221,11 +266,13 @@ func (s *Session) rejectRetryLocked(turnID, code string) {
 	s.sendLocked(frameResult, p)
 }
 
-// handleText processes one user.text. Admission (in-flight check, history
-// copy, REASONING transition) happens under s.mu; the run itself executes in a
-// goroutine tracked by wg. It reports whether the message was admitted.
-// [F1209-29]
-func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter RunStarter, text string) bool {
+// handleText processes one user.text; imageID is "" for a message without a
+// picture. Admission (in-flight check, picture, history copy, REASONING
+// transition) happens under s.mu; the run itself executes in a goroutine
+// tracked by wg. It reports whether the message was admitted. [F1209-29]
+func (s *Session) handleText(
+	ctx context.Context, wg *sync.WaitGroup, starter RunStarter, images *imageStore, text, imageID string,
+) bool {
 	trimmed := strings.TrimSpace(text)
 
 	s.mu.Lock()
@@ -241,7 +288,16 @@ func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter Ru
 		s.rejectLocked(errCodeBusy)
 		return false
 	}
+	var picture uuid.UUID
+	if imageID != "" {
+		var code string
+		if starter, picture, code = withImage(starter, images, imageID); code != "" {
+			s.rejectLocked(code)
+			return false
+		}
+	}
 	runCtx, h := s.beginRunLocked(ctx)
+	h.image = picture
 	hist := flattenHistory(s.history)
 	s.setStateLocked(StateReasoning)
 
@@ -257,9 +313,12 @@ func (s *Session) handleText(ctx context.Context, wg *sync.WaitGroup, starter Ru
 
 // handleRetry processes one answer.retry: the question of turn rawID goes to
 // the stronger model with the history from before that turn, so it never sees
-// the first answer. A refused request calls no model. It reports whether the
-// request was admitted. [F1224-351] [F1224-352]
-func (s *Session) handleRetry(ctx context.Context, wg *sync.WaitGroup, starter RunStarter, rawID string) bool {
+// the first answer. A turn with a picture is re-answered with that picture or
+// not at all. A refused request calls no model. It reports whether the request
+// was admitted. [F1224-351] [F1224-352] [F1224-535]
+func (s *Session) handleRetry(
+	ctx context.Context, wg *sync.WaitGroup, starter RunStarter, images *imageStore, rawID string,
+) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sent = nil // as in handleText
@@ -276,7 +335,16 @@ func (s *Session) handleRetry(ctx context.Context, wg *sync.WaitGroup, starter R
 		s.rejectRetryLocked(rawID, errCodeReanswerUnavailable)
 		return false
 	}
+	var picture uuid.UUID
+	if turn := s.history[at]; turn.hasImage {
+		var code string
+		if starter, picture, code = withImage(starter, images, turn.imageID.String()); code != "" {
+			s.rejectRetryLocked(rawID, code)
+			return false
+		}
+	}
 	runCtx, h := s.beginRunLocked(ctx)
+	h.image = picture
 	question := s.history[at].question
 	hist := flattenHistory(s.history[:at])
 	s.setStateLocked(StateReasoning)
@@ -532,6 +600,16 @@ func (h *Hub) SetRetryStarter(starter RunStarter) {
 		return
 	}
 	h.routes.cfg.Retry = starter
+}
+
+// SetImages says whether a model that reads pictures is wired. Like
+// SetRetryStarter it MUST be called before the server starts serving.
+// [F1224-530]
+func (h *Hub) SetImages(on bool) {
+	if h == nil || h.routes == nil {
+		return
+	}
+	h.routes.cfg.Images = on
 }
 
 // AppendHistory adds text as one assistant message to the history of the

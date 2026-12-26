@@ -23,6 +23,8 @@ type runHandle struct {
 	// proposal says the stopped run had already left a write waiting for the
 	// user. Guarded by Session.mu.
 	proposal bool
+	// image is the picture this run was given, uuid.Nil for none.
+	image uuid.UUID
 }
 
 // sentAnswer marks the answer the last request got, so a stop that crossed it

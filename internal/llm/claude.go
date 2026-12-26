@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
 )
 
 const (
@@ -261,13 +264,14 @@ const claudeMaxContext = 200_000
 
 // Capabilities implements GenerateClient. [F1123-50]
 //
-// ImageInput is false [F1124-63]: Generate only sends text today. The image
-// path lands in slice 11; whoever adds it MUST flip ImageInput to true here and
-// update TestClaudeProvider_Capabilities_ImageInputMatchesGeneratePath.
+// ImageInput is true because Generate sends GenerateRequest.Image as an image
+// block [F1124-63] [F1224-537];
+// TestClaudeProvider_Capabilities_ImageInputMatchesGeneratePath keeps the two
+// in step.
 func (c *ClaudeClient) Capabilities() Capabilities {
 	return Capabilities{
 		Text:        true,
-		ImageInput:  false,
+		ImageInput:  true,
 		ToolCalling: true,
 		MaxContext:  claudeMaxContext,
 	}
@@ -303,9 +307,7 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: int64(maxTokens),
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(req.User)),
-		},
+		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(userBlocks(req)...)},
 	}
 	if req.System != "" {
 		params.System = []anthropic.TextBlockParam{{Text: req.System}}
@@ -360,6 +362,20 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 		return res, &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no text or tool_use content")}
 	}
 	return res, nil
+}
+
+// userBlocks is the content of the user message. A picture goes before the
+// question, between the two fence markers, so words visible in it are read as
+// data. [F1224-537]
+func userBlocks(req GenerateRequest) []anthropic.ContentBlockParamUnion {
+	if req.Image == nil {
+		return []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(req.User)}
+	}
+	return []anthropic.ContentBlockParamUnion{
+		anthropic.NewTextBlock(safetext.AttachedImageMarkerStart),
+		anthropic.NewImageBlockBase64(req.Image.MediaType, base64.StdEncoding.EncodeToString(req.Image.Data)),
+		anthropic.NewTextBlock(safetext.AttachedImageMarkerEnd + "\n\n" + req.User),
+	}
 }
 
 // toClaudeTools converts ToolDefs to SDK params. Any invalid schema fails the

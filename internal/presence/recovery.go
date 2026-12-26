@@ -94,6 +94,7 @@ type summaryEntry struct {
 	User      string `json:"user"`
 	Assistant string `json:"assistant"`
 	Proposal  bool   `json:"proposal"`
+	Image     bool   `json:"image,omitempty"` // [F1224-536]
 }
 
 // contextLocked is the context.updated payload: the summary without the
@@ -102,7 +103,9 @@ type summaryEntry struct {
 func (s *Session) contextLocked() map[string]any {
 	summary := []summaryEntry{}
 	for _, t := range summarize(s.history, s.lateNotes) {
-		summary = append(summary, summaryEntry{User: t.User, Assistant: t.Assistant, Proposal: t.Proposal != ""})
+		summary = append(summary, summaryEntry{
+			User: t.User, Assistant: t.Assistant, Proposal: t.Proposal != "", Image: t.Image,
+		})
 	}
 	return map[string]any{"summary": summary, "recent_runs": append([]store.RecentRun{}, s.runs...)}
 }

@@ -25,7 +25,7 @@ func TestBoundaryMarkers_RegistryIsWellFormed(t *testing.T) {
 	// PR #158 security review m-3-2 — safetext.BoundaryMarkers' doc comment explains
 	// why the notice itself must be neutralised, not just the fence pairs). A
 	// new fenced field or notice string must land here too.
-	const wantMarkers = 11
+	const wantMarkers = 13
 	if len(markers) != wantMarkers {
 		t.Errorf("safetext.BoundaryMarkers() has %d entries, want %d — a fenced field was added "+
 			"without registering its markers, so forged copies of them survive",
