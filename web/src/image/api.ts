@@ -9,3 +9,18 @@ export async function fetchImageEnabled(): Promise<boolean> {
     return false
   }
 }
+
+/**
+ * [F1224-541] Hands one prepared JPEG to the server and returns the id that goes
+ * with the question; apiFetch handles a 401.
+ */
+export async function uploadImage(blob: Blob, signal: AbortSignal): Promise<string> {
+  const res = await apiFetch<{ image_id?: unknown }>('/api/presence/images', {
+    method: 'POST',
+    body: blob,
+    headers: { 'Content-Type': 'image/jpeg' },
+    signal,
+  })
+  if (typeof res.image_id !== 'string' || res.image_id === '') throw new Error('malformed image response')
+  return res.image_id
+}

@@ -98,6 +98,8 @@ export function installFakeImageBrowser(): FakeImageBrowser {
     install(HTMLCanvasElement.prototype, 'getContext', getContext),
     install(HTMLCanvasElement.prototype, 'toBlob', toBlob),
     install(HTMLCanvasElement.prototype, 'toDataURL', toDataURL),
+    // so that a page using it shows a blob: source a test can reject
+    install(URL, 'createObjectURL', () => 'blob:fake'),
   ]
   return fake
 }

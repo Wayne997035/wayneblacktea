@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import i18next from 'i18next'
@@ -58,6 +59,15 @@ const uploads = () =>
   vi.mocked(apiFetch).mock.calls.filter(([path, init]) => path === '/api/presence/images' && init?.method === 'POST')
 
 const png = (name = 'a.png') => new File(['x'], name, { type: 'image/png' })
+const thumbnail = (copy = en) => screen.getByRole('img', { name: copy.image.previewAlt })
+const queryThumbnail = () => screen.queryByRole('img', { name: en.image.previewAlt })
+const fileInput = () => document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement
+
+/** Chooses a file through the button's file field. */
+async function pick(file: File) {
+  await userEvent.setup().upload(fileInput(), file)
+  await tick()
+}
 
 /** False: the page took the event for itself. */
 async function paste(files: File[], text = '') {
@@ -126,5 +136,51 @@ describe('ChatView images', () => {
     expect(attachButton()).toBeDisabled()
     act(() => lastSocket().open())
     expect(attachButton()).toBeEnabled()
+  })
+
+  // [F1224-541]
+  it('attaches from the button, a paste and a drop', async () => {
+    const ways: [string, () => Promise<unknown>][] = [
+      ['button', () => pick(png())],
+      ['paste', async () => expect(await paste([png()])).toBe(false)],
+      ['drop', async () => expect(await drop([png()])).toEqual([false, false])],
+    ]
+    for (const [name, give] of ways) {
+      FakeWebSocket.reset()
+      vi.mocked(apiFetch).mockClear()
+      const view = await setup()
+      await give()
+      expect(uploads(), name).toHaveLength(1)
+      const [, init] = uploads()[0]
+      expect(init?.headers, name).toEqual({ 'Content-Type': 'image/jpeg' })
+      expect((init?.body as Blob).type, name).toBe('image/jpeg')
+      expect(thumbnail().getAttribute('src'), name).toMatch(/^data:image\//)
+      view.unmount()
+    }
+
+    FakeWebSocket.reset()
+    vi.mocked(apiFetch).mockClear()
+    const view = await setup()
+    // copied from a document: the text is pasted as usual
+    expect(await paste([png()], '一段文字')).toBe(true)
+    expect(await drop([], ['text/plain'])).toEqual([true, true])
+    expect(uploads()).toHaveLength(0)
+
+    browser.decodes = []
+    const first = png('first.png')
+    await drop([first, png('second.png')])
+    expect(uploads()).toHaveLength(1)
+    expect(browser.decodes.map((d) => d.file)).toEqual([first])
+    expect(screen.getByText(en.image.onlyOne)).toBeInTheDocument()
+    view.unmount()
+
+    // not connected: the page stays where it is and nothing is attached
+    FakeWebSocket.reset()
+    vi.mocked(apiFetch).mockClear()
+    renderChat()
+    await tick()
+    expect(await drop([png()])).toEqual([false, false])
+    await paste([png()])
+    expect(uploads()).toHaveLength(0)
   })
 })

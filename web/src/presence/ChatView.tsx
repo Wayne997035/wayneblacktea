@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { ClipboardEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CoreState } from './CoreState'
 import { ComposerAction } from './ComposerAction'
@@ -365,6 +365,37 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     }
   }
 
+  // [F1224-541] A paste with text in it (from a document, say) stays a text paste.
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const { files } = e.clipboardData
+    if (!images.available || files.length === 0 || e.clipboardData.getData('text/plain') !== '') return
+    e.preventDefault()
+    if (status === 'open') images.attach(files)
+  }
+
+  // [F1224-541] A file dropped anywhere on the page is attached; without this the
+  // browser leaves the conversation to open it. Dragged text is left alone.
+  const { available: imagesAvailable, attach: attachImage } = images
+  useEffect(() => {
+    if (!imagesAvailable) return
+    const filesOf = (e: DragEvent) => (e.dataTransfer?.types.includes('Files') ? e.dataTransfer.files : null)
+    const onDragOver = (e: DragEvent) => {
+      if (filesOf(e)) e.preventDefault()
+    }
+    const onDrop = (e: DragEvent) => {
+      const files = filesOf(e)
+      if (!files) return
+      e.preventDefault()
+      if (status === 'open') attachImage(files)
+    }
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [imagesAvailable, attachImage, status])
+
   // [F1224-323] Order: disconnected, error, connecting, waiting for approval, server state.
   const awaitingApproval = !running && (approvals ?? []).some((a) => isActionable(a, now))
   const coreState =
@@ -523,6 +554,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
           rows={3}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           className="flex-1 rounded-md px-3 py-2 text-sm"
           style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}
         />
