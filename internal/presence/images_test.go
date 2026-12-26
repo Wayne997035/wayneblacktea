@@ -3,18 +3,27 @@ package presence
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"go/parser"
+	"go/token"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+
+	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
 )
 
 // jpegOf is a w x h JPEG made on the spot.
@@ -251,4 +260,274 @@ func TestPresenceImages_ExpireAndEvict(t *testing.T) {
 			t.Errorf("size = %d, over 32 MiB", n)
 		}
 	})
+}
+
+// imageRecorder is a recorder that also takes pictures.
+type imageRecorder struct {
+	recorder
+
+	imu    sync.Mutex
+	images []llm.Image
+	plain  int // calls of Run, without a picture
+}
+
+func newImageRecorder() *imageRecorder {
+	return &imageRecorder{recorder: recorder{fn: echoAnswers}}
+}
+
+func (r *imageRecorder) Run(
+	ctx context.Context, id uuid.UUID, text string, hist []runtime.ChatMessage,
+) (runtime.Run, error) {
+	r.imu.Lock()
+	r.plain++
+	r.imu.Unlock()
+	return r.recorder.Run(ctx, id, text, hist)
+}
+
+func (r *imageRecorder) RunWithImage(
+	ctx context.Context, id uuid.UUID, text string, hist []runtime.ChatMessage, img llm.Image,
+) (runtime.Run, error) {
+	r.imu.Lock()
+	r.images = append(r.images, img)
+	r.imu.Unlock()
+	return r.recorder.Run(ctx, id, text, hist)
+}
+
+// image is the picture of the n-th call that carried one, from 1.
+func (r *imageRecorder) image(n int) llm.Image {
+	r.imu.Lock()
+	defer r.imu.Unlock()
+	if n > len(r.images) {
+		return llm.Image{}
+	}
+	return r.images[n-1]
+}
+
+// seen reports how many calls carried a picture and how many did not.
+func (r *imageRecorder) seen() (withImage, plain int) {
+	r.imu.Lock()
+	defer r.imu.Unlock()
+	return len(r.images), r.plain
+}
+
+func sendImageText(t *testing.T, conn *websocket.Conn, text, imageID string) {
+	t.Helper()
+	sendFrame(t, conn, frameUserText, map[string]string{"text": text, "image_id": imageID})
+}
+
+func askImage(t *testing.T, conn *websocket.Conn, text, imageID string) rframe {
+	t.Helper()
+	sendImageText(t, conn, text, imageID)
+	return resultOf(t, readRun(t, conn))
+}
+
+// [F1224-533] A question with a picture goes to RunWithImage with that picture.
+func TestPresenceImages_QuestionCarriesImage(t *testing.T) {
+	starter := newImageRecorder()
+	env := imageEnv(t, Config{Starter: starter}, true)
+	conn, _ := env.mustConnect()
+	imageID := env.upload(jpegOf(t, 24, 10))
+
+	wantResult(t, askImage(t, conn, "how much is this?", imageID), map[string]any{"status": "completed"})
+	if with, plain := starter.seen(); with != 1 || plain != 0 {
+		t.Fatalf("calls = %d with a picture, %d without, want 1 and 0", with, plain)
+	}
+	img := starter.image(1)
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(img.Data))
+	if err != nil || img.MediaType != "image/jpeg" || cfg.Width != 24 || cfg.Height != 10 {
+		t.Errorf("picture = %s %dx%d (%v), want the uploaded 24x10 jpeg", img.MediaType, cfg.Width, cfg.Height, err)
+	}
+	if q := starter.question(1); q != "how much is this?" {
+		t.Errorf("question = %q, want it unchanged", q)
+	}
+
+	ask(t, conn, "thanks")
+	ask(t, conn, "again")
+	askImage(t, conn, "an empty id is no picture", "")
+	if with, plain := starter.seen(); with != 1 || plain != 3 {
+		t.Errorf("calls = %d with a picture, %d without, want 1 and 3", with, plain)
+	}
+	wantResult(t, askImage(t, conn, "look once more", imageID), map[string]any{"status": "completed"})
+	if with, _ := starter.seen(); with != 2 {
+		t.Errorf("calls with a picture = %d, want 2: an id can be used again", with)
+	}
+}
+
+// wantRefused sends a question with a picture and reads its single rejection.
+func wantRefused(t *testing.T, conn *websocket.Conn, text, imageID, code string) {
+	t.Helper()
+	sendImageText(t, conn, text, imageID)
+	f := readFrame(t, conn)
+	if f.Type != frameResult {
+		t.Fatalf("frame = %s, want the rejection", f.raw)
+	}
+	wantResult(t, f, map[string]any{"status": statusRejected, "error_code": code, "retry": false})
+}
+
+// [F1224-533] A refused question with a picture calls no model, and the
+// picture is never silently left out.
+func TestPresenceImages_RejectedCodes(t *testing.T) {
+	data := jpegOf(t, 8, 8)
+	// run connects, lets refuse send its refused message, then asks a plain one.
+	run := func(t *testing.T, cfg Config, on bool, refuse func(*testEnv, *websocket.Conn)) {
+		t.Helper()
+		starter := newImageRecorder()
+		if cfg.Starter == nil {
+			cfg.Starter = starter
+		}
+		env := imageEnv(t, cfg, on)
+		conn, _ := env.mustConnect()
+		refuse(env, conn)
+		if n := starter.calls(); n != 0 {
+			t.Errorf("starter called %d times by a refused message, want 0", n)
+		}
+		wantResult(t, ask(t, conn, "plain"), map[string]any{"status": "completed"})
+	}
+
+	for name, imageID := range map[string]string{"unknown id": uuid.NewString(), "not a uuid": "../etc/passwd"} {
+		t.Run(name, func(t *testing.T) {
+			run(t, Config{}, true, func(_ *testEnv, conn *websocket.Conn) {
+				wantRefused(t, conn, "what is it?", imageID, "image_expired")
+			})
+		})
+	}
+	t.Run("expired", func(t *testing.T) {
+		run(t, Config{ImageTTL: 30 * time.Millisecond}, true, func(env *testEnv, conn *websocket.Conn) {
+			imageID := env.upload(data)
+			waitFor(t, "expiry", func() bool { return !env.hub.routes.images.has(uuid.MustParse(imageID)) })
+			wantRefused(t, conn, "what is it?", imageID, "image_expired")
+		})
+	})
+	t.Run("off", func(t *testing.T) {
+		run(t, Config{}, false, func(_ *testEnv, conn *websocket.Conn) {
+			wantRefused(t, conn, "what is it?", uuid.NewString(), "image_unavailable")
+		})
+	})
+	t.Run("blank text", func(t *testing.T) {
+		run(t, Config{}, true, func(env *testEnv, conn *websocket.Conn) {
+			wantRefused(t, conn, "  ", env.upload(data), "invalid_text")
+		})
+	})
+	t.Run("starter takes no pictures", func(t *testing.T) {
+		plain := &recorder{fn: echoAnswers}
+		run(t, Config{Starter: plain}, true, func(env *testEnv, conn *websocket.Conn) {
+			wantRefused(t, conn, "what is it?", env.upload(data), "image_unavailable")
+			if n := plain.calls(); n != 0 {
+				t.Errorf("starter called %d times by a refused message, want 0", n)
+			}
+		})
+	})
+	t.Run("busy", func(t *testing.T) {
+		starter := newImageRecorder()
+		started, release := make(chan struct{}), make(chan struct{})
+		starter.fn = func(n int, _ []runtime.ChatMessage) (runtime.Run, error) {
+			if n == 1 {
+				close(started)
+				<-release
+			}
+			return completedRun("done", 1), nil
+		}
+		env := imageEnv(t, Config{Starter: starter}, true)
+		conn, _ := env.mustConnect()
+		imageID := env.upload(data)
+		sendText(t, conn, "first")
+		await(t, started, "the first run")
+		if f := readFrame(t, conn); f.state() != StateReasoning {
+			t.Fatalf("frame = %s, want REASONING", f.raw)
+		}
+		wantRefused(t, conn, "what is it?", imageID, "busy")
+		close(release)
+		readRun(t, conn)
+		if with, _ := starter.seen(); with != 0 {
+			t.Errorf("calls with a picture = %d, want 0", with)
+		}
+	})
+}
+
+// [F1224-532] Neither the picture nor its id reaches the stored row or the log,
+// and images.go has no way to store either.
+func TestPresenceImages_NothingPersisted(t *testing.T) {
+	logs := captureLog(t)
+	st := newStore(t)
+	starter := newImageRecorder()
+	env := imageEnv(t, Config{Starter: starter, Store: st}, true)
+	conn, id := env.mustConnect()
+	data := jpegOf(t, 32, 32)
+	imageID := env.upload(data)
+	askImage(t, conn, "what is it?", imageID)
+
+	rec, ok := row(t, st, id)
+	if !ok || len(rec.Turns) != 1 {
+		t.Fatalf("row = %v %+v, want the one turn", ok, rec)
+	}
+	stored, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatalf("marshal row: %v", err)
+	}
+	secrets := []string{imageID}
+	for _, b := range [][]byte{data, starter.image(1).Data} {
+		if len(b) < 30 {
+			t.Fatalf("picture of %d bytes, the check would be empty", len(b))
+		}
+		secrets = append(secrets, base64.StdEncoding.EncodeToString(b)[:40])
+	}
+	for _, secret := range secrets {
+		if strings.Contains(string(stored), secret) {
+			t.Errorf("the row holds %q: %s", secret, stored)
+		}
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("the log holds %q: %s", secret, logs.String())
+		}
+	}
+
+	f, err := parser.ParseFile(token.NewFileSet(), "images.go", nil, parser.ImportsOnly)
+	if err != nil {
+		t.Fatalf("parse images.go: %v", err)
+	}
+	for _, imp := range f.Imports {
+		path, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			t.Fatalf("import: %v", err)
+		}
+		if path == "os" || path == "database/sql" || strings.HasSuffix(path, "/internal/presence/store") {
+			t.Errorf("images.go imports %s", path)
+		}
+	}
+}
+
+// exifSegment is an APP1 segment holding sentinel.
+func exifSegment(sentinel string) []byte {
+	body := append([]byte("Exif\x00\x00"), sentinel...)
+	n := len(body) + 2
+	return append([]byte{0xFF, 0xE1, byte(n >> 8), byte(n)}, body...)
+}
+
+// [F1224-531] What the model gets is a re-encoded picture: no position data and
+// nothing appended to the file.
+func TestPresenceImages_StripsMetadata(t *testing.T) {
+	const inside, after = "SENTINEL-EXIF-5b1d", "SENTINEL-TAIL-83aa"
+	plain := jpegOf(t, 16, 12)
+	dirty := slices.Concat(plain[:2], exifSegment(inside), plain[2:], []byte(after))
+	if _, err := jpeg.Decode(bytes.NewReader(dirty)); err != nil {
+		t.Fatalf("the test picture does not decode: %v", err)
+	}
+
+	starter := newImageRecorder()
+	env := imageEnv(t, Config{Starter: starter}, true)
+	conn, _ := env.mustConnect()
+	askImage(t, conn, "what is this?", env.upload(dirty))
+
+	got := starter.image(1).Data
+	for _, secret := range [][]byte{[]byte(inside), []byte(after), {0xFF, 0xE1}} {
+		if bytes.Contains(got, secret) {
+			t.Errorf("the model's copy still holds %q", secret)
+		}
+	}
+	img, err := jpeg.Decode(bytes.NewReader(got))
+	if err != nil {
+		t.Fatalf("the model's copy does not decode: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 16 || b.Dy() != 12 {
+		t.Errorf("size = %dx%d, want 16x12", b.Dx(), b.Dy())
+	}
 }

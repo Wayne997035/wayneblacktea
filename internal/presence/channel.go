@@ -226,6 +226,8 @@ type clientEnvelope struct {
 
 type userTextPayload struct {
 	Text string `json:"text"`
+	// ImageID names an uploaded picture; "" means none. [F1224-533]
+	ImageID string `json:"image_id"`
 }
 
 // serve owns one connection until it ends, then tears everything down: the
@@ -298,7 +300,7 @@ func (h *handler) parseFrame(s *Session, data []byte) (action clientAction, ok b
 			return nil, false
 		}
 		return func(ctx context.Context, wg *sync.WaitGroup) bool {
-			return s.handleText(ctx, wg, h.cfg.Starter, p.Text)
+			return s.handleText(ctx, wg, h.cfg.Starter, h.pictures(), p.Text, p.ImageID)
 		}, true
 	case frameAnswerRetry:
 		var p answerRetryPayload

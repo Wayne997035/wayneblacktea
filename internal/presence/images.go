@@ -31,6 +31,8 @@ const (
 	// jpegQuality is high because the browser already compressed once and text
 	// must stay readable.
 	jpegQuality = 95
+	// mediaTypeJPEG is the only media type taken and held.
+	mediaTypeJPEG = "image/jpeg"
 	// maxStoreBytes is what all held pictures may add up to.
 	maxStoreBytes = 32 << 20
 	// defaultImageTTL is how long an unused picture is kept.
@@ -154,6 +156,15 @@ func (h *handler) registerImageRoutes(g *echo.Group) {
 	g.POST("/presence/images", h.uploadImage, limit)
 }
 
+// pictures is the store a message may take its picture from, nil when no
+// model reads pictures.
+func (h *handler) pictures() *imageStore {
+	if !h.cfg.Images {
+		return nil
+	}
+	return h.images
+}
+
 // imageStatus answers GET /presence/images. [F1224-530]
 func (h *handler) imageStatus(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]bool{"enabled": h.cfg.Images})
@@ -166,7 +177,7 @@ func (h *handler) uploadImage(c echo.Context) error {
 		return failImage(c, http.StatusServiceUnavailable, errCodeImageUnavailable)
 	}
 	mediaType, _, err := mime.ParseMediaType(c.Request().Header.Get("Content-Type"))
-	if err != nil || mediaType != "image/jpeg" {
+	if err != nil || mediaType != mediaTypeJPEG {
 		return failImage(c, http.StatusUnsupportedMediaType, errCodeUnsupportedImage)
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(c.Response().Writer, c.Request().Body, maxImageBytes))
