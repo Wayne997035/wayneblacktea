@@ -127,7 +127,10 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
     } else if (trimmedTitle.length > TITLE_MAX) {
       errs.title = t('goals.modal.errors.titleTooLong')
     }
-    if (area.trim().length > AREA_MAX) {
+    // [F1224-700] A goal always has an area: the server refuses a new one without it.
+    if (!area.trim()) {
+      errs.area = t('goals.modal.errors.areaRequired')
+    } else if (area.trim().length > AREA_MAX) {
       errs.area = t('goals.modal.errors.areaTooLong')
     }
     if (description.trim().length > DESCRIPTION_MAX) {
@@ -173,7 +176,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
 
     const payload = {
       title: title.trim(),
-      area: area.trim() || undefined,
+      area: area.trim(),
       description: description.trim() || undefined,
       due_date: dueDate ? new Date(dueDate).toISOString() : null,
     }
@@ -183,7 +186,6 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
         await updateGoal.mutateAsync({
           id: entity.id,
           ...payload,
-          area: area.trim() || null,
           description: description.trim() || null,
           status,
         })
@@ -312,6 +314,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
           <FormField
             id={`${idPrefix}-area`}
             label={t('goals.modal.areaLabel')}
+            required
             error={fieldErrors.area}
           >
             <input
@@ -326,6 +329,8 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
               }}
               placeholder={t('goals.modal.areaPlaceholder')}
               maxLength={AREA_MAX}
+              aria-required="true"
+              aria-invalid={fieldErrors.area ? true : undefined}
               aria-describedby={fieldErrors.area ? `${idPrefix}-area-err` : undefined}
               className="w-full rounded-md px-3 py-2 text-body"
               style={inputBaseStyle}

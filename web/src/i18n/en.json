@@ -375,6 +375,7 @@
         "titleRequired": "Title is required",
         "titleTooLong": "Title must be 200 characters or fewer",
         "areaTooLong": "Area must be 80 characters or fewer",
+        "areaRequired": "Area is required",
         "descriptionTooLong": "Description must be 2000 characters or fewer",
         "dateInvalid": "Invalid date",
         "hasProjects": "This goal still has projects. Move them to another goal (or clear the link) before deleting it."

@@ -373,6 +373,7 @@
         "titleRequired": "標題為必填",
         "titleTooLong": "標題不可超過 200 個字元",
         "areaTooLong": "領域不可超過 80 個字元",
+        "areaRequired": "領域為必填",
         "descriptionTooLong": "描述不可超過 2000 個字元",
         "dateInvalid": "無效的日期",
         "hasProjects": "這個目標底下還有專案，請先把專案改掛其他目標（或清除關聯）再刪。"
