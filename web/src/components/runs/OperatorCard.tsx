@@ -23,13 +23,14 @@ const PAIR = (name: string): React.CSSProperties => ({
   color: `var(--color-status-${name}-text)`,
 })
 
-const STATUS_STYLES: Record<string, React.CSSProperties> = {
-  active: PAIR('active'),
-  running: PAIR('active'),
-  degraded: { background: 'var(--color-error-bg)', color: 'var(--color-error)' },
-  paused: PAIR('on-hold'),
-  not_configured: PAIR('on-hold'),
-}
+// A Map, so a status such as "constructor" is just unknown. [F1224-705]
+const STATUS_STYLES = new Map([
+  ['active', PAIR('active')],
+  ['running', PAIR('active')],
+  ['degraded', { background: 'var(--color-error-bg)', color: 'var(--color-error)' }],
+  ['paused', PAIR('on-hold')],
+  ['not_configured', PAIR('on-hold')],
+])
 
 // Stands for the link while the sentence around it is translated.
 const SLOT = '\u0000'
@@ -195,7 +196,7 @@ export function OperatorCard({ operator, busy, error, onSend }: OperatorCardProp
         </h3>
         <span
           className="text-label rounded-full px-2 py-0.5 min-w-0 break-words"
-          style={STATUS_STYLES[operator.status] ?? PAIR('archived')}
+          style={STATUS_STYLES.get(operator.status) ?? PAIR('archived')}
         >
           {statusText(operator)}
         </span>

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import i18next from 'i18next'
 import { ProposalsPage } from './ProposalsPage'
+import { useToastStore } from '../stores/toastStore'
 
 const PAYLOADS: [string, Record<string, unknown>][] = [
   ['goal', { title: 'goal title', description: 'goal text' }],
@@ -183,5 +184,36 @@ describe('ProposalsPage concept status', () => {
     await user.click(card.getByRole('button', { name: 'Accept' }))
     await waitFor(() => expect(card.getByRole('alert').textContent).toBe('Could not save. Try again.'))
     expect(screen.queryByText(/internal error/)).toBeNull()
+  })
+})
+
+// [F1224-709] Handled in another tab, or expired: the card is out of date.
+describe('ProposalsPage proposal handled elsewhere', () => {
+  it('says so and drops the card; another refusal keeps it', async () => {
+    useToastStore.setState({ toasts: [] })
+    let error = 'goal not found'
+    let handled = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') return Promise.resolve(new Response(JSON.stringify({ error }), { status: 409 }))
+        return Promise.resolve(new Response(JSON.stringify(handled ? proposals.slice(1) : proposals), { status: 200 }))
+      }),
+    )
+    const user = userEvent.setup()
+    await renderPage()
+
+    await user.click(cardWith('goal title').getByRole('button', { name: 'Accept' }))
+    await cardWith('goal title').findByRole('alert')
+    expect(useToastStore.getState().toasts).toEqual([])
+
+    error = 'proposal already resolved'
+    handled = true
+    await user.click(cardWith('goal title').getByRole('button', { name: 'Accept' }))
+    await waitFor(() => expect(screen.queryByText('goal title')).toBeNull())
+    expect(screen.getByText('project title')).toBeInTheDocument()
+    expect(useToastStore.getState().toasts.map(({ type, message }) => ({ type, message }))).toEqual([
+      { type: 'info', message: 'Not processed: Already handled or removed.' },
+    ])
   })
 })

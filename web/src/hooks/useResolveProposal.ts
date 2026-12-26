@@ -1,5 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import i18n from 'i18next'
 import { apiFetch } from '../lib/api'
+import { useToastStore } from '../stores/toastStore'
+import { ALREADY_RESOLVED_KEY, confirmFailureKey } from '../utils/batchFailure'
 import type { PendingProposal } from '../types/api'
 import { invalidateDecisionLists } from './useDecisions'
 
@@ -48,6 +51,16 @@ export function useResolveProposal() {
       // Error state is surfaced via mutation.isError in the calling component.
       // Log here for observability without crashing the UI.
       console.error('useResolveProposal: resolve failed', error)
+      // [F1224-709] Handled in another tab, or expired: the card is out of date and
+      // goes with the next read, so the reason is said where it stays readable.
+      if (confirmFailureKey(error) === ALREADY_RESOLVED_KEY) {
+        useToastStore.getState().addToast({
+          type: 'info',
+          message: i18n.t('knowledge.proposals.notProcessed', { reason: i18n.t(ALREADY_RESOLVED_KEY) }),
+        })
+        void qc.invalidateQueries({ queryKey: ['proposals', 'pending'] })
+        void qc.invalidateQueries({ queryKey: ['proposals', 'all'] })
+      }
     },
   })
 }

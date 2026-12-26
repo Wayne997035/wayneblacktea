@@ -513,6 +513,12 @@ describe('OperatorPanel', () => {
     }
     const card = await cardFor({ manifest: { ...EXAMPLE.manifest, capabilities: ['propose_playbook', 'brand_new'] } })
     expect(within(card).getByText('Propose a playbook, brand_new', { exact: true })).toBeInTheDocument()
+    // [F1224-705] A status that is also the name of an Object property is just unknown.
+    const badge = async (status: string) =>
+      within(await cardFor({ status })).getByText(status, { exact: true }).getAttribute('style')
+    const unknown = await badge('brand_new')
+    expect(unknown).toContain('--color-status-archived-bg')
+    expect(await badge('constructor')).toBe(unknown)
   })
 
   // [F1224-613]

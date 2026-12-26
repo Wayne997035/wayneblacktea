@@ -18,6 +18,9 @@ const REASONS = new Map([
 
 const key = (reason: string) => `knowledge.proposals.batchFailure.${reason}`
 
+/** [F1224-709] The proposal was handled elsewhere, or is gone: its card is out of date. */
+export const ALREADY_RESOLVED_KEY = key('alreadyResolved')
+
 /** i18n key of the reason a batch row failed. */
 export function batchFailureKey(error: string | undefined): string {
   return key(REASONS.get(error ?? '') ?? 'other')

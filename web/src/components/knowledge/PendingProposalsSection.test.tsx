@@ -514,6 +514,27 @@ describe('PendingProposalsSection single failure reasons', () => {
     expect(card('third').queryByRole('alert')).toBeNull()
   })
 
+  // [F1224-709] Handled in another tab, or expired: say so and drop the card.
+  it('drops a card that was handled elsewhere', async () => {
+    const rows = [suggestion('s1', 'first'), suggestion('s2', 'second')]
+    let left = rows
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        if (init?.method !== 'POST') return Promise.resolve(new Response(JSON.stringify(left), { status: 200 }))
+        left = rows.slice(1)
+        return Promise.resolve(new Response(JSON.stringify({ error: 'proposal already resolved' }), { status: 409 }))
+      }),
+    )
+    renderSection()
+    await screen.findByRole('article', { name: 'first' })
+    await userEvent.setup().click(card('first').getByRole('button', { name: 'Accept' }))
+
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'first' })).toBeNull())
+    expect(card('second').queryByRole('alert')).toBeNull()
+    expect(toasts()).toEqual([{ type: 'info', message: 'Not processed: Already handled or removed.' }])
+  })
+
   // [F1224-699]
   it('tells why status suggestions were not applied', async () => {
     serveBatch([suggestion('f1', 'task 1'), suggestion('f2', 'task 2')], {
