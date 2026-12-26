@@ -5,6 +5,7 @@ import { useCreateTask } from '../../hooks/useTasks'
 import { useToastStore } from '../../stores/toastStore'
 import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import type { Project, CreateTaskRequest } from '../../types/api'
+import { guardEscape } from '../../utils/guardEscape'
 
 interface QuickAddModalProps {
   projects: Project[];
@@ -61,29 +62,10 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
       onClose()
     }
     dialog.addEventListener('close', handleClose)
-    // [F1224-762] Escape. The key is stopped as well as `cancel`: a second Escape in a row
-    // closes the dialog even when `cancel` was prevented. An Escape that only ends an
-    // input-method composition is not a request to close.
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing || !isDirtyRef.current) return
-      e.preventDefault()
-      if (window.confirm(t('common.errors.unsavedChanges'))) {
-        dialog.close()
-      }
-    }
-    dialog.addEventListener('keydown', onKeyDown)
-    const onCancel = (e: Event) => {
-      if (!isDirtyRef.current) return
-      e.preventDefault()
-      if (window.confirm(t('common.errors.unsavedChanges'))) {
-        dialog.close()
-      }
-    }
-    dialog.addEventListener('cancel', onCancel)
+    const unguard = guardEscape(dialog, () => isDirtyRef.current, () => window.confirm(t('common.errors.unsavedChanges')))
     return () => {
       dialog.removeEventListener('close', handleClose)
-      dialog.removeEventListener('cancel', onCancel)
-      dialog.removeEventListener('keydown', onKeyDown)
+      unguard()
     }
   }, [onClose, t])
 

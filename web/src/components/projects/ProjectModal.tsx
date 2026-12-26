@@ -8,6 +8,7 @@ import { focusHeading } from '../../utils/focusHeading'
 import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
+import { guardEscape } from '../../utils/guardEscape'
 
 interface ProjectModalProps {
   goals: Goal[];
@@ -124,17 +125,10 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
       onClose()
     }
     dialog.addEventListener('close', handleClose)
-    const onCancel = (e: Event) => {
-      if (!isDirtyRef.current) return
-      e.preventDefault()
-      if (window.confirm(t('common.errors.unsavedChanges'))) {
-        dialog.close()
-      }
-    }
-    dialog.addEventListener('cancel', onCancel)
+    const unguard = guardEscape(dialog, () => isDirtyRef.current, () => window.confirm(t('common.errors.unsavedChanges')))
     return () => {
       dialog.removeEventListener('close', handleClose)
-      dialog.removeEventListener('cancel', onCancel)
+      unguard()
     }
   }, [onClose, t])
 

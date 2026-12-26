@@ -8,6 +8,7 @@ import { focusHeading } from '../../utils/focusHeading'
 import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, inputDateStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
+import { guardEscape } from '../../utils/guardEscape'
 
 interface GoalModalProps {
   /** When provided, renders in Edit mode pre-filled with entity values. */
@@ -106,17 +107,10 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
       onClose()
     }
     dialog.addEventListener('close', handleClose)
-    const onCancel = (e: Event) => {
-      if (!isDirtyRef.current) return
-      e.preventDefault()
-      if (window.confirm(t('common.errors.unsavedChanges'))) {
-        dialog.close()
-      }
-    }
-    dialog.addEventListener('cancel', onCancel)
+    const unguard = guardEscape(dialog, () => isDirtyRef.current, () => window.confirm(t('common.errors.unsavedChanges')))
     return () => {
       dialog.removeEventListener('close', handleClose)
-      dialog.removeEventListener('cancel', onCancel)
+      unguard()
     }
   }, [onClose, t])
 

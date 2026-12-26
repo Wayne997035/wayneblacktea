@@ -7,6 +7,7 @@ import { useRefocusOnFailure } from '../hooks/useRefocusOnFailure'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 import type { VisionItemSummary, VisionStatus } from '../types/api'
+import { guardEscape } from '../utils/guardEscape'
 
 // --- Status configuration ---
 // [F1224-162] Every visible string and aria-label on this page comes from vision.*.
@@ -164,18 +165,11 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
       }
       onClose()
     }
-    const onCancel = (e: Event) => {
-      if (!isDirtyRef.current) return
-      e.preventDefault()
-      if (window.confirm(t('common.errors.unsavedChanges'))) {
-        dialog.close()
-      }
-    }
+    const unguard = guardEscape(dialog, () => isDirtyRef.current, () => window.confirm(t('common.errors.unsavedChanges')))
     dialog.addEventListener('close', handleClose)
-    dialog.addEventListener('cancel', onCancel)
     return () => {
       dialog.removeEventListener('close', handleClose)
-      dialog.removeEventListener('cancel', onCancel)
+      unguard()
     }
   }, [onClose, t])
 
