@@ -1459,8 +1459,15 @@ func (s *Scheduler) weeklyAIConceptReview() {
 		return
 	}
 
+	// Nowhere to put a proposal: do not pay for the model. [F1224-694]
+	if s.proposals == nil {
+		slog.Warn("weekly AI concept review: no proposal store")
+		s.jobFailed(ctx, weeklyAIConceptReviewJobName)
+		return
+	}
 	concepts, ok := s.conceptsToReview(ctx, concepts)
 	if !ok {
+		s.jobFailed(ctx, weeklyAIConceptReviewJobName)
 		return
 	}
 	if len(concepts) == 0 {

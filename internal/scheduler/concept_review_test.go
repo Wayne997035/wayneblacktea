@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,4 +278,73 @@ func TestConceptReview_WithheldDoNotCrowdOut(t *testing.T) {
 	if !slices.Equal(sent, []ai.ReviewInput{last}) {
 		t.Errorf("sent %+v, want only the 51st concept", sent)
 	}
+}
+
+// flakyProposals fails ListAll, or the first Create, of a real store.
+type flakyProposals struct {
+	proposal.StoreIface
+	listErr        error
+	createFailures int
+}
+
+func (f *flakyProposals) ListAll(ctx context.Context, typ string, limit int32) ([]db.PendingProposal, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.StoreIface.ListAll(ctx, typ, limit)
+}
+
+func (f *flakyProposals) Create(ctx context.Context, p proposal.CreateParams) (*db.PendingProposal, error) {
+	if f.createFailures > 0 {
+		f.createFailures--
+		return nil, errStoreFailure
+	}
+	return f.StoreIface.Create(ctx, p)
+}
+
+// [F1224-694] A run that cannot store its proposals records a failure, and does
+// not pay for the model when it could not store them anyway.
+func TestConceptReview_FailuresRecorded(t *testing.T) {
+	const wantAction = "job_failed:weekly-ai-concept-review"
+	noModelCall := func(t *testing.T, env *conceptReviewEnv) {
+		t.Helper()
+		env.sc.weeklyAIConceptReview()
+		if len(env.reviewer.got) != 0 || !slices.Equal(env.recorder.actions(), []string{wantAction}) {
+			t.Errorf("model calls = %d, failures = %q, want 0 and one", len(env.reviewer.got), env.recorder.actions())
+		}
+	}
+	t.Run("no proposal store", func(t *testing.T) {
+		env := newConceptReviewEnv(t)
+		env.concept(t, "c", 8, 3)
+		env.sc.proposals = nil
+		noModelCall(t, env)
+	})
+	t.Run("proposals cannot be listed", func(t *testing.T) {
+		env := newConceptReviewEnv(t)
+		env.concept(t, "c", 8, 3)
+		env.sc.proposals = &flakyProposals{StoreIface: env.proposals, listErr: errStoreFailure}
+		noModelCall(t, env)
+	})
+	t.Run("the first of two cannot be stored", func(t *testing.T) {
+		env := newConceptReviewEnv(t)
+		first := env.concept(t, "secret-title-one", 9, 3)
+		second := env.concept(t, "secret-title-two", 8, 3)
+		env.reviewer.results = []ai.ReviewResult{
+			{ID: first.ID, NewStatus: "mastered"}, {ID: second.ID, NewStatus: "mastered"},
+		}
+		env.sc.proposals = &flakyProposals{StoreIface: env.proposals, createFailures: 1}
+		log := captureSlog(t)
+
+		env.sc.weeklyAIConceptReview()
+
+		if !slices.Equal(env.recorder.actions(), []string{wantAction}) {
+			t.Errorf("failures = %q, want one", env.recorder.actions())
+		}
+		if raised := env.raised(t); len(raised) != 1 || len(raised[second.ID.String()]) != 1 {
+			t.Errorf("raised = %+v, want only the second", raised)
+		}
+		if strings.Contains(log.String(), "secret-title") {
+			t.Errorf("a concept title reached the log:\n%s", log.String())
+		}
+	})
 }
