@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import type { ReactNode } from 'react'
@@ -9,6 +11,7 @@ import { FakeWebSocket } from './fakeWebSocket'
 import { installFakeImageBrowser, type FakeImageBrowser } from '../image/fakeImageBrowser'
 import { installFakeCamera, type FakeCamera } from '../image/fakeCamera'
 import en from '../i18n/en.json'
+import zhTW from '../i18n/zh-TW.json'
 
 vi.mock('../lib/api', async () => ({
   ...(await vi.importActual<typeof import('../lib/api')>('../lib/api')),
@@ -49,7 +52,9 @@ async function setup(reactStrictMode = false) {
   return view
 }
 
-const cameraButton = (copy = en) => screen.getByRole('button', { name: copy.camera.open })
+/** The parts of a locale file these tests read; either language. */
+type Copy = Pick<typeof en, 'camera' | 'image'>
+const cameraButton = (copy: Copy = en) => screen.getByRole('button', { name: copy.camera.open })
 const queryCameraButton = () => screen.queryByRole('button', { name: en.camera.open })
 
 async function openCamera() {
@@ -97,9 +102,10 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
   camera.restore()
   browser.restore()
+  await i18next.changeLanguage('en')
 })
 
 describe('ChatView camera', () => {
@@ -342,5 +348,68 @@ describe('ChatView camera', () => {
     expect(dialog()).toBeNull()
     for (const track of camera.tracks) expect(track.readyState).toBe('ended')
     view.unmount()
+  })
+
+  // [F1224-554]
+  it('says why the camera is not available', async () => {
+    const cases: [string, string][] = [
+      ['NotAllowedError', en.camera.permissionDenied],
+      ['SecurityError', en.camera.permissionDenied],
+      ['NotFoundError', en.camera.notFound],
+      ['NotReadableError', en.camera.failed],
+      ['the track ends', en.camera.ended],
+    ]
+    for (const [name, message] of cases) {
+      const ends = name === 'the track ends'
+      camera.answer = ends ? 'grant' : { refuse: name }
+      const view = await setup()
+      await openCamera()
+      if (ends) {
+        const track = camera.tracks[camera.tracks.length - 1]
+        act(() => track.change('ended', { readyState: 'ended' }))
+      }
+      expect(screen.getByRole('alert'), name).toHaveTextContent(message)
+      expect(lamp(), name).toBeNull()
+      expect(screen.queryByText(en.camera.starting), name).toBeNull()
+      expect(screen.queryByRole('button', { name: en.camera.capture }), name).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: en.camera.close }))
+      camera.answer = 'grant'
+      await openCamera()
+      expect(lamp(), name).toBeInTheDocument()
+      expect(screen.queryByRole('alert'), name).toBeNull()
+      view.unmount()
+    }
+  })
+
+  // [F1224-554]
+  it('names every control', async () => {
+    const user = userEvent.setup()
+    for (const copy of [en, zhTW] as Copy[]) {
+      await act(() => i18next.changeLanguage(copy === en ? 'en' : 'zh-TW'))
+      const view = await setup()
+      cameraButton(copy).focus()
+      await user.keyboard('{Enter}')
+      await tick()
+      const opened = screen.getByRole('dialog', { name: copy.camera.open })
+      // on the title, so that a second Enter does not close what the first opened
+      expect(within(opened).getByRole('heading', { name: copy.camera.open })).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(opened).toBeInTheDocument()
+      const picture = within(opened).getByLabelText<HTMLVideoElement>(copy.camera.preview)
+      expect(picture.tagName).toBe('VIDEO')
+      expect(within(opened).getByRole('status')).toHaveTextContent(copy.camera.on)
+      expect(within(opened).getByRole('button', { name: copy.camera.close })).toHaveClass('min-h-11')
+      fireEvent.loadedData(picture)
+      const take = within(opened).getByRole('button', { name: copy.camera.capture })
+      expect(take).toHaveClass('min-h-11')
+      await user.tab()
+      expect(take).toHaveFocus()
+      await user.keyboard('{Enter}')
+      await tick()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByRole('img', { name: copy.image.previewAlt })).toBeInTheDocument()
+      view.unmount()
+    }
   })
 })

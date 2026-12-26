@@ -19,7 +19,8 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
   const titleId = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const { track, stream, stop } = useCamera(() => finish())
+  const { track, stream, error, stop } = useCamera(() => finish())
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const [hasPicture, setHasPicture] = useState(false)
   const [failed, setFailed] = useState(false)
   // [F1224-552] a ref, so that a second press is refused before any redraw
@@ -32,6 +33,8 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
     // set here, since StrictMode runs the cleanup once before the real life starts
     goneRef.current = false
     dialogRef.current?.showModal()
+    // [F1224-554] not on a button: a second Enter must not close it again
+    titleRef.current?.focus()
     return () => {
       goneRef.current = true
     }
@@ -82,7 +85,7 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
         className="flex w-[min(90vw,40rem)] flex-col items-start gap-3 rounded-xl p-4"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       >
-        <h2 id={titleId} className="text-lg" style={{ color: 'var(--color-text-primary)' }}>
+        <h2 ref={titleRef} id={titleId} tabIndex={-1} className="text-lg" style={{ color: 'var(--color-text-primary)' }}>
           {t('camera.open')}
         </h2>
         <CameraIndicator track={track} />
@@ -95,19 +98,22 @@ export function CameraDialog({ attach, onClose }: CameraDialogProps) {
           onLoadedData={(e) => setHasPicture(e.currentTarget.videoWidth > 0)}
           className="max-h-[60vh] w-full"
         />
-        {track === null && (
+        {track === null && error === null && (
           <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
             {t('camera.starting')}
           </p>
         )}
-        {failed && (
+        {/* [F1224-554] */}
+        {(error !== null || failed) && (
           <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>
-            {t('camera.failed')}
+            {t(`camera.${error ?? 'failed'}`)}
           </p>
         )}
-        <button type="button" onClick={capture} disabled={!hasPicture} className={BUTTON} style={BUTTON_STYLE}>
-          {t('camera.capture')}
-        </button>
+        {error === null && (
+          <button type="button" onClick={capture} disabled={!hasPicture} className={BUTTON} style={BUTTON_STYLE}>
+            {t('camera.capture')}
+          </button>
+        )}
         <button type="button" onClick={finish} className={BUTTON} style={BUTTON_STYLE}>
           {t('camera.close')}
         </button>
