@@ -24,9 +24,8 @@ type Code struct {
 	Value  string `json:"value"`
 }
 
-// formatNames are the formats taken, by their wire name. EAN-8 and UPC-E are
-// left out on purpose: they are so short that they are read out of other codes,
-// and a made-up number is worse than none. [F1224-578]
+// formatNames are the wire names of the formats the readers of scan can
+// return. [F1224-578]
 var formatNames = map[gozxing.BarcodeFormat]string{
 	gozxing.BarcodeFormat_QR_CODE:  "qr_code",
 	gozxing.BarcodeFormat_EAN_13:   "ean_13",
@@ -102,8 +101,10 @@ func scan(img image.Image) []Code {
 		return nil
 	}
 	hints := map[gozxing.DecodeHintType]interface{}{gozxing.DecodeHintType_TRY_HARDER: true}
-	// The value MUST be []gozxing.BarcodeFormat: the reader silently ignores
-	// any other type and then reads EAN-8 too.
+	// EAN-8 and UPC-E are left out on purpose: they are so short that they are
+	// read out of other codes, and a made-up number is worse than none. The
+	// value MUST be []gozxing.BarcodeFormat: the reader silently ignores any
+	// other type and then reads EAN-8 too.
 	eanHints := map[gozxing.DecodeHintType]interface{}{
 		gozxing.DecodeHintType_TRY_HARDER: true,
 		gozxing.DecodeHintType_POSSIBLE_FORMATS: []gozxing.BarcodeFormat{
@@ -117,10 +118,7 @@ func scan(img image.Image) []Code {
 		if err != nil {
 			return false
 		}
-		name, ok := formatNames[res.GetBarcodeFormat()]
-		if !ok {
-			return false
-		}
+		name := formatNames[res.GetBarcodeFormat()]
 		value := clean(res.GetText(), maxCodeRunes)
 		if value == "" {
 			return false
