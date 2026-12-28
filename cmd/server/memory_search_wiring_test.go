@@ -30,6 +30,7 @@ func seedMemories(t *testing.T, stores storage.ServerStores) {
 		{"食譜 recipe", "beat the eggs first, 先打蛋"},
 	} {
 		if _, err := stores.Atom().AddAtom(ctx, atom.AddAtomParams{
+			WorkspaceID: stores.WorkspaceID(), // the only store here that does not add its own
 			ParentTable: "decisions", ParentID: uuid.New(), Content: "ATOM " + m.text, Keywords: strings.Fields(m.name),
 		}); err != nil {
 			t.Fatalf("AddAtom: %v", err)
