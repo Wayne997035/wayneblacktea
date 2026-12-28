@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestSplit(t *testing.T) { // [F1224-710]
+func TestSplit(t *testing.T) { // [F1224-710] [F1224-730]
 	for name, tc := range map[string]struct {
 		query string
 		pairs []string
@@ -83,7 +83,7 @@ func TestTerms(t *testing.T) { // [F1224-731]
 	}
 }
 
-func TestRank(t *testing.T) { // [F1224-712]
+func TestRank(t *testing.T) { // [F1224-712] [F1224-730]
 	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
 	fresh, old := now.Add(-time.Hour), now.AddDate(-2, 0, 0)
 	hit := func(title, body []int, runes int, seen time.Time) Hit {
