@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { GraduationCap, Plus, X, Sparkles } from 'lucide-react'
 import { useReviews, useCreateConcept, useLearningSuggestions, useCreateConceptFromKnowledge } from '../hooks/useReviews'
 import { useRefocusOnFailure } from '../hooks/useRefocusOnFailure'
+import { focusIfLost } from '../utils/focusIfLost'
 import { ReviewCard } from '../components/reviews/ReviewCard'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -206,10 +207,13 @@ export function ReviewsPage() {
   const [formOpen, setFormOpen] = useState(false)
   const [form, setForm] = useState<AddConceptForm>(EMPTY_FORM)
   const titleRef = useRef<HTMLInputElement>(null)
+  const addButtonRef = useRef<HTMLButtonElement>(null)
+  const openerRef = useRef<Element | null>(null)
 
   const dueCount = reviews?.length ?? 0
 
   function handleOpenForm() {
+    openerRef.current = document.activeElement
     setFormOpen(true)
     // Focus title input after open on next tick
     setTimeout(() => titleRef.current?.focus(), 50)
@@ -218,6 +222,17 @@ export function ReviewsPage() {
   function handleCloseForm() {
     setFormOpen(false)
     setForm(EMPTY_FORM)
+  }
+
+  // [F1224-754] Cancel goes back to whatever opened the form.
+  function cancelForm() {
+    handleCloseForm()
+    const opener = openerRef.current
+    focusIfLost(() =>
+      opener instanceof HTMLElement && opener !== document.body && opener.isConnected
+        ? opener
+        : addButtonRef.current,
+    )
   }
 
   function handleFormChange(field: keyof AddConceptForm) {
@@ -240,6 +255,7 @@ export function ReviewsPage() {
       {
         onSuccess: () => {
           handleCloseForm()
+          focusIfLost(() => addButtonRef.current) // [F1224-754]
         },
       },
     )
@@ -262,7 +278,7 @@ export function ReviewsPage() {
       {/* Page header */}
       <div className="flex items-center justify-between mb-4 gap-2">
         <div className="min-w-0">
-          <h1 className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
+          <h1 id="reviews-heading" tabIndex={-1} className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
             {t('reviews.title')}
           </h1>
           {!isLoading && !(isError && dueCount === 0) && ( // [F1224-753]
@@ -273,7 +289,8 @@ export function ReviewsPage() {
         </div>
         <button
           type="button"
-          onClick={formOpen ? handleCloseForm : handleOpenForm}
+          ref={addButtonRef}
+          onClick={formOpen ? cancelForm : handleOpenForm}
           aria-label={t('reviews.addConcept')}
           aria-expanded={formOpen}
           className="flex items-center gap-2 rounded-md px-3 shrink-0 transition-colors"
@@ -311,7 +328,7 @@ export function ReviewsPage() {
             </h2>
             <button
               type="button"
-              onClick={handleCloseForm}
+              onClick={cancelForm}
               aria-label={t('common.cancel')}
               className="flex items-center justify-center rounded-md"
               style={{
@@ -401,7 +418,7 @@ export function ReviewsPage() {
               <div className="flex gap-2 justify-end">
                 <button
                   type="button"
-                  onClick={handleCloseForm}
+                  onClick={cancelForm}
                   className="rounded-md px-4 text-body transition-colors"
                   style={{
                     minHeight: '44px',

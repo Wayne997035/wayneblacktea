@@ -9,7 +9,8 @@ import { useToastStore } from '../../stores/toastStore'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { PendingProposalCard } from './PendingProposalCard'
 import { PROPOSAL_TYPE_ORDER, isKnownProposalType, proposalTypeKey } from '../../utils/proposalDisplay'
-import { batchFailureKey, confirmFailureKey } from '../../utils/batchFailure'
+import { ALREADY_RESOLVED_KEY, batchFailureKey, confirmFailureKey } from '../../utils/batchFailure'
+import { focusIfLost, neighbourCard } from '../../utils/focusIfLost'
 import type { PendingProposal, ProposalType, ProposalStatus } from '../../types/api'
 
 // ----- types -----
@@ -49,6 +50,9 @@ function groupByType(proposals: PendingProposal[]): Map<GroupKey, PendingProposa
   }
   return result
 }
+
+// [F1224-754] The heading of KnowledgePage, for when this whole section goes away.
+const pageHeading = () => document.getElementById('knowledge-heading')
 
 // ----- component -----
 
@@ -99,6 +103,11 @@ export function PendingProposalsSection() {
 
   // Batch confirm dialog (for batch >= 5)
   const batchDialogRef = useRef<HTMLDialogElement>(null)
+  // [F1224-754] Places the focus can go back to.
+  const headerRef = useRef<HTMLButtonElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const acceptBarRef = useRef<HTMLButtonElement>(null)
+  const rejectBarRef = useRef<HTMLButtonElement>(null)
   const [pendingBatchAction, setPendingBatchAction] = useState<'accept' | 'reject' | null>(null)
 
   // For pending tab: use the original hook (no regression)
@@ -195,9 +204,29 @@ export function PendingProposalsSection() {
   const someSelected = selectedIds.size > 0 && !allSelected
   const selectedCount = selectedIds.size
 
+  // [F1224-754] With nothing pending left the section disappears.
+  function emptiesSection(gone: Set<string>) {
+    return activeTab === 'pending' && !proposals.some((p) => !gone.has(p.id) && !optimisticResolutions.has(p.id))
+  }
+
+  // [F1224-754] Where the focus goes after one card. Worked out before the request is sent.
+  function focusPlan(id: string, action: 'accept' | 'reject') {
+    const card = document.getElementById(`proposal-title-${id}`)?.closest('article') ?? null
+    const button = card?.querySelector<HTMLElement>(`[data-action="${action}"]`)
+    const next = neighbourCard(listRef.current, card)
+    const emptied = emptiesSection(new Set([id]))
+    const onward = () => (emptied ? pageHeading() : next?.isConnected ? next : headerRef.current)
+    return {
+      done: () => focusIfLost(onward),
+      failed: (error: Error) =>
+        focusIfLost(confirmFailureKey(error) === ALREADY_RESOLVED_KEY ? onward : () => button),
+    }
+  }
+
   // --- Single-item actions ---
 
   function handleAccept(id: string) {
+    const focus = focusPlan(id, 'accept')
     setPendingId(id)
     setFailure(null)
     resolveMutation.mutate(
@@ -217,16 +246,19 @@ export function PendingProposalsSection() {
           setTimeout(() => {
             addToast({ type: 'info', message: t('proposals.movedToAccepted') })
           }, 3000)
+          focus.done()
         },
         onError: (error) => {
           setPendingId(null)
           setFailure({ id, key: confirmFailureKey(error) })
+          focus.failed(error)
         },
       },
     )
   }
 
   function handleReject(id: string) {
+    const focus = focusPlan(id, 'reject')
     setPendingId(id)
     setFailure(null)
     resolveMutation.mutate(
@@ -246,10 +278,12 @@ export function PendingProposalsSection() {
           setTimeout(() => {
             addToast({ type: 'info', message: t('proposals.movedToRejected') })
           }, 3000)
+          focus.done()
         },
         onError: (error) => {
           setPendingId(null)
           setFailure({ id, key: confirmFailureKey(error) })
+          focus.failed(error)
         },
       },
     )
@@ -259,6 +293,7 @@ export function PendingProposalsSection() {
 
   function executeBatch(action: 'accept' | 'reject') {
     const ids = Array.from(selectedIds)
+    const bar = () => (action === 'accept' ? acceptBarRef : rejectBarRef).current
     batchMutation.mutate(
       { ids, action },
       {
@@ -300,9 +335,14 @@ export function PendingProposalsSection() {
           if (skipped > 0) {
             addToast({ type: 'info', message: t('knowledge.proposals.batchSkippedToast', { count: skipped }) })
           }
+          // [F1224-754] Skipped and already handled rows are gone on the next read too.
+          const gone = results.filter((r) => r.ok || r.skipped || batchFailureKey(r.error) === ALREADY_RESOLVED_KEY)
+          const emptied = emptiesSection(new Set(gone.map((r) => r.id)))
+          focusIfLost(() => (emptied ? pageHeading() : bar() ?? headerRef.current))
         },
         onError: () => {
           addToast({ type: 'error', message: t('common.errors.saveFailed') }) // [F1224-752]
+          focusIfLost(bar) // [F1224-754]
         },
       },
     )
@@ -363,6 +403,7 @@ export function PendingProposalsSection() {
       {/* [F1224-751] Section header: the whole row folds and unfolds the section */}
       <h2 id="proposals-heading" className="text-label" style={{ color: 'var(--color-text-muted)' }}>
         <button
+          ref={headerRef}
           type="button"
           onClick={() => setSectionOpen((open) => !open)}
           aria-expanded={sectionOpen}
@@ -395,7 +436,7 @@ export function PendingProposalsSection() {
         </button>
       </h2>
 
-      <div id="proposals-list">
+      <div id="proposals-list" ref={listRef}>
         {sectionOpen && (
           <>
       {/* Status tabs */}
@@ -621,6 +662,7 @@ export function PendingProposalsSection() {
           <div className="flex gap-2">
             <button
               type="button"
+              ref={rejectBarRef}
               onClick={() => handleBatchAction('reject')}
               disabled={batchMutation.isPending}
               className="rounded-md px-4 py-2 text-body-sm transition-opacity"
@@ -636,6 +678,7 @@ export function PendingProposalsSection() {
             </button>
             <button
               type="button"
+              ref={acceptBarRef}
               onClick={() => handleBatchAction('accept')}
               disabled={batchMutation.isPending}
               className="rounded-md px-4 py-2 text-body-sm transition-opacity"

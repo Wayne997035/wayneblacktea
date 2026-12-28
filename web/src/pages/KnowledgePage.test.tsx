@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
@@ -75,6 +75,21 @@ async function fillForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/^Content/), 'y')
 }
 
+// jsdom keeps the focus on a disabled control, so take it away and remove its holder
+// (as in refocus.test.tsx).
+function dropFocus() {
+  const holder = document.body.appendChild(document.createElement('input'))
+  holder.focus()
+  holder.remove()
+  expect(document.body).toHaveFocus()
+}
+
+/** Lets the frame in which the focus is moved go by. */
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 80)))
+
+/** The button in the page header; the empty state offers the same action. */
+const headerButton = () => screen.getAllByRole('button', { name: 'Add Entry' })[0]
+
 describe('KnowledgePage against a server', () => {
   beforeEach(serveKnowledge)
 
@@ -92,6 +107,53 @@ describe('KnowledgePage against a server', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
     expect(screen.queryByText(i18next.t('knowledge.noItems'))).toBeNull()
+  })
+
+  // [F1224-754]
+  it.each([
+    ['the header button', 0],
+    // The empty state's button goes away once there is something to list.
+    ['the empty state button', 1],
+  ])('the form hands the focus back: saved from %s', async (_name, opener) => {
+    renderWithServer()
+    const user = userEvent.setup()
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Add Entry' })).toHaveLength(2))
+    await user.click(screen.getAllByRole('button', { name: 'Add Entry' })[opener])
+    await fillForm(user)
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    dropFocus()
+
+    await waitFor(() => expect(screen.queryByLabelText('Type')).toBeNull())
+    await waitFor(() => expect(headerButton()).toHaveFocus())
+  })
+
+  it.each([
+    ['the header button', 0],
+    ['the empty state button', 1],
+  ])('the form hands the focus back: cancelled from %s', async (_name, opener) => {
+    renderWithServer()
+    const user = userEvent.setup()
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Add Entry' })).toHaveLength(2))
+    const button = screen.getAllByRole('button', { name: 'Add Entry' })[opener]
+    await user.click(button)
+    // Two controls say Cancel: the close icon and the button.
+    await user.click(screen.getAllByRole('button', { name: 'Cancel' })[1])
+
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
+  it('the form hands the focus back: not when the reader has moved on', async () => {
+    renderWithServer()
+    const user = userEvent.setup()
+    await user.click(headerButton())
+    await fillForm(user)
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    const elsewhere = screen.getByRole('textbox', { name: i18next.t('knowledge.searchPlaceholder') })
+    elsewhere.focus()
+
+    await waitFor(() => expect(screen.queryByLabelText('Type')).toBeNull())
+    await settle()
+    expect(elsewhere).toHaveFocus()
   })
 
   // [F1224-752]

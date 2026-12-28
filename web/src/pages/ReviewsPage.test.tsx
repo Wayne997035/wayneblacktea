@@ -2,7 +2,7 @@
 // promise resolves; a rejection must surface a visible, retryable error
 // and leave the "加入學習" button enabled.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import i18next from 'i18next'
@@ -140,6 +140,18 @@ async function fillForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/^Content/), 'y')
 }
 
+// jsdom keeps the focus on a disabled control, so take it away and remove its holder
+// (as in refocus.test.tsx).
+function dropFocus() {
+  const holder = document.body.appendChild(document.createElement('input'))
+  holder.focus()
+  holder.remove()
+  expect(document.body).toHaveFocus()
+}
+
+/** Lets the frame in which the focus is moved go by. */
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 80)))
+
 describe('ReviewsPage against a server', () => {
   beforeEach(serveReviews)
 
@@ -158,6 +170,46 @@ describe('ReviewsPage against a server', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
     expect(screen.queryByText(i18next.t('reviews.noDue'))).toBeNull()
     expect(screen.queryByText(i18next.t('reviews.dueCount', { count: 0 }))).toBeNull()
+  })
+
+  // [F1224-754]
+  it('the form hands the focus back', async () => {
+    renderWithServer()
+    const user = userEvent.setup()
+    await user.click(headerButton())
+    await fillForm(user)
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    dropFocus()
+
+    await waitFor(() => expect(screen.queryByLabelText(/^Content/)).toBeNull())
+    await waitFor(() => expect(headerButton()).toHaveFocus())
+  })
+
+  it('the form hands the focus back: cancelled from the empty state', async () => {
+    renderWithServer()
+    const user = userEvent.setup()
+    await screen.findByText(i18next.t('reviews.noDue'))
+    const opener = screen.getAllByRole('button', { name: 'Add Concept' })[1]
+    await user.click(opener)
+    // Two controls say Cancel: the close icon and the button.
+    await user.click(screen.getAllByRole('button', { name: 'Cancel' })[1])
+
+    await waitFor(() => expect(opener).toHaveFocus())
+  })
+
+  it('the form hands the focus back: not when the reader has moved on', async () => {
+    renderWithServer()
+    const user = userEvent.setup()
+    await user.click(headerButton())
+    await fillForm(user)
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    const elsewhere = document.body.appendChild(document.createElement('input'))
+    elsewhere.focus()
+
+    await waitFor(() => expect(screen.queryByLabelText(/^Content/)).toBeNull())
+    await settle()
+    expect(elsewhere).toHaveFocus()
+    elsewhere.remove()
   })
 
   // [F1224-752]

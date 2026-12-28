@@ -104,6 +104,9 @@ export function PendingProposalCard({
   return (
     <article
       aria-labelledby={titleId}
+      tabIndex={-1}
+      // [F1224-754] Resolved here and still listed: the next read drops it.
+      data-leaving={optimisticStatus ? '' : undefined}
       className="rounded-md p-4 mb-3 flex gap-3"
       style={{
         background: selected ? 'var(--color-bg-hover)' : 'var(--color-bg-input)',
@@ -227,6 +230,7 @@ export function PendingProposalCard({
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              data-action="reject"
               onClick={openRejectDialog}
               disabled={isPending}
               aria-busy={isPending}
@@ -242,6 +246,7 @@ export function PendingProposalCard({
             </button>
             <button
               type="button"
+              data-action="accept"
               onClick={() => onAccept(proposal.id)}
               disabled={isPending}
               aria-busy={isPending}

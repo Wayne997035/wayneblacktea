@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Search, Plus, X } from 'lucide-react'
 import { useKnowledge, useKnowledgeSearch, useCreateKnowledge } from '../hooks/useKnowledge'
 import { useRefocusOnFailure } from '../hooks/useRefocusOnFailure'
+import { focusIfLost } from '../utils/focusIfLost'
 import { KnowledgeCard } from '../components/knowledge/KnowledgeCard'
 import { PendingProposalsSection } from '../components/knowledge/PendingProposalsSection'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
@@ -48,6 +49,8 @@ export function KnowledgePage() {
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState<AddFormState>(EMPTY_FORM)
   const firstFieldRef = useRef<HTMLSelectElement>(null)
+  const addButtonRef = useRef<HTMLButtonElement>(null)
+  const openerRef = useRef<Element | null>(null)
 
   const debouncedSearch = useDebounce(searchInput, 350)
   const isSearching = debouncedSearch.trim().length > 0
@@ -62,6 +65,7 @@ export function KnowledgePage() {
   const isError = isSearching ? searchError : listError
 
   function openForm() {
+    openerRef.current = document.activeElement
     setForm(EMPTY_FORM)
     setShowForm(true)
     setTimeout(() => firstFieldRef.current?.focus(), 50)
@@ -70,6 +74,17 @@ export function KnowledgePage() {
   function closeForm() {
     setShowForm(false)
     setForm(EMPTY_FORM)
+  }
+
+  // [F1224-754] Cancel goes back to whatever opened the form.
+  function cancelForm() {
+    closeForm()
+    const opener = openerRef.current
+    focusIfLost(() =>
+      opener instanceof HTMLElement && opener !== document.body && opener.isConnected
+        ? opener
+        : addButtonRef.current,
+    )
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -86,6 +101,8 @@ export function KnowledgePage() {
     createMutation.mutate(body, {
       onSuccess: () => {
         closeForm()
+        // The header button: the empty state's one goes away with the first entry.
+        focusIfLost(() => addButtonRef.current) // [F1224-754]
       },
     })
   }
@@ -93,10 +110,11 @@ export function KnowledgePage() {
   return (
     <div className="p-6 max-w-[1200px] mx-auto">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
+        <h1 id="knowledge-heading" tabIndex={-1} className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
           {t('knowledge.title')}
         </h1>
         <button
+          ref={addButtonRef}
           type="button"
           onClick={openForm}
           className="flex items-center gap-2 rounded-md px-3 py-2 text-body-sm transition-colors"
@@ -149,7 +167,7 @@ export function KnowledgePage() {
             </h2>
             <button
               type="button"
-              onClick={closeForm}
+              onClick={cancelForm}
               className="rounded p-1 transition-colors"
               style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)' }}
               aria-label={t('common.cancel')}
@@ -268,7 +286,7 @@ export function KnowledgePage() {
             <div className="flex justify-end gap-3 mt-5">
               <button
                 type="button"
-                onClick={closeForm}
+                onClick={cancelForm}
                 className="rounded-md px-4 py-2 text-body-sm transition-colors"
                 style={{
                   background: 'transparent',

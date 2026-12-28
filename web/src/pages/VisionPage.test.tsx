@@ -221,3 +221,117 @@ describe('VisionPage failed read', () => {
     expect(screen.queryByText(i18next.t('vision.empty'))).toBeNull()
   })
 })
+
+// jsdom keeps the focus on a disabled control, so take it away and remove its holder
+// (as in refocus.test.tsx).
+function dropFocus() {
+  const holder = document.body.appendChild(document.createElement('input'))
+  holder.focus()
+  holder.remove()
+  expect(document.body).toHaveFocus()
+}
+
+/** Lets the frame in which the focus is moved go by. */
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 80)))
+
+// [F1224-754]
+describe('VisionPage focus', () => {
+  let answer: (status: number) => Promise<void>
+
+  beforeEach(async () => {
+    await i18next.changeLanguage('en')
+    let list = [item]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') {
+          const wanted = new URL(url, 'http://x').searchParams.get('status')
+          return Promise.resolve(new Response(JSON.stringify(list.filter((v) => !wanted || v.status === wanted))))
+        }
+        return new Promise<Response>((resolve) => {
+          answer = async (status) => {
+            if (status < 400 && method === 'PATCH') list = [{ ...item, status: JSON.parse(String(init?.body)).status }]
+            await act(async () => resolve(new Response('{}', { status })))
+          }
+        })
+      }),
+    )
+  })
+
+  const heading = () => screen.getByRole('heading', { level: 1 })
+
+  async function changeStatus() {
+    const select = await screen.findByRole('combobox')
+    await userEvent.setup().selectOptions(select, 'discussing')
+    await waitFor(() => expect(select).toBeDisabled())
+    dropFocus()
+    return select
+  }
+
+  it('changing a status keeps the focus', async () => {
+    renderPage()
+    const select = await changeStatus()
+    await answer(200)
+
+    await waitFor(() => expect(select).toHaveValue('discussing'))
+    await waitFor(() => expect(select).toHaveFocus())
+  })
+
+  it('changing a status keeps the focus: after a failure', async () => {
+    renderPage()
+    const select = await changeStatus()
+    await answer(500)
+
+    await waitFor(() => expect(select).toHaveFocus())
+  })
+
+  it('changing a status keeps the focus: the heading when the card leaves the tab', async () => {
+    renderPage()
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Open' }))
+    await changeStatus()
+    await answer(200)
+
+    await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
+    await waitFor(() => expect(heading()).toHaveFocus())
+  })
+
+  it('changing a status keeps the focus: not when the reader has moved on', async () => {
+    renderPage()
+    const select = await screen.findByRole('combobox')
+    await userEvent.setup().selectOptions(select, 'discussing')
+    const elsewhere = screen.getByRole('tab', { name: 'Open' })
+    elsewhere.focus()
+    await answer(200)
+    await settle()
+
+    expect(elsewhere).toHaveFocus()
+  })
+
+  const newButton = () => screen.getByRole('button', { name: 'Create new vision item' })
+
+  it('the form hands the focus back', async () => {
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByRole('combobox')
+    await user.click(newButton())
+    await user.type(screen.getByLabelText(/^Title/), 'x')
+    await user.type(screen.getByLabelText(/^Why Blocked/), 'y')
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    dropFocus()
+    await answer(201)
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(newButton()).toHaveFocus())
+  })
+
+  it('the form hands the focus back: after cancel', async () => {
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByRole('combobox')
+    await user.click(newButton())
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(newButton()).toHaveFocus())
+  })
+})

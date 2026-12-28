@@ -2,7 +2,7 @@
 // the write; a failed submit must show a visible, retryable error and keep
 // the rating buttons available.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { ReviewCard } from './ReviewCard'
@@ -149,5 +149,86 @@ describe('ReviewCard rating colours', () => {
       'var(--color-rating-good)',
       'var(--color-rating-easy)',
     ])
+  })
+})
+
+// jsdom keeps the focus on a disabled control, so take it away and remove its holder
+// (as in refocus.test.tsx).
+function dropFocus() {
+  const holder = document.body.appendChild(document.createElement('input'))
+  holder.focus()
+  holder.remove()
+  expect(document.body).toHaveFocus()
+}
+
+/** Lets the frame in which the focus is moved go by. */
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 80)))
+
+// [F1224-754]
+describe('ReviewCard focus', () => {
+  type Callbacks = { onSuccess: () => void; onError: () => void }
+  let answer: Callbacks
+
+  beforeEach(() => {
+    submitReviewMock.mockImplementation((_vars, callbacks: Callbacks) => {
+      answer = callbacks
+    })
+  })
+
+  // The heading lives in ReviewsPage; the list is the cards' parent.
+  function renderList(count: number) {
+    render(
+      <>
+        <h1 id="reviews-heading" tabIndex={-1}>Reviews</h1>
+        <input aria-label="elsewhere" />
+        <div>
+          {Array.from({ length: count }, (_, i) => (
+            <ReviewCard key={i} review={{ ...review, schedule_id: `s${i}`, title: `concept ${i + 1}` }} />
+          ))}
+        </div>
+      </>,
+    )
+  }
+
+  const cardAt = (n: number) => screen.getByText(`concept ${n}`).closest('article') as HTMLElement
+
+  /** Rates the n-th card "Good" and lets the answer arrive with the focus already lost. */
+  async function rate(n: number, outcome: keyof Callbacks) {
+    const button = within(cardAt(n)).getByRole('button', { name: 'Good' })
+    await userEvent.setup().click(button)
+    dropFocus()
+    act(() => answer[outcome]())
+    return button
+  }
+
+  it.each([
+    ['the next card', 3, 2, 3],
+    ['the previous card after the last one', 3, 3, 2],
+  ])('rating moves the focus to the next card: %s', async (_name, count, rated, expected) => {
+    renderList(count)
+    await rate(rated, 'onSuccess')
+    await waitFor(() => expect(cardAt(expected)).toHaveFocus())
+  })
+
+  it('rating moves the focus to the next card: the heading when none is left', async () => {
+    renderList(1)
+    await rate(1, 'onSuccess')
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+  })
+
+  it('rating moves the focus to the next card: not when the reader has moved on', async () => {
+    renderList(3)
+    await userEvent.setup().click(within(cardAt(2)).getByRole('button', { name: 'Good' }))
+    const elsewhere = screen.getByLabelText('elsewhere')
+    elsewhere.focus()
+    act(() => answer.onSuccess())
+    await settle()
+    expect(elsewhere).toHaveFocus()
+  })
+
+  it('a failed rating gives the focus back', async () => {
+    renderList(3)
+    const button = await rate(2, 'onError')
+    await waitFor(() => expect(button).toHaveFocus())
   })
 })

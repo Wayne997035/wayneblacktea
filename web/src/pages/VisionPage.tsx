@@ -8,6 +8,7 @@ import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 import type { VisionItemSummary, VisionStatus } from '../types/api'
 import { guardEscape } from '../utils/guardEscape'
+import { focusIfLost } from '../utils/focusIfLost'
 
 // --- Status configuration ---
 // [F1224-162] Every visible string and aria-label on this page comes from vision.*.
@@ -43,14 +44,26 @@ function VisionStatusBadge({ status }: StatusBadgeProps) {
 
 interface VisionCardProps {
   item: VisionItemSummary
+  filter: StatusFilter
 }
 
-function VisionCard({ item }: VisionCardProps) {
+function VisionCard({ item, filter }: VisionCardProps) {
   const { t } = useTranslation()
   const { mutate: update, isPending } = useUpdateVision()
 
   function handleStatusChange(e: React.ChangeEvent<HTMLSelectElement>) {
-    update({ id: item.id, data: { status: e.target.value as VisionStatus } })
+    const select = e.currentTarget
+    const status = e.target.value as VisionStatus
+    // [F1224-754] On a filtered tab the card leaves with its old status.
+    const leaves = filter !== 'all' && status !== filter
+    update(
+      { id: item.id, data: { status } },
+      {
+        onSuccess: () =>
+          focusIfLost(() => (leaves || !select.isConnected ? document.getElementById('vision-heading') : select)),
+        onError: () => focusIfLost(() => select),
+      },
+    )
   }
 
   return (
@@ -345,6 +358,7 @@ export function VisionPage() {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<StatusFilter>('all')
   const [showCreate, setShowCreate] = useState(false)
+  const newButtonRef = useRef<HTMLButtonElement>(null)
 
   const { data: items, isLoading, isError } = useVision(
     activeTab === 'all' ? undefined : activeTab,
@@ -353,10 +367,11 @@ export function VisionPage() {
   return (
     <div className="p-6 max-w-[900px] mx-auto">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
+        <h1 id="vision-heading" tabIndex={-1} className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
           {t('vision.title')}
         </h1>
         <button
+          ref={newButtonRef}
           type="button"
           onClick={() => setShowCreate(true)}
           className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
@@ -433,13 +448,20 @@ export function VisionPage() {
         ) : (
           <div className="space-y-3">
             {items.map((item) => (
-              <VisionCard key={item.id} item={item} />
+              <VisionCard key={item.id} item={item} filter={activeTab} />
             ))}
           </div>
         )}
       </div>
 
-      {showCreate && <CreateVisionForm onClose={() => setShowCreate(false)} />}
+      {showCreate && (
+        <CreateVisionForm
+          onClose={() => {
+            setShowCreate(false)
+            focusIfLost(() => newButtonRef.current) // [F1224-754]
+          }}
+        />
+      )}
     </div>
   )
 }
