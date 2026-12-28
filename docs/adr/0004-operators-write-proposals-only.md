@@ -12,7 +12,7 @@ The standing operators take over four weekly jobs that write pending proposals. 
 
 ## Decision
 
-The only write of an operator is the creation of a proposal awaiting confirmation. The proposal queue is its consent gate: nothing reaches knowledge or playbooks until the user accepts it (the "Proposals gate" rule in the root `CLAUDE.md`).
+The only write of an operator is the creation of a proposal awaiting confirmation. The proposal queue is its consent gate: nothing reaches knowledge or playbooks until the user accepts it.
 
 Each such write leaves a row in `runtime_actions`. That row is a record, not an authorization. The policy matrix is not changed.
 
