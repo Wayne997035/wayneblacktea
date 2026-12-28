@@ -761,7 +761,7 @@ export function PendingProposalsSection() {
               className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: pendingBatchAction === 'accept'
-                  ? 'var(--color-accent-blue)'
+                  ? 'var(--color-accent-fill)' // [F1224-784]
                   : 'var(--color-error)',
                 color: 'var(--color-bg-base)', // [F1224-750]
                 border: 'none',

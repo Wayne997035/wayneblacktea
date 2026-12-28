@@ -140,12 +140,13 @@ describe('contrast of both themes', () => {
     expect(fills).toEqual([['dark', '#4fc3f7', '9.05'], ['light', '#0288d1', '3.49']])
   })
 
-  // [F1224-776] Every other fill is a button or a selected tab.
+  // [F1224-776] Every other fill is a button or a selected tab. A style value may run
+  // over several lines. [F1224-784]
   it('only marks without text are filled with the blue of links', () => {
     const sources = import.meta.glob<string>('../**/*.tsx', { query: '?raw', import: 'default', eager: true })
     expect(Object.keys(sources).length).toBeGreaterThan(100)
     const filled = Object.entries(sources).filter(
-      ([name, text]) => !name.includes('.test.') && /background(:| =)[^,;}\n]*'var\(--color-accent-blue\)'/.test(text),
+      ([name, text]) => !name.includes('.test.') && /background(:[^,;}]*| =[^,;}\n]*)'var\(--color-accent-blue\)'/.test(text),
     )
     expect(filled.map(([name]) => name).sort()).toEqual([
       '../components/dashboard/DueReviewsCard.tsx',
