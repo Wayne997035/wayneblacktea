@@ -481,7 +481,7 @@ export function PendingProposalsSection() {
                 className="rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80"
                 style={{
                   background: 'var(--color-error)',
-                  color: 'var(--color-white)', // [F0925-25]
+                  color: 'var(--color-bg-base)', // [F1224-750]
                   border: 'none',
                   cursor: 'pointer',
                 }}
@@ -724,7 +724,7 @@ export function PendingProposalsSection() {
                 background: pendingBatchAction === 'accept'
                   ? 'var(--color-accent-blue)'
                   : 'var(--color-error)',
-                color: pendingBatchAction === 'accept' ? 'var(--color-bg-base)' : 'var(--color-white)', // [F0925-25]
+                color: 'var(--color-bg-base)', // [F1224-750]
                 border: 'none',
                 cursor: 'pointer',
               }}

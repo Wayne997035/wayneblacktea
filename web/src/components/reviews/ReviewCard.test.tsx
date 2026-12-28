@@ -137,3 +137,17 @@ describe('ReviewCard due label in zh-TW', () => {
     expect(cardText(future)).toContain(future.toLocaleDateString(lang))
   })
 })
+
+// [F1224-750] White text needs fills made for it, not the accent text colours.
+describe('ReviewCard rating colours', () => {
+  it('the rating buttons use the rating colours', () => {
+    render(<ReviewCard review={review} />)
+    const fill = (name: string) => screen.getByRole('button', { name }).style.background
+    expect(['Again', 'Hard', 'Good', 'Easy'].map(fill)).toEqual([
+      'var(--color-rating-again)',
+      'var(--color-rating-hard)',
+      'var(--color-rating-good)',
+      'var(--color-rating-easy)',
+    ])
+  })
+})

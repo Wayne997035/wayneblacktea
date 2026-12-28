@@ -7,11 +7,11 @@ interface ToastItemProps {
   toast: Toast;
 }
 
-// [F0925-25]
+// [F0925-25] [F1224-750] Text on a solid fill takes the page background colour.
 const typeStyles: Record<Toast['type'], { bg: string; color: string }> = {
-  error:   { bg: 'var(--color-error)',   color: 'var(--color-white)' },
-  success: { bg: 'var(--color-success)', color: 'var(--color-white)' },
-  info:    { bg: 'var(--color-info)',    color: 'var(--color-bg-base)' },
+  error:   { bg: 'var(--color-error)',       color: 'var(--color-bg-base)' },
+  success: { bg: 'var(--color-success)',     color: 'var(--color-bg-base)' },
+  info:    { bg: 'var(--color-accent-blue)', color: 'var(--color-bg-base)' },
 }
 
 function ToastItem({ toast }: ToastItemProps) {

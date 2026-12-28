@@ -308,7 +308,7 @@ export function PendingProposalCard({
               className="rounded-md px-4 py-2 text-body-sm"
               style={{
                 background: 'var(--color-error)',
-                color: 'var(--color-white)', // [F0925-25]
+                color: 'var(--color-bg-base)', // [F1224-750]
                 border: 'none',
                 cursor: 'pointer',
               }}

@@ -384,7 +384,7 @@ function HandoffsSection({ handoffs }: { handoffs: RepoOverviewHandoff[] }) {
                 className="text-caption px-1.5 rounded-full font-mono shrink-0 mt-0.5"
                 style={{
                   background: h.status === 'open' ? 'var(--color-warning)' : 'var(--color-success)',
-                  color: 'var(--color-white)', // [F0925-25]
+                  color: 'var(--color-bg-base)', // [F1224-750]
                 }}
               >
                 {h.status === 'open'

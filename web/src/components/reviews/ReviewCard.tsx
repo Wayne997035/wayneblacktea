@@ -15,11 +15,11 @@ interface RatingButton {
   color: string
 }
 
-// [F0925-25]
+// [F0925-25] [F1224-750] Fills made for white text.
 const RATING_BUTTONS: RatingButton[] = [
   { rating: 1, labelKey: 'reviews.ratings.again', color: 'var(--color-rating-again)' },
-  { rating: 2, labelKey: 'reviews.ratings.hard',  color: 'var(--color-accent-orange)' },
-  { rating: 3, labelKey: 'reviews.ratings.good',  color: 'var(--color-accent-green)' },
+  { rating: 2, labelKey: 'reviews.ratings.hard',  color: 'var(--color-rating-hard)' },
+  { rating: 3, labelKey: 'reviews.ratings.good',  color: 'var(--color-rating-good)' },
   { rating: 4, labelKey: 'reviews.ratings.easy',  color: 'var(--color-rating-easy)' },
 ]
 
