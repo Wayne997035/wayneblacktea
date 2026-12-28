@@ -344,3 +344,26 @@ describe('ProposalsPage focus', () => {
     elsewhere.remove()
   })
 })
+
+// [F1224-755]
+describe('ProposalsPage long lists', () => {
+  const note = 'Only the newest 200 of each type are listed.'
+  const many = (count: number, type: string) =>
+    Array.from({ length: count }, (_, i) => ({ ...proposals[2], id: `${type}${i}`, type, payload: { title: `${type} ${i}` } }))
+
+  it.each([
+    ['accepted', 'one type at the limit', many(200, 'task'), true],
+    ['accepted', 'two types below it', [...many(150, 'task'), ...many(150, 'goal')], false],
+    ['pending', 'a long pending list', many(1000, 'task'), false],
+  ])(
+    'says when a list is cut short: %s, %s',
+    async (tab, _name, rows, cut) => {
+      vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify(rows)))))
+      await renderPage()
+      if (tab !== 'pending') await userEvent.setup().click(screen.getByRole('tab', { name: 'Accepted' }))
+      await screen.findAllByRole('article')
+      expect(screen.queryByText(note) !== null).toBe(cut)
+    },
+    60_000,
+  )
+})

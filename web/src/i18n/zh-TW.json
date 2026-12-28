@@ -680,6 +680,7 @@
   },
   "proposals": {
     "allCaughtUp": "無待處理提案",
+    "truncated": "每一類只列出最新的 200 筆。",
     "tabs": {
       "pending": "待處理",
       "accepted": "已接受",

@@ -684,6 +684,7 @@
   },
   "proposals": {
     "allCaughtUp": "All caught up",
+    "truncated": "Only the newest 200 of each type are listed.",
     "tabs": {
       "pending": "Pending",
       "accepted": "Accepted",

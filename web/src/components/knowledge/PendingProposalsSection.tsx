@@ -11,6 +11,7 @@ import { PendingProposalCard } from './PendingProposalCard'
 import { PROPOSAL_TYPE_ORDER, isKnownProposalType, proposalTypeKey } from '../../utils/proposalDisplay'
 import { ALREADY_RESOLVED_KEY, batchFailureKey, confirmFailureKey } from '../../utils/batchFailure'
 import { focusIfLost, neighbourCard } from '../../utils/focusIfLost'
+import { reachesTypeLimit } from '../../utils/proposalLimit'
 import type { PendingProposal, ProposalType, ProposalStatus } from '../../types/api'
 
 // ----- types -----
@@ -379,6 +380,9 @@ export function PendingProposalsSection() {
     ? '…'
     : t('knowledge.proposals.awaiting', { count: pendingCount })
 
+  // [F1224-755] The pending list is not cut; the other three are.
+  const cut = activeTab !== 'pending' && reachesTypeLimit(rawProposals)
+
   // Folded, the title row carries the count whichever tab is selected.
   const showSummary = !sectionOpen || activeTab === 'pending'
 
@@ -475,6 +479,7 @@ export function PendingProposalsSection() {
                   }}
                 >
                   {tab.count}
+                  {cut && isActive && '+'}
                 </span>
               )}
             </button>
@@ -573,6 +578,13 @@ export function PendingProposalsSection() {
                     {t('knowledge.proposals.allAgentProposed')}
                   </button>
                 </div>
+              )}
+
+              {/* [F1224-755] */}
+              {cut && (
+                <p className="text-body-sm mb-3" style={{ color: 'var(--color-text-muted)' }}>
+                  {t('proposals.truncated')}
+                </p>
               )}
 
               {/* Groups by type */}

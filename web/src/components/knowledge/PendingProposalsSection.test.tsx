@@ -898,3 +898,39 @@ describe('PendingProposalsSection batch focus', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Accept 5' })).toBeDisabled())
   }
 })
+
+// [F1224-755] The server lists at most 200 of each type, except for what is pending.
+describe('PendingProposalsSection long lists', () => {
+  const many = (count: number) => Array.from({ length: count }, (_, i) => row(`m${i}`, 'task', { title: `many ${i}` }))
+  const note = 'Only the newest 200 of each type are listed.'
+
+  async function open(status: string, rows: unknown[]) {
+    serve(rows)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/knowledge?status=${status}`]}>
+          <PendingProposalsSection />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('article', { name: 'many 0' })
+  }
+
+  const selectedTab = () => screen.getByRole('tab', { selected: true }).textContent
+
+  it.each([
+    ['accepted', 200, true],
+    ['all', 200, true],
+    ['rejected', 199, false],
+    ['pending', 1000, false],
+  ])(
+    'says when a list is cut short: %s with %i',
+    async (status, count, cut) => {
+      await open(status, many(count))
+      expect(screen.queryByText(note) !== null).toBe(cut)
+      expect(selectedTab()?.endsWith(`${count}${cut ? '+' : ''}`)).toBe(true)
+    },
+    60_000,
+  )
+})

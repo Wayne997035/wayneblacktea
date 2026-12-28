@@ -10,6 +10,7 @@ import { ProposalBody } from '../components/knowledge/ProposalBody'
 import { proposalBadgeStyle, proposalBody, proposalTitle, proposalTypeKey } from '../utils/proposalDisplay'
 import { ALREADY_RESOLVED_KEY, confirmFailureKey } from '../utils/batchFailure'
 import { focusIfLost, neighbourCard } from '../utils/focusIfLost'
+import { reachesTypeLimit } from '../utils/proposalLimit'
 import type { PendingProposal } from '../types/api'
 
 type Tab = 'pending' | 'accepted' | 'rejected' | 'all'
@@ -273,6 +274,12 @@ export function ProposalsPage() {
           isError ? null : <EmptyState messageKey="proposals.allCaughtUp" />
         ) : (
           <div className="space-y-3">
+            {/* [F1224-755] */}
+            {tab !== 'pending' && reachesTypeLimit(proposals) && (
+              <p className="text-body-sm" style={{ color: 'var(--color-text-muted)' }}>
+                {t('proposals.truncated')}
+              </p>
+            )}
             {proposals.map((p) => (
               <ProposalCard key={p.id} proposal={p} />
             ))}
