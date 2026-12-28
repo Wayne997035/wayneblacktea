@@ -38,3 +38,21 @@ func SearchText(
 	}
 	return mergeRRF(found, other, limit), nil
 }
+
+// OrSharedWords returns found, or when a search found nothing at all the items
+// that share the most of the words of query, best first: full-text search needs
+// every word, and a question has words no note has. No embedding is involved.
+// [F1224-738]
+func OrSharedWords(
+	ctx context.Context, query string, limit int, found []db.KnowledgeItem,
+	byWords func(ctx context.Context, words []string, limit int) ([]db.KnowledgeItem, error),
+) ([]db.KnowledgeItem, error) {
+	if len(found) > 0 {
+		return found, nil
+	}
+	words := textmatch.Words(query)
+	if len(words) == 0 {
+		return found, nil
+	}
+	return byWords(ctx, words, limit)
+}

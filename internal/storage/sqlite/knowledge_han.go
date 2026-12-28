@@ -31,6 +31,13 @@ func (s *KnowledgeStore) textSearch(
 	if err != nil {
 		return nil, errWrap("knowledge text search", err)
 	}
+	items, err = knowledge.OrSharedWords(ctx, query, limit, items, // [F1224-738]
+		func(ctx context.Context, words []string, limit int) ([]db.KnowledgeItem, error) {
+			return s.searchTerms(ctx, words, limit, rootsOnly)
+		})
+	if err != nil {
+		return nil, errWrap("knowledge word search", err)
+	}
 	return items, nil
 }
 

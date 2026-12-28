@@ -63,3 +63,40 @@ func TestSearchText(t *testing.T) { // [F1224-711]
 		})
 	}
 }
+
+func TestOrSharedWords(t *testing.T) { // [F1224-738]
+	one := []db.KnowledgeItem{{ID: uuid.UUID{15: 1}}}
+	other := []db.KnowledgeItem{{ID: uuid.UUID{15: 2}}}
+	failed := errors.New("no database")
+	for name, tc := range map[string]struct {
+		query string
+		found []db.KnowledgeItem
+		err   error
+		words []string // nil when nothing may be looked up
+		want  []db.KnowledgeItem
+	}{
+		"found stays":       {query: "How did we fix the login?", found: one, want: one},
+		"nothing found":     {query: "How did we fix the login?", words: []string{"fix", "login"}, want: other},
+		"only common words": {query: "How did we get that to work?"},
+		"chinese":           {query: "資料庫備份"},
+		"chinese and words": {query: "goroutine 為何會洩漏", words: []string{"goroutine"}, want: other},
+		"look-up fails":     {query: "login", words: []string{"login"}, err: failed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var words []string
+			got, err := OrSharedWords(context.Background(), tc.query, 7, tc.found,
+				func(_ context.Context, w []string, limit int) ([]db.KnowledgeItem, error) {
+					if words = w; limit != 7 {
+						t.Errorf("limit = %d, want 7", limit)
+					}
+					return other, tc.err
+				})
+			if !errors.Is(err, tc.err) || !slices.Equal(words, tc.words) {
+				t.Fatalf("looked up %q, %v, want %q, %v", words, err, tc.words, tc.err)
+			}
+			if tc.err == nil && (len(got) != len(tc.want) || len(got) > 0 && got[0].ID != tc.want[0].ID) {
+				t.Errorf("items = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

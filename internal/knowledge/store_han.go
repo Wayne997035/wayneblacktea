@@ -30,6 +30,16 @@ func (s *Store) textSearch(ctx context.Context, query string, limit int, rootsOn
 		})
 }
 
+// orSharedWords is OrSharedWords in this store. [F1224-738]
+func (s *Store) orSharedWords(
+	ctx context.Context, query string, limit int, rootsOnly bool, found []db.KnowledgeItem,
+) ([]db.KnowledgeItem, error) {
+	return OrSharedWords(ctx, query, limit, found,
+		func(ctx context.Context, words []string, limit int) ([]db.KnowledgeItem, error) {
+			return s.searchTerms(ctx, words, limit, rootsOnly)
+		})
+}
+
 // searchTerms returns the items that hold the terms, best first.
 func (s *Store) searchTerms(ctx context.Context, terms []string, limit int, rootsOnly bool) ([]db.KnowledgeItem, error) {
 	ids, err := textmatch.FindPostgres(ctx, s.pool, itemSource, terms, s.workspaceID, limit, rootsOnly)
