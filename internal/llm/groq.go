@@ -70,6 +70,7 @@ func NewGroqClient(cfg GroqConfig) (*GroqClient, error) {
 	// while this line said 30s. groq/compound is agentic and thinks before it
 	// answers, so time-to-first-header is most of the request.
 	httpguard.SetClientBudget(safeClient, groqTimeout)
+	safeClient.CheckRedirect = refuseRedirect // [F1224-787]
 
 	return &GroqClient{
 		apiKey:   cfg.APIKey,
@@ -83,7 +84,7 @@ func NewGroqClient(cfg GroqConfig) (*GroqClient, error) {
 func (c *GroqClient) setEndpoint(u string) {
 	if u != "" {
 		c.endpoint = u
-		c.http = &http.Client{Timeout: groqTimeout}
+		c.http = &http.Client{Timeout: groqTimeout, CheckRedirect: c.http.CheckRedirect}
 	}
 }
 

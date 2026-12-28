@@ -157,7 +157,7 @@ func (c *ActivityClassifier) costRecorder() aicost.Recorder {
 // Claude API key, matching pre-refactor behaviour exactly.
 func NewActivityClassifier(apiKey string) *ActivityClassifier {
 	// [F1124-71] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return NewActivityClassifierWithClient(&client, defaultClassifierModel)
 }
 

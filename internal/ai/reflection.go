@@ -64,7 +64,7 @@ func (r *Reflector) costRecorder() aicost.Recorder {
 // NewReflector creates a Reflector using the given Claude API key.
 func NewReflector(apiKey string) *Reflector {
 	// [F1124-73] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return &Reflector{client: &client, model: reflectionModel}
 }
 

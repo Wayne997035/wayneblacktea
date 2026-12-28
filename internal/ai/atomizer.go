@@ -101,7 +101,7 @@ func NewAtomizer() *Atomizer {
 		return nil
 	}
 	// [F1124-72] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(key), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(key), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return &Atomizer{
 		client: &client,
 		model:  defaultAtomizerModel,

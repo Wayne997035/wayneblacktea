@@ -86,6 +86,7 @@ func newClaudeClientOpts(cfg ClaudeConfig, model string, extra ...option.Request
 	opts := []option.RequestOption{
 		option.WithAPIKey(cfg.APIKey),
 		option.WithMiddleware(capResponseBody),
+		AnthropicNoRedirect(),
 	}
 	if cfg.DisableRetries {
 		opts = append(opts, option.WithMaxRetries(0))

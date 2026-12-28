@@ -89,7 +89,7 @@ func (r *ConceptReviewer) costRecorder() aicost.Recorder {
 // The model defaults to llm.DefaultClaudeModel for cost efficiency.
 func NewConceptReviewer(apiKey string) *ConceptReviewer {
 	// [F1124-74] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return newConceptReviewerWithClient(&client, defaultReviewerModel)
 }
 

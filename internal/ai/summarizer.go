@@ -109,7 +109,7 @@ func resolveModel() string {
 // defaulting to llm.DefaultClaudeModel.
 func New(apiKey string) *Summarizer {
 	// [F1124-75] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return NewWithClient(&client, resolveModel())
 }
 

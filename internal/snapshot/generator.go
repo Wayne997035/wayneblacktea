@@ -97,7 +97,7 @@ type Generator struct {
 // NewGenerator creates a Generator using the given Claude API key.
 func NewGenerator(apiKey string) *Generator {
 	// [F1124-76] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return &Generator{client: &client, model: snapshotModel}
 }
 

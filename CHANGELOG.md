@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security — wbt-3.0
 
+- A provider that answers with a redirect gets nothing sent on. The Claude client used to take the API key along to the new host, and the Claude and Groq clients the conversation.
 - Browser sessions are stored as hashed tokens, can be revoked, and are checked again while a chat connection is open.
 - Limits on the chat: 12 messages a minute with a burst of 6, and US$0.20 for one run.
 - A run that carries a picture is offered no tools.
