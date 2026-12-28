@@ -16,6 +16,9 @@ All `/api/*` routes require auth. Replace `https://your-host` and `YOUR_API_KEY`
 |--------|------|------|-----------|-------------|
 | GET | `/health` | No | — | Server liveness: `{"status":"ok"}` |
 | POST | `/api/session` | X-API-Key | 10/min | Issue browser session cookie |
+| DELETE | `/api/session` | Cookie | 30/s | Log out this browser |
+| GET | `/api/sessions` | Yes | — | Logged-in devices |
+| DELETE | `/api/sessions/:id` | Yes | 30/s | Log out another device |
 | GET | `/api/context/today` | Yes | — | Goals + projects + weekly progress + handoff |
 | GET | `/api/today` | Yes | — | In progress, waiting on you, done today, and at most one reminder |
 | GET | `/api/attention/mutes` | Yes | — | Reminders currently muted |
@@ -212,6 +215,23 @@ Ratings: 1=Again 2=Hard 3=Good 4=Easy.
 
 All fields optional. Status values: `open` `discussing` `maturing` `promoted` `dismissed`. `last_discussed_at` in RFC3339.
 
+### Logged-in devices: /api/session, /api/sessions
+
+`GET /api/sessions` returns an array, one entry per login under the current API key. `current` marks the login that asked; it is `false` everywhere for a request with `X-API-Key`:
+
+```json
+[{"id": "UUID", "user_agent": "Mozilla/5.0 ...", "created_at": "RFC3339", "last_seen_at": "RFC3339", "expires_at": "RFC3339", "current": true}]
+```
+
+A login ends 30 days after its last use. Both `DELETE`s answer 204 without a body. `DELETE /api/session` needs the cookie: with only `X-API-Key` it gets 401.
+
+| Status | `error` | When |
+|--------|---------|------|
+| 400 | `invalid_session_id` | `:id` is not a UUID |
+| 404 | `session_not_found` | no such login, or already logged out |
+| 409 | `current_session` | `:id` is this browser's own login; use `DELETE /api/session` |
+| 503 | `session_store_unavailable` | the logins could not be read or written. Any request with a cookie can get this one |
+
 ### Proposed writes: /api/runtime/actions
 
 All three endpoints need a browser login session. A request carrying only `X-API-Key` gets 403 `session_required`; the two `POST`s also need an `Origin` on the allow list (403 `bad_origin`). Each call is bounded to 5 seconds. No LLM provider key is needed.
@@ -296,7 +316,7 @@ Four standing operators turn stored data into proposals that wait for your confi
 
 Pausing a paused operator, resuming an active one or disabling a disabled one is 200 and changes nothing. A dry run really asks the model and is billed like a run, but stores no proposal: it only replaces the preview in `dry_run`.
 
-Limits: one run sends at most 40,000 characters per model call, makes at most 5 calls, makes no further call once it has spent US$0.03 and lasts at most 5 minutes. No call is made once all operators together have spent US$0.10 in a Taipei day; because spend is checked before each call, the last call can take a total past its limit. A call whose cost is unknown counts as US$0.01. None of these can be changed through the API. A failed run is tried again after 1 hour, then after 6 hours; the third failure in a row stops the schedule (`degraded`) until `resume`. A slot missed while the server was down is made up once. Without `CLAUDE_API_KEY` every operator is `not_configured`.
+Limits: one run sends at most 40,000 characters per model call, makes at most 5 calls, makes no further call once it has spent US$0.03 and lasts at most 5 minutes. No call is made once all operators together have spent US$0.10 in a Taipei day; because spend is checked before each call, the calls already under way can take a total past its limit. A call whose cost is unknown counts as US$0.01. None of these can be changed through the API. A failed run is tried again after 1 hour, then after 6 hours; the third failure in a row stops the schedule (`degraded`) until `resume`. A slot missed while the server was down is made up once. Without `CLAUDE_API_KEY` every operator is `not_configured`.
 
 Example (only one of the four operators shown, with every field set):
 

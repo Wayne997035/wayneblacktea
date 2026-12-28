@@ -401,7 +401,7 @@ Call when user says tomorrow / later. `intent` required. Optional `repo_name`, `
 
 ### `confirm_proposal`
 
-`proposal_id` (UUID) and `action` (`accept` / `reject`) required. **Significant.** `accept` creates the entity and marks the proposal accepted in one transaction, on both backends. A playbook is the exception: it is created first and the proposal is marked after, so if marking fails the playbook already exists.
+`proposal_id` (UUID) and `action` (`accept` / `reject`) required. **Significant.** `accept` creates the entity and marks the proposal accepted in one transaction, on both backends. A playbook is the exception: it is created first and the proposal is marked after, so if marking fails the playbook already exists. Accepting a `concept_status` proposal creates nothing: it sets an existing concept to `mastered` or `not_helpful`, which takes it out of the reviews. If that concept is gone or its status has changed since, the call fails and the proposal stays pending.
 
 > "Call `list_pending_proposals`, then `confirm_proposal` with action=accept."
 
