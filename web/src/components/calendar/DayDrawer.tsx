@@ -162,8 +162,10 @@ export function DayDrawer({ day, events, kindFilter, onClose }: DayDrawerProps) 
         role="dialog"
         aria-modal="true"
         aria-label={day ? t('calendar.drawer.label', { date: fmtFullDate(day) }) : t('calendar.drawer.fallbackLabel')}
-        className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-md overflow-y-auto transition-transform"
+        className="fixed right-0 bottom-0 z-50 w-full max-w-md overflow-y-auto transition-transform"
         style={{
+          // [F1224-795] The page header is above it and would hide its title and close button.
+          top: 'var(--spacing-header)',
           background: 'var(--color-bg-card)',
           borderLeft: '1px solid var(--color-border)',
           transform: open ? 'translateX(0)' : 'translateX(100%)',

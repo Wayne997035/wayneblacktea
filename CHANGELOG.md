@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Web: a failed save says that the save failed, and a list that is cut short says so.
 - Web: the focus stays on the page after a proposal is handled, a concept is rated or a form is closed. A knowledge entry can be rated with the keyboard.
 - Web: the pending proposals on the knowledge page start folded, and on a phone so does the overview above the chat.
+- Web: the details of a day in the calendar open below the page header, which used to cover their title and close button.
 - The AI cost card also works on SQLite, and cost rows are removed after their retention there too.
 - Finding completed tasks no longer needs a second database connection while it reads the first.
 - A context pack that is full keeps what the search found, also when the matching words are not in the summary it shows.
@@ -54,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security — wbt-3.0
 
-- A provider that answers with a redirect gets nothing sent on. The Claude client used to take the API key along to the new host, and the Claude and Groq clients the conversation.
+- Claude, Groq and the Gemini embeddings no longer follow a redirect. Claude and Gemini used to take the API key along to the new host, and all three what was sent.
 - Browser sessions are stored as hashed tokens, can be revoked, and are checked again while a chat connection is open.
 - Limits on the chat: 12 messages a minute with a burst of 6, and US$0.20 for one run.
 - A run that carries a picture is offered no tools.
