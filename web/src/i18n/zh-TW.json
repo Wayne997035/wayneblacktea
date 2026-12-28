@@ -459,8 +459,6 @@
       "acceptedToast": "提案已接受",
       "rejectedToast": "提案已拒絕",
       "confirmReject": "確認拒絕此提案？",
-      "expand": "展開提案區塊",
-      "collapse": "收起提案區塊",
       "batchAcceptedToast": "{{count}} 筆提案已接受",
       "batchRejectedToast": "{{count}} 筆提案已拒絕",
       "batchFailedToast": "{{count}} 筆沒有處理，仍保持勾選。",

@@ -69,8 +69,9 @@ export function PendingProposalsSection() {
     })
   }
 
-  // Section collapse
-  const [sectionCollapsed, setSectionCollapsed] = useState(false)
+  // [F1224-751] Folded, so a long queue does not push the knowledge list away;
+  // an address that names a status is asking for this section.
+  const [sectionOpen, setSectionOpen] = useState(() => isValidStatus(rawStatus))
 
   // Per-type group collapse state
   const [collapsedGroups, setCollapsedGroups] = useState<Set<GroupKey>>(new Set())
@@ -338,6 +339,9 @@ export function PendingProposalsSection() {
     ? '…'
     : t('knowledge.proposals.awaiting', { count: pendingCount })
 
+  // Folded, the title row carries the count whichever tab is selected.
+  const showSummary = !sectionOpen || activeTab === 'pending'
+
   // Tab definitions
   const tabs: { key: TabStatus; labelKey: string; count: number | null }[] = [
     { key: 'pending', labelKey: 'proposals.tabs.pending', count: pendingCount },
@@ -356,68 +360,49 @@ export function PendingProposalsSection() {
         position: 'relative',
       }}
     >
-      {/* Section header */}
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <h2
-            id="proposals-heading"
-            className="text-label"
-            style={{ color: 'var(--color-text-muted)' }}
-          >
-            {t('knowledge.proposals.sectionTitle')}
-          </h2>
-          {!isLoading && !isError && activeTab === 'pending' && (
+      {/* [F1224-751] Section header: the whole row folds and unfolds the section */}
+      <h2 id="proposals-heading" className="text-label" style={{ color: 'var(--color-text-muted)' }}>
+        <button
+          type="button"
+          onClick={() => setSectionOpen((open) => !open)}
+          aria-expanded={sectionOpen}
+          aria-controls="proposals-list"
+          className="flex items-center gap-2 flex-wrap w-full min-h-11 text-left rounded"
+          style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, font: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit', color: 'inherit' }}
+        >
+          <span>{t('knowledge.proposals.sectionTitle')}</span>
+          {showSummary && (
             <span
-              className="text-label rounded-full px-2 py-0.5"
-              style={{
-                background: 'var(--color-status-on-hold-bg)',
-                color: 'var(--color-status-on-hold-text)',
-              }}
+              className="rounded-full px-2 py-0.5"
+              style={isError
+                ? { background: 'var(--color-error-bg)', color: 'var(--color-error)' }
+                : { background: 'var(--color-status-on-hold-bg)', color: 'var(--color-status-on-hold-text)' }}
             >
-              {countLabel}
+              {isError ? t('error.loadFailed') : countLabel}
             </span>
           )}
           {/* Source summary (only on pending tab) */}
           {!isLoading && !isError && activeTab === 'pending' && proposals.length > 0 && (
-            <span
-              className="text-caption"
-              style={{ color: 'var(--color-text-muted)' }}
-            >
+            <span className="text-caption normal-case" style={{ letterSpacing: 'normal' }}>
               {articleCount > 0 && t('knowledge.proposals.fromArticles', { count: articleCount })}
               {articleCount > 0 && agentCount > 0 && ' / '}
               {agentCount > 0 && t('knowledge.proposals.agentProposed', { count: agentCount })}
             </span>
           )}
-        </div>
-        <button
-          type="button"
-          onClick={() => setSectionCollapsed((c) => !c)}
-          aria-expanded={!sectionCollapsed}
-          aria-controls="proposals-list"
-          aria-label={sectionCollapsed
-            ? t('knowledge.proposals.expand', 'Expand proposals section')
-            : t('knowledge.proposals.collapse', 'Collapse proposals section')}
-          className="rounded p-1 transition-colors"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--color-text-muted)',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-        >
-          {sectionCollapsed
-            ? <ChevronRight size={14} aria-hidden="true" />
-            : <ChevronDown size={14} aria-hidden="true" />}
+          {sectionOpen
+            ? <ChevronDown size={14} aria-hidden="true" className="ml-auto shrink-0" />
+            : <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0" />}
         </button>
-      </div>
+      </h2>
 
+      <div id="proposals-list">
+        {sectionOpen && (
+          <>
       {/* Status tabs */}
       <div
         role="tablist"
         aria-label={t('knowledge.proposals.statusTabs')}
-        className="flex gap-1 mb-4 flex-wrap"
+        className="flex gap-1 mt-3 mb-4 flex-wrap"
       >
         {tabs.map((tab) => {
           const isActive = activeTab === tab.key
@@ -457,8 +442,6 @@ export function PendingProposalsSection() {
       </div>
 
       {/* Body */}
-      {!sectionCollapsed && (
-        <div id="proposals-list">
           {isLoading ? (
             <div className="grid gap-3">
               <LoadingSkeleton className="h-32 w-full" />
@@ -616,11 +599,12 @@ export function PendingProposalsSection() {
               })}
             </>
           )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
 
       {/* Footer sticky bar — shown when items are selected */}
-      {selectedCount > 0 && !sectionCollapsed && !isLoading && !isError && activeTab === 'pending' && (
+      {selectedCount > 0 && sectionOpen && !isLoading && !isError && activeTab === 'pending' && (
         <div
           className="sticky bottom-0 flex items-center justify-between gap-3 mt-4 rounded-md px-4 py-3"
           style={{

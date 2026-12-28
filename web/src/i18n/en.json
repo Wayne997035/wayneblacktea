@@ -461,8 +461,6 @@
       "acceptedToast": "Proposal accepted",
       "rejectedToast": "Proposal rejected",
       "confirmReject": "Reject this proposal?",
-      "expand": "Expand proposals section",
-      "collapse": "Collapse proposals section",
       "batchAcceptedToast": "{{count}} proposals accepted",
       "batchRejectedToast": "{{count}} proposals rejected",
       "batchFailedToast": "{{count}} not processed and still selected.",

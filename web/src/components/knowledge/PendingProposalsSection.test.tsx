@@ -49,7 +49,7 @@ async function runBatch(action: 'accept' | 'reject', response: unknown) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/knowledge?status=pending']}>
         <PendingProposalsSection />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -114,7 +114,7 @@ describe('PendingProposalsSection batch results', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={['/knowledge?status=pending']}>
           <PendingProposalsSection />
         </MemoryRouter>
       </QueryClientProvider>,
@@ -189,7 +189,7 @@ function renderSection() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/knowledge?status=pending']}>
         <PendingProposalsSection />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -217,8 +217,10 @@ describe('PendingProposalsSection groups', () => {
     renderSection()
     await screen.findByRole('article', { name: 'when it breaks' })
 
+    // [F1224-751] The section's own title button is expanded too.
     const headings = screen
       .getAllByRole('button', { expanded: true })
+      .filter((b) => !b.closest('h2'))
       .map((b) => b.textContent)
       .filter(Boolean)
     expect(headings).toEqual(['Decisions1', 'Playbooks1', 'Other2'])
@@ -425,8 +427,10 @@ describe('PendingProposalsSection concept status', () => {
     renderSection()
     await screen.findByRole('article', { name: 'forgetting curve' })
 
+    // [F1224-751] The section's own title button is expanded too.
     const headings = screen
       .getAllByRole('button', { expanded: true })
+      .filter((b) => !b.closest('h2'))
       .map((b) => b.textContent)
       .filter(Boolean)
     expect(headings).toEqual(['Concepts1', 'Concept status changes1', 'Knowledge1'])
@@ -556,5 +560,65 @@ describe('PendingProposalsSection single failure reasons', () => {
     )
     expect(checkbox('task 1')).toBeChecked()
     expect(checkbox('task 2')).toBeChecked()
+  })
+})
+
+// [F1224-751] [F1224-756] A long queue no longer pushes the knowledge list away.
+describe('PendingProposalsSection folding', () => {
+  const titleButton = () => screen.getByRole('button', { name: /PENDING PROPOSALS/ })
+
+  function renderAt(path: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <PendingProposalsSection />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('starts folded with the count, and unfolds', async () => {
+    serve(five)
+    renderAt('/knowledge')
+    const user = userEvent.setup()
+    await waitFor(() => expect(titleButton()).toHaveTextContent('5 awaiting review'))
+    const none = () => {
+      expect(titleButton()).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryAllByRole('article')).toHaveLength(0)
+      expect(screen.queryAllByRole('tab')).toHaveLength(0)
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    }
+    none()
+    expect(titleButton()).toHaveClass('min-h-11')
+
+    await user.click(titleButton())
+    expect(titleButton()).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById(titleButton().getAttribute('aria-controls') as string)).not.toBeNull()
+    expect(screen.getAllByRole('article')).toHaveLength(5)
+    expect(screen.getAllByRole('tab')).toHaveLength(4)
+
+    await user.click(titleButton())
+    none()
+  })
+
+  // Folded, a failed read is still visible.
+  it('starts folded with the count, and unfolds: a failed read says so', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('boom', { status: 500 }))))
+    renderAt('/knowledge')
+    await waitFor(() => expect(titleButton()).toHaveTextContent('Failed to load'))
+    expect(titleButton()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+
+    await userEvent.setup().click(titleButton())
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  // A link to one of the status tabs opens the section.
+  it('starts unfolded when the address names a status', async () => {
+    serve(five)
+    renderAt('/knowledge?status=pending')
+    await screen.findByRole('article', { name: 'task 1' })
+    expect(titleButton()).toHaveAttribute('aria-expanded', 'true')
   })
 })
