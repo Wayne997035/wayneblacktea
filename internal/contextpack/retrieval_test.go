@@ -133,7 +133,7 @@ type fakeAtomStore struct {
 
 var _ AtomReadPort = (*fakeAtomStore)(nil)
 
-func (f *fakeAtomStore) Search(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
+func (f *fakeAtomStore) SearchText(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
 	return f.searchResults, f.searchErr
 }
 
@@ -148,7 +148,7 @@ type fakeProceduralStore struct {
 
 var _ ProceduralReadPort = (*fakeProceduralStore)(nil)
 
-func (f *fakeProceduralStore) Query(_ context.Context, _ procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
+func (f *fakeProceduralStore) SearchText(_ context.Context, _ procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
 	return f.queryResults, f.queryErr
 }
 
@@ -163,7 +163,7 @@ type fakeSkillStore struct {
 
 var _ SkillReadPort = (*fakeSkillStore)(nil)
 
-func (f *fakeSkillStore) Search(_ context.Context, _ skill.SearchFilter) ([]*skill.Skill, error) {
+func (f *fakeSkillStore) SearchText(_ context.Context, _ skill.SearchFilter) ([]*skill.Skill, error) {
 	return f.searchResults, f.searchErr
 }
 

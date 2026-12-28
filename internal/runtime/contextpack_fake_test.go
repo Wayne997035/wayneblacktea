@@ -167,7 +167,7 @@ func (f fakeKnowledge) SearchReadOnly(ctx context.Context, query string, _ int) 
 
 type fakeAtom struct{ l *fakePortLog }
 
-func (f fakeAtom) Search(ctx context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
+func (f fakeAtom) SearchText(ctx context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
 	f.l.note(ctx, "atom.Search")
 	if f.l.bulk {
 		return bulkAtoms(), nil
@@ -179,7 +179,7 @@ func (f fakeAtom) Search(ctx context.Context, _ *uuid.UUID, _ string, _ int) ([]
 // memory whose files are fakePortLog.proceduralFiles.
 type fakeProcedural struct{ l *fakePortLog }
 
-func (f fakeProcedural) Query(ctx context.Context, qf procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
+func (f fakeProcedural) SearchText(ctx context.Context, qf procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
 	f.l.note(ctx, "procedural.Query")
 	f.l.mu.Lock()
 	defer f.l.mu.Unlock()
@@ -198,7 +198,7 @@ func (f fakeProcedural) Query(ctx context.Context, qf procedural.QueryFilter) ([
 
 type fakeSkill struct{ l *fakePortLog }
 
-func (f fakeSkill) Search(ctx context.Context, _ skill.SearchFilter) ([]*skill.Skill, error) {
+func (f fakeSkill) SearchText(ctx context.Context, _ skill.SearchFilter) ([]*skill.Skill, error) {
 	f.l.note(ctx, "skill.Search")
 	if f.l.bulk {
 		return bulkSkills(), nil

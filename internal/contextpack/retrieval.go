@@ -277,10 +277,11 @@ func (a *Assembler) retrieveKnowledge(ctx context.Context, req Request, warnings
 }
 
 // retrieveAtoms returns memory atoms matching req.Objective — a shallow
-// Search only, never Traverse/BFS from retrieve().
+// search only, never Traverse/BFS from retrieve(). The objective is a sentence,
+// so the sources that have no full-text search use SearchText. [F1224-736]
 func (a *Assembler) retrieveAtoms(ctx context.Context, req Request, ws *uuid.UUID, warnings *[]Warning) []Item {
 	var items []Item
-	ats, err := a.atom.Search(ctx, ws, req.Objective, searchLimit)
+	ats, err := a.atom.SearchText(ctx, ws, req.Objective, searchLimit)
 	if err != nil {
 		warnStoreErr(warnings, "atom.Search", err)
 		return items
@@ -301,7 +302,7 @@ func (a *Assembler) retrieveProcedural(ctx context.Context, req Request, ws *uui
 		Keywords:    req.Objective,
 		Limit:       searchLimit,
 	}
-	ps, err := a.procedural.Query(ctx, pf)
+	ps, err := a.procedural.SearchText(ctx, pf) // [F1224-736]
 	if err != nil {
 		warnStoreErr(warnings, "procedural.Query", err)
 		return items
@@ -318,7 +319,7 @@ func (a *Assembler) retrieveProcedural(ctx context.Context, req Request, ws *uui
 func (a *Assembler) retrieveSkills(ctx context.Context, req Request, wsStr *string, warnings *[]Warning) []Item {
 	var items []Item
 	sf := skill.SearchFilter{WorkspaceID: wsStr, Query: req.Objective, Limit: searchLimit}
-	sks, err := a.skill.Search(ctx, sf)
+	sks, err := a.skill.SearchText(ctx, sf) // [F1224-736]
 	if err != nil {
 		warnStoreErr(warnings, "skill.Search", err)
 		return items

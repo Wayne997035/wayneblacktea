@@ -73,19 +73,19 @@ type KnowledgeReadPort interface {
 // AtomReadPort is the subset of atom.StoreIface that retrieveAtoms
 // (retrieval.go) calls.
 type AtomReadPort interface {
-	Search(ctx context.Context, workspaceID *uuid.UUID, query string, limit int) ([]atom.Atom, error)
+	SearchText(ctx context.Context, workspaceID *uuid.UUID, text string, limit int) ([]atom.Atom, error)
 }
 
 // ProceduralReadPort is the subset of procedural.StoreIface that
 // retrieveProcedural (retrieval.go) calls.
 type ProceduralReadPort interface {
-	Query(ctx context.Context, f procedural.QueryFilter) ([]procedural.ProceduralMemory, error)
+	SearchText(ctx context.Context, f procedural.QueryFilter) ([]procedural.ProceduralMemory, error)
 }
 
 // SkillReadPort is the subset of skill.StoreIface that retrieveSkills
 // (retrieval.go) calls.
 type SkillReadPort interface {
-	Search(ctx context.Context, f skill.SearchFilter) ([]*skill.Skill, error)
+	SearchText(ctx context.Context, f skill.SearchFilter) ([]*skill.Skill, error)
 }
 
 // OutcomeReadPort is the subset of outcome.StoreIface that retrieveOutcomes
