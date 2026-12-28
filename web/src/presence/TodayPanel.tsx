@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useRefetchTodayOnFocus, useToday } from '../hooks/useToday'
@@ -30,6 +31,16 @@ interface BlockViewProps {
   block: TodayBlock<Row> | undefined
 }
 
+/** Anything that is not a readable list is "unavailable", never "empty". */
+function readable(block: TodayBlock<Row> | undefined): TodayBlock<Row> | null {
+  return block && !block.error && Array.isArray(block.items) ? block : null
+}
+
+/** [F1224-288] The server stops reading at its cap, so a truncated total is only a floor. */
+function totalText(block: TodayBlock<Row>): string {
+  return `${block.total}${block.truncated ? '+' : ''}`
+}
+
 function ItemText({ row }: { row: Row }) {
   const { t } = useTranslation()
   if (row.kind === 'setup') {
@@ -47,12 +58,9 @@ function BlockView({ id, heading, accent, loading, block }: BlockViewProps) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
 
-  // Anything that is not a readable list is "unavailable", never "empty".
-  const data = block && !block.error && Array.isArray(block.items) ? block : null
+  const data = readable(block)
   const shown = data ? (expanded ? data.items : data.items.slice(0, VISIBLE)) : []
   const rest = data ? data.total - shown.length : 0
-  // [F1224-288] The server stops reading at its cap, so a truncated total is only a floor.
-  const totalText = data?.truncated ? `${data.total}+` : data?.total
 
   return (
     <section
@@ -62,7 +70,7 @@ function BlockView({ id, heading, accent, loading, block }: BlockViewProps) {
     >
       <h2 id={id} className="flex items-center justify-between gap-2 text-body-sm font-semibold mb-2">
         <span>{heading}</span>
-        {data && <span style={{ color: accent }}> {totalText}</span>}
+        {data && <span style={{ color: accent }}> {totalText(data)}</span>}
       </h2>
 
       {loading ? (
@@ -132,30 +140,41 @@ export function TodayPanel() {
   const { data, isPending, isError } = useToday()
   useRefetchTodayOnFocus()
   const today = isError ? undefined : data
+  const [open, setOpen] = useState(false)
+  const Chevron = open ? ChevronDown : ChevronRight
+
+  const blocks = [
+    { id: 'today-doing', heading: t('today.doing'), accent: 'var(--color-accent-blue)', block: today?.doing },
+    { id: 'today-waiting', heading: t('today.waiting'), accent: 'var(--color-warning)', block: today?.waiting },
+    { id: 'today-done', heading: t('today.doneToday'), accent: 'var(--color-success)', block: today?.done_today },
+  ]
+  const count = (block: TodayBlock<Row> | undefined) => {
+    const list = readable(block)
+    return list ? totalText(list) : isPending ? '…' : '—'
+  }
 
   return (
-    <div className="grid grid-cols-1 min-[801px]:grid-cols-3 gap-3 items-start">
-      <BlockView
-        id="today-doing"
-        heading={t('today.doing')}
-        accent="var(--color-accent-blue)"
-        loading={isPending}
-        block={today?.doing}
-      />
-      <BlockView
-        id="today-waiting"
-        heading={t('today.waiting')}
-        accent="var(--color-warning)"
-        loading={isPending}
-        block={today?.waiting}
-      />
-      <BlockView
-        id="today-done"
-        heading={t('today.doneToday')}
-        accent="var(--color-success)"
-        loading={isPending}
-        block={today?.done_today}
-      />
+    <div>
+      {/* [F1224-775] One line on a phone, so that the conversation is on the first screen. */}
+      <button
+        type="button"
+        className="min-[801px]:hidden flex w-full items-center justify-between gap-2 min-h-11 rounded-md px-3 py-2 text-body-sm text-left"
+        style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+        aria-expanded={open}
+        aria-controls="today-blocks"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span>{blocks.map((b) => `${b.heading} ${count(b.block)}`).join(' · ')}</span>
+        <Chevron size={16} aria-hidden="true" className="shrink-0" />
+      </button>
+      <div
+        id="today-blocks"
+        className={`${open ? 'grid mt-3' : 'hidden'} min-[801px]:grid min-[801px]:mt-0 grid-cols-1 min-[801px]:grid-cols-3 gap-3 items-start`}
+      >
+        {blocks.map((b) => (
+          <BlockView key={b.id} {...b} loading={isPending} />
+        ))}
+      </div>
     </div>
   )
 }

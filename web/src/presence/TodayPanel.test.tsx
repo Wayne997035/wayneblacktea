@@ -73,6 +73,32 @@ afterEach(async () => {
 })
 
 describe('TodayPanel', () => {
+  // [F1224-775] jsdom applies no media query, so the classes that decide it are read.
+  it('is one line with the counts on a phone, and unfolds', async () => {
+    response = json(payload({ waiting: block([setupItem('llm_down')], { total: 76, truncated: true }) }))
+    renderPanel()
+    const line = await screen.findByRole('button', {
+      name: `${en.today.doing} 2 · ${en.today.waiting} 76+ · ${en.today.doneToday} 1`,
+    })
+    const blocks = document.getElementById(line.getAttribute('aria-controls') ?? '')
+    expect(line).toHaveClass('min-[801px]:hidden', 'min-h-11')
+    expect(line).toHaveAttribute('aria-expanded', 'false')
+    expect(blocks).toHaveClass('hidden', 'min-[801px]:grid')
+
+    fireEvent.click(line)
+    expect(line).toHaveAttribute('aria-expanded', 'true')
+    expect(blocks).not.toHaveClass('hidden')
+  })
+
+  // [F1224-775]
+  it('shows no number on that line when the read failed', async () => {
+    response = () => Promise.resolve(new Response('{}', { status: 500 }))
+    renderPanel()
+    expect(
+      await screen.findByRole('button', { name: `${en.today.doing} — · ${en.today.waiting} — · ${en.today.doneToday} —` }),
+    ).toBeInTheDocument()
+  })
+
   // [F1224-285]
   it('renders the three blocks with totals and stale marks', async () => {
     renderPanel()
