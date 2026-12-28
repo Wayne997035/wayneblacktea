@@ -503,7 +503,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
                   role="radio"
                   aria-checked={priority === lvl}
                   onClick={() => setPriority(lvl)}
-                  className="flex-1 py-1.5 rounded-md text-caption font-mono transition-colors"
+                  className="flex-1 min-h-11 sm:min-h-0 py-1.5 rounded-md text-caption font-mono transition-colors"
                   style={{
                     border: `1px solid ${priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-border)'}`,
                     background: priority === lvl ? 'var(--color-accent-fill)' : 'var(--color-bg-input)',

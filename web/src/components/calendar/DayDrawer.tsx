@@ -192,7 +192,7 @@ export function DayDrawer({ day, events, kindFilter, onClose }: DayDrawerProps) 
                 type="button"
                 onClick={onClose}
                 aria-label={t('calendar.drawer.close')}
-                className="p-2 rounded hover:bg-[var(--color-bg-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)]"
+                className="inline-flex items-center justify-center min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 p-2 rounded hover:bg-[var(--color-bg-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)]"
                 style={{ color: 'var(--color-text-primary)' }}
               >
                 <X size={18} />

@@ -90,12 +90,14 @@ describe('TodayPanel', () => {
     expect(blocks).not.toHaveClass('hidden')
   })
 
-  // [F1224-775]
-  it('shows no number on that line when the read failed', async () => {
+  // [F1224-781]
+  it('says on that line that the read failed', async () => {
     response = () => Promise.resolve(new Response('{}', { status: 500 }))
     renderPanel()
     expect(
-      await screen.findByRole('button', { name: `${en.today.doing} — · ${en.today.waiting} — · ${en.today.doneToday} —` }),
+      await screen.findByRole('button', {
+        name: `${en.today.doing} · ${en.today.waiting} · ${en.today.doneToday} — ${en.today.unavailable}`,
+      }),
     ).toBeInTheDocument()
   })
 

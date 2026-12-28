@@ -164,7 +164,11 @@ export function TodayPanel() {
         aria-controls="today-blocks"
         onClick={() => setOpen((v) => !v)}
       >
-        <span>{blocks.map((b) => `${b.heading} ${count(b.block)}`).join(' · ')}</span>
+        <span>
+          {isError // [F1224-781]
+            ? `${blocks.map((b) => b.heading).join(' · ')} — ${t('today.unavailable')}`
+            : blocks.map((b) => `${b.heading} ${count(b.block)}`).join(' · ')}
+        </span>
         <Chevron size={16} aria-hidden="true" className="shrink-0" />
       </button>
       <div

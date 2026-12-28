@@ -118,7 +118,7 @@ export function CalendarPage() {
           {repoFilter !== null && (
             <button
               type="button"
-              className="text-body-sm px-2 py-1 rounded"
+              className="text-body-sm min-h-11 sm:min-h-0 px-2 py-1 rounded"
               style={{
                 color: 'var(--color-accent-blue)',
                 background: 'transparent',
