@@ -41,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Web: the page header and the bars below it stay in place while a page scrolls, and nothing scrolls sideways on a phone. The calendar bar scrolls away there.
 - Web: the add menu on the GTD page works with the keyboard alone, and a key pressed on a button inside a card no longer opens the card.
 - Web: controls are at least 44 px high on a phone.
+- Web: text is readable in both themes. Some labels could hardly be seen in the light one.
+- Web: a failed save says that the save failed, and a list that is cut short says so.
+- Web: the focus stays on the page after a proposal is handled, a concept is rated or a form is closed. A knowledge entry can be rated with the keyboard.
+- Web: the pending proposals on the knowledge page start folded, and on a phone so does the overview above the chat.
 - The AI cost card also works on SQLite, and cost rows are removed after their retention there too.
 - Finding completed tasks no longer needs a second database connection while it reads the first.
 - A context pack that is full keeps what the search found, also when the matching words are not in the summary it shows.

@@ -39,8 +39,9 @@ Add to `web/src/index.css`:
   --color-border-focus:   #4fc3f7;
 
   /* === Accent === */
-  --color-accent-blue:    #4fc3f7;   /* primary CTA, links */
-  --color-accent-purple:  #7c4dff;   /* secondary accent */
+  --color-accent-blue:    #4fc3f7;   /* links, marks */
+  --color-accent-fill:    #4fc3f7;   /* buttons and selected tabs */
+  --color-accent-purple:  #9575ff;   /* secondary accent */
 
   /* === Semantic === */
   --color-success:  #4caf50;
@@ -116,17 +117,29 @@ html.light {
   --color-bg-overlay: #00000066;
   --color-border:         #cdd9e5;
   --color-border-focus:   #0288d1;
-  --color-accent-blue:    #0288d1;
+  --color-accent-blue:    #026298;
+  --color-accent-fill:    #0288d1;
+  --color-blue-hover:     #026298;
+  --color-success:        #2a722e;
+  --color-accent-green:   #166534;
+  --color-accent-violet:  #6d28d9;
+  --color-accent-purple-bg: #f3e8ff;
+  --color-accent-teal:    #0f766e;
+  --color-accent-teal-bg: #e0f5f2;
+  --color-source-til-text:      #1b5e20;
+  --color-source-bookmark-text: #7b1fa2;
+  --color-source-note-text:     #9c3d00;
+  --color-source-agent-text:    #4f4f4f;
   --color-accent-purple:  #6200ea;
   --color-text-primary:   #0d1f35;
-  --color-text-muted:     #5a7a94;
+  --color-text-muted:     #526e86;
   --color-text-disabled:  #a0b4c5;
   --color-status-active-bg:    #e8f5e9;
   --color-status-active-text:  #2e7d32;
   --color-status-on-hold-bg:   #fff3e0;
   --color-status-on-hold-text: #b34700;
   --color-status-completed-bg: #e3f2fd;
-  --color-status-completed-text: #0277bd;
+  --color-status-completed-text: #026298;
   --color-status-archived-bg:  #f5f5f5;
   --color-status-archived-text:#546e7a;
   --color-error-bg:            #fdecea;
@@ -135,6 +148,8 @@ html.light {
   --color-warning-bg:          #fff3e0;
 }
 ```
+
+Text reaches 4.5:1 on its background in both themes; `web/src/theme/contrast.test.ts` checks every pair. The one exception is chosen: the text of a filled button is 3.49:1 in the light theme, for the brighter `accent-fill`.
 
 Theme is toggled by adding/removing `light` class on `<html>`. State persisted in `localStorage` key `wbt-theme`. Default is dark (no class).
 
@@ -487,8 +502,8 @@ Both routes are implemented (phase 1), routed directly by `App.tsx` (`KnowledgeP
 - **Data source:** `GET /api/knowledge?limit=20` (TanStack Query key `['knowledge']`) for the default list; `GET /api/knowledge/search?q=...&limit=10` (debounced 350ms) once the search input is non-empty — search results replace the list view rather than filtering it client-side.
 - **Header:** page title + "Add Entry" button (`Plus` icon) that opens an inline add form.
 - **Search bar:** icon-prefixed text input, max-width 320px.
-- **Add form (collapsible):** `type` select (`article` / `til` / `bookmark` / `zettelkasten`), `title`, `content` (textarea), optional `url`. Submits via `POST /api/knowledge` (`useCreateKnowledge`); disabled until title + content are non-empty; shows `error.loadFailed` on mutation error.
-- **`PendingProposalsSection`:** renders below the form — surfaces AI-generated knowledge proposals pending review (`web/src/components/knowledge/PendingProposalsSection.tsx`).
+- **Add form (collapsible):** `type` select (`article` / `til` / `bookmark` / `zettelkasten`), `title`, `content` (textarea), optional `url`. Submits via `POST /api/knowledge` (`useCreateKnowledge`); disabled until title + content are non-empty; shows `common.errors.saveFailed` on mutation error.
+- **`PendingProposalsSection`:** renders below the form — surfaces AI-generated knowledge proposals pending review (`web/src/components/knowledge/PendingProposalsSection.tsx`). Folded to one line with the count, unless the URL names a tab with `?status=`.
 - **List/empty/loading/error states:** `LoadingSkeleton` × 4 while loading, `EmptyState` with "Add Entry" CTA when zero items, `KnowledgeCard` grid otherwise, error banner on fetch failure.
 
 **Reviews (`web/src/pages/ReviewsPage.tsx`, 450 lines) — spaced-repetition review queue:**
