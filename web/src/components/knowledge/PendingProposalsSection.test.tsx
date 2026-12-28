@@ -23,7 +23,17 @@ const pending = TITLES.map((title, i) => ({
 let batchResponse: unknown = {}
 const batchBodies: unknown[] = []
 
+// [F1224-754] The section adds a toast three seconds after a card is handled. On a slow
+// machine that is in the middle of a later test, so each test takes its timers with it.
+const timers: ReturnType<typeof setTimeout>[] = []
+
 beforeEach(() => {
+  const realSetTimeout = globalThis.setTimeout
+  vi.stubGlobal('setTimeout', (...args: Parameters<typeof realSetTimeout>) => {
+    const id = realSetTimeout(...args)
+    timers.push(id)
+    return id
+  })
   batchBodies.length = 0
   useToastStore.setState({ toasts: [] })
   vi.stubGlobal(
@@ -40,6 +50,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  timers.splice(0).forEach((id) => clearTimeout(id))
   vi.unstubAllGlobals()
 })
 
