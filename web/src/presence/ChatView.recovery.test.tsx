@@ -391,6 +391,22 @@ describe('ChatView recovery', () => {
     expect(screen.queryByText('first question')).toBeNull()
     third.unmount()
 
+    // the old conversation stays busy until the page gives it up: the same
+    localStorage.clear()
+    const fourth = await setup()
+    ask('second question')
+    frame('presence.state', { state: 'REASONING' })
+    act(() => lastSocket().serverClose())
+    session = () => Promise.reject(new ApiError(409, '409'))
+    await tick(8000)
+    session = () => Promise.resolve({ id: OTHER, resumed: false })
+    await tick(1000)
+    act(() => lastSocket().open())
+    expect(notice()).not.toBeNull()
+    expect(screen.getAllByText('second question')).toHaveLength(1)
+    expect(again()).not.toBeNull()
+    fourth.unmount()
+
     // a payload of the wrong shape draws nothing
     await setup()
     for (const bad of [undefined, null, 'x', {}, { text: '' }, { text: 5, image: true }]) {

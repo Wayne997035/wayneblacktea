@@ -163,9 +163,16 @@ func TestPresenceSummary_UnfinishedStaysLast(t *testing.T) {
 	}
 	noKeyWithin(t, got.Turns, maxTextRunes)
 
-	_, frames := env.resume(id)
-	wantUnfinished(t, frames, map[string]any{"text": last.User, "image": true})
-	if summary := summaryOf(t, frames); len(summary) != 3 {
-		t.Fatalf("summary = %+v, want the three answered turns", summary)
+	// A refused message leaves it alone: the next write still has it.
+	for range 2 {
+		again, frames := env.resume(id)
+		wantUnfinished(t, frames, map[string]any{"text": last.User, "image": true})
+		if summary := summaryOf(t, frames); len(summary) != 3 {
+			t.Fatalf("summary = %+v, want the three answered turns", summary)
+		}
+		sendText(t, again, "  ")
+		wantResult(t, readFrame(t, again), map[string]any{"status": "rejected", "error_code": "invalid_text"})
+		env.hub.AppendHistory(uuid.MustParse(id), "Approved.")
+		env.leave(again, id)
 	}
 }

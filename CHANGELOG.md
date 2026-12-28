@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Chat: the assistant can look up progress and recent decisions, and can propose a new task. A proposed write shows a card with every argument and runs only after it is approved; an approval expires after 24 hours.
 - Chat: any reply can be answered again by Claude Sonnet 5.6, and either version can be the one later turns read.
 - Chat: a stop button. An answer that was stopped before it was seen is taken out of the history.
-- Chat: a conversation survives a reload, a dropped connection and a server restart, with a bounded and redacted summary. It can be discarded. The chat WebSocket takes an optional `client_id`, a UUID of the page, that lets that page take its session back.
+- Chat: a conversation survives a reload, a dropped connection and a server restart, with a bounded and redacted summary. A question that was still being answered comes back too, marked as not finished, and can be sent again. It can be discarded. The chat WebSocket takes an optional `client_id`, a UUID of the page, that lets that page take its session back.
 - Chat: voice input with Groq transcription, and answers read aloud while voice mode is on. Speaking stops the reading or the reply in progress. Needs `GROQ_API_KEY`.
 - Chat: one picture per question, from a file, a paste, a drop or the camera. It is resized in the page, kept in memory only, and read by Claude; at most 100 looks a day.
 - Chat: one QR code and one linear barcode per picture are read by a decoder on the server, apart from what the model says it sees, and can be copied.

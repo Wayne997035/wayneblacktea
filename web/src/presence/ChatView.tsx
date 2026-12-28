@@ -225,7 +225,8 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       // [F1224-417] asking for a new conversation is not a failure to restore one
       if (cause === 'requested') setRestoreFailed(false)
       else if (cause === 'not_restored' || hasContentRef.current) setRestoreFailed(true)
-      // [F1224-791] the question the line cut off is on no server: it stays, to be sent again
+      // [F1224-791] the question the line cut off does not come back with the new conversation:
+      // it stays, to be sent again
       clearTranscript((prev) =>
         cause === 'requested' ? [] : unanswered(prev, undefined).filter((e) => e.role === 'user' && e.unfinished),
       )
