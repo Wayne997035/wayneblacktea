@@ -3,9 +3,8 @@
 -- UUID/TIMESTAMPTZ; timestamps are written in the fixed-width
 -- sqliteTimestampLayout (see 000089 header).
 --
--- Retention: 30 days by expires_at. ApprovalStore.PruneOlderThan implements it,
--- but no SQLite job is registered: the action_approval prune job is
--- Postgres-only (docs/retention-policy.md).
+-- Retention: 30 days by expires_at, pruned by the action_approval_sqlite job
+-- through ApprovalStore.PruneOlderThan (docs/retention-policy.md).
 
 CREATE TABLE IF NOT EXISTS action_approvals (
     id                  TEXT    PRIMARY KEY,

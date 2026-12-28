@@ -3,9 +3,8 @@
 -- replaces UUID/TIMESTAMPTZ; timestamps are written in the fixed-width
 -- sqliteTimestampLayout (see 000089 header).
 --
--- [F1224-21] Retention: 30 days. RuntimeStore.PruneOlderThan deletes actions,
--- but no SQLite job is registered: the runtime_run prune job is Postgres-only
--- (docs/retention-policy.md, footnote 5).
+-- [F1224-21] Retention: 30 days, pruned by the runtime_run_sqlite job through
+-- RuntimeStore.PruneOlderThan (docs/retention-policy.md, footnote 5).
 
 CREATE TABLE IF NOT EXISTS runtime_actions (
     id                  TEXT    PRIMARY KEY,
