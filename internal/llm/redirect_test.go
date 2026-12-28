@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +51,19 @@ func TestChatProviders_RefuseRedirects(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// [F1224-787] The test above gives the Groq client an address of this machine, and with
+// it another transport. This is the client as it is used, sent to a public host.
+func TestNewGroqClient_RefusesRedirects(t *testing.T) {
+	c, err := NewGroqClient(GroqConfig{APIKey: "k"})
+	if err != nil {
+		t.Fatalf("NewGroqClient: %v", err)
+	}
+	next := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "https://93.184.216.34/", nil)
+	if err := c.http.CheckRedirect(next, nil); !errors.Is(err, errRedirect) {
+		t.Errorf("CheckRedirect = %v, want %v", err, errRedirect)
 	}
 }
 
