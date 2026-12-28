@@ -83,7 +83,7 @@ export function LoginPage() {
             disabled={loading || key.length === 0}
             className="w-full min-h-11 sm:min-h-0 py-2 rounded-lg text-sm font-medium transition-opacity disabled:opacity-50"
             style={{
-              background: 'var(--color-accent-blue)',
+              background: 'var(--color-accent-fill)',
               color: 'var(--color-bg-base)', // [F0925-25]
             }}
           >

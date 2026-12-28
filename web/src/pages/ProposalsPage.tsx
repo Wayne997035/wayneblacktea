@@ -237,7 +237,7 @@ export function ProposalsPage() {
             onKeyDown={(e) => handleTabKeyDown(e, idx)}
             className="px-4 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
-              background: tab === t_ ? 'var(--color-accent-blue)' : 'transparent',
+              background: tab === t_ ? 'var(--color-accent-fill)' : 'transparent',
               color: tab === t_ ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
               border: 'none',
               cursor: 'pointer',

@@ -257,7 +257,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
                   className="flex-1 min-h-11 sm:min-h-0 py-1.5 rounded-md text-caption font-mono transition-colors"
                   style={{
                     border: `1px solid ${priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-border)'}`,
-                    background: priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-bg-input)',
+                    background: priority === lvl ? 'var(--color-accent-fill)' : 'var(--color-bg-input)',
                     color: priority === lvl ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
                   }}
                 >
@@ -314,7 +314,7 @@ export function QuickAddModal({ projects, onClose }: QuickAddModalProps) {
               disabled={createTask.isPending}
               className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body font-medium transition-colors"
               style={{
-                background: 'var(--color-accent-blue)',
+                background: 'var(--color-accent-fill)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
                 cursor: createTask.isPending ? 'not-allowed' : 'pointer',

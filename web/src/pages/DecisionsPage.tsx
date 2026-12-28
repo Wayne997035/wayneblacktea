@@ -81,7 +81,7 @@ export function DecisionsPage() {
           onClick={() => setModalOpen(true)}
           className="flex items-center gap-2 min-h-11 sm:min-h-0 px-4 py-2 rounded-md text-body-sm transition-colors"
           style={{
-            background: 'var(--color-accent-blue)',
+            background: 'var(--color-accent-fill)',
             color: 'var(--color-bg-base)',
             border: 'none',
             cursor: 'pointer',

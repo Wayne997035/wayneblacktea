@@ -187,7 +187,7 @@ export function TaskRow({ task, project, expanded, onToggle, onComplete, footer 
             className="flex items-center justify-center w-[18px] h-[18px] rounded-sm"
             style={{
               border: isCompleted ? 'none' : '1px solid var(--color-border)',
-              background: isCompleted ? 'var(--color-accent-blue)' : 'var(--color-bg-input)',
+              background: isCompleted ? 'var(--color-accent-fill)' : 'var(--color-bg-input)',
             }}
             aria-hidden="true"
           >

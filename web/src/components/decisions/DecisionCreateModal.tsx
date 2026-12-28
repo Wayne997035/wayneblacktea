@@ -445,7 +445,7 @@ export function DecisionCreateModal({
               disabled={logDecision.isPending}
               className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body font-medium transition-colors"
               style={{
-                background: 'var(--color-accent-blue)',
+                background: 'var(--color-accent-fill)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
                 cursor: logDecision.isPending ? 'not-allowed' : 'pointer',

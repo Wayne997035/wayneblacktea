@@ -253,7 +253,7 @@ export function PendingProposalCard({
               aria-busy={isPending}
               className="rounded-md px-4 py-2 text-body-sm transition-opacity min-h-11 sm:min-h-0"
               style={{
-                background: 'var(--color-accent-blue)',
+                background: 'var(--color-accent-fill)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
                 cursor: isPending ? 'not-allowed' : 'pointer',

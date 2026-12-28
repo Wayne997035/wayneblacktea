@@ -61,7 +61,7 @@ export function App() {
           type="button"
           onClick={retry}
           className="rounded-lg px-6 min-h-11 text-sm font-medium"
-          style={{ background: 'var(--color-accent-blue)', color: 'var(--color-bg-base)' }}
+          style={{ background: 'var(--color-accent-fill)', color: 'var(--color-bg-base)' }}
         >
           {t('common.retry')}
         </button>

@@ -332,7 +332,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               disabled={isPending}
               className="px-4 py-2 rounded-md text-body-sm min-h-11 sm:min-h-0"
               style={{
-                background: 'var(--color-accent-blue)',
+                background: 'var(--color-accent-fill)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
                 cursor: isPending ? 'not-allowed' : 'pointer',
@@ -376,7 +376,7 @@ export function VisionPage() {
           onClick={() => setShowCreate(true)}
           className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
           style={{
-            background: 'var(--color-accent-blue)',
+            background: 'var(--color-accent-fill)',
             color: 'var(--color-bg-base)',
             border: 'none',
             cursor: 'pointer',
@@ -410,7 +410,7 @@ export function VisionPage() {
             onClick={() => setActiveTab(tab)}
             className="px-4 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
-              background: activeTab === tab ? 'var(--color-accent-blue)' : 'transparent',
+              background: activeTab === tab ? 'var(--color-accent-fill)' : 'transparent',
               color: activeTab === tab ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
               border: 'none',
               cursor: 'pointer',

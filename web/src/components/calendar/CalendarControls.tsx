@@ -85,7 +85,7 @@ export function CalendarControls({
               aria-pressed={active}
               className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 px-3 py-1 text-body-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)]"
               style={{
-                background: active ? 'var(--color-accent-blue)' : 'var(--color-bg-input)',
+                background: active ? 'var(--color-accent-fill)' : 'var(--color-bg-input)',
                 color: active ? 'var(--color-bg-base)' : 'var(--color-text-primary)',
                 border: '1px solid var(--color-border)',
                 borderLeftWidth: idx === 0 ? 1 : 0,

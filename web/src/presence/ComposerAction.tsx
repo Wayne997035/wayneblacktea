@@ -39,7 +39,7 @@ export function ComposerAction({ canSend, onSend, canStop, onStop }: ComposerAct
       style={
         canStop
           ? { background: 'transparent', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }
-          : { background: 'var(--color-accent-blue)', border: '1px solid transparent', color: 'var(--color-bg-base)' }
+          : { background: 'var(--color-accent-fill)', border: '1px solid transparent', color: 'var(--color-bg-base)' }
       }
     >
       {canStop ? t('presence.stop') : t('presence.send')}

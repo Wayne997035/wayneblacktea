@@ -265,7 +265,7 @@ export function GtdPage() {
         aria-controls={fabOpen ? 'gtd-add-menu' : undefined}
         className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full flex items-center justify-center transition-all"
         style={{
-          background: 'var(--color-accent-blue)',
+          background: 'var(--color-accent-fill)',
           border: 'none',
           cursor: 'pointer',
           boxShadow: '0 4px 16px var(--color-blue-glow)', // [F0925-25]
@@ -275,7 +275,7 @@ export function GtdPage() {
           e.currentTarget.style.transform = 'scale(1.05)'
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.background = 'var(--color-accent-blue)'
+          e.currentTarget.style.background = 'var(--color-accent-fill)'
           e.currentTarget.style.transform = 'scale(1)'
         }}
       >

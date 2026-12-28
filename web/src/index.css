@@ -14,6 +14,7 @@
 
   /* === Accent === */
   --color-accent-blue:    #4fc3f7;
+  --color-accent-fill:    #4fc3f7; /* [F1224-776] buttons and selected tabs */
   --color-accent-purple:  #9575ff; /* [F1224-750] */
 
   /* === Semantic === */
@@ -130,7 +131,8 @@ html.light {
   --color-border-focus:   #0288d1;
   /* [F1224-750] darkened until text and solid fills reach 4.5:1 */
   --color-accent-blue:    #026298;
-  --color-blue-hover:     #014f7c;
+  --color-accent-fill:    #0288d1; /* [F1224-776] the owner's choice, under 4.5:1 */
+  --color-blue-hover:     #026298;
   --color-success:        #2a722e;
   --color-accent-green:   #166534;
   --color-accent-violet:  #6d28d9;

@@ -439,7 +439,7 @@ export function ReviewsPage() {
                   className="rounded-md px-4 text-body font-medium transition-opacity"
                   style={{
                     minHeight: '44px',
-                    background: 'var(--color-accent-blue)',
+                    background: 'var(--color-accent-fill)',
                     border: 'none',
                     color: 'var(--color-bg-base)',
                     cursor: createConcept.isPending ? 'not-allowed' : 'pointer',

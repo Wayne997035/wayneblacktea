@@ -397,7 +397,7 @@ export function LearningHistoryPage() {
               onClick={() => setFilter(opt.key)}
               className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 rounded-md px-3 py-1.5 text-body-sm transition-colors"
               style={{
-                background: isActive ? 'var(--color-accent-blue)' : 'var(--color-bg-hover)',
+                background: isActive ? 'var(--color-accent-fill)' : 'var(--color-bg-hover)',
                 color: isActive ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
                 border: 'none',
                 cursor: 'pointer',

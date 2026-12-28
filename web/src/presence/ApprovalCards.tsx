@@ -145,7 +145,7 @@ function Card({ view, now, sending, changed, failed, onApprove, onReject }: Card
             onClick={onApprove}
             disabled={disabled}
             className="rounded-md px-4 py-2 text-sm min-h-11 min-w-11 disabled:opacity-50"
-            style={{ background: 'var(--color-accent-blue)', color: 'var(--color-bg-base)' }}
+            style={{ background: 'var(--color-accent-fill)', color: 'var(--color-bg-base)' }}
           >
             {t('approvals.approve')}
           </button>

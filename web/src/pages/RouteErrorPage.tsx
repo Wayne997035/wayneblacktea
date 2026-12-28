@@ -22,7 +22,7 @@ export function RouteErrorPage() {
           onClick={() => window.location.reload()}
           className="rounded-md px-4 py-2 min-h-11 text-body-sm"
           style={{
-            background: 'var(--color-accent-blue)',
+            background: 'var(--color-accent-fill)',
             color: 'var(--color-bg-base)',
             border: 'none',
             cursor: 'pointer',

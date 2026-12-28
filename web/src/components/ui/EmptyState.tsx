@@ -28,7 +28,7 @@ export function EmptyState({ icon: Icon = Inbox, messageKey, ctaLabelKey, onCta 
           }}
           onMouseEnter={(e) => {
             const el = e.currentTarget
-            el.style.background = 'var(--color-accent-blue)'
+            el.style.background = 'var(--color-accent-fill)'
             el.style.color = 'var(--color-bg-base)'
           }}
           onMouseLeave={(e) => {
