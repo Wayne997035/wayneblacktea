@@ -15,6 +15,7 @@ import { RouteErrorPage } from './pages/RouteErrorPage'
 import { VisionPage } from './pages/VisionPage'
 import { AutomationCandidatesPage } from './pages/AutomationCandidatesPage'
 import { ChatView } from './presence/ChatView'
+import { RunsPage } from './pages/RunsPage'
 
 export const routes: RouteObject[] = [
   {
@@ -40,6 +41,7 @@ export const routes: RouteObject[] = [
           { path: 'proposals', element: <ProposalsPage /> },
           { path: 'vision', element: <VisionPage /> },
           { path: 'presence', element: <ChatView /> }, // [F1209-36]
+          { path: 'runs', element: <RunsPage /> }, // [F1224-570]
           { path: 'automation/candidates', element: <AutomationCandidatesPage /> },
           { path: '*', element: <Navigate to="/" replace /> },
         ],

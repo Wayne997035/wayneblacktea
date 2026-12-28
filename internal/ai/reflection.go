@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -64,7 +64,7 @@ func (r *Reflector) costRecorder() aicost.Recorder {
 // NewReflector creates a Reflector using the given Claude API key.
 func NewReflector(apiKey string) *Reflector {
 	// [F1124-73] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return &Reflector{client: &client, model: reflectionModel}
 }
 

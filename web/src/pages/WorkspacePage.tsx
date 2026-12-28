@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import type { ChangeEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RefreshCw } from 'lucide-react'
@@ -6,8 +6,11 @@ import { useRepos, useRefreshRepos } from '../hooks/useRepos'
 import { useWorkspaceSettings, useUpdateWorkspaceSettings } from '../hooks/useWorkspaceSettings'
 import { ALLOWED_MODELS, type AllowedModel } from '../types/api'
 import { RepoCard } from '../components/workspace/RepoCard'
+import { SignedInDevices } from '../components/workspace/SignedInDevices'
+import { NoticeSettings } from '../components/workspace/NoticeSettings'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { LoadFailed } from '../components/ui/LoadFailed'
 
 // Record<AllowedModel, ...> makes this exhaustive: adding a model to
 // ALLOWED_MODELS without a label here is a compile error.
@@ -26,7 +29,7 @@ function isAllowedModel(v: string): v is AllowedModel {
 
 export function WorkspacePage() {
   const { t } = useTranslation()
-  const { data: repos, isLoading, isError, isFetching } = useRepos()
+  const { data: repos, isLoading, isError, isFetching, refetch } = useRepos()
   const refreshRepos = useRefreshRepos()
   const { data: settings } = useWorkspaceSettings()
   const updateSettings = useUpdateWorkspaceSettings()
@@ -39,6 +42,15 @@ export function WorkspacePage() {
     const id = setTimeout(() => setSaveState(null), 4000)
     return () => clearTimeout(id)
   }, [saveState])
+
+  // [F1224-704] The select saves on change and is disabled meanwhile: put the focus
+  // back when the save fails, unless the user has moved on.
+  const modelRef = useRef<HTMLSelectElement>(null)
+  useEffect(() => {
+    if (updateSettings.isError && document.activeElement === document.body) {
+      modelRef.current?.focus({ preventScroll: true })
+    }
+  }, [updateSettings.isError])
 
   const onModelChange = (e: ChangeEvent<HTMLSelectElement>) => {
     const value = e.target.value
@@ -65,7 +77,7 @@ export function WorkspacePage() {
           type="button"
           onClick={() => void refreshRepos()}
           disabled={isFetching}
-          className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
+          className="flex min-h-11 sm:min-h-0 items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
           style={{
             border: '1px solid var(--color-accent-blue)',
             color: 'var(--color-accent-blue)',
@@ -97,10 +109,11 @@ export function WorkspacePage() {
           </label>
           <select
             id="model-pref"
+            ref={modelRef}
             value={selectedModel}
             onChange={onModelChange}
             disabled={updateSettings.isPending}
-            className="px-3 py-2 rounded-md text-body-sm"
+            className="min-h-11 sm:min-h-0 px-3 py-2 rounded-md text-body-sm"
             style={{
               background: 'var(--color-bg-input)',
               color: 'var(--color-text-primary)',
@@ -130,18 +143,8 @@ export function WorkspacePage() {
         </p>
       </section>
 
-      {isError && (
-        <div
-          className="rounded-md p-3 mb-6 text-body-sm"
-          style={{
-            background: 'var(--color-error-bg)',
-            border: '1px solid var(--color-error)',
-            color: 'var(--color-error)',
-          }}
-        >
-          {t('error.loadFailed')}
-        </div>
-      )}
+      <NoticeSettings />
+      <SignedInDevices />
 
       {isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -149,6 +152,8 @@ export function WorkspacePage() {
             <LoadingSkeleton key={i} className="h-28 w-full" />
           ))}
         </div>
+      ) : isError && repos === undefined ? (
+        <LoadFailed onRetry={refetch} /> // [F1224-760]
       ) : !repos || repos.length === 0 ? (
         <EmptyState messageKey="workspace.noRepos" />
       ) : (

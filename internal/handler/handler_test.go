@@ -7,19 +7,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/workspace"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v4"
@@ -2287,7 +2287,7 @@ func TestAPIKeyMiddleware(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEcho()
-			e.Use(apimw.APIKeyMiddleware(testKey))
+			e.Use(apimw.APIKeyMiddleware(testKey, nil, "", nil))
 			e.GET("/test", func(c echo.Context) error {
 				return c.String(http.StatusOK, "ok")
 			})
@@ -2310,8 +2310,9 @@ func TestAPIKeyMiddleware(t *testing.T) {
 func TestAPIKeyMiddleware_Cookie(t *testing.T) {
 	const testKey = "test-secret-key"
 
-	validToken := handler.BuildAuthTokenForTest(testKey, strconv.FormatInt(time.Now().Unix(), 10))
-	expiredToken := handler.BuildAuthTokenForTest(testKey, strconv.FormatInt(time.Now().Add(-25*time.Hour).Unix(), 10))
+	sessions := newSessionStore(t)
+	validToken := seedSession(t, sessions, testKey, time.Now())
+	expiredToken := seedSession(t, sessions, testKey, time.Now().Add(-websession.TTL-time.Minute))
 
 	cases := []struct {
 		name      string
@@ -2343,7 +2344,7 @@ func TestAPIKeyMiddleware_Cookie(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEcho()
-			e.Use(apimw.APIKeyMiddleware(testKey))
+			e.Use(apimw.APIKeyMiddleware(testKey, sessions, "", nil))
 			e.GET("/test", func(c echo.Context) error {
 				return c.String(http.StatusOK, "ok")
 			})

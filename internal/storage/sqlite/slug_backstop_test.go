@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 )
 
 // TestSlugBackstops pins [F0925-29] at the store layer for project_arch and

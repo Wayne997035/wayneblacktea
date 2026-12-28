@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discordbot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discordbot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )

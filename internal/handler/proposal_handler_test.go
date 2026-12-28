@@ -9,12 +9,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -130,10 +130,6 @@ func (f *fakeProposalLearningStore) CountDueReviews(_ context.Context) (int, err
 
 func (f *fakeProposalLearningStore) ListForAIReview(_ context.Context, _ int) ([]learning.ConceptForReview, error) {
 	return nil, nil
-}
-
-func (f *fakeProposalLearningStore) UpdateConceptStatus(_ context.Context, _ uuid.UUID, _ string) error {
-	return nil
 }
 
 func (f *fakeProposalLearningStore) ReviewHistory(_ context.Context) ([]learning.ConceptHistoryRow, error) {

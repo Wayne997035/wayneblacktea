@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
 )
 
 // recallRuneBudget caps the whole recall response, counted in runes of the

@@ -8,6 +8,7 @@ import { focusHeading } from '../../utils/focusHeading'
 import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
+import { guardEscape } from '../../utils/guardEscape'
 
 interface ProjectModalProps {
   goals: Goal[];
@@ -48,6 +49,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
   const { t } = useTranslation()
   const isEdit = entity !== undefined
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
   // See GoalModal — capture trigger so we can restore focus on close.
   const triggerRef = useRef<HTMLElement | null>(
     typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
@@ -123,19 +125,18 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
       onClose()
     }
     dialog.addEventListener('close', handleClose)
-    const onCancel = (e: Event) => {
-      if (!isDirtyRef.current) return
-      e.preventDefault()
-      if (window.confirm(t('common.errors.unsavedChanges'))) {
-        dialog.close()
-      }
-    }
-    dialog.addEventListener('cancel', onCancel)
+    const unguard = guardEscape(dialog, () => isDirtyRef.current, () => window.confirm(t('common.errors.unsavedChanges')))
     return () => {
       dialog.removeEventListener('close', handleClose)
-      dialog.removeEventListener('cancel', onCancel)
+      unguard()
     }
   }, [onClose, t])
+
+  // [F1224-701] Once, after the effect above: showModal() moves the focus to the first
+  // control (the close button), after React's autoFocus has already run.
+  useEffect(() => {
+    titleRef.current?.focus()
+  }, [])
 
   function validate(): FieldErrors {
     const errs: FieldErrors = {}
@@ -296,8 +297,8 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
           <button
             type="button"
             onClick={attemptClose}
-            aria-label="Close"
-            className="flex items-center justify-center w-8 h-8 rounded-md transition-colors"
+            aria-label={t('common.close')}
+            className="flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 rounded-md transition-colors"
             style={{ color: 'var(--color-text-muted)' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -319,6 +320,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
           >
             <input
               id={`${idPrefix}-title`}
+              ref={titleRef}
               type="text"
               autoFocus
               value={title}
@@ -332,7 +334,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
               maxLength={TITLE_MAX}
               aria-required="true"
               aria-describedby={fieldErrors.title ? `${idPrefix}-title-err` : undefined}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={inputBaseStyle}
               onFocus={onInputFocus}
               onBlur={onInputBlur}
@@ -364,7 +366,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
               aria-describedby={
                 fieldErrors.name ? `${idPrefix}-name-err` : !isEdit ? `${idPrefix}-name-hint` : undefined
               }
-              className="w-full rounded-md px-3 py-2 text-body font-mono"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body font-mono"
               style={{
                 ...inputBaseStyle,
                 opacity: isEdit ? 0.6 : 1,
@@ -406,7 +408,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
               placeholder={t('projects.modal.areaPlaceholder')}
               maxLength={AREA_MAX}
               aria-describedby={fieldErrors.area ? `${idPrefix}-area-err` : undefined}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={inputBaseStyle}
               onFocus={onInputFocus}
               onBlur={onInputBlur}
@@ -446,7 +448,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
                 id={`${idPrefix}-goal`}
                 value={goalId}
                 onChange={(e) => setGoalId(e.target.value)}
-                className="w-full rounded-md px-3 py-2 text-body"
+                className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
                 style={{
                   background: 'var(--color-bg-input)',
                   border: '1px solid var(--color-border)',
@@ -466,7 +468,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
               id={`${idPrefix}-status`}
               value={status}
               onChange={(e) => setStatus(e.target.value as ProjectStatus)}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -501,10 +503,10 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
                   role="radio"
                   aria-checked={priority === lvl}
                   onClick={() => setPriority(lvl)}
-                  className="flex-1 py-1.5 rounded-md text-caption font-mono transition-colors"
+                  className="flex-1 min-h-11 sm:min-h-0 py-1.5 rounded-md text-caption font-mono transition-colors"
                   style={{
                     border: `1px solid ${priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-border)'}`,
-                    background: priority === lvl ? 'var(--color-accent-blue)' : 'var(--color-bg-input)',
+                    background: priority === lvl ? 'var(--color-accent-fill)' : 'var(--color-bg-input)',
                     color: priority === lvl ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
                   }}
                 >
@@ -528,7 +530,7 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
             <button
               type="button"
               onClick={attemptClose}
-              className="flex-1 py-2 rounded-md text-body transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body transition-colors"
               style={{
                 border: '1px solid var(--color-border)',
                 color: 'var(--color-text-muted)',
@@ -541,9 +543,9 @@ export function ProjectModal({ goals, entity, onClose, onDeleted }: ProjectModal
               ref={saveRef}
               type="submit"
               disabled={isPending || isDeleting || (isEdit && !isDirty)}
-              className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body font-medium transition-colors"
               style={{
-                background: 'var(--color-accent-blue)',
+                background: 'var(--color-accent-fill)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
                 cursor: (isPending || isDeleting || (isEdit && !isDirty)) ? 'not-allowed' : 'pointer',

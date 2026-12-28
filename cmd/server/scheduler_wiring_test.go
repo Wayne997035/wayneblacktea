@@ -9,11 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discord"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
+
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discord"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/scheduler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 )
 
 // wiringTestStores is a minimal storage.ServerStores test double for
@@ -235,10 +239,14 @@ func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
 	type want struct {
 		retention    time.Duration
 		hour, minute uint
+		store        any // a value of the type the spec must use
 	}
 	expected := map[string]want{
-		"ai_cost_ledger": {30 * 24 * time.Hour, 4, 15},
-		"runtime_run":    {30 * 24 * time.Hour, 4, 55},
+		// [F1203-07] ai_cost_ledger uses its own adapter, never the runtime_run store (decision 81eb1ef6).
+		"ai_cost_ledger": {30 * 24 * time.Hour, 4, 15, scheduler.NewAICostLedgerPrunerAdapter(nil)},
+		"runtime_run":    {30 * 24 * time.Hour, 4, 55, (*wbtruntime.Store)(nil)},
+		// [F1224-49] approval tokens keep 30 days past expiry, pruned at 05:05.
+		"action_approval": {30 * 24 * time.Hour, 5, 5, (*policy.PGApprovalStore)(nil)},
 	}
 
 	specs := pgPrunerSpecs(nil)
@@ -257,27 +265,122 @@ func TestPgPrunerSpecs_PinsRuntimeRunAndAICostLedger(t *testing.T) {
 			t.Errorf("pruner %q = retention %v at %02d:%02d, want %v at %02d:%02d",
 				spec.Name, spec.Retention, spec.Hour, spec.Minute, w.retention, w.hour, w.minute)
 		}
-		if spec.Store == nil {
-			t.Errorf("pruner %q has nil Store", spec.Name)
-		}
-		if spec.Name == "runtime_run" {
-			if _, ok := spec.Store.(*wbtruntime.Store); !ok {
-				t.Errorf("pruner %q Store = %T, want *runtime.Store", spec.Name, spec.Store)
-			}
-		}
-		if spec.Name == "ai_cost_ledger" {
-			// [F1203-07] ai_cost_ledger must use its own adapter, never the runtime_run store (decision 81eb1ef6).
-			if _, isRuntime := spec.Store.(*wbtruntime.Store); isRuntime {
-				t.Errorf("pruner %q Store = %T, must not be *runtime.Store", spec.Name, spec.Store)
-			}
-			if got, want := reflect.TypeOf(spec.Store), reflect.TypeOf(scheduler.NewAICostLedgerPrunerAdapter(nil)); got != want {
-				t.Errorf("pruner %q Store type = %v, want %v", spec.Name, got, want)
-			}
+		// A nil Store has a nil type, so it fails here too.
+		if got, want := reflect.TypeOf(spec.Store), reflect.TypeOf(w.store); got != want {
+			t.Errorf("pruner %q Store type = %v, want %v", spec.Name, got, want)
 		}
 	}
 	for name := range expected {
 		if seen[name] != 1 {
 			t.Errorf("pruner %q appears %d times, want exactly 1", name, seen[name])
 		}
+	}
+}
+
+// runPrunerJob takes the job name from the scheduler wireScheduler builds, runs
+// it and waits until gone reports that the old row was deleted.
+func runPrunerJob(t *testing.T, stores storage.ServerStores, name string, gone func() bool) {
+	t.Helper()
+	sched, err := wireScheduler(stores, aiWiring{}, nil, nil, nil, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("wireScheduler: %v", err)
+	}
+	var found []gocron.Job
+	for _, j := range schedulerJobs(t, sched) {
+		if j.Name() == name {
+			found = append(found, j)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("jobs named %s = %d, want 1", name, len(found))
+	}
+	sched.Start()
+	defer sched.Stop()
+	if err := found[0].RunNow(); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	// RunNow only queues the job.
+	deadline := time.Now().Add(5 * time.Second)
+	for !gone() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not delete the 31 day old row", name)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// [F1224-314] wireScheduler registers the proposal prune on both backends, and
+// running it deletes only what is older than 30 days.
+func TestApprovalRequestPruner_BothBackends(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) storage.ServerStores{
+		"sqlite": wiringStores, "postgres": postgresWiringStores,
+	} {
+		t.Run(name, func(t *testing.T) {
+			stores := open(t)
+			a := newRealApp(t, stores, nil)
+			old, young := a.propose(t, "old"), a.propose(t, "young")
+			age := func(id uuid.UUID, days int) {
+				at := time.Now().UTC().AddDate(0, 0, -days)
+				var err error
+				if pool := stores.PgxPool(); pool != nil {
+					_, err = pool.Exec(context.Background(),
+						`UPDATE action_approval_requests SET created_at = $1 WHERE action_id = $2`, at, id)
+				} else {
+					_, err = stores.SqliteDB().SqlConn().ExecContext(context.Background(),
+						`UPDATE action_approval_requests SET created_at = ? WHERE action_id = ?`,
+						at.Format("2006-01-02T15:04:05.000Z07:00"), id.String())
+				}
+				if err != nil {
+					t.Fatalf("age: %v", err)
+				}
+			}
+			age(old.ID, 31)
+			age(young.ID, 29)
+			left := func(id uuid.UUID) int {
+				if pool := stores.PgxPool(); pool != nil {
+					return scanCount(t, pool.QueryRow(context.Background(),
+						`SELECT COUNT(*) FROM action_approval_requests WHERE action_id = $1`, id))
+				}
+				return scanCount(t, stores.SqliteDB().SqlConn().QueryRowContext(context.Background(),
+					`SELECT COUNT(*) FROM action_approval_requests WHERE action_id = ?`, id.String()))
+			}
+			if left(old.ID) != 1 || left(young.ID) != 1 {
+				t.Fatal("rows missing before the prune")
+			}
+			runPrunerJob(t, stores, "daily-action_approval_request-prune", func() bool { return left(old.ID) == 0 })
+			if left(young.ID) != 1 {
+				t.Fatal("the 29 day old row was pruned")
+			}
+		})
+	}
+}
+
+// [F1224-316] SQLite prunes spent and expired approval tokens too, 30 days past
+// expiry.
+func TestApprovalTokenPruner_SQLite(t *testing.T) {
+	stores := wiringStores(t)
+	token := func(daysAgo int) uuid.UUID {
+		expired := time.Now().UTC().AddDate(0, 0, -daysAgo)
+		tokens := wbtsqlite.NewApprovalStore(stores.SqliteDB(), func() time.Time { return expired.Add(-time.Hour) })
+		tok, err := tokens.Create(context.Background(), policy.ApprovalBinding{
+			Capability: "create_task", CapabilityVersion: "1", TargetHash: "sha256:ab",
+			PrincipalKind: policy.KindHuman, PrincipalID: "web",
+		}, expired)
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		return tok.ID
+	}
+	old, young := token(31), token(29)
+	left := func(id uuid.UUID) int {
+		return scanCount(t, stores.SqliteDB().SqlConn().QueryRowContext(context.Background(),
+			`SELECT COUNT(*) FROM action_approvals WHERE id = ?`, id.String()))
+	}
+	if left(old) != 1 || left(young) != 1 {
+		t.Fatal("rows missing before the prune")
+	}
+	runPrunerJob(t, stores, "daily-action_approval_sqlite-prune", func() bool { return left(old) == 0 })
+	if left(young) != 1 {
+		t.Fatal("the 29 day old token was pruned")
 	}
 }

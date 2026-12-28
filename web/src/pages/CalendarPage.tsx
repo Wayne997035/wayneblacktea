@@ -9,6 +9,7 @@ import { DayDrawer } from '../components/calendar/DayDrawer'
 import { DEFAULT_KINDS } from '../components/calendar/eventStyles'
 import { buildMonthMatrix, mondayOf } from '../components/calendar/dateUtils'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
+import { LoadFailed } from '../components/ui/LoadFailed'
 import type { TimelineEvent, TimelineKind } from '../types/api'
 
 /**
@@ -47,7 +48,7 @@ export function CalendarPage() {
     return [start, sunday]
   }, [view, selectedDate])
 
-  const { data, isLoading, isError } = useTimeline(from, to)
+  const { data, isLoading, isError, refetch } = useTimeline(from, to)
   const events = useMemo(() => data?.events ?? [], [data])
 
   // Collect sorted unique repo names from the fetched events for the filter dropdown.
@@ -99,13 +100,13 @@ export function CalendarPage() {
             id="calendar-repo-filter"
             value={repoFilter ?? ''}
             onChange={(e) => setRepoFilter(e.target.value === '' ? null : e.target.value)}
-            className="px-2 py-1 rounded text-body-sm"
+            className="min-h-11 sm:min-h-0 px-2 py-1 rounded text-body-sm"
             style={{
               background: 'var(--color-bg-input)',
               border: '1px solid var(--color-border)',
               color: 'var(--color-text-primary)',
             }}
-            aria-label="Filter events by repo"
+            aria-label={t('calendar.controls.filterByRepo')}
           >
             <option value="">{t('calendar.controls.allRepos')}</option>
             {repoNames.map((name) => (
@@ -117,7 +118,7 @@ export function CalendarPage() {
           {repoFilter !== null && (
             <button
               type="button"
-              className="text-body-sm px-2 py-1 rounded"
+              className="text-body-sm min-h-11 sm:min-h-0 px-2 py-1 rounded"
               style={{
                 color: 'var(--color-accent-blue)',
                 background: 'transparent',
@@ -125,7 +126,7 @@ export function CalendarPage() {
                 cursor: 'pointer',
               }}
               onClick={() => setRepoFilter(null)}
-              aria-label="Clear repo filter"
+              aria-label={t('calendar.controls.clearRepoFilter')}
             >
               {t('calendar.controls.clearFilter')}
             </button>
@@ -142,21 +143,10 @@ export function CalendarPage() {
       />
 
       <div className="px-4">
-        {isError && (
-          <div
-            className="rounded-md p-3 mb-4 text-body-sm"
-            style={{
-              background: 'var(--color-error-bg)', // [F0925-25]
-              border: '1px solid var(--color-error)',
-              color: 'var(--color-error)',
-            }}
-          >
-            {t('calendar.errors.loadFailed')}
-          </div>
-        )}
-
         {isLoading ? (
           <LoadingSkeleton className="w-full" style={{ height: '480px' }} />
+        ) : isError && data === undefined ? (
+          <LoadFailed onRetry={refetch} /> // [F1224-760] no view is drawn without events
         ) : view === 'month' ? (
           <MonthGrid
             anchor={selectedDate}

@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -157,7 +157,7 @@ func (c *ActivityClassifier) costRecorder() aicost.Recorder {
 // Claude API key, matching pre-refactor behaviour exactly.
 func NewActivityClassifier(apiKey string) *ActivityClassifier {
 	// [F1124-71] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return NewActivityClassifierWithClient(&client, defaultClassifierModel)
 }
 

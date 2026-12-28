@@ -14,10 +14,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	echolog "github.com/labstack/echo/v4/middleware"
@@ -62,7 +62,7 @@ func (s *deleteCountingStore) DeleteTask(context.Context, uuid.UUID, string) err
 // requests through and then refuses.
 func deleteRouter(store gtd.StoreIface) *echo.Echo {
 	e := echo.New()
-	api := e.Group("/api", apimw.APIKeyMiddleware(deleteRouteKey))
+	api := e.Group("/api", apimw.APIKeyMiddleware(deleteRouteKey, nil, "", nil))
 	limiter := echolog.RateLimiter(echolog.NewRateLimiterMemoryStoreWithConfig(
 		echolog.RateLimiterMemoryStoreConfig{Rate: rate.Limit(0.001), Burst: 2}))
 	registerGTDDeleteRoutes(api, handler.NewGTDHandler(store), limiter)

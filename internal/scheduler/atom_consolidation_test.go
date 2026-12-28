@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
 	"github.com/google/uuid"
 )
 
@@ -37,6 +37,10 @@ func (s *stubAtomStore) CountTotal(_ context.Context, _ *uuid.UUID) (int64, erro
 }
 
 func (s *stubAtomStore) Search(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
+	return s.searchResults, s.searchErr
+}
+
+func (s *stubAtomStore) SearchText(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
 	return s.searchResults, s.searchErr
 }
 

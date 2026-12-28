@@ -15,7 +15,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 )
 
 // TestResolveServerEnv pins the startup env rules. Not parallel: t.Setenv.

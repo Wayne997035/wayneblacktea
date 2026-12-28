@@ -79,7 +79,7 @@ export function CandidateRow({ candidate, onAccept, onReject }: CandidateRowProp
             disabled={acceptDisabled}
             title={acceptDisabled ? notYetAvailable : undefined}
             onClick={() => onAccept?.(candidate)}
-            className="rounded px-2 py-1 text-xs font-medium bg-[var(--color-success)] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded px-2 py-1 text-xs font-medium bg-[var(--color-success)] text-[var(--color-bg-base)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t('candidates.actions.accept')}
           </button>

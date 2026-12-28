@@ -8,6 +8,7 @@ import { DecisionTimeline } from '../components/decisions/DecisionTimeline'
 import { DecisionCreateModal } from '../components/decisions/DecisionCreateModal'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { LoadFailed } from '../components/ui/LoadFailed'
 
 function threeMonthsAgo(): string {
   const d = new Date()
@@ -42,6 +43,7 @@ export function DecisionsPage() {
     isFetchingNextPage,
     isFetchNextPageError,
     fetchNextPage,
+    refetch,
   } = useDecisionsFeed({
     projectId: projectFilter === 'all' ? undefined : projectFilter,
     repoName: repoFilter === 'all' ? undefined : repoFilter,
@@ -77,9 +79,9 @@ export function DecisionsPage() {
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
+          className="flex items-center gap-2 min-h-11 sm:min-h-0 px-4 py-2 rounded-md text-body-sm transition-colors"
           style={{
-            background: 'var(--color-accent-blue)',
+            background: 'var(--color-accent-fill)',
             color: 'var(--color-bg-base)',
             border: 'none',
             cursor: 'pointer',
@@ -96,7 +98,7 @@ export function DecisionsPage() {
         <select
           value={projectFilter}
           onChange={(e) => setProjectFilter(e.target.value)}
-          className="rounded-md px-3 py-2 text-body h-9"
+          className="rounded-md px-3 py-2 text-body h-11 sm:h-9"
           style={inputStyle}
           aria-label={t('decisions.allProjects')}
         >
@@ -110,7 +112,7 @@ export function DecisionsPage() {
         <select
           value={repoFilter}
           onChange={(e) => setRepoFilter(e.target.value)}
-          className="rounded-md px-3 py-2 text-body h-9"
+          className="rounded-md px-3 py-2 text-body h-11 sm:h-9"
           style={inputStyle}
           aria-label={t('decisions.allRepos')}
         >
@@ -134,7 +136,7 @@ export function DecisionsPage() {
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            className="rounded-md px-3 py-2 text-body h-9"
+            className="rounded-md px-3 py-2 text-body h-11 sm:h-9"
             style={{ ...inputStyle, colorScheme: 'dark' }}
             aria-label={t('decisions.dateFrom')}
           />
@@ -154,7 +156,7 @@ export function DecisionsPage() {
             type="date"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            className="rounded-md px-3 py-2 text-body h-9"
+            className="rounded-md px-3 py-2 text-body h-11 sm:h-9"
             style={{ ...inputStyle, colorScheme: 'dark' }}
             aria-label={t('decisions.dateTo')}
           />
@@ -173,7 +175,7 @@ export function DecisionsPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('decisions.searchPlaceholder')}
-            className="rounded-md pl-9 pr-3 py-2 h-9 text-body"
+            className="rounded-md pl-9 pr-3 py-2 h-11 sm:h-9 text-body"
             style={{ ...inputStyle, width: '224px', outline: 'none' }}
             onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--color-border-focus)' }}
             onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
@@ -182,26 +184,14 @@ export function DecisionsPage() {
         </div>
       </div>
 
-      {isError && (
-        <div
-          className="rounded-md p-3 mb-6 text-body-sm"
-          style={{
-            background: 'var(--color-error-bg)', // [F0925-25]
-            border: '1px solid var(--color-error)',
-            color: 'var(--color-error)',
-          }}
-          role="alert"
-        >
-          {t('error.loadFailed')}
-        </div>
-      )}
-
       {isLoading ? (
         <div className="ml-4 pl-4 border-l-2 space-y-6" style={{ borderColor: 'var(--color-border)' }}>
           {Array.from({ length: 4 }, (_, i) => (
             <LoadingSkeleton key={i} className="h-20 w-full" />
           ))}
         </div>
+      ) : isError && data === undefined ? (
+        <LoadFailed onRetry={refetch} /> // [F1224-760]
       ) : (
         <>
           {filtered.length === 0 ? (
@@ -212,7 +202,7 @@ export function DecisionsPage() {
 
           {/* [F1003-13] next-page failure keeps the loaded rows above and
               shows a distinct, page-scoped error — never conflated with the
-              first-page isError banner above. */}
+              first-page LoadFailed above. */}
           {isFetchNextPageError ? (
             <div
               className="rounded-md p-3 mt-4 text-body-sm flex items-center justify-between"
@@ -227,10 +217,10 @@ export function DecisionsPage() {
               <button
                 type="button"
                 onClick={() => void fetchNextPage()}
-                className="rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80"
+                className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80"
                 style={{
                   background: 'var(--color-error)',
-                  color: 'var(--color-white)', // [F0925-25]
+                  color: 'var(--color-bg-base)', // [F1224-760]
                   border: 'none',
                   cursor: 'pointer',
                 }}
@@ -245,7 +235,7 @@ export function DecisionsPage() {
                 onClick={() => void fetchNextPage()}
                 disabled={isFetchingNextPage}
                 aria-busy={isFetchingNextPage}
-                className="rounded-md px-4 py-2 text-body-sm transition-colors"
+                className="min-h-11 sm:min-h-0 rounded-md px-4 py-2 text-body-sm transition-colors"
                 style={{
                   background: 'var(--color-bg-input)',
                   border: '1px solid var(--color-border)',

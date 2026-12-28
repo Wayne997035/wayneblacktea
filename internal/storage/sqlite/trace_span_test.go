@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/trace"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v3/migrations/sqlite"
 	"github.com/google/uuid"
 )
 

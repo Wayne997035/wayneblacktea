@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discipline"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/watchdog"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
@@ -220,10 +220,6 @@ func (f *fakeHealthLearningStore) CountDueReviews(_ context.Context) (int, error
 
 func (f *fakeHealthLearningStore) ListForAIReview(_ context.Context, _ int) ([]learning.ConceptForReview, error) {
 	return nil, nil
-}
-
-func (f *fakeHealthLearningStore) UpdateConceptStatus(_ context.Context, _ uuid.UUID, _ string) error {
-	return nil
 }
 
 func (f *fakeHealthLearningStore) ReviewHistory(_ context.Context) ([]learning.ConceptHistoryRow, error) {

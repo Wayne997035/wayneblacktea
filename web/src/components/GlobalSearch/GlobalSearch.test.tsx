@@ -128,7 +128,7 @@ describe('GlobalSearch', () => {
   it('calls onClose when X button is clicked', () => {
     const onClose = vi.fn()
     renderSearch(true, onClose)
-    const closeBtn = screen.getByRole('button', { name: 'Close search' })
+    const closeBtn = screen.getByRole('button', { name: 'search.close' })
     fireEvent.click(closeBtn)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
@@ -262,6 +262,51 @@ describe('GlobalSearch', () => {
     expect((input as HTMLInputElement).value).toBe('')
 
     unmount()
+  })
+})
+
+describe('GlobalSearch when a search fails', () => {
+  const type = async () => {
+    const input = screen.getByRole('combobox')
+    fireEvent.change(input, { target: { value: 'xyz' } })
+    await waitFor(() => expect(mockUseGlobalSearch).toHaveBeenLastCalledWith('xyz'), { timeout: 500 })
+    return input
+  }
+
+  // [F1224-760]
+  it('a failed read is not an empty list', async () => {
+    const refetch = vi.fn()
+    mockUseGlobalSearch.mockImplementation((query: string) => ({
+      data: undefined,
+      isFetching: false,
+      isError: query !== '',
+      refetch,
+    }))
+    const first = renderSearch(true)
+    const input = await type()
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('error.loadFailed')
+    expect(screen.queryByText('search.noResults')).toBeNull()
+    expect(screen.getByRole('listbox')).not.toContainElement(alert)
+    const retry = screen.getByRole('button', { name: 'common.retry' })
+    retry.focus()
+    fireEvent.click(retry)
+    expect(refetch).toHaveBeenCalledTimes(1)
+    // The button is about to go away, so the focus is back before it does.
+    expect(input).toHaveFocus()
+    first.unmount()
+
+    mockUseGlobalSearch.mockReturnValue({
+      data: { query: 'xyz', results: [makeResult({ title: 'read earlier' })] },
+      isFetching: false,
+      isError: true,
+      refetch,
+    })
+    renderSearch(true)
+    await type()
+    expect(screen.getByText('read earlier')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

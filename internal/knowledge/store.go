@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -82,6 +82,17 @@ func NewStore(pool *pgxpool.Pool, embed ai.ContextEmbeddingProvider, workspaceID
 		workspaceID: ws,
 	}
 }
+
+// WithoutEmbedding returns a copy of s that never calls the embedding provider,
+// so its searches are full-text only. s is left as it was. [F1224-659]
+func (s *Store) WithoutEmbedding() *Store {
+	lexical := *s
+	lexical.embed = nil
+	return &lexical
+}
+
+// Embeds reports whether s has an embedding provider. [F1224-659]
+func (s *Store) Embeds() bool { return s.embed != nil }
 
 // selectCols is the explicit column list for all read queries.
 // embedding is intentionally excluded: rows may have NULL embedding (async generation),
@@ -419,55 +430,35 @@ func (s *Store) findSimilarAtLevel(ctx context.Context, vec []float32, level int
 	return title, similarity, true, nil
 }
 
-// searchCore performs the FTS + optional vector-similarity fan-out shared by
-// Search and SearchReadOnly: full-text search, then (if an embedding client
+// searchCore is textAndVector, and orSharedWords when that found nothing. The
+// latter's items are the text hits too, so Search counts their recall.
+// [F1224-738]
+func (s *Store) searchCore(
+	ctx context.Context, query string, limit int, throttleEmbed bool,
+) (merged, ftsItems, vecItems []db.KnowledgeItem, err error) {
+	merged, ftsItems, vecItems, err = s.textAndVector(ctx, query, limit, throttleEmbed)
+	if err != nil || len(merged) > 0 {
+		return merged, ftsItems, vecItems, err
+	}
+	merged, err = s.orSharedWords(ctx, query, limit, false, merged)
+	return merged, merged, nil, err
+}
+
+// textAndVector performs the text + optional vector-similarity fan-out shared by
+// Search and SearchReadOnly: textSearch, then (if an embedding client
 // is available and the query has more than 3 words) a vector similarity pass
-// merged in via Reciprocal Rank Fusion. Results are ordered by strength ×
-// similarity DESC (Ebbinghaus decay weighting). It performs no writes; it
-// returns the merged result plus the raw FTS/vector hit sets so the caller
+// merged in via Reciprocal Rank Fusion. It performs no writes; it
+// returns the merged result plus the raw text/vector hit sets so the caller
 // decides whether to bump recall. throttleEmbed gates the live embedding
 // call against contextPackEmbedBudget — only SearchReadOnly's assemble_context
 // path sets this true; Search (search_knowledge, recall-bumping) stays
 // unthrottled.
-func (s *Store) searchCore(
+func (s *Store) textAndVector(
 	ctx context.Context, query string, limit int, throttleEmbed bool,
 ) (merged, ftsItems, vecItems []db.KnowledgeItem, err error) {
-	// strength formula inline: importance * exp(-base_lambda*(1-importance*0.8)*age_days) * (1+recall_count*0.2)
-	// ts_rank is the similarity signal for FTS. Combined: ORDER BY strength * ts_rank DESC.
-	// Subquery wrapper required: Postgres does not allow ORDER BY to reference SELECT-list
-	// aliases (strength, sim) in the same query level — wrapping materialises them first.
-	const ftsQ = `SELECT ` + selectCols + `, strength, sim FROM (
-		SELECT ` + selectCols + `,
-			GREATEST(0.0, LEAST(1.0,
-				importance
-				* EXP(-base_lambda * (1.0 - importance * 0.8)
-					* EXTRACT(EPOCH FROM (NOW() - COALESCE(last_recalled_at, created_at))) / 86400.0)
-				* (1.0 + recall_count * 0.2)
-			)) AS strength,
-			ts_rank(to_tsvector('english', title || ' ' || content), plainto_tsquery('english', $1)) AS sim
-		FROM knowledge_items
-		WHERE to_tsvector('english', title || ' ' || content) @@ plainto_tsquery('english', $1)
-		  AND archived_at IS NULL
-		  AND ($3::uuid IS NULL OR workspace_id = $3)
-	) sub
-	ORDER BY strength * sim DESC
-	LIMIT $2`
-
-	rows, err := s.pool.Query(ctx, ftsQ, query, int32(limit), s.workspaceID) //nolint:gosec // G115: caller guarantees positive int32
+	ftsItems, err = s.textSearch(ctx, query, limit, false)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("FTS search: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		item, err := scanKnowledgeItemWithScore(rows.Scan)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("scanning FTS result: %w", err)
-		}
-		ftsItems = append(ftsItems, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, nil, fmt.Errorf("iterating FTS results: %w", err)
+		return nil, nil, nil, err
 	}
 
 	// Vector search: only if embedding client has an API key and query is > 3 words.
@@ -500,10 +491,55 @@ func (s *Store) searchCore(
 	return merged, ftsItems, vecItems, nil
 }
 
-// Search performs full-text search. If an embedding client is available and the query
+// ftsSearch is the full-text part of textSearch, ordered by strength × ts_rank
+// DESC (Ebbinghaus decay weighting).
+func (s *Store) ftsSearch(ctx context.Context, query string, limit int, rootsOnly bool) ([]db.KnowledgeItem, error) {
+	// strength formula inline: importance * exp(-base_lambda*(1-importance*0.8)*age_days) * (1+recall_count*0.2)
+	// ts_rank is the similarity signal for FTS. Combined: ORDER BY strength * ts_rank DESC.
+	// Subquery wrapper required: Postgres does not allow ORDER BY to reference SELECT-list
+	// aliases (strength, sim) in the same query level — wrapping materialises them first.
+	const ftsQ = `SELECT ` + selectCols + `, strength, sim FROM (
+		SELECT ` + selectCols + `,
+			GREATEST(0.0, LEAST(1.0,
+				importance
+				* EXP(-base_lambda * (1.0 - importance * 0.8)
+					* EXTRACT(EPOCH FROM (NOW() - COALESCE(last_recalled_at, created_at))) / 86400.0)
+				* (1.0 + recall_count * 0.2)
+			)) AS strength,
+			ts_rank(to_tsvector('english', title || ' ' || content), plainto_tsquery('english', $1)) AS sim
+		FROM knowledge_items
+		WHERE to_tsvector('english', title || ' ' || content) @@ plainto_tsquery('english', $1)
+		  AND archived_at IS NULL
+		  AND ($3::uuid IS NULL OR workspace_id = $3)
+		  AND (NOT $4::bool OR (parent_id IS NULL AND COALESCE(heading_level, 0) = 0))
+	) sub
+	ORDER BY strength * sim DESC
+	LIMIT $2`
+
+	rows, err := s.pool.Query(ctx, ftsQ,
+		query, int32(limit), s.workspaceID, rootsOnly) //nolint:gosec // G115: caller guarantees positive int32
+	if err != nil {
+		return nil, fmt.Errorf("FTS search: %w", err)
+	}
+	defer rows.Close()
+
+	var items []db.KnowledgeItem
+	for rows.Next() {
+		item, err := scanKnowledgeItemWithScore(rows.Scan)
+		if err != nil {
+			return nil, fmt.Errorf("scanning FTS result: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating FTS results: %w", err)
+	}
+	return items, nil
+}
+
+// Search performs textSearch. If an embedding client is available and the query
 // has more than 3 words, it also performs vector similarity search and merges results
-// using Reciprocal Rank Fusion. Results are ordered by strength × similarity DESC
-// (Ebbinghaus decay weighting). On each hit, recall_count is incremented and
+// using Reciprocal Rank Fusion. On each hit, recall_count is incremented and
 // last_recalled_at is set atomically.
 func (s *Store) Search(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
 	merged, ftsItems, vecItems, err := s.searchCore(ctx, query, limit, false)
@@ -519,7 +555,7 @@ func (s *Store) Search(ctx context.Context, query string, limit int) ([]db.Knowl
 	return merged, nil
 }
 
-// SearchReadOnly performs the identical FTS+vector search as Search but never
+// SearchReadOnly performs the identical text+vector search as Search but never
 // mutates knowledge_items — no recall_count/last_recalled_at bump. Used by
 // contextpack.Assembler.retrieveKnowledge so assemble_context stays genuinely
 // read-only (internal/discipline/discipline.go DeliberatelyExcludedTools).
@@ -535,43 +571,12 @@ func (s *Store) SearchReadOnly(ctx context.Context, query string, limit int) ([]
 // parent_id IS NULL) for a coarse-grained overview search. Used by the
 // search_knowledge MCP tool when mode="coarse".
 func (s *Store) SearchCoarse(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
-	// Subquery wrapper required: Postgres does not allow ORDER BY to reference SELECT-list
-	// aliases (strength, sim) in the same query level — wrapping materialises them first.
-	const ftsQ = `SELECT ` + selectCols + `, strength, sim FROM (
-		SELECT ` + selectCols + `,
-			GREATEST(0.0, LEAST(1.0,
-				importance
-				* EXP(-base_lambda * (1.0 - importance * 0.8)
-					* EXTRACT(EPOCH FROM (NOW() - COALESCE(last_recalled_at, created_at))) / 86400.0)
-				* (1.0 + recall_count * 0.2)
-			)) AS strength,
-			ts_rank(to_tsvector('english', title || ' ' || content), plainto_tsquery('english', $1)) AS sim
-		FROM knowledge_items
-		WHERE to_tsvector('english', title || ' ' || content) @@ plainto_tsquery('english', $1)
-		  AND archived_at IS NULL
-		  AND parent_id IS NULL
-		  AND COALESCE(heading_level, 0) = 0
-		  AND ($3::uuid IS NULL OR workspace_id = $3)
-	) sub
-	ORDER BY strength * sim DESC
-	LIMIT $2`
-
-	rows, err := s.pool.Query(ctx, ftsQ, query, int32(limit), s.workspaceID) //nolint:gosec // G115: caller guarantees positive int32
+	items, err := s.textSearch(ctx, query, limit, true)
 	if err != nil {
-		return nil, fmt.Errorf("coarse FTS search: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	var items []db.KnowledgeItem
-	for rows.Next() {
-		item, err := scanKnowledgeItemWithScore(rows.Scan)
-		if err != nil {
-			return nil, fmt.Errorf("scanning coarse FTS result: %w", err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating coarse FTS results: %w", err)
+	if items, err = s.orSharedWords(ctx, query, limit, true, items); err != nil { // [F1224-738]
+		return nil, err
 	}
 	s.bumpRecall(ctx, items)
 	return items, nil

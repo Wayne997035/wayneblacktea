@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/playbook"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 	"github.com/google/uuid"
 )
 

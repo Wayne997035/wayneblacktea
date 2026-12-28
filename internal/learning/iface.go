@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
 	"github.com/google/uuid"
 )
 
@@ -20,6 +20,16 @@ type ConceptHistoryRow struct {
 	IntervalDays    float64    `json:"interval_days"`
 	NextReviewAt    *time.Time `json:"next_review_at,omitempty"`
 	Status          string     `json:"status"` // "new"|"learning"|"reviewing"|"mastered"
+}
+
+// taipei is the zone a review day is counted in; no daylight saving, so a fixed
+// offset is exact.
+var taipei = time.FixedZone("Asia/Taipei", 8*60*60)
+
+// ReviewDay returns the Taipei calendar day of at, as midnight UTC. // [F1224-402]
+func ReviewDay(at time.Time) time.Time {
+	year, month, day := at.In(taipei).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
 // LearningStatsResult is the response shape for GET /api/learning/stats.
@@ -69,7 +79,6 @@ type StoreIface interface {
 	SubmitReview(ctx context.Context, scheduleID uuid.UUID, currentState CardState, rating Rating) error
 	CountDueReviews(ctx context.Context) (int, error)
 	ListForAIReview(ctx context.Context, minReviewCount int) ([]ConceptForReview, error)
-	UpdateConceptStatus(ctx context.Context, id uuid.UUID, status string) error
 	// ReviewHistory returns all concepts with their review summary, sorted by
 	// last_reviewed_at DESC NULLS LAST (new concepts appear last).
 	ReviewHistory(ctx context.Context) ([]ConceptHistoryRow, error)

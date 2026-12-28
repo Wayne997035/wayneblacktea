@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -656,6 +656,35 @@ func TestReviewConcepts_DropsIDsBeyondBatchCap(t *testing.T) {
 	got = NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in)
 	if len(got) != 1 || got[0].ID != in[49].ID {
 		t.Errorf("ReviewConcepts = %+v, want the 50th (last sent) kept", got)
+	}
+}
+
+// A full batch must fit in the reply: a cut off array cannot be parsed, so the
+// whole week would be lost. Counted at the worst case of one token a character.
+// [F1224-708]
+func TestReviewConcepts_FullBatchFitsTheReply(t *testing.T) {
+	in := make([]ReviewInput, reviewerMaxConceptBatch)
+	rows := make([][2]string, len(in))
+	for i := range in {
+		in[i] = ReviewInput{ID: uuid.New(), Title: "t", Content: "c"}
+		rows[i] = [2]string{in[i].ID.String(), "not_helpful"}
+	}
+	reply := p230aRows(rows...)
+
+	chain := &respReadChain{out: reply}
+	if got := NewConceptReviewerFromLLM(chain).ReviewConcepts(context.Background(), in); len(got) != len(in) {
+		t.Errorf("chain: %d results, want %d", len(got), len(in))
+	}
+	if chain.req.MaxTokens < len(reply) {
+		t.Errorf("chain: max tokens = %d, a full reply is %d characters", chain.req.MaxTokens, len(reply))
+	}
+
+	client, rec := respReadStart(t, respReadMessage(t, respReadStopEnd, respReadText(reply)))
+	if got := newConceptReviewerWithClient(client, respReadHaiku45).ReviewConcepts(context.Background(), in); len(got) != len(in) {
+		t.Errorf("sdk: %d results, want %d", len(got), len(in))
+	}
+	if got, _ := rec.last(t)["max_tokens"].(float64); got < float64(len(reply)) {
+		t.Errorf("sdk: max_tokens = %v, a full reply is %d characters", got, len(reply))
 	}
 }
 

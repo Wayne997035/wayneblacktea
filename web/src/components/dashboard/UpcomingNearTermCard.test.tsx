@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import i18next from 'i18next'
@@ -20,7 +20,14 @@ function renderCard() {
   )
 }
 
+// [F1224-342] "Today" counts from the Taipei day, so the clock is pinned.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-03-05T04:00:00Z'))
+})
+
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -147,5 +154,24 @@ describe('UpcomingNearTermCard', () => {
 
     const link = screen.getByText('Fix login').closest('a')
     expect(link).toHaveAttribute('href', '/gtd?task_id=abc-123')
+  })
+})
+
+// [F1224-342]
+describe('UpcomingNearTermCard due date west of Taipei', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  // [F1224-342]
+  it('labels a task due today in Taipei as Today', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    expect(new Date('2026-12-24T00:00:00Z').getTimezoneOffset()).toBe(480)
+    mockUseUpcoming.mockReturnValue({
+      data: [{ id: 't1', title: 'Due now', due_date: '2026-03-05T10:00:00Z', status: 'pending', priority: 1 }],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useDashboardUpcoming>)
+    renderCard()
+    expect(screen.getByText('Today')).toBeInTheDocument()
   })
 })

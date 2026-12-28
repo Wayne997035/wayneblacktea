@@ -1,9 +1,11 @@
 import { Calendar } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { uiLocale } from '../../utils/locale'
+// [F1224-342]
+import { formatDueDate } from '../../utils/dateFormat'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import {
   useDashboardUpcomingTasks,
   type UpcomingTaskItem,
@@ -19,15 +21,11 @@ interface BucketSection {
   tasks: UpcomingTaskItem[]
 }
 
-function formatDueDate(due: string): string {
-  return new Date(due).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
-}
-
 function TaskRow({ task }: { task: UpcomingTaskItem }) {
   return (
     <Link
       to={`/gtd?task_id=${task.id}`}
-      className="flex items-start justify-between gap-2 py-1.5 px-2 rounded"
+      className="flex min-h-11 sm:min-h-0 items-center sm:items-start justify-between gap-2 py-1.5 px-2 rounded"
       style={{
         color: 'var(--color-text-primary)',
         textDecoration: 'none',
@@ -41,7 +39,7 @@ function TaskRow({ task }: { task: UpcomingTaskItem }) {
     >
       <span className="text-body-sm flex-1 min-w-0 truncate">{task.title}</span>
       <span className="text-caption shrink-0" style={{ color: 'var(--color-text-muted)' }}>
-        {task.due_date ? formatDueDate(task.due_date) : '—'}
+        {task.due_date ? formatDueDate(task.due_date, { relative: false }) : '—'}
       </span>
     </Link>
   )
@@ -68,7 +66,7 @@ function BucketBlock({ label, tasks }: { label: string; tasks: UpcomingTaskItem[
 
 export function UpcomingTasksCard({ days = 7 }: UpcomingTasksCardProps) {
   const { t } = useTranslation()
-  const { data, isLoading } = useDashboardUpcomingTasks(days)
+  const { data, isLoading, isError, refetch } = useDashboardUpcomingTasks(days)
 
   if (isLoading) {
     return (
@@ -121,7 +119,9 @@ export function UpcomingTasksCard({ days = 7 }: UpcomingTasksCardProps) {
         </span>
       </div>
 
-      {!hasAnyTask ? (
+      {isError && data === undefined ? (
+        <LoadFailed onRetry={refetch} /> // [F1224-760]
+      ) : !hasAnyTask ? (
         <EmptyState messageKey="dashboard.noUpcomingTasks" />
       ) : (
         <div>

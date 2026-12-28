@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/conformance"
 	"github.com/google/uuid"
 )
 
@@ -41,6 +42,84 @@ func TestLearningStore_CreateConceptAndDueReviewRoundTrip(t *testing.T) {
 	if len(reviews) != 1 || reviews[0].ConceptID != concept.ID || reviews[0].ScheduleID == uuid.Nil {
 		t.Fatalf("unexpected due reviews: %+v", reviews)
 	}
+}
+
+// TestLearningStore_CountDueReviews_ActiveOnly pins that a concept taken out of
+// the reviews is not counted as due: the number is the length of the list.
+// [F1224-707]
+func TestLearningStore_CountDueReviews_ActiveOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, err := sqlite.OpenTemplated(t, ctx, ":memory:", "")
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	s := sqlite.NewLearningStore(d)
+	for _, status := range []string{"active", "mastered", "not_helpful"} {
+		concept, err := s.CreateConcept(ctx, status, "content", nil)
+		if err != nil {
+			t.Fatalf("CreateConcept: %v", err)
+		}
+		if err := d.ExecContext(ctx, `UPDATE concepts SET status = ?1 WHERE id = ?2`, status, concept.ID.String()); err != nil {
+			t.Fatalf("set status %s: %v", status, err)
+		}
+	}
+	reviews, err := s.DueReviews(ctx, 10)
+	if err != nil {
+		t.Fatalf("DueReviews: %v", err)
+	}
+	count, err := s.CountDueReviews(ctx)
+	if err != nil {
+		t.Fatalf("CountDueReviews: %v", err)
+	}
+	if len(reviews) != 1 || count != 1 {
+		t.Errorf("due reviews = %d, count = %d, want 1 and 1: only the active concept is due", len(reviews), count)
+	}
+}
+
+// conformanceConcepts is an empty SQLite learning store for the shared checks.
+func conformanceConcepts(t *testing.T) conformance.Concepts {
+	t.Helper()
+	ctx := context.Background()
+	d, err := sqlite.OpenTemplated(t, ctx, ":memory:", "")
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("preparing a concept: %v", err)
+		}
+	}
+	text := func(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05.000Z") }
+	return conformance.Concepts{
+		Store: sqlite.NewLearningStore(d),
+		Age: func(id uuid.UUID, created, due time.Time) {
+			must(d.ExecContext(ctx, `UPDATE concepts SET created_at = ?1 WHERE id = ?2`, text(created), id.String()))
+			must(d.ExecContext(ctx, `UPDATE review_schedule SET due_date = ?1 WHERE concept_id = ?2`, text(due), id.String()))
+		},
+		Reviewed: func(id uuid.UUID, count int, stability float64) {
+			must(d.ExecContext(ctx, `UPDATE review_schedule SET review_count = ?1, stability = ?2 WHERE concept_id = ?3`,
+				count, stability, id.String()))
+		},
+		Archive: func(id uuid.UUID) {
+			must(d.ExecContext(ctx, `UPDATE concepts SET archived_at = ?1 WHERE id = ?2`, text(time.Now()), id.String()))
+		},
+	}
+}
+
+// [F1224-774]
+func TestArchivedConceptsLeaveReviews_SQLite(t *testing.T) {
+	t.Parallel()
+	conformance.RunArchivedConceptsLeaveReviews(t, conformanceConcepts(t))
+}
+
+// [F1224-774]
+func TestPruneKeepsConceptsInUse_SQLite(t *testing.T) {
+	t.Parallel()
+	conformance.RunPruneKeepsConceptsInUse(t, conformanceConcepts(t))
 }
 
 func TestLearningStore_NilTagsBecomeEmptySlice(t *testing.T) {
@@ -244,4 +323,39 @@ func findDueReview(t *testing.T, reviews []learning.DueReview, conceptID uuid.UU
 	}
 	t.Fatalf("missing due review for concept %s in %+v", conceptID, reviews)
 	return learning.DueReview{}
+}
+
+// [F1224-402] The streak counts Taipei days. Noon today and 00:30 yesterday in
+// Taipei are two days in a row there, but not in UTC, where 00:30 is the day before.
+func TestLearningStore_LearningStats_StreakCountsTaipeiDays(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, err := sqlite.OpenTemplated(t, ctx, ":memory:", "")
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	s := sqlite.NewLearningStore(d)
+	midnight := learning.ReviewDay(time.Now()).Add(-8 * time.Hour) // 00:00 in Taipei
+	for title, at := range map[string]time.Time{
+		"noon today":      midnight.Add(12 * time.Hour),
+		"early yesterday": midnight.Add(-24*time.Hour + 30*time.Minute),
+	} {
+		c, err := s.CreateConcept(ctx, title, "content", nil)
+		if err != nil {
+			t.Fatalf("CreateConcept: %v", err)
+		}
+		if err := d.ExecContext(ctx,
+			`UPDATE review_schedule SET review_count = 1, last_review_at = ?1 WHERE concept_id = ?2`,
+			at.Format("2006-01-02T15:04:05.000Z"), c.ID.String()); err != nil {
+			t.Fatalf("set review time: %v", err)
+		}
+	}
+	stats, err := s.LearningStats(ctx)
+	if err != nil {
+		t.Fatalf("LearningStats: %v", err)
+	}
+	if stats.StreakDays != 2 {
+		t.Fatalf("StreakDays = %d, want 2", stats.StreakDays)
+	}
 }

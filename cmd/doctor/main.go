@@ -11,7 +11,7 @@ package main
 import (
 	"os"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/shim"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/shim"
 )
 
 func main() {

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
 )
 
 // TestGTDStore_BuildGoalsDue_SQLite verifies gtd.BuildGoalsDue against a

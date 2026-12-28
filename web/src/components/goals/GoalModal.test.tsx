@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import i18next from 'i18next'
@@ -130,11 +130,47 @@ describe('GoalModal — Create mode', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
+  // [F1224-700] The server refuses a goal without an area, so say which field it is.
+  it('needs an area', async () => {
+    createMutateAsync.mockResolvedValue({})
+    const user = userEvent.setup()
+    renderCreateModal()
+    const area = screen.getByLabelText(/Area/i, { selector: 'input' })
+    const add = screen.getByRole('button', { name: 'Add goal' })
+    expect(area).toHaveAttribute('aria-required', 'true')
+    expect(area).not.toHaveAttribute('aria-invalid')
+
+    await user.type(screen.getByLabelText(/Title/i, { selector: 'input' }), 'My goal')
+    await user.click(add)
+    expect(screen.getByText('Area is required')).toBeInTheDocument()
+    expect(area).toHaveAttribute('aria-invalid', 'true')
+
+    await user.type(area, '   ')
+    await user.click(add)
+    expect(screen.getByText('Area is required')).toBeInTheDocument()
+    expect(createMutateAsync).not.toHaveBeenCalled()
+
+    await user.type(area, 'Health')
+    await user.click(add)
+    await waitFor(() => expect(createMutateAsync).toHaveBeenCalledTimes(1))
+    cleanup()
+
+    // Editing: clearing the area is refused too, next to the title error.
+    renderEditModal()
+    await user.clear(screen.getByLabelText(/Area/i, { selector: 'input' }))
+    await user.clear(screen.getByLabelText(/Title/i, { selector: 'input' }))
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(screen.getByText('Area is required')).toBeInTheDocument()
+    expect(screen.getByText('Title is required')).toBeInTheDocument()
+    expect(updateMutateAsync).not.toHaveBeenCalled()
+  })
+
   it('shows save-failed error on 5xx and keeps dialog open', async () => {
     createMutateAsync.mockRejectedValue(new Error('500: server error'))
     const user = userEvent.setup()
     const { onClose } = renderCreateModal()
     await user.type(screen.getByLabelText(/Title/i, { selector: 'input' }), 'My goal')
+    await user.type(screen.getByLabelText(/Area/i, { selector: 'input' }), 'Health') // [F1224-700]
     await user.click(screen.getByRole('button', { name: 'Add goal' }))
     await waitFor(() => {
       expect(screen.getByText('Could not save. Try again.')).toBeInTheDocument()

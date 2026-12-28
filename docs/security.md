@@ -10,6 +10,15 @@ wayneblacktea is a single-tenant personal OS. One `API_KEY` environment variable
 
 Separately, the web UI obtains a session cookie (`wbt_session`) by calling `POST /api/session` with the correct `X-API-Key` header. The cookie is `httpOnly` and `SameSite=Strict`, which prevents JavaScript access and cross-site submission.
 
+The cookie value is 32 random bytes. The database (`web_sessions`) stores only its SHA-256, together with an HMAC fingerprint of the API key it was issued under:
+
+- A login lasts 30 days from its last use; there is no absolute cap. Each cookie-authorised response re-sends the cookie.
+- `GET /api/sessions` lists logged-in devices, `DELETE /api/sessions/:id` logs one out, `DELETE /api/session` logs out the current one. The next request from a logged-out device gets 401. An open chat socket is closed within 35 seconds while the database is reachable.
+- Changing `API_KEY` hides every earlier login.
+- A cookie-authorised `POST`, `PUT`, `PATCH` or `DELETE` must carry an `Origin` equal to an entry of `ALLOWED_ORIGINS`, otherwise 403.
+- If the session cannot be looked up, a cookie request gets 503, not 401. `X-API-Key` requests do not read the session table.
+- A `/mcp` stream opened with the cookie is authorised once, at its start.
+
 ---
 
 ## CORS

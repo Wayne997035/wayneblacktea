@@ -23,8 +23,8 @@ import (
 	"strings"
 	"testing"
 
-	localai "github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
+	localai "github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"

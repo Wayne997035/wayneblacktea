@@ -1,3 +1,6 @@
+// [F1224-341] Interface text comes from the locale files.
+import { useTranslation } from 'react-i18next'
+
 interface StaleBadgeProps {
   stale: boolean
 }
@@ -8,6 +11,7 @@ interface StaleBadgeProps {
  * within the last 24h, or never called).
  */
 export function StaleBadge({ stale }: StaleBadgeProps) {
+  const { t } = useTranslation()
   if (!stale) return null
 
   return (
@@ -18,9 +22,9 @@ export function StaleBadge({ stale }: StaleBadgeProps) {
         color: 'var(--color-warning)',
         border: '1px solid var(--color-warning)',
       }}
-      aria-label="Dashboard data may be stale — reconcile needed"
+      aria-label={t('dashboard.stale.label')}
     >
-      Stale — reconcile needed
+      {t('dashboard.stale.badge')}
     </span>
   )
 }

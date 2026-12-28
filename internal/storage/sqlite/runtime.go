@@ -9,8 +9,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/trace"
 	"github.com/google/uuid"
 )
 
@@ -175,7 +175,8 @@ FROM runtime_runs WHERE id = ?`
 // its run to exist. cutoff is formatted with the same fixed-width layout as
 // the stored values. [F1223-47] [F1223-70] Spans go first, in two statements:
 // the expired ones, then those of a run that is about to go. If either fails no
-// run or turn is deleted.
+// run or turn is deleted. [F1224-21] Expired runtime_actions go next; if that
+// fails no run or turn is deleted either.
 func (s *RuntimeStore) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	c := rtTime(cutoff)
 	conn := s.db.SqlConn()
@@ -197,23 +198,31 @@ WHERE run_id IN (SELECT id FROM runtime_runs WHERE started_at < ?)`, c)
 		return spans, errWrap("RuntimeStore.PruneOlderThan trace spans of expired runs", err)
 	}
 	spans += orphaned
+	actionRes, err := conn.ExecContext(ctx, `DELETE FROM runtime_actions WHERE started_at < ?`, c) // [F1224-21]
+	if err != nil {
+		return spans, errWrap("RuntimeStore.PruneOlderThan actions", err)
+	}
+	actions, err := actionRes.RowsAffected()
+	if err != nil {
+		return spans, errWrap("RuntimeStore.PruneOlderThan actions", err)
+	}
 	runRes, err := conn.ExecContext(ctx, `DELETE FROM runtime_runs WHERE started_at < ?`, c)
 	if err != nil {
-		return spans, errWrap("RuntimeStore.PruneOlderThan runs", err)
+		return spans + actions, errWrap("RuntimeStore.PruneOlderThan runs", err)
 	}
 	runs, err := runRes.RowsAffected()
 	if err != nil {
-		return spans, errWrap("RuntimeStore.PruneOlderThan runs", err)
+		return spans + actions, errWrap("RuntimeStore.PruneOlderThan runs", err)
 	}
 	turnRes, err := conn.ExecContext(ctx, `DELETE FROM runtime_turns WHERE started_at < ?`, c)
 	if err != nil {
-		return spans + runs, errWrap("RuntimeStore.PruneOlderThan turns", err)
+		return spans + actions + runs, errWrap("RuntimeStore.PruneOlderThan turns", err)
 	}
 	turns, err := turnRes.RowsAffected()
 	if err != nil {
-		return spans + runs, errWrap("RuntimeStore.PruneOlderThan turns", err)
+		return spans + actions + runs, errWrap("RuntimeStore.PruneOlderThan turns", err)
 	}
-	return spans + runs + turns, nil
+	return spans + actions + runs + turns, nil
 }
 
 // PersistTurn implements runtime.StoreIface. [F1127-31] usageJSON "" is stored

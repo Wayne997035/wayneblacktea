@@ -161,9 +161,11 @@ export function DayDrawer({ day, events, kindFilter, onClose }: DayDrawerProps) 
         ref={drawerRef}
         role="dialog"
         aria-modal="true"
-        aria-label={day ? `Events on ${fmtFullDate(day)}` : 'Day details'}
-        className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-md overflow-y-auto transition-transform"
+        aria-label={day ? t('calendar.drawer.label', { date: fmtFullDate(day) }) : t('calendar.drawer.fallbackLabel')}
+        className="fixed right-0 bottom-0 z-50 w-full max-w-md overflow-y-auto transition-transform"
         style={{
+          // [F1224-795] The page header is above it and would hide its title and close button.
+          top: 'var(--spacing-header)',
           background: 'var(--color-bg-card)',
           borderLeft: '1px solid var(--color-border)',
           transform: open ? 'translateX(0)' : 'translateX(100%)',
@@ -191,8 +193,8 @@ export function DayDrawer({ day, events, kindFilter, onClose }: DayDrawerProps) 
                 ref={closeBtnRef}
                 type="button"
                 onClick={onClose}
-                aria-label="Close day details"
-                className="p-2 rounded hover:bg-[var(--color-bg-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)]"
+                aria-label={t('calendar.drawer.close')}
+                className="inline-flex items-center justify-center min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 p-2 rounded hover:bg-[var(--color-bg-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)]"
                 style={{ color: 'var(--color-text-primary)' }}
               >
                 <X size={18} />
@@ -228,7 +230,7 @@ export function DayDrawer({ day, events, kindFilter, onClose }: DayDrawerProps) 
                             style={{ background: 'var(--color-bg-base)' }}
                             role={isClickable ? 'button' : undefined}
                             tabIndex={isClickable ? 0 : undefined}
-                            aria-label={isClickable ? `Go to ${ev.title}` : undefined}
+                            aria-label={isClickable ? t('calendar.drawer.goTo', { title: ev.title }) : undefined}
                             onClick={() => {
                               if (deepLink) {
                                 onClose()

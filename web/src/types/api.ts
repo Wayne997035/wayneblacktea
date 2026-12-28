@@ -211,7 +211,8 @@ export interface SearchResponse {
   results: SearchResult[];
 }
 
-export type ProposalType = 'goal' | 'project' | 'task' | 'concept' | 'knowledge' | 'decision' | 'playbook'
+// [F1224-698] 'concept_status' suggests marking an existing concept mastered or not helpful.
+export type ProposalType = 'goal' | 'project' | 'task' | 'concept' | 'concept_status' | 'knowledge' | 'decision' | 'playbook'
 export type ProposalStatus = 'pending' | 'accepted' | 'rejected'
 
 // [F1224-330] Model-written JSON: which fields exist depends on the proposal type.
@@ -226,6 +227,10 @@ export interface ProposalPayload {
   tags?: string[]
   source_item_id?: string
   source_item_type?: string
+  // [F1224-698] concept_status
+  source_entity_id?: string
+  new_status?: string
+  review_count?: number
 }
 
 export interface PendingProposal {
@@ -485,6 +490,78 @@ export const ALLOWED_MODELS = [
 
 export type AllowedModel = (typeof ALLOWED_MODELS)[number]
 
+/** One row of GET /api/sessions: a signed-in browser or client. */
+export interface WebSession {
+  id: string
+  user_agent: string
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+  current: boolean
+}
+
+/** One block of GET /api/today. `error` set means the data could not be read. */
+export interface TodayBlock<T> {
+  items: T[]
+  total: number
+  truncated: boolean
+  error?: 'unavailable'
+}
+
+export interface TodayDoingItem {
+  id: string
+  title: string
+  assignee: string
+  updated_at: string
+  stale: boolean
+}
+
+export interface TodayWaitingItem {
+  kind: 'setup' | 'task' | 'proposal'
+  id: string
+  title: string
+  proposal_type?: string
+  updated_at?: string
+  stale: boolean
+}
+
+export interface TodayDoneItem {
+  id: string
+  title: string
+  assignee: string
+  completed_at: string
+}
+
+/** The one reminder `GET /api/today` may carry. */
+export interface TodayNotice {
+  key: string
+  /** A plain string: whether it is a known kind is decided at run time. */
+  kind: string
+  when?: string
+  title?: string
+  ref?: string
+  count: number
+}
+
+/** One entry of GET /api/attention/mutes. No `until` means forever. */
+export interface AttentionMute {
+  key: string
+  until?: string
+  created_at: string
+}
+
+/** GET /api/today: the opening summary of the conversation page. */
+export interface TodayResponse {
+  generated_at: string
+  timezone: string
+  day: string
+  version: { version: string; commit: string; build_date: string }
+  doing: TodayBlock<TodayDoingItem>
+  waiting: TodayBlock<TodayWaitingItem>
+  done_today: TodayBlock<TodayDoneItem>
+  notice?: TodayNotice
+}
+
 /** Subset of GET /api/health/llm provider fields used by the dashboard banner. */
 export interface LLMProviderHealth {
   provider: string
@@ -502,4 +579,149 @@ export interface LLMHealth {
 /** [F1224-166] Body of a successful DELETE. */
 export interface DeleteResponse {
   deleted: boolean
+}
+
+/** [F1224-320] State of one approval card; `expired` is derived by the server. */
+export type ApprovalState = 'awaiting' | 'executed' | 'rejected' | 'expired'
+
+/** [F1224-320] One proposed write waiting for, or given, the user's decision. */
+export interface ApprovalView {
+  id: string
+  capability: string
+  capability_version: string
+  /** Written by the model: treat as untrusted and narrow before use. */
+  args: unknown
+  target_hash: string
+  state: ApprovalState
+  created_at: string
+  expires_at: string
+  decided_at: string | null
+  task_id: string | null
+}
+
+/** GET /api/runtime/actions */
+export interface ApprovalListResponse {
+  actions: ApprovalView[]
+}
+
+export const VERBOSITY_LEVELS = ['minimal', 'adaptive', 'detailed'] as const
+export type Verbosity = (typeof VERBOSITY_LEVELS)[number]
+
+export const CONTEXT_MODES = ['incident', 'exploration', 'execution'] as const
+export type ContextMode = (typeof CONTEXT_MODES)[number]
+
+/** [F1224-381] Body of GET and PUT /api/control/persona; PUT takes all six. */
+export interface Persona {
+  directness: number
+  humor: number
+  verbosity: Verbosity
+  initiative: number
+  challenge_level: number
+  context_mode: ContextMode
+}
+
+// [F1224-571] GET /api/runtime/runs. Codes are plain strings: whether this page
+// has wording for one is decided at run time.
+
+/** [F1224-573] One thing a run did, or asked to do. */
+export interface RunAction {
+  capability: string
+  status: string
+  error_code?: string
+  approval?: string
+}
+
+/** [F1224-577] One line of a run's trace. */
+export interface RunStep {
+  type: string
+  duration_ms: number
+  turn?: number
+  status?: string
+  model?: string
+  capability?: string
+  finish_reason?: string
+  error_code?: string
+}
+
+/** [F1224-571] One run. */
+export interface RunSummary {
+  id: string
+  trigger_type: string
+  status: string
+  finish_reason?: string
+  error_code?: string
+  started_at: string
+  step_count: number
+  models: string[]
+  cost_micro_usd: number
+  cost_complete: boolean
+  actions: RunAction[]
+  steps: RunStep[]
+}
+
+/** [F1224-575] One page of runs; `next_cursor` is present only when there is more. */
+export interface RunsPageResponse {
+  runs: RunSummary[]
+  next_cursor?: string
+}
+
+/** [F1224-610] What an operator is built to do; a constant of the server. */
+export interface OperatorManifest {
+  objective: string
+  /** `weekday` 0 is Sunday; the time is the one of `timezone`. */
+  schedule: { weekday: number; hour: number; minute: number; timezone: string }
+  capabilities: string[]
+  budget: {
+    max_input_chars: number
+    max_calls: number
+    max_cost_micro_usd: number
+    max_duration_seconds: number
+  }
+}
+
+/** [F1224-610] The last run that was not a dry run. */
+export interface OperatorLastRun {
+  started_at: string
+  finished_at: string
+  outcome: string
+  error_code?: string
+  proposals: number
+  cost_micro_usd: number
+  run_id?: string
+}
+
+export interface OperatorPreviewItem {
+  type: string
+  title: string
+  content: string
+}
+
+/** [F1224-615] The latest dry run; nothing in it was saved. */
+export interface OperatorDryRun {
+  finished_at: string
+  outcome: string
+  error_code?: string
+  cost_micro_usd: number
+  items: OperatorPreviewItem[]
+}
+
+/** [F1224-610] `status` is what it is doing now; `lifecycle` is what it was set to. */
+export interface OperatorView {
+  key: string
+  version: number
+  manifest: OperatorManifest
+  status: string
+  lifecycle: string
+  failure_streak: number
+  next_run_at?: string
+  backoff_until?: string
+  last_run?: OperatorLastRun
+  today_spent_micro_usd: number
+  dry_run?: OperatorDryRun
+}
+
+export interface OperatorsResponse {
+  operators: OperatorView[]
+  daily_spent_micro_usd: number
+  daily_limit_micro_usd: number
 }

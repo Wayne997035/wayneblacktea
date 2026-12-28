@@ -2,16 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,8 +13,12 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/auth"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
 )
 
 func TestNewRunnerStarter_NilRunnerReturnsNilInterface(t *testing.T) { // [F1209-32]
@@ -68,10 +66,10 @@ func TestRunnerStarter_PassesParamsAndHistory(t *testing.T) { // [F1209-32]
 			if p.Trigger != (wbtruntime.Trigger{Type: "user_intent"}) {
 				t.Errorf("Trigger = %+v", p.Trigger)
 			}
-			if p.Principal != (wbtruntime.Principal{Kind: "user", ID: "web"}) {
+			if p.Principal != (wbtruntime.Principal{Kind: "human", ID: "web"}) {
 				t.Errorf("Principal = %+v", p.Principal)
 			}
-			if p.Budget.MaxTurns != 4 || p.Budget.MaxDuration != 60*time.Second || p.Budget.MaxCostMicroUSD != 0 {
+			if p.Budget.MaxTurns != 4 || p.Budget.MaxDuration != 60*time.Second || p.Budget.MaxCostMicroUSD != 200000 { // [F1224-661]
 				t.Errorf("Budget = %+v", p.Budget)
 			}
 			if p.PresenceSessionID == nil || *p.PresenceSessionID != sid {
@@ -87,6 +85,18 @@ func TestRunnerStarter_PassesParamsAndHistory(t *testing.T) { // [F1209-32]
 	}
 }
 
+// The policy refuses a principal it does not know, reads included, so the
+// conversation must run as the human. [F1224-290]
+func TestRunnerStarter_PrincipalIsHuman(t *testing.T) {
+	cr := &captureRunner{}
+	if _, err := (runnerStarter{run: cr}).Run(context.Background(), uuid.New(), "hi", nil); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if want := (wbtruntime.Principal{Kind: policy.KindHuman, ID: "web"}); cr.got.Principal != want {
+		t.Errorf("Principal = %+v, want %+v", cr.got.Principal, want)
+	}
+}
+
 type fakeStarter struct{}
 
 func (fakeStarter) Run(context.Context, uuid.UUID, string, []wbtruntime.ChatMessage) (wbtruntime.Run, error) {
@@ -96,8 +106,8 @@ func (fakeStarter) Run(context.Context, uuid.UUID, string, []wbtruntime.ChatMess
 func TestRegisterPresence_RoutesInheritGroupMiddleware(t *testing.T) { // [F1209-32]
 	const key = "wiring-key"
 	e := echo.New()
-	api := e.Group("/api", apimw.APIKeyMiddleware(key))
-	registerPresence(api, fakeStarter{}, "http://a")
+	api := e.Group("/api", apimw.APIKeyMiddleware(key, nil, "", nil))
+	registerPresence(api, fakeStarter{}, "http://a", key, nil, presenceTiming{})
 
 	do := func(method, path string, withKey bool) int {
 		req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
@@ -136,80 +146,147 @@ func TestRegisterPresence_RoutesInheritGroupMiddleware(t *testing.T) { // [F1209
 	}
 }
 
-// [SE229-02] The wiring reads the session cookie's expiry, and ignores it when
-// an X-API-Key authorised the request (the middleware prefers the key).
-func TestSessionCredentialExpiry(t *testing.T) {
-	issued := time.Unix(time.Now().Add(-time.Hour).Unix(), 0)
-	cookie := &http.Cookie{Name: apimw.WbtSessionCookie, Value: strconv.FormatInt(issued.Unix(), 10) + ".sig"}
+// [SE229-02] [F1224-258] The wiring credential follows the request: a key
+// request is always valid, a cookie request is valid exactly while its row is
+// live, and a request with neither is refused.
+func TestSessionCredential(t *testing.T) {
+	const key = "wiring-key"
+	store := wiringSessions(t)
+	now := time.Now()
+	token, sess := seedWiringSession(t, store, key, now)
+	source := sessionCredential(key, store, func() time.Time { return now })
 
-	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-	r.AddCookie(cookie)
-	if got, ok := sessionCredentialExpiry(r); !ok || !got.Equal(issued.Add(24*time.Hour)) {
-		t.Fatalf("cookie request: expiry = %v, %v; want %v, true", got, ok, issued.Add(24*time.Hour))
+	valid := func(r *http.Request) bool {
+		t.Helper()
+		cred, err := source(r)
+		if err != nil {
+			t.Fatalf("source: %v", err)
+		}
+		ok, err := cred.Verify(context.Background())
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		return ok
 	}
-
-	r.Header.Set("X-API-Key", "k")
-	if _, ok := sessionCredentialExpiry(r); ok {
-		t.Fatal("X-API-Key request must report no credential expiry")
+	r := httptest.NewRequestWithContext(auth.WithSessionID(context.Background(), sess), http.MethodGet, "/", nil)
+	r.AddCookie(&http.Cookie{Name: apimw.WbtSessionCookie, Value: token})
+	if !valid(r) {
+		t.Fatal("live cookie session refused")
 	}
-
-	bare := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-	if _, ok := sessionCredentialExpiry(bare); ok {
-		t.Fatal("request without cookie must report no credential expiry")
+	now = now.Add(websession.TTL + time.Second)
+	if valid(r) {
+		t.Fatal("expired cookie session accepted")
+	}
+	r.Header.Set("X-API-Key", key)
+	if !valid(r) {
+		t.Fatal("X-API-Key request refused")
+	}
+	if valid(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)) {
+		t.Fatal("request without a session accepted")
 	}
 }
 
-// [SE229-02] End to end through the real wiring: a session cookie with about
-// two seconds of validity left opens the control socket, and the socket is
-// closed with 1008 once the cookie expires. Dropping CredentialExpiry from
-// registerPresence leaves the socket open for MaxConnAge (24h) and turns
-// this red.
+// [SE229-02] [F1224-258] [F1224-265] End to end through the real wiring: a
+// cookie opens the control socket, the socket is closed with 1008 once the
+// session expires, and the expired cookie cannot open another.
 func TestRegisterPresence_SocketClosesWithSessionCookie(t *testing.T) {
 	const key = "wiring-key"
-	const origin = "http://a"
-	e := echo.New()
-	api := e.Group("/api", apimw.APIKeyMiddleware(key))
-	registerPresence(api, fakeStarter{}, origin)
-	srv := httptest.NewServer(e)
-	defer srv.Close()
+	a := newWiringApp(t, key, wiringSessions(t))
+	token, _ := seedWiringSession(t, a.sessions, key, a.clock())
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/presence/sessions", nil)
-	req.Header.Set("X-API-Key", key)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	var created struct{ ID string }
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
-		t.Fatalf("create session: %d %s", rec.Code, rec.Body.String())
+	conn, status := a.dial(t, token)
+	if conn == nil {
+		t.Fatalf("dial with a valid cookie: %d", status)
 	}
+	a.advance(websession.TTL + time.Second)
+	if ce := readUntilClose(t, conn); ce.Code != websocket.ClosePolicyViolation {
+		t.Fatalf("close = %d %q, want 1008", ce.Code, ce.Text)
+	}
+	if conn, status := a.dial(t, token); conn != nil || status != http.StatusUnauthorized {
+		t.Fatalf("expired cookie: conn=%v status=%d, want 401", conn != nil, status)
+	}
+}
 
-	ts := strconv.FormatInt(time.Now().Add(-24*time.Hour+2*time.Second).Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte(ts))
-	h := http.Header{}
-	h.Set("Origin", origin)
-	h.Set("Cookie", apimw.WbtSessionCookie+"="+ts+"."+hex.EncodeToString(mac.Sum(nil)))
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/presence/sessions/" + created.ID + "/control"
-	conn, resp, err := websocket.DefaultDialer.Dial(url, h)
-	if resp != nil {
-		_ = resp.Body.Close()
-	}
-	if err != nil {
-		t.Fatalf("dial with a valid cookie: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatalf("set read deadline: %v", err)
-	}
-	for {
-		_, _, err := conn.ReadMessage()
-		if err == nil {
-			continue
+// [F1224-660] The routes wired as run() does have the message budget: of 12
+// messages sent in a row, the 6 saved up are answered, plus one for every 5s
+// the sending took.
+func TestWiring_MessageLimitIsOn(t *testing.T) {
+	a := newRealApp(t, wiringStores(t), []llm.GenerateClient{&toolCand{}})
+	conn := dialReanswer(t, a, a.login(t))
+	start := time.Now()
+	answered := 0
+	for i := range 12 {
+		got := frameResultOf(t, conn, "user.text", map[string]any{"text": "hello"})
+		switch {
+		case got["status"] == string(wbtruntime.StatusCompleted):
+			answered++
+		case got["error_code"] != "rate_limited":
+			t.Fatalf("message %d = %v", i+1, got)
 		}
-		var ce *websocket.CloseError
-		if !errors.As(err, &ce) || ce.Code != websocket.ClosePolicyViolation {
-			t.Fatalf("socket outlived the session cookie (want close 1008 within 5s): %v", err)
-		}
-		return
+	}
+	if most := 6 + int(time.Since(start)/(5*time.Second)) + 1; answered < 6 || answered > most {
+		t.Fatalf("answered = %d, want 6 to %d", answered, most)
+	}
+}
+
+// costCand is a priced model that asks for a read only tool on its first call
+// and reports inputTokens for every call.
+type costCand struct {
+	toolCand
+	inputTokens int
+}
+
+func (c *costCand) Model() string { return "claude-sonnet-5-6" } // US$2 per million input tokens
+
+func (c *costCand) Generate(ctx context.Context, req llm.GenerateRequest) (llm.GenerateResult, error) {
+	res, err := c.toolCand.Generate(ctx, req)
+	res.Model, res.Usage = c.Model(), llm.Usage{InputTokens: c.inputTokens}
+	return res, err
+}
+
+// [F1224-661] A run that has cost exactly US$0.20 goes on; one that has cost
+// more asks no model again.
+func TestWiring_RunCostCap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inputTokens int
+		calls       int
+		status      wbtruntime.Status
+		finish      wbtruntime.FinishReason
+	}{
+		"US$0.20 goes on": {100_000, 2, wbtruntime.StatusCompleted, "stop"},
+		"more stops":      {100_001, 1, wbtruntime.StatusFailed, "max_cost_exceeded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stores := wiringStores(t)
+			cand := &costCand{inputTokens: tc.inputTokens}
+			starter := newRunnerStarter(wireRuntime(stores, []llm.GenerateClient{cand}, wiringGateway(stores)))
+			run, err := starter.Run(context.Background(), uuid.New(), "list decisions", nil)
+			if stopped := errors.Is(err, wbtruntime.ErrBudgetExceeded); stopped != (tc.status == wbtruntime.StatusFailed) ||
+				(err != nil && !stopped) {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(cand.prompts) != tc.calls || run.Status != tc.status || run.FinishReason != tc.finish {
+				t.Fatalf("calls = %d, status = %s, finish_reason = %s, want %d %s %s",
+					len(cand.prompts), run.Status, run.FinishReason, tc.calls, tc.status, tc.finish)
+			}
+		})
+	}
+}
+
+// [F1224-661] A re-answer has the same cap as a chat message.
+func TestWiring_ReanswerCostCap(t *testing.T) {
+	stores := wiringStores(t)
+	t.Setenv("CLAUDE_API_KEY", "test-key")
+	starter, ok := newReanswerStarter(stores, wiringGateway(stores)).(runnerStarter)
+	if !ok {
+		t.Fatal("the re-answer starter is not a runnerStarter")
+	}
+	capture := &captureRunner{}
+	starter.run = capture
+	if _, err := starter.Run(context.Background(), uuid.New(), "hello", nil); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := capture.got.Budget.MaxCostMicroUSD; got != 200000 {
+		t.Errorf("MaxCostMicroUSD = %d, want 200000", got)
 	}
 }

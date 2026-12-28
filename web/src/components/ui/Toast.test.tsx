@@ -24,11 +24,24 @@ describe('Toast', () => {
   // expected var(--x) name. Step 2 (index.css: --color-white = the
   // original literal #ffffff) is verified via
   // `grep -n '\-\-color-white:' src/index.css` — see 收工單.
-  it('error toast references --color-error / --color-white (was hardcoded #fff)', () => {
+  // [F1224-750] Text on a solid fill takes the page background colour, readable in both themes.
+  it('error toast references --color-error / --color-bg-base', () => {
     useToastStore.setState({ toasts: [{ id: 't2', message: 'Failed', type: 'error' }] })
     render(<ToastContainer />)
     const toast = screen.getByRole('alert')
     expect(toast.style.background).toBe('var(--color-error)')
-    expect(toast.style.color).toBe('var(--color-white)')
+    expect(toast.style.color).toBe('var(--color-bg-base)')
+  })
+
+  // [F1224-750]
+  it.each([
+    ['success', 'var(--color-success)'],
+    ['info', 'var(--color-accent-blue)'],
+  ] as const)('%s toast is readable on its fill', (type, fill) => {
+    useToastStore.setState({ toasts: [{ id: 't3', message: 'Done', type }] })
+    render(<ToastContainer />)
+    const toast = screen.getByRole('alert')
+    expect(toast.style.background).toBe(fill)
+    expect(toast.style.color).toBe('var(--color-bg-base)')
   })
 })

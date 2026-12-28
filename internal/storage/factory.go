@@ -9,29 +9,33 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/bootcfg"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decay"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/search"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/bootcfg"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decay"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discipline"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/playbook"
+	presencestore "github.com/Wayne997035/wayneblacktea/v3/internal/presence/store"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/search"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/vision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/watchdog"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/workspace"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	pgvectorpgx "github.com/pgvector/pgvector-go/pgx"
@@ -160,6 +164,8 @@ type postgresServerStores struct {
 	reflectionStore        *reflection.Store
 	behaviorRuleStore      *behaviorrule.Store
 	disciplineEventM8Store *watchdog.PgDisciplineEventStore
+	webSessionStore        *websession.PGStore
+	presenceSessionStore   *presencestore.PGStore
 }
 
 var _ ServerStores = (*postgresServerStores)(nil)
@@ -213,6 +219,8 @@ func newPostgresServerStores(ctx context.Context, cfg FactoryConfig) (*postgresS
 		reflectionStore:        reflection.New(pool, wsID),
 		behaviorRuleStore:      behaviorrule.New(pool, wsID),
 		disciplineEventM8Store: watchdog.NewPgDisciplineEventStore(pool, wsID),
+		webSessionStore:        websession.NewPGStore(pool),
+		presenceSessionStore:   presencestore.NewPGStore(pool),
 	}, nil
 }
 
@@ -244,6 +252,21 @@ func (p *postgresServerStores) Reflection() reflection.StoreIface     { return p
 func (p *postgresServerStores) BehaviorRule() behaviorrule.StoreIface { return p.behaviorRuleStore }
 func (p *postgresServerStores) DisciplineEventStore() watchdog.DisciplineEventStoreIface {
 	return p.disciplineEventM8Store
+}
+
+func (p *postgresServerStores) WebSession() websession.Store { return p.webSessionStore }
+
+// Persona returns the persona store; it holds no state of its own. [F1224-373]
+func (p *postgresServerStores) Persona() runtime.PersonaStore {
+	return runtime.NewPGPersonaStore(p.pool, p.workspaceID)
+}
+
+// PresenceSession implements ServerStores. [F1224-395]
+func (p *postgresServerStores) PresenceSession() presencestore.Store { return p.presenceSessionStore }
+
+// AttentionMute implements ServerStores. [F1224-451]
+func (p *postgresServerStores) AttentionMute() today.MuteStore {
+	return today.NewPGMuteStore(p.pool, p.workspaceID)
 }
 
 // prunerOrNil narrows s to decay.PrunerStore via a checked type assertion,
@@ -447,6 +470,8 @@ type sqliteServerStores struct {
 	reflectionStore        *wbtsqlite.ReflectionStore
 	behaviorRuleStore      *wbtsqlite.BehaviorRuleStore
 	disciplineEventM8Store *wbtsqlite.DisciplineEventM8Store
+	webSessionStore        *wbtsqlite.WebSessionStore
+	presenceSessionStore   *wbtsqlite.PresenceSessionStore
 }
 
 var _ ServerStores = (*sqliteServerStores)(nil)
@@ -489,6 +514,8 @@ func newSQLiteServerStores(ctx context.Context, cfg FactoryConfig) (*sqliteServe
 		reflectionStore:        wbtsqlite.NewReflectionStore(sdb),
 		behaviorRuleStore:      wbtsqlite.NewBehaviorRuleStore(sdb),
 		disciplineEventM8Store: wbtsqlite.NewDisciplineEventM8Store(sdb),
+		webSessionStore:        wbtsqlite.NewWebSessionStore(sdb),
+		presenceSessionStore:   wbtsqlite.NewPresenceSessionStore(sdb),
 	}, nil
 }
 
@@ -522,6 +549,21 @@ func (s *sqliteServerStores) Reflection() reflection.StoreIface     { return s.r
 func (s *sqliteServerStores) BehaviorRule() behaviorrule.StoreIface { return s.behaviorRuleStore }
 func (s *sqliteServerStores) DisciplineEventStore() watchdog.DisciplineEventStoreIface {
 	return s.disciplineEventM8Store
+}
+
+func (s *sqliteServerStores) WebSession() websession.Store { return s.webSessionStore }
+
+// Persona returns the persona store; it holds no state of its own. [F1224-373]
+func (s *sqliteServerStores) Persona() runtime.PersonaStore {
+	return wbtsqlite.NewPersonaStore(s.db, s.workspaceID)
+}
+
+// PresenceSession implements ServerStores. [F1224-395]
+func (s *sqliteServerStores) PresenceSession() presencestore.Store { return s.presenceSessionStore }
+
+// AttentionMute implements ServerStores. [F1224-451]
+func (s *sqliteServerStores) AttentionMute() today.MuteStore {
+	return wbtsqlite.NewAttentionMuteStore(s.db, s.workspaceID)
 }
 
 // KnowledgePruner / LearningPruner: see the postgresServerStores doc comment

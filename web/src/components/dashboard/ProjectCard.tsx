@@ -32,6 +32,7 @@ export function ProjectCard({ project, variant = 'compact', onClick, onEdit }: P
   const isInteractive = Boolean(onClick)
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return // [F1224-761] a key on a button inside is that button's
     if (onClick && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault()
       onClick()
@@ -83,8 +84,8 @@ export function ProjectCard({ project, variant = 'compact', onClick, onEdit }: P
                 e.stopPropagation()
                 onEdit(project)
               }}
-              aria-label="Edit project"
-              className="flex items-center justify-center w-7 h-7 rounded-md transition-colors"
+              aria-label={t('projects.card.edit')}
+              className="flex items-center justify-center w-11 h-11 sm:w-7 sm:h-7 rounded-md transition-colors"
               style={{ color: 'var(--color-text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -140,7 +141,7 @@ export function ProjectCard({ project, variant = 'compact', onClick, onEdit }: P
                   color: 'var(--color-text-muted)',
                 }}
               >
-                {project.taskCount} tasks
+                {t('projects.card.taskCount', { count: project.taskCount })}
               </span>
             )}
             <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>

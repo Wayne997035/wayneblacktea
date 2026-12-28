@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Plus, Target, FolderKanban, CheckSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
@@ -13,6 +13,7 @@ import { GoalModal } from '../components/goals/GoalModal'
 import { ProjectModal } from '../components/projects/ProjectModal'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { LoadFailed } from '../components/ui/LoadFailed'
 import type { Goal, Project } from '../types/api'
 
 type ModalType = 'task' | 'goal' | 'project' | 'editGoal' | 'editProject' | null
@@ -25,6 +26,8 @@ export function GtdPage() {
   const [editGoal, setEditGoal] = useState<Goal | null>(null)
   const [editProject, setEditProject] = useState<Project | null>(null)
   const [fabOpen, setFabOpen] = useState(false)
+  const addButtonRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const goalsQuery = useGoals()
   // 'all' so goalTaskCounts below can map every task back to its project's
   // goal — a completed/archived project excluded here would silently drop
@@ -60,9 +63,53 @@ export function GtdPage() {
     return counts
   }, [projectsQuery.data, tasksQuery.data])
 
+  // [F1224-703] Counts need both reads; until then a card must not say 0 / 0.
+  const countReads = [projectsQuery, tasksQuery]
+  const progressState = countReads.some((q) => q.isError && q.data === undefined)
+    ? 'unavailable'
+    : countReads.some((q) => q.data === undefined)
+      ? 'loading'
+      : undefined
+
   const openModal = (type: ModalType) => {
     setFabOpen(false)
     setActiveModal(type)
+  }
+
+  // [F1224-763] The add menu from the keyboard, as in the WAI-ARIA menu button pattern.
+  useEffect(() => {
+    if (fabOpen) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+  }, [fabOpen])
+
+  function handleMenuKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      // Both: the menu goes away, and an unstopped Tab would then leave from nowhere.
+      e.preventDefault()
+      setFabOpen(false)
+      addButtonRef.current?.focus()
+      return
+    }
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    const at = items.findIndex((item) => item === document.activeElement)
+    const next = {
+      ArrowDown: at + 1,
+      ArrowUp: at - 1,
+      Home: 0,
+      End: items.length - 1,
+    }[e.key]
+    if (next === undefined) return
+    e.preventDefault()
+    items[(next + items.length) % items.length]?.focus()
+  }
+
+  // [F1224-701] An add dialog opened from the add menu has no opener to return to
+  // (the menu item is gone), so the focus is still in the dialog or on the body.
+  function closeAddModal() {
+    const active = document.activeElement
+    if (!active || active === document.body || active.closest('dialog')) {
+      addButtonRef.current?.focus({ preventScroll: true })
+    }
+    setActiveModal(null)
   }
 
   function handleModalClose() {
@@ -96,6 +143,8 @@ export function GtdPage() {
               <LoadingSkeleton key={i} className="h-40 w-full" />
             ))}
           </div>
+        ) : goalsQuery.isError && goalsQuery.data === undefined ? (
+          <LoadFailed onRetry={goalsQuery.refetch} /> // [F1224-760]
         ) : goals.length === 0 ? (
           <EmptyState messageKey="gtd.noGoals" ctaLabelKey="gtd.addGoal" onCta={() => openModal('goal')} />
         ) : (
@@ -106,6 +155,7 @@ export function GtdPage() {
                 goal={goal}
                 completedTasks={goalTaskCounts[goal.id]?.completed ?? 0}
                 totalTasks={goalTaskCounts[goal.id]?.total ?? 0}
+                progressState={progressState}
                 onEdit={(g) => { setEditGoal(g); setActiveModal('editGoal') }}
               />
             ))}
@@ -129,6 +179,8 @@ export function GtdPage() {
               <LoadingSkeleton key={i} className="h-24 w-full" />
             ))}
           </div>
+        ) : projectsQuery.isError && projectsQuery.data === undefined ? (
+          <LoadFailed onRetry={projectsQuery.refetch} /> // [F1224-760]
         ) : (
           <ProjectList
             projects={projects}
@@ -162,9 +214,12 @@ export function GtdPage() {
       {/* FAB sub-menu */}
       {fabOpen && (
         <div
+          id="gtd-add-menu"
+          ref={menuRef}
+          onKeyDown={handleMenuKeyDown}
           className="fixed bottom-24 right-6 z-50 flex flex-col gap-2"
           role="menu"
-          aria-label="Add options"
+          aria-label={t('gtd.addOptions')}
         >
           {(
             [
@@ -178,7 +233,7 @@ export function GtdPage() {
               type="button"
               role="menuitem"
               onClick={() => openModal(type)}
-              className="flex items-center gap-2 px-4 py-2 rounded-full text-body-sm font-medium transition-all"
+              className="flex items-center gap-2 min-h-11 sm:min-h-0 px-4 py-2 rounded-full text-body-sm font-medium transition-all"
               style={{
                 background: 'var(--color-bg-card)',
                 border: '1px solid var(--color-accent-blue)',
@@ -201,13 +256,16 @@ export function GtdPage() {
       )}
 
       <button
+        ref={addButtonRef}
         type="button"
         onClick={() => setFabOpen((v) => !v)}
-        aria-label="Add"
+        aria-label={t('common.add')}
         aria-expanded={fabOpen}
+        aria-haspopup="menu"
+        aria-controls={fabOpen ? 'gtd-add-menu' : undefined}
         className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full flex items-center justify-center transition-all"
         style={{
-          background: 'var(--color-accent-blue)',
+          background: 'var(--color-accent-fill)',
           border: 'none',
           cursor: 'pointer',
           boxShadow: '0 4px 16px var(--color-blue-glow)', // [F0925-25]
@@ -217,7 +275,7 @@ export function GtdPage() {
           e.currentTarget.style.transform = 'scale(1.05)'
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.background = 'var(--color-accent-blue)'
+          e.currentTarget.style.background = 'var(--color-accent-fill)'
           e.currentTarget.style.transform = 'scale(1)'
         }}
       >
@@ -235,16 +293,16 @@ export function GtdPage() {
       {activeModal === 'task' && (
         <QuickAddModal
           projects={projects}
-          onClose={() => setActiveModal(null)}
+          onClose={closeAddModal}
         />
       )}
       {activeModal === 'goal' && (
-        <GoalModal onClose={() => setActiveModal(null)} />
+        <GoalModal onClose={closeAddModal} />
       )}
       {activeModal === 'project' && (
         <ProjectModal
           goals={goals}
-          onClose={() => setActiveModal(null)}
+          onClose={closeAddModal}
         />
       )}
       {activeModal === 'editGoal' && editGoal && (

@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/completioncandidate"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/completioncandidate"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/mergedprs"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/scheduler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 )
 
 // storePrunerSpecs lists the store-backed daily TTL pruners wireScheduler
@@ -204,5 +204,10 @@ func registerSchedulerJobs(sched *scheduler.Scheduler, stores storage.ServerStor
 	// contribution net-zero on that metric rather than adding to a
 	// pre-existing, out-of-scope debt. Mirrors the buildKnowledgeConsolidDeps
 	// extraction precedent in internal/scheduler/scheduler.go.
+	//
+	// [F1224-604] The standing operators run the four weekly proposal jobs.
+	if err := registerOperatorTick(sched, aiw.operators); err != nil {
+		return fmt.Errorf("wiring operator tick: %w", err)
+	}
 	return wirePendingProposalsPruneSQLite(sched, stores)
 }

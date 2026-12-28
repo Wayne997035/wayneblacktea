@@ -8,6 +8,7 @@ import { focusHeading } from '../../utils/focusHeading'
 import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, inputDateStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
+import { guardEscape } from '../../utils/guardEscape'
 
 interface GoalModalProps {
   /** When provided, renders in Edit mode pre-filled with entity values. */
@@ -39,6 +40,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
   const { t } = useTranslation()
   const isEdit = entity !== undefined
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
   // Capture the element that opened the dialog so we can restore focus on close
   // (WCAG 2.4.3).
   const triggerRef = useRef<HTMLElement | null>(
@@ -105,19 +107,18 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
       onClose()
     }
     dialog.addEventListener('close', handleClose)
-    const onCancel = (e: Event) => {
-      if (!isDirtyRef.current) return
-      e.preventDefault()
-      if (window.confirm(t('common.errors.unsavedChanges'))) {
-        dialog.close()
-      }
-    }
-    dialog.addEventListener('cancel', onCancel)
+    const unguard = guardEscape(dialog, () => isDirtyRef.current, () => window.confirm(t('common.errors.unsavedChanges')))
     return () => {
       dialog.removeEventListener('close', handleClose)
-      dialog.removeEventListener('cancel', onCancel)
+      unguard()
     }
   }, [onClose, t])
+
+  // [F1224-701] Once, after the effect above: showModal() moves the focus to the first
+  // control (the close button), after React's autoFocus has already run.
+  useEffect(() => {
+    titleRef.current?.focus()
+  }, [])
 
   function validate(): FieldErrors {
     const errs: FieldErrors = {}
@@ -127,7 +128,10 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
     } else if (trimmedTitle.length > TITLE_MAX) {
       errs.title = t('goals.modal.errors.titleTooLong')
     }
-    if (area.trim().length > AREA_MAX) {
+    // [F1224-700] A goal always has an area: the server refuses a new one without it.
+    if (!area.trim()) {
+      errs.area = t('goals.modal.errors.areaRequired')
+    } else if (area.trim().length > AREA_MAX) {
       errs.area = t('goals.modal.errors.areaTooLong')
     }
     if (description.trim().length > DESCRIPTION_MAX) {
@@ -173,7 +177,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
 
     const payload = {
       title: title.trim(),
-      area: area.trim() || undefined,
+      area: area.trim(),
       description: description.trim() || undefined,
       due_date: dueDate ? new Date(dueDate).toISOString() : null,
     }
@@ -183,7 +187,6 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
         await updateGoal.mutateAsync({
           id: entity.id,
           ...payload,
-          area: area.trim() || null,
           description: description.trim() || null,
           status,
         })
@@ -266,8 +269,8 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
           <button
             type="button"
             onClick={attemptClose}
-            aria-label="Close"
-            className="flex items-center justify-center w-8 h-8 rounded-md transition-colors"
+            aria-label={t('common.close')}
+            className="flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 rounded-md transition-colors"
             style={{ color: 'var(--color-text-muted)' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -289,6 +292,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
           >
             <input
               id={`${idPrefix}-title`}
+              ref={titleRef}
               type="text"
               autoFocus
               value={title}
@@ -302,7 +306,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
               maxLength={TITLE_MAX}
               aria-required="true"
               aria-describedby={fieldErrors.title ? `${idPrefix}-title-err` : undefined}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={inputBaseStyle}
               onFocus={onInputFocus}
               onBlur={onInputBlur}
@@ -312,6 +316,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
           <FormField
             id={`${idPrefix}-area`}
             label={t('goals.modal.areaLabel')}
+            required
             error={fieldErrors.area}
           >
             <input
@@ -326,8 +331,10 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
               }}
               placeholder={t('goals.modal.areaPlaceholder')}
               maxLength={AREA_MAX}
+              aria-required="true"
+              aria-invalid={fieldErrors.area ? true : undefined}
               aria-describedby={fieldErrors.area ? `${idPrefix}-area-err` : undefined}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={inputBaseStyle}
               onFocus={onInputFocus}
               onBlur={onInputBlur}
@@ -342,7 +349,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
               id={`${idPrefix}-status`}
               value={status}
               onChange={(e) => setStatus(e.target.value as GoalStatus)}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -409,7 +416,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
                 }
               }}
               aria-describedby={fieldErrors.dueDate ? `${idPrefix}-due-err` : undefined}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={inputDateStyle}
             />
           </FormField>
@@ -428,7 +435,7 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
             <button
               type="button"
               onClick={attemptClose}
-              className="flex-1 py-2 rounded-md text-body transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body transition-colors"
               style={{
                 border: '1px solid var(--color-border)',
                 color: 'var(--color-text-muted)',
@@ -441,9 +448,9 @@ export function GoalModal({ entity, onClose }: GoalModalProps) {
               ref={saveRef}
               type="submit"
               disabled={isPending || isDeleting || (isEdit && !isDirty)}
-              className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body font-medium transition-colors"
               style={{
-                background: 'var(--color-accent-blue)',
+                background: 'var(--color-accent-fill)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
                 cursor: (isPending || isDeleting || (isEdit && !isDirty)) ? 'not-allowed' : 'pointer',

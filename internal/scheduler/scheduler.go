@@ -7,16 +7,16 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decay"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/notion"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decay"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/notion"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/playbook"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -307,14 +307,23 @@ const weeklyAIReviewTimeout = 5 * time.Minute
 // must have before it is eligible for AI evaluation.
 const aiReviewMinReviewCount = 5
 
+// notionPageWriter is what the morning briefing job needs from the Notion
+// client.
+type notionPageWriter interface {
+	UpsertDailyPage(ctx context.Context, b *notion.DailyBriefing) error
+}
+
 // Scheduler wraps gocron and coordinates scheduled background jobs.
 type Scheduler struct {
 	s                     gocron.Scheduler
 	learning              learning.StoreIface
 	discord               DiscordSender
-	notion                *notion.Client
+	morning               MorningSource
+	notion                notionPageWriter
 	briefingStores        notion.BriefingStores
 	reviewer              ai.ConceptReviewerIface
+	proposals             proposal.StoreIface // where the concept review raises its proposals
+	failures              FailureRecorder     // nil: failures are only logged
 	reflectionDeps        *reflectionDeps
 	consolidDeps          *consolidationDeps
 	knowledgeConsolidDeps *knowledgeConsolidationDeps
@@ -322,7 +331,6 @@ type Scheduler struct {
 	atomBridgeDeps        *atomBridgeDeps
 	statusDeps            *statusSnapshotDeps
 	pruner                *decay.Pruner
-	playbookDeps          *playbookDeps
 	// disciplinePool is the pgxpool used by the daily discipline_events
 	// prune job. nil when running under SQLite (or when no pool is wired
 	// in by the caller) — the prune job is skipped in that case because
@@ -577,12 +585,11 @@ func buildSchedulerDeps(
 	gtdStore gtd.StoreIface,
 	decStore decision.StoreIface,
 	propStore proposal.StoreIface,
-	pbStore playbook.StoreIface,
 	snapStore snapshot.StoreIface,
 	snapGen snapshot.GeneratorIface,
 	knowledgeStore knowledge.StoreIface,
 	workspaceID *uuid.UUID,
-) (rDeps *reflectionDeps, cDeps *consolidationDeps, kcDeps *knowledgeConsolidationDeps, pbDeps *playbookDeps, sDeps *statusSnapshotDeps) {
+) (rDeps *reflectionDeps, cDeps *consolidationDeps, kcDeps *knowledgeConsolidationDeps, sDeps *statusSnapshotDeps) {
 	if reflector != nil && gtdStore != nil && decStore != nil && propStore != nil {
 		rDeps = &reflectionDeps{
 			gtd:       gtdStore,
@@ -597,14 +604,6 @@ func buildSchedulerDeps(
 		}
 	}
 	kcDeps = buildKnowledgeConsolidDeps(reflector, propStore, knowledgeStore)
-	if reflector != nil && decStore != nil && propStore != nil && pbStore != nil {
-		pbDeps = &playbookDeps{
-			decision:  decStore,
-			playbook:  pbStore,
-			proposal:  propStore,
-			reflector: reflector,
-		}
-	}
 	if snapStore != nil && snapGen != nil && gtdStore != nil && decStore != nil {
 		sDeps = &statusSnapshotDeps{
 			gtd:         gtdStore,
@@ -614,7 +613,7 @@ func buildSchedulerDeps(
 			workspaceID: workspaceID,
 		}
 	}
-	return rDeps, cDeps, kcDeps, pbDeps, sDeps
+	return rDeps, cDeps, kcDeps, sDeps
 }
 
 // New creates and configures the Scheduler with all registered jobs.
@@ -629,18 +628,18 @@ func buildSchedulerDeps(
 // and a single info-level message is logged at startup.
 //
 // reflector, gtdStore, decStore, propStore are optional together: when any of
-// them is nil the reflection + consolidation Saturday jobs are skipped.
+// them is nil the Saturday status snapshot job is skipped. The reflection,
+// consolidation, knowledge consolidation and playbook jobs are not scheduled
+// here: the standing operators run them (WithOperatorTick). [F1224-603]
 //
 // snapStore, snapGen are optional: when either is nil the Saturday status
 // snapshot job is skipped. Both are set when CLAUDE_API_KEY is configured.
 //
 // pruner is optional: when nil the daily decay soft-prune job is skipped.
 //
-// pbStore is optional: when nil (or when reflector/decStore/propStore is also
-// nil) the Sunday playbook promoter job is skipped.
+// The playbook store is not used any more; the parameter stays for callers.
 //
-// knowledgeStore is optional: when nil (or when reflector/propStore is nil)
-// the Sunday knowledge consolidation job is skipped.
+// knowledgeStore is optional.
 func New(
 	ls learning.StoreIface,
 	dc DiscordSender,
@@ -655,7 +654,7 @@ func New(
 	snapGen snapshot.GeneratorIface,
 	workspaceID *uuid.UUID,
 	pruner *decay.Pruner,
-	pbStore playbook.StoreIface,
+	_ playbook.StoreIface,
 	disciplinePool *pgxpool.Pool,
 	knowledgeStore knowledge.StoreIface,
 ) (*Scheduler, error) {
@@ -669,8 +668,8 @@ func New(
 		return nil, fmt.Errorf("creating gocron scheduler: %w", err)
 	}
 
-	rDeps, cDeps, kcDeps, pbDeps, sDeps := buildSchedulerDeps(
-		reflector, gtdStore, decStore, propStore, pbStore,
+	rDeps, cDeps, kcDeps, sDeps := buildSchedulerDeps(
+		reflector, gtdStore, decStore, propStore,
 		snapStore, snapGen, knowledgeStore, workspaceID,
 	)
 
@@ -678,16 +677,20 @@ func New(
 		s:                     s,
 		learning:              ls,
 		discord:               dc,
-		notion:                notionClient,
 		briefingStores:        briefingStores,
 		reviewer:              reviewer,
+		proposals:             propStore,
 		reflectionDeps:        rDeps,
 		consolidDeps:          cDeps,
 		knowledgeConsolidDeps: kcDeps,
 		statusDeps:            sDeps,
 		pruner:                pruner,
-		playbookDeps:          pbDeps,
 		disciplinePool:        disciplinePool,
+	}
+
+	// A nil *notion.Client stored in the interface would compare non-nil.
+	if notionClient != nil {
+		sc.notion = notionClient
 	}
 
 	if err := sc.registerDailyJobs(s); err != nil {
@@ -700,12 +703,12 @@ func New(
 	return sc, nil
 }
 
-// registerDailyJobs adds the daily scheduled tasks (08:00 and 23:00).
+// registerDailyJobs adds the daily scheduled tasks (08:00, 09:00 and 23:00).
 func (sc *Scheduler) registerDailyJobs(s gocron.Scheduler) error {
 	_, err := s.NewJob(
-		gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(8, 0, 0))),
+		gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(9, 0, 0))),
 		gocron.NewTask(sc.sendDailyReviewReminder),
-		gocron.WithName("daily-review-reminder"),
+		gocron.WithName(dailyReviewReminderJobName),
 	)
 	if err != nil {
 		return fmt.Errorf("registering daily review job: %w", err)
@@ -715,7 +718,7 @@ func (sc *Scheduler) registerDailyJobs(s gocron.Scheduler) error {
 		_, err = s.NewJob(
 			gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(8, 0, 0))),
 			gocron.NewTask(sc.sendDailyNotionBriefing),
-			gocron.WithName("daily-notion-briefing"),
+			gocron.WithName(dailyNotionBriefingJobName),
 			// LimitModeReschedule drops a run if the previous one is still
 			// executing (e.g. Notion API slow). Prevents goroutine pile-up.
 			gocron.WithSingletonMode(gocron.LimitModeReschedule),
@@ -810,13 +813,14 @@ func (sc *Scheduler) registerDailyJobs(s gocron.Scheduler) error {
 	return nil
 }
 
-// registerWeeklyJobs adds the weekly Sunday AI review and Saturday reflection jobs.
+// registerWeeklyJobs adds the weekly Sunday AI review and the Saturday status
+// snapshot.
 func (sc *Scheduler) registerWeeklyJobs(s gocron.Scheduler) error {
 	if sc.reviewer != nil {
 		_, err := s.NewJob(
 			gocron.WeeklyJob(1, gocron.NewWeekdays(time.Sunday), gocron.NewAtTimes(gocron.NewAtTime(2, 0, 0))),
 			gocron.NewTask(sc.weeklyAIConceptReview),
-			gocron.WithName("weekly-ai-concept-review"),
+			gocron.WithName(weeklyAIConceptReviewJobName),
 			// LimitModeReschedule prevents goroutine pile-up if Claude is slow.
 			gocron.WithSingletonMode(gocron.LimitModeReschedule),
 		)
@@ -828,53 +832,20 @@ func (sc *Scheduler) registerWeeklyJobs(s gocron.Scheduler) error {
 		slog.Info("scheduler: WeeklyAIConceptReview skipped (Claude API key not configured)")
 	}
 
-	if err := sc.registerSundayPlaybookPromoter(s); err != nil {
-		return err
-	}
-	if err := sc.registerSundayKnowledgeConsolidation(s); err != nil {
-		return err
-	}
-
 	if sc.reflectionDeps == nil {
-		slog.Info("scheduler: SaturdayReflection + SaturdayConsolidation + SaturdayStatusSnapshot skipped (reflector or stores not configured)")
+		slog.Info("scheduler: SaturdayStatusSnapshot skipped (reflector or stores not configured)")
 		return nil
 	}
 	return sc.registerSaturdayJobs(s)
 }
 
-// registerSaturdayJobs adds the Saturday 23:00 reflection + consolidation pair,
-// and optionally the status snapshot job when snapDeps is configured.
+// registerSaturdayJobs adds the Saturday 23:00 status snapshot job when
+// statusDeps is configured.
 func (sc *Scheduler) registerSaturdayJobs(s gocron.Scheduler) error {
 	sat := gocron.WeeklyJob(1, gocron.NewWeekdays(time.Saturday), gocron.NewAtTimes(gocron.NewAtTime(23, 0, 0)))
 
-	_, err := s.NewJob(
-		sat,
-		gocron.NewTask(sc.saturdayReflection),
-		gocron.WithName("saturday-reflection"),
-		// LimitModeReschedule: if a previous run is still executing (Haiku slow),
-		// drop the new trigger instead of piling up goroutines.
-		gocron.WithSingletonMode(gocron.LimitModeReschedule),
-	)
-	if err != nil {
-		return fmt.Errorf("registering Saturday reflection job: %w", err)
-	}
-
-	_, err = s.NewJob(
-		// Same Saturday 23:00 window; gocron orders by registration within the tick.
-		sat,
-		gocron.NewTask(sc.saturdayConsolidation),
-		gocron.WithName("saturday-consolidation"),
-		gocron.WithSingletonMode(gocron.LimitModeReschedule),
-	)
-	if err != nil {
-		return fmt.Errorf("registering Saturday consolidation job: %w", err)
-	}
-	slog.Info("scheduler: SaturdayReflection + SaturdayConsolidation scheduled at Saturday 23:00 Asia/Taipei")
-
 	if sc.statusDeps != nil {
-		_, err = s.NewJob(
-			// Runs after reflection + consolidation; gocron executes same-tick
-			// jobs in registration order.
+		_, err := s.NewJob(
 			sat,
 			gocron.NewTask(sc.saturdayStatusSnapshot),
 			gocron.WithName("saturday-status-snapshot"),
@@ -891,51 +862,29 @@ func (sc *Scheduler) registerSaturdayJobs(s gocron.Scheduler) error {
 	return nil
 }
 
-// registerSundayPlaybookPromoter adds the Sunday 03:00 playbook promoter job.
-func (sc *Scheduler) registerSundayPlaybookPromoter(s gocron.Scheduler) error {
-	if sc.playbookDeps == nil {
-		slog.Info("scheduler: SundayPlaybookPromoter skipped (reflector, decision, proposal or playbook store not configured)")
-		return nil
-	}
-	_, err := s.NewJob(
-		gocron.WeeklyJob(1, gocron.NewWeekdays(time.Sunday), gocron.NewAtTimes(gocron.NewAtTime(3, 0, 0))),
-		gocron.NewTask(sc.sundayPlaybookPromoter),
-		gocron.WithName("sunday-playbook-promoter"),
-		// LimitModeReschedule: drop a run if the previous one is still executing.
+// operatorTickTimeout bounds what one tick reads and writes; the runs it starts
+// have their own time limits.
+const operatorTickTimeout = 30 * time.Second
+
+// WithOperatorTick calls tick right after Start and then every minute: the
+// standing operators decide there what is due. Must be called before Start().
+// [F1224-604]
+func (sc *Scheduler) WithOperatorTick(tick func(ctx context.Context)) error {
+	_, err := sc.s.NewJob(
+		gocron.DurationJob(time.Minute),
+		gocron.NewTask(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), operatorTickTimeout)
+			defer cancel()
+			tick(ctx)
+		}),
+		gocron.WithName("operator-tick"),
+		gocron.WithStartAt(gocron.WithStartImmediately()),
 		gocron.WithSingletonMode(gocron.LimitModeReschedule),
 	)
 	if err != nil {
-		return fmt.Errorf("registering Sunday playbook promoter job: %w", err)
+		return fmt.Errorf("registering operator tick job: %w", err)
 	}
-	slog.Info("scheduler: SundayPlaybookPromoter scheduled at Sunday 03:00 Asia/Taipei")
-	return nil
-}
-
-// sundayPlaybookPromoter wraps runPlaybookPromoter for the scheduler method signature.
-func (s *Scheduler) sundayPlaybookPromoter() {
-	if s.playbookDeps == nil {
-		return
-	}
-	runPlaybookPromoter(*s.playbookDeps)
-}
-
-// registerSundayKnowledgeConsolidation adds the Sunday 01:00 knowledge consolidation job.
-func (sc *Scheduler) registerSundayKnowledgeConsolidation(s gocron.Scheduler) error {
-	if sc.knowledgeConsolidDeps == nil {
-		slog.Info("scheduler: SundayKnowledgeConsolidation skipped (reflector, proposal or knowledge store not configured)")
-		return nil
-	}
-	_, err := s.NewJob(
-		gocron.WeeklyJob(1, gocron.NewWeekdays(time.Sunday), gocron.NewAtTimes(gocron.NewAtTime(1, 0, 0))),
-		gocron.NewTask(sc.sundayKnowledgeConsolidation),
-		gocron.WithName("sunday-knowledge-consolidation"),
-		// LimitModeReschedule: drop a run if the previous one is still executing.
-		gocron.WithSingletonMode(gocron.LimitModeReschedule),
-	)
-	if err != nil {
-		return fmt.Errorf("registering Sunday knowledge consolidation job: %w", err)
-	}
-	slog.Info("scheduler: SundayKnowledgeConsolidation scheduled at Sunday 01:00 Asia/Taipei")
+	slog.Info("scheduler: OperatorTick scheduled every minute")
 	return nil
 }
 
@@ -959,28 +908,6 @@ func (s *Scheduler) Stop() {
 	}
 }
 
-func (s *Scheduler) sendDailyReviewReminder() {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	count, err := s.learning.CountDueReviews(ctx)
-	if err != nil {
-		slog.Warn("daily review reminder: counting due reviews failed", "err", err)
-		return
-	}
-
-	if s.discord == nil {
-		slog.Info("daily review reminder: discord client not configured, skipping notification",
-			"due_count", count)
-		return
-	}
-
-	msg := fmt.Sprintf("You have %d concepts due for review today", count)
-	if err := s.discord.Send(ctx, msg); err != nil {
-		slog.Warn("daily review reminder: sending discord notification failed", "err", err)
-	}
-}
-
 // sendDailyNotionBriefing builds the morning briefing snapshot and upserts
 // it to Notion using the day's ISO date as the idempotency key. Failure is
 // logged at warn level only — the scheduler MUST keep running other jobs
@@ -995,6 +922,7 @@ func (s *Scheduler) sendDailyNotionBriefing() {
 		// embeds time/tzdata in cmd/server/main.go so this is effectively
 		// unreachable, but we still log a warn and bail rather than panic.
 		slog.Warn("daily notion briefing: loading Asia/Taipei timezone failed", "err", err)
+		s.jobFailed(ctx, dailyNotionBriefingJobName)
 		return
 	}
 	now := time.Now().In(loc)
@@ -1002,6 +930,7 @@ func (s *Scheduler) sendDailyNotionBriefing() {
 	briefing, err := notion.BuildDailyBriefing(ctx, s.briefingStores, now)
 	if err != nil {
 		slog.Warn("daily notion briefing: building briefing failed", "err", err, "date", now.Format("2006-01-02"))
+		s.jobFailed(ctx, dailyNotionBriefingJobName)
 		return
 	}
 
@@ -1013,6 +942,7 @@ func (s *Scheduler) sendDailyNotionBriefing() {
 			"in_progress_count", len(briefing.InProgressTasks),
 			"recent_decision_count", len(briefing.RecentDecisions),
 		)
+		s.jobFailed(ctx, dailyNotionBriefingJobName)
 		return
 	}
 
@@ -1214,6 +1144,7 @@ WHERE status = 'pending' AND type = 'task'
 	markedRows := int64(0)
 	if markErr != nil {
 		slog.Warn("daily pending_proposals prune: mark TTL-stale task proposals failed", "err", markErr)
+		s.jobFailed(ctx, dailyPendingProposalsPruneJobName)
 	} else {
 		markedRows = markTag.RowsAffected()
 		slog.Info(
@@ -1254,9 +1185,11 @@ WHERE status = 'pending' AND type = 'task'
 				"decision_retention", pendingProposalsPendingDecisionRetention,
 				"resolved_retention", pendingProposalsResolvedRetention,
 			)
+			s.jobFailed(ctx, dailyPendingProposalsPruneJobName)
 			return
 		}
 		slog.Warn("daily pending_proposals prune: DELETE failed", "err", err)
+		s.jobFailed(ctx, dailyPendingProposalsPruneJobName)
 		return
 	}
 	slog.Info(
@@ -1291,6 +1224,7 @@ WHERE status = 'pending' AND type IN ('goal', 'project', 'concept', 'knowledge',
   AND created_at < NOW() - INTERVAL '` + pendingProposalsPendingGoalFamilyTTLRetention + `'`
 		if err := s.disciplinePool.QueryRow(ctx, countQ).Scan(&rows); err != nil {
 			slog.Warn("daily pending_proposals prune: goal-family TTL dry-run count failed", "err", err)
+			s.jobFailed(ctx, dailyPendingProposalsPruneJobName)
 			return 0
 		}
 		slog.Info(
@@ -1309,6 +1243,7 @@ WHERE status = 'pending' AND type IN ('goal', 'project', 'concept', 'knowledge',
 	tag, err := s.disciplinePool.Exec(ctx, markQ)
 	if err != nil {
 		slog.Warn("daily pending_proposals prune: goal-family TTL mark failed", "err", err)
+		s.jobFailed(ctx, dailyPendingProposalsPruneJobName)
 		return 0
 	}
 	rows = tag.RowsAffected()
@@ -1355,6 +1290,7 @@ func (s *Scheduler) runDailyPendingProposalsPruneSQLite(ctx context.Context) {
 		// destructive DELETE actually removed.
 		slog.Warn("daily pending_proposals prune (SQLite): mark/delete failed",
 			"err", err, "marked_rows", markedRows, "rows_deleted", deletedRows)
+		s.jobFailed(ctx, dailyPendingProposalsPruneJobName)
 		return
 	}
 	slog.Info(
@@ -1394,6 +1330,7 @@ func (s *Scheduler) markStaleGoalFamilyProposalsSQLite(ctx context.Context) {
 	)
 	if err != nil {
 		slog.Warn("daily pending_proposals prune (SQLite): goal-family TTL step failed", "err", err)
+		s.jobFailed(ctx, dailyPendingProposalsPruneJobName)
 		return
 	}
 	if pendingProposalsGoalFamilyTTLDryRun {
@@ -1413,9 +1350,10 @@ func (s *Scheduler) markStaleGoalFamilyProposalsSQLite(ctx context.Context) {
 }
 
 // weeklyAIConceptReview fetches active concepts with sufficient review history,
-// asks Claude to evaluate them, and updates the status of any concept that has
-// been mastered or found to be not helpful. All errors are logged at warn level
-// so the scheduler keeps running other jobs.
+// asks Claude to evaluate them, and raises a pending concept_status proposal for
+// each one it would mark mastered or not helpful. No concept changes until the
+// user accepts. All errors are logged at warn level so the scheduler keeps
+// running other jobs. [F1224-692]
 func (s *Scheduler) weeklyAIConceptReview() {
 	// Independent timeout — MUST NOT inherit a request context.
 	ctx, cancel := context.WithTimeout(context.Background(), weeklyAIReviewTimeout)
@@ -1424,11 +1362,28 @@ func (s *Scheduler) weeklyAIConceptReview() {
 	concepts, err := s.learning.ListForAIReview(ctx, aiReviewMinReviewCount)
 	if err != nil {
 		slog.Warn("weekly AI concept review: listing concepts failed", "err", err)
+		s.jobFailed(ctx, weeklyAIConceptReviewJobName)
 		return
 	}
 
 	if len(concepts) == 0 {
 		slog.Info("weekly AI concept review: no concepts eligible for review")
+		return
+	}
+
+	// Nowhere to put a proposal: do not pay for the model. [F1224-694]
+	if s.proposals == nil {
+		slog.Warn("weekly AI concept review: no proposal store")
+		s.jobFailed(ctx, weeklyAIConceptReviewJobName)
+		return
+	}
+	concepts, ok := s.conceptsToReview(ctx, concepts)
+	if !ok {
+		s.jobFailed(ctx, weeklyAIConceptReviewJobName)
+		return
+	}
+	if len(concepts) == 0 {
+		slog.Info("weekly AI concept review: every eligible concept was already proposed or turned down")
 		return
 	}
 
@@ -1444,37 +1399,21 @@ func (s *Scheduler) weeklyAIConceptReview() {
 	}
 
 	results := s.reviewer.ReviewConcepts(ctx, inputs)
+	// nil: the model gave nothing usable. Empty but not nil: nothing to change.
+	if results == nil {
+		s.jobFailed(ctx, weeklyAIConceptReviewJobName)
+	}
 	if len(results) == 0 {
 		slog.Info("weekly AI concept review: no status changes recommended")
 		return
 	}
 
-	updated := 0
-	for _, res := range results {
-		if res.NewStatus == "active" {
-			continue
-		}
-		if err := s.learning.UpdateConceptStatus(ctx, res.ID, res.NewStatus); err != nil {
-			slog.Warn(
-				"weekly AI concept review: updating concept status failed",
-				"concept_id", res.ID,
-				"new_status", res.NewStatus,
-				"err", err,
-			)
-			continue
-		}
-		updated++
-		slog.Info(
-			"weekly AI concept review: concept status updated",
-			"concept_id", res.ID,
-			"new_status", res.NewStatus,
-		)
-	}
+	proposed := s.proposeConceptStatuses(ctx, concepts, results)
 
 	slog.Info(
 		"weekly AI concept review: completed",
 		"eligible_concepts", len(concepts),
 		"ai_results", len(results),
-		"updated", updated,
+		"proposed", proposed,
 	)
 }

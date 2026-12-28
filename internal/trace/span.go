@@ -17,6 +17,7 @@ const (
 	SpanTrigger        SpanType = "trigger"
 	SpanContextCompile SpanType = "context_compile"
 	SpanModelCall      SpanType = "model_call"
+	SpanCapability     SpanType = "capability" // [F1224-231]
 	SpanResult         SpanType = "result"
 )
 
@@ -36,6 +37,7 @@ type Metadata struct {
 	InputTokens   int    `json:"input_tokens,omitempty"`
 	OutputTokens  int    `json:"output_tokens,omitempty"`
 	CostMicroUSD  int64  `json:"cost_micro_usd,omitempty"`
+	Capability    string `json:"capability,omitempty"` // [F1224-231]
 }
 
 // Span is one row of trace_spans. It has no raw-content field: conversation

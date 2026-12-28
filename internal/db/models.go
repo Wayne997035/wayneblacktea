@@ -10,6 +10,36 @@ import (
 	"github.com/pgvector/pgvector-go"
 )
 
+// WBT 3.0 single-use approval tokens. 30-day TTL counted from expires_at.
+type ActionApproval struct {
+	ID                uuid.UUID          `json:"id"`
+	Capability        string             `json:"capability"`
+	CapabilityVersion string             `json:"capability_version"`
+	TargetHash        string             `json:"target_hash"`
+	PrincipalKind     string             `json:"principal_kind"`
+	PrincipalID       string             `json:"principal_id"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt        pgtype.Timestamptz `json:"consumed_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
+// WBT 3.0 writes awaiting user approval. 30-day TTL counted from created_at.
+type ActionApprovalRequest struct {
+	ActionID          uuid.UUID          `json:"action_id"`
+	ApprovalID        uuid.UUID          `json:"approval_id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	PresenceSessionID pgtype.UUID        `json:"presence_session_id"`
+	Capability        string             `json:"capability"`
+	CapabilityVersion string             `json:"capability_version"`
+	ArgsJson          string             `json:"args_json"`
+	TargetHash        string             `json:"target_hash"`
+	State             string             `json:"state"`
+	ResultID          pgtype.UUID        `json:"result_id"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+	DecidedAt         pgtype.Timestamptz `json:"decided_at"`
+}
+
 type ActivityLog struct {
 	ID          uuid.UUID          `json:"id"`
 	Actor       string             `json:"actor"`
@@ -33,6 +63,13 @@ type AiCostLedger struct {
 	// Computed cost in micro-USD (USD * 1_000_000). Stored as integer to avoid float rounding.
 	CostUsdMicro int64              `json:"cost_usd_micro"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type AttentionMute struct {
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	MuteKey     string             `json:"mute_key"`
+	Until       pgtype.Timestamptz `json:"until"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
 // behavior_rules table; 365-day retention for rejected/deprecated rows via daily-behavior-rule-prune job per backend-security-design.md §1.3. Active and proposed rows are never auto-pruned.
@@ -187,6 +224,17 @@ type GuardEvent struct {
 	BypassID   pgtype.UUID        `json:"bypass_id"`
 }
 
+type InteractionProfile struct {
+	WorkspaceID    uuid.UUID          `json:"workspace_id"`
+	Directness     float64            `json:"directness"`
+	Humor          float64            `json:"humor"`
+	Verbosity      string             `json:"verbosity"`
+	Initiative     float64            `json:"initiative"`
+	ChallengeLevel float64            `json:"challenge_level"`
+	ContextMode    string             `json:"context_mode"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
 type KnowledgeItem struct {
 	ID             uuid.UUID          `json:"id"`
 	Type           string             `json:"type"`
@@ -269,6 +317,42 @@ type MergedPrsObserved struct {
 	ObservedAt  pgtype.Timestamptz `json:"observed_at"`
 }
 
+type Operator struct {
+	ID           uuid.UUID          `json:"id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	Key          string             `json:"key"`
+	Version      int32              `json:"version"`
+	ManifestJson []byte             `json:"manifest_json"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
+type OperatorState struct {
+	OperatorID       uuid.UUID          `json:"operator_id"`
+	Lifecycle        string             `json:"lifecycle"`
+	FailureStreak    int32              `json:"failure_streak"`
+	NextRunAt        pgtype.Timestamptz `json:"next_run_at"`
+	BackoffUntil     pgtype.Timestamptz `json:"backoff_until"`
+	RunToken         pgtype.UUID        `json:"run_token"`
+	RunTrigger       string             `json:"run_trigger"`
+	RunStartedAt     pgtype.Timestamptz `json:"run_started_at"`
+	LeaseUntil       pgtype.Timestamptz `json:"lease_until"`
+	CursorJson       []byte             `json:"cursor_json"`
+	LastStartedAt    pgtype.Timestamptz `json:"last_started_at"`
+	LastFinishedAt   pgtype.Timestamptz `json:"last_finished_at"`
+	LastSuccessAt    pgtype.Timestamptz `json:"last_success_at"`
+	LastFailureAt    pgtype.Timestamptz `json:"last_failure_at"`
+	LastOutcome      string             `json:"last_outcome"`
+	LastErrorCode    string             `json:"last_error_code"`
+	LastRunID        pgtype.UUID        `json:"last_run_id"`
+	LastProposals    int32              `json:"last_proposals"`
+	LastCostMicroUsd int64              `json:"last_cost_micro_usd"`
+	SpendDay         string             `json:"spend_day"`
+	SpendMicroUsd    int64              `json:"spend_micro_usd"`
+	LastDryRunJson   []byte             `json:"last_dry_run_json"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Outcome struct {
 	ID             uuid.UUID          `json:"id"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
@@ -307,6 +391,17 @@ type Playbook struct {
 	LastUsedAt        pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
+// WBT 3.0 presence conversation summaries. 30-day TTL counted from updated_at.
+type PresenceSession struct {
+	ID             uuid.UUID          `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	LastSeq        int64              `json:"last_seq"`
+	SummaryJson    []byte             `json:"summary_json"`
+	RecentRunsJson []byte             `json:"recent_runs_json"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
 type ProceduralMemory struct {
@@ -409,6 +504,25 @@ type ReviewSchedule struct {
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+}
+
+// WBT 3.0 Capability Gateway audit. No arguments or results. Same 30-day TTL tier as runtime_runs.
+type RuntimeAction struct {
+	ID                 uuid.UUID          `json:"id"`
+	RunID              uuid.UUID          `json:"run_id"`
+	TurnID             pgtype.UUID        `json:"turn_id"`
+	Capability         string             `json:"capability"`
+	CapabilityVersion  string             `json:"capability_version"`
+	EffectClass        string             `json:"effect_class"`
+	RiskTier           int16              `json:"risk_tier"`
+	Status             string             `json:"status"`
+	IdempotencyKey     pgtype.Text        `json:"idempotency_key"`
+	ApprovalID         pgtype.UUID        `json:"approval_id"`
+	ExternalID         pgtype.Text        `json:"external_id"`
+	VerificationStatus pgtype.Text        `json:"verification_status"`
+	StartedAt          pgtype.Timestamptz `json:"started_at"`
+	FinishedAt         pgtype.Timestamptz `json:"finished_at"`
+	ErrorCode          pgtype.Text        `json:"error_code"`
 }
 
 // WBT 3.0 Runtime execution record, one row per run. 30-day TTL via daily-runtime_run-prune (pruned daily by cmd/server wireScheduler runtime_run job).
@@ -545,6 +659,16 @@ type VisionItem struct {
 	PromotedTaskID   pgtype.UUID        `json:"promoted_task_id"`
 	LastDiscussedAt  pgtype.Timestamptz `json:"last_discussed_at"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+type WebSession struct {
+	ID             uuid.UUID          `json:"id"`
+	TokenHash      string             `json:"token_hash"`
+	KeyFingerprint string             `json:"key_fingerprint"`
+	UserAgent      string             `json:"user_agent"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	LastSeenAt     pgtype.Timestamptz `json:"last_seen_at"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
 }
 
 type WorkSession struct {

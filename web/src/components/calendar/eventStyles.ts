@@ -1,3 +1,4 @@
+import { isUpcoming } from '../../utils/dueDate'
 import type { TimelineEvent, TimelineKind } from '../../types/api'
 
 /**
@@ -86,7 +87,8 @@ export const DEFAULT_KINDS: TimelineKind[] = ALL_KINDS.filter((k) => k !== 'acti
  * has not happened yet. Used to render outlined / dashed chips so the user
  * can distinguish "what's coming up" from "what has occurred".
  *
- * Heuristic: kind === 'task_due' AND occurred_at > now. We don't outline
+ * Heuristic: kind === 'task_due' AND not yet due by the shared rule in
+ * utils/dueDate ([F1224-324]: an all-day date lasts the whole Taipei day). We don't outline
  * task_due that already passed (overdue) — those should still pop visually
  * but as solid orange chips signalling "this was due, no action recorded".
  *
@@ -95,9 +97,7 @@ export const DEFAULT_KINDS: TimelineKind[] = ALL_KINDS.filter((k) => k !== 'acti
  */
 export function isPlanned(ev: { kind: TimelineKind; occurred_at: string }, now: Date = new Date()): boolean {
   if (ev.kind !== 'task_due') return false
-  const occurredMs = Date.parse(ev.occurred_at)
-  if (Number.isNaN(occurredMs)) return false
-  return occurredMs > now.getTime()
+  return isUpcoming(ev.occurred_at, now)
 }
 
 /**

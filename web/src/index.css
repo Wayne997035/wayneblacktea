@@ -14,7 +14,8 @@
 
   /* === Accent === */
   --color-accent-blue:    #4fc3f7;
-  --color-accent-purple:  #7c4dff;
+  --color-accent-fill:    #4fc3f7; /* [F1224-776] buttons and selected tabs */
+  --color-accent-purple:  #9575ff; /* [F1224-750] */
 
   /* === Semantic === */
   --color-success:  #4caf50;
@@ -54,20 +55,23 @@
   --color-accent-orange: #f97316;
   --color-accent-violet: #a78bfa;
   --color-accent-violet-bg: rgba(167,139,250,0.1);
-  --color-accent-teal: #0d9488;
+  --color-accent-teal: #10a596;
   --color-accent-teal-bg: #0a2e2e;
   --color-accent-amber: #f59e0b;
   --color-accent-purple-bg: #1a0a35;
-  --color-lang-go: #00ADD8;
+  --color-lang-go: #007d9c;
   --color-lang-typescript: #3178C6;
-  --color-lang-java: #B07219;
+  --color-lang-java: #9a6314;
   --color-overlay-20: rgba(0,0,0,0.2);
   --color-overlay-40: rgba(0,0,0,0.4);
   --color-overlay-50: rgba(0,0,0,0.5);
   --color-overlay-55: rgba(0, 0, 0, 0.55);
   --color-overlay-60: rgba(0,0,0,0.6);
-  --color-rating-again: #ef4444;
-  --color-rating-easy: #3b82f6;
+  /* [F1224-750] fills under white button text */
+  --color-rating-again: #dc2626;
+  --color-rating-hard: #c2410c;
+  --color-rating-good: #15803d;
+  --color-rating-easy: #2563eb;
   --color-warning-bg: #3d1f00;
   --color-blue-glow: rgba(79, 195, 247, 0.3);
   --color-blue-hover: #81d4fa;
@@ -85,7 +89,7 @@
   --color-source-til-text: #66bb6a;
   --color-source-til-border: rgba(102, 187, 106, 0.4);
   --color-source-bookmark-bg: rgba(81, 45, 168, 0.15);
-  --color-source-bookmark-text: #ba68c8;
+  --color-source-bookmark-text: #c57fd1;
   --color-source-bookmark-border: rgba(186, 104, 200, 0.4);
   --color-source-note-bg: rgba(230, 81, 0, 0.15);
   --color-source-note-text: #ffb74d;
@@ -125,10 +129,23 @@ html.light {
   --color-bg-overlay: #00000066;
   --color-border:         #cdd9e5;
   --color-border-focus:   #0288d1;
-  --color-accent-blue:    #0288d1;
+  /* [F1224-750] darkened until text and solid fills reach 4.5:1 */
+  --color-accent-blue:    #026298;
+  --color-accent-fill:    #0288d1; /* [F1224-776] the owner's choice, under 4.5:1 */
+  --color-blue-hover:     #026298;
+  --color-success:        #2a722e;
+  --color-accent-green:   #166534;
+  --color-accent-violet:  #6d28d9;
+  --color-accent-purple-bg: #f3e8ff;
+  --color-accent-teal:    #0f766e;
+  --color-accent-teal-bg: #e0f5f2;
+  --color-source-til-text:      #1b5e20;
+  --color-source-bookmark-text: #7b1fa2;
+  --color-source-note-text:     #9c3d00;
+  --color-source-agent-text:    #4f4f4f;
   --color-accent-purple:  #6200ea;
   --color-text-primary:   #0d1f35;
-  --color-text-muted:     #5a7a94;
+  --color-text-muted:     #526e86;
   --color-text-disabled:  #a0b4c5;
   --color-status-active-bg:    #e8f5e9;
   --color-status-active-text:  #2e7d32;
@@ -136,7 +153,7 @@ html.light {
   /* [F1207-62] darkened from #e65100 (3.46:1) to reach AA on on-hold-bg */
   --color-status-on-hold-text: #b34700;
   --color-status-completed-bg: #e3f2fd;
-  --color-status-completed-text: #0277bd;
+  --color-status-completed-text: #026298;
   --color-status-archived-bg:  #f5f5f5;
   --color-status-archived-text:#546e7a;
   --color-error-bg:            #fdecea;

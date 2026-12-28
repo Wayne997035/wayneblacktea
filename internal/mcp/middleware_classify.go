@@ -9,12 +9,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 )
 
 // mcpClassifySem caps concurrent classifier goroutines spawned by the MCP

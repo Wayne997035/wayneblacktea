@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import { useDashboardUpcoming, type UpcomingTask } from '../../hooks/useDashboardUpcoming'
 import { formatDueDate } from '../../utils/dateFormat'
 
@@ -17,7 +18,7 @@ function TaskRow({ task }: TaskRowProps) {
   return (
     <Link
       to={`/gtd?task_id=${task.id}`}
-      className="flex items-center justify-between gap-2 py-1.5 px-2 rounded"
+      className="flex min-h-11 sm:min-h-0 items-center justify-between gap-2 py-1.5 px-2 rounded"
       style={{
         color: 'var(--color-text-primary)',
         textDecoration: 'none',
@@ -43,7 +44,7 @@ function TaskRow({ task }: TaskRowProps) {
 export function UpcomingNearTermCard() {
   const headerId = useId()
   const { t } = useTranslation()
-  const { data, isLoading } = useDashboardUpcoming()
+  const { data, isLoading, isError, refetch } = useDashboardUpcoming()
 
   if (isLoading) {
     return (
@@ -90,7 +91,9 @@ export function UpcomingNearTermCard() {
         </span>
       </div>
 
-      {tasks.length === 0 ? (
+      {isError && data === undefined ? (
+        <LoadFailed onRetry={refetch} /> // [F1224-760]
+      ) : tasks.length === 0 ? (
         <EmptyState messageKey="dashboard.noNearTermTasks" />
       ) : (
         <div role="list">

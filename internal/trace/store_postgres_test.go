@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/trace"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -90,6 +90,7 @@ func TestTraceStore_DualBackendParity(t *testing.T) {
 		Status: fakeKey(), TriggerType: fakeKey(), TriggerRef: fakeKey(), PrincipalKind: fakeKey(),
 		Provider: fakeKey(), Model: fakeKey(), FinishReason: fakeKey(), ErrorCode: fakeKey(),
 		Turn: 1, InputTokens: 2, OutputTokens: 3, CostMicroUSD: 1 << 40,
+		Capability: fakeKey(), // [F1224-231]
 	}
 	plain := newSpan(runID, 1) // empty metadata and digests
 	dirty := newSpan(runID, 2)

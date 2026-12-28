@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/vision"
 )
 
 // This file holds the PR170 round-2 security regressions: [F170-17] (map keys

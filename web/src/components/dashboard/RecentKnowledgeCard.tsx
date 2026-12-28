@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import { useRecentKnowledge } from '../../hooks/useRecentKnowledge'
 import type { KnowledgeType } from '../../types/api'
 
@@ -28,7 +29,7 @@ function getTypeBadgeStyle(type: KnowledgeType): TypeBadgeStyle {
 
 export function RecentKnowledgeCard({ onClick }: RecentKnowledgeCardProps) {
   const { t } = useTranslation()
-  const { data, isLoading } = useRecentKnowledge()
+  const { data, isLoading, isError, refetch } = useRecentKnowledge()
 
   if (isLoading) {
     return (
@@ -58,6 +59,23 @@ export function RecentKnowledgeCard({ onClick }: RecentKnowledgeCardProps) {
             </div>
           </div>
         ))}
+      </div>
+    )
+  }
+
+  // [F1224-760]
+  if (isError && data === undefined) {
+    return (
+      <div
+        className="rounded-lg"
+        style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+      >
+        <div className="px-4 pt-4 pb-3 text-label" style={{ color: 'var(--color-text-muted)' }}>
+          {t('dashboard.widgets.recentKnowledge')}
+        </div>
+        <div className="p-4" style={{ borderTop: '1px solid var(--color-border)' }}>
+          <LoadFailed onRetry={refetch} />
+        </div>
       </div>
     )
   }
@@ -94,7 +112,7 @@ export function RecentKnowledgeCard({ onClick }: RecentKnowledgeCardProps) {
     <article
       role="button"
       tabIndex={0}
-      aria-label="Recent knowledge items"
+      aria-label={t('dashboard.a11y.recentKnowledge')}
       className="rounded-lg transition-colors"
       style={{
         background: 'var(--color-bg-card)',

@@ -8,14 +8,15 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/playbook"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/sanitize"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -616,8 +617,9 @@ func (s *Server) acceptProposal(ctx context.Context, id uuid.UUID) (*mcp.CallToo
 		return s.acceptPlaybookProposal(ctx, prop) // [F1223-60]
 	case proposal.TypeGoal, proposal.TypeProject, // [F1223-20] [F1223-21]
 		proposal.TypeConcept, proposal.TypeDecision, // [F1223-30] [F1223-31]
-		proposal.TypeTask,      // [F1223-50]
-		proposal.TypeKnowledge: // [F1223-54] one row per proposal, no heading fan-out
+		proposal.TypeConceptStatus, // [F1224-697]
+		proposal.TypeTask,          // [F1223-50]
+		proposal.TypeKnowledge:     // [F1223-54] one row per proposal, no heading fan-out
 		return s.acceptViaSeam(ctx, prop)
 	default: // [F1223-62]
 		return mcp.NewToolResultError(fmt.Sprintf("unknown proposal type %q", prop.Type)), nil
@@ -686,6 +688,8 @@ func seamPayloadGate(prop *db.PendingProposal) *mcp.CallToolResult {
 		_, err = proposal.DecodeProjectParams(prop.Payload)
 	case proposal.TypeConcept:
 		_, err = proposal.DecodeConceptPayload(prop.Payload)
+	case proposal.TypeConceptStatus:
+		_, _, err = proposal.DecodeConceptStatusPayload(prop.Payload) // [F1224-697]
 	case proposal.TypeDecision:
 		_, err = proposal.DecodeDecisionParams(prop.Payload)
 	case proposal.TypeTask:
@@ -727,6 +731,12 @@ func seamErrorResult(proposalID uuid.UUID, err error) *mcp.CallToolResult {
 	}
 	if errors.Is(err, gtd.ErrGoalNotFound) { // [F1224-156] the proposal stays pending
 		return mcp.NewToolResultError(goalNotFoundMsg)
+	}
+	if errors.Is(err, learning.ErrNotFound) { // [F1224-697]
+		return mcp.NewToolResultError("concept no longer exists; the proposal stays pending")
+	}
+	if errors.Is(err, learning.ErrStatusChanged) { // [F1224-697]
+		return mcp.NewToolResultError("concept status already changed; the proposal stays pending")
 	}
 	var opErr *proposal.OpError
 	if errors.As(err, &opErr) {

@@ -21,11 +21,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
@@ -140,6 +140,19 @@ func TestFetchDueReviews_PostgresSQLiteGoldenParity(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	// Due too, but archived: neither backend lists it. [F1224-774]
+	const archivedTitle = "archived concept"
+	if c, err := pgLearning.CreateConcept(ctx, archivedTitle, "fixture content", nil); err != nil {
+		t.Fatalf("pg CreateConcept(%q): %v", archivedTitle, err)
+	} else if _, err := pgPool.Exec(ctx, `UPDATE concepts SET archived_at = NOW() WHERE id = $1`, c.ID); err != nil {
+		t.Fatalf("pg archive: %v", err)
+	}
+	if c, err := sqliteLearning.CreateConcept(ctx, archivedTitle, "fixture content", nil); err != nil {
+		t.Fatalf("sqlite CreateConcept(%q): %v", archivedTitle, err)
+	} else if err := sdb.ExecContext(ctx,
+		`UPDATE concepts SET archived_at = ?1 WHERE id = ?2`, "2026-01-01T00:00:00.000Z", c.ID.String()); err != nil {
+		t.Fatalf("sqlite archive: %v", err)
+	}
 
 	pgTitles := fetchDueReviewsPostgres(ctx, pgPool, nil, dueReviewsLimit)
 	sqliteTitles := fetchDueReviewsSQLite(ctx, sdb, dueReviewsLimit)
@@ -201,16 +214,13 @@ func TestRenderSessionContext_PostgresSQLiteGoldenParity(t *testing.T) {
 
 	// Intent/ContextSummary are crafted to keyword-match ONLY "beta decision"
 	// below (via the word "beta") — see the decisions comment for why this
-	// matters: contextpack.capPerType (scorer.go) tie-breaks EQUAL-score
-	// items within a type by Item.ID.String() (ascending), and Item.ID is a
-	// backend-generated random UUID that differs between the Postgres and
-	// SQLite rows for "the same" logical decision. Two decisions that tied
-	// in score would therefore render in a relative order that is NOT
-	// guaranteed to agree between backends — a real trap this test fell into
-	// during development (see git history) before switching to a
-	// keyword-differentiated score. "the"/"decision" are deliberately
-	// avoided here so they don't accidentally keyword-match BOTH decisions'
-	// titles and re-collapse the intended score gap back to a tie.
+	// matters: contextpack.capPerType (scorer.go) keeps EQUAL-score items
+	// within a type in retrieval order, and for decisions that is newest
+	// first, by timestamps each backend writes itself. The intended order is
+	// therefore given by a keyword-differentiated score, not left to a tie.
+	// "the"/"decision" are deliberately avoided here so they don't accidentally
+	// keyword-match BOTH decisions' titles and re-collapse the intended score
+	// gap back to a tie. [F1224-737]
 	handoffParams := session.HandoffParams{
 		Intent:         "investigate the beta issue",
 		ContextSummary: "focus on beta findings",
@@ -225,8 +235,7 @@ func TestRenderSessionContext_PostgresSQLiteGoldenParity(t *testing.T) {
 	// "beta decision" keyword-matches the objective above (+0.20, scorer.go)
 	// on top of the +0.10 recent / +0.15 logged-decision every decision here
 	// gets, so it deterministically outscores "alpha decision" (0.45 vs
-	// 0.25) regardless of either backend's randomly-generated Item.ID —
-	// removing the tie-break hazard described above. Decision/Context/
+	// 0.25) on both backends, so no tie is involved. Decision/Context/
 	// Rationale text is deliberately free of every objective keyword ("the",
 	// "beta", "issue", "focus", "findings") for "alpha decision" so it stays
 	// at exactly 0.25.

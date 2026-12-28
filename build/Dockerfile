@@ -97,9 +97,9 @@ COPY --from=frontend /web/dist ./cmd/server/web/dist
 RUN set -eu; \
     . ./build/build-identity.sh; \
     echo "build identity: version=${VERSION_VAL} commit=${COMMIT_VAL} date=${DATE_VAL}"; \
-    CGO_ENABLED=0 go build -ldflags "-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Version=${VERSION_VAL} \
-    -X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Commit=${COMMIT_VAL} \
-    -X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Date=${DATE_VAL}" \
+    CGO_ENABLED=0 go build -ldflags "-X github.com/Wayne997035/wayneblacktea/v3/internal/buildinfo.Version=${VERSION_VAL} \
+    -X github.com/Wayne997035/wayneblacktea/v3/internal/buildinfo.Commit=${COMMIT_VAL} \
+    -X github.com/Wayne997035/wayneblacktea/v3/internal/buildinfo.Date=${DATE_VAL}" \
     -o /app/server ./cmd/server/
 
 # Stage 3: Minimal runtime image

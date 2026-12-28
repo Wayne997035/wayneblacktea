@@ -5,20 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
 	"github.com/google/uuid"
 )
 
@@ -106,7 +107,8 @@ func (a *Assembler) retrieve(ctx context.Context, req Request) ([]Item, []Warnin
 	// instead of one if-statement per source, so retrieve() itself stays
 	// under gocyclo's complexity budget.
 	for _, src := range a.includeGatedSources(ctx, req, ws, wsStr, &warnings) {
-		if include == nil || include[src.typ] {
+		// [F1224-555] The profile narrows the sources further.
+		if (include == nil || include[src.typ]) && req.Profile.retrieves(src.typ) {
 			items = append(items, src.retrieve()...)
 		}
 	}
@@ -270,22 +272,27 @@ func (a *Assembler) retrieveKnowledge(ctx context.Context, req Request, warnings
 		if k.ArchivedAt.Valid {
 			continue
 		}
-		items = append(items, itemFromKnowledge(k))
+		item := itemFromKnowledge(k)
+		item.matched = sharesTerm(req.Objective, k.Title, k.Content) // [F1224-737]
+		items = append(items, item)
 	}
 	return items
 }
 
 // retrieveAtoms returns memory atoms matching req.Objective — a shallow
-// Search only, never Traverse/BFS from retrieve().
+// search only, never Traverse/BFS from retrieve(). The objective is a sentence,
+// so the sources that have no full-text search use SearchText. [F1224-736]
 func (a *Assembler) retrieveAtoms(ctx context.Context, req Request, ws *uuid.UUID, warnings *[]Warning) []Item {
 	var items []Item
-	ats, err := a.atom.Search(ctx, ws, req.Objective, searchLimit)
+	ats, err := a.atom.SearchText(ctx, ws, req.Objective, searchLimit)
 	if err != nil {
 		warnStoreErr(warnings, "atom.Search", err)
 		return items
 	}
 	for _, at := range ats {
-		items = append(items, itemFromAtom(at))
+		item := itemFromAtom(at)
+		item.matched = sharesTerm(req.Objective, slices.Concat([]string{at.Content}, at.Keywords, at.Tags)...)
+		items = append(items, item)
 	}
 	return items
 }
@@ -300,13 +307,15 @@ func (a *Assembler) retrieveProcedural(ctx context.Context, req Request, ws *uui
 		Keywords:    req.Objective,
 		Limit:       searchLimit,
 	}
-	ps, err := a.procedural.Query(ctx, pf)
+	ps, err := a.procedural.SearchText(ctx, pf) // [F1224-736]
 	if err != nil {
 		warnStoreErr(warnings, "procedural.Query", err)
 		return items
 	}
 	for _, p := range ps {
-		items = append(items, itemFromProcedural(p))
+		item := itemFromProcedural(p)
+		item.matched = sharesTerm(req.Objective, p.Title, p.WhenToUse, p.ApproachMD)
+		items = append(items, item)
 	}
 	return items
 }
@@ -317,7 +326,7 @@ func (a *Assembler) retrieveProcedural(ctx context.Context, req Request, ws *uui
 func (a *Assembler) retrieveSkills(ctx context.Context, req Request, wsStr *string, warnings *[]Warning) []Item {
 	var items []Item
 	sf := skill.SearchFilter{WorkspaceID: wsStr, Query: req.Objective, Limit: searchLimit}
-	sks, err := a.skill.Search(ctx, sf)
+	sks, err := a.skill.SearchText(ctx, sf) // [F1224-736]
 	if err != nil {
 		warnStoreErr(warnings, "skill.Search", err)
 		return items
@@ -328,6 +337,7 @@ func (a *Assembler) retrieveSkills(ctx context.Context, req Request, wsStr *stri
 			slog.Warn("contextpack.retrieve: skill row has invalid id, skipping", "id", sk.ID, "error", err)
 			continue
 		}
+		item.matched = sharesTerm(req.Objective, sk.Name, sk.Description)
 		items = append(items, item)
 	}
 	return items

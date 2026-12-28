@@ -2,12 +2,15 @@ import { Pencil } from 'lucide-react'
 import i18n from 'i18next'
 import { useTranslation } from 'react-i18next'
 import type { Goal } from '../../types/api'
+import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 
 interface GoalCardProps {
   goal: Goal;
   completedTasks: number;
   totalTasks: number;
   onEdit?: (goal: Goal) => void;
+  /** [F1224-703] Set while the counts are not known; absent once they are. */
+  progressState?: 'loading' | 'unavailable';
 }
 
 function getDaysLeft(dueDateStr: string): { label: string; color: string } {
@@ -27,8 +30,8 @@ function getDaysLeft(dueDateStr: string): { label: string; color: string } {
   return { label, color: 'var(--color-text-muted)' }
 }
 
-export function GoalCard({ goal, completedTasks, totalTasks, onEdit }: GoalCardProps) {
-  useTranslation() // [F1224-163] re-render the due label on language change
+export function GoalCard({ goal, completedTasks, totalTasks, onEdit, progressState }: GoalCardProps) {
+  const { t } = useTranslation() // [F1224-163] re-render the due label on language change
   const pct = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0
   const daysLeft = goal.due_date ? getDaysLeft(goal.due_date) : null
 
@@ -55,8 +58,8 @@ export function GoalCard({ goal, completedTasks, totalTasks, onEdit }: GoalCardP
           <button
             type="button"
             onClick={() => onEdit(goal)}
-            aria-label="Edit goal"
-            className="flex items-center justify-center w-7 h-7 rounded-md flex-shrink-0 transition-colors"
+            aria-label={t('goals.card.edit')}
+            className="flex items-center justify-center w-11 h-11 sm:w-7 sm:h-7 rounded-md flex-shrink-0 transition-colors"
             style={{ color: 'var(--color-text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -80,24 +83,30 @@ export function GoalCard({ goal, completedTasks, totalTasks, onEdit }: GoalCardP
         </p>
       )}
 
-      <div
-        className="h-1.5 rounded-full mb-2"
-        style={{ background: 'var(--color-border)', overflow: 'hidden' }}
-        aria-label={`Progress: ${completedTasks} of ${totalTasks} tasks`}
-      >
+      {progressState === 'loading' && (
+        <LoadingSkeleton className="mb-2" style={{ height: '0.375rem' }} />
+      )}
+      {!progressState && (
         <div
-          className="h-full rounded-full"
-          style={{
-            width: `${pct}%`,
-            background: 'var(--color-accent-blue)',
-            transition: 'width 600ms ease-out',
-          }}
-        />
-      </div>
+          className="h-1.5 rounded-full mb-2"
+          style={{ background: 'var(--color-border)', overflow: 'hidden' }}
+          aria-label={t('goals.card.progress', { completed: completedTasks, total: totalTasks })}
+        >
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${pct}%`,
+              background: 'var(--color-accent-blue)',
+              transition: 'width 600ms ease-out',
+            }}
+          />
+        </div>
+      )}
 
       <div className="flex items-center justify-between">
         <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>
-          {completedTasks} / {totalTasks}
+          {!progressState && <>{completedTasks} / {totalTasks}</>}
+          {progressState === 'unavailable' && '—'}
         </span>
         {daysLeft && (
           <span className="text-caption" style={{ color: daysLeft.color }}>

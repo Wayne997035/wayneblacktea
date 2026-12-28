@@ -1,4 +1,5 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
+import i18n from 'i18next'
 import { apiFetch } from '../lib/api'
 import { useToastStore } from '../stores/toastStore'
 import type { Task, CreateTaskRequest, DeleteResponse, Project } from '../types/api'
@@ -69,7 +70,7 @@ export function useCompleteTask(projectId?: string) {
     },
     onError: (error: Error) => {
       console.error('useCompleteTask: complete failed', error)
-      addToast({ type: 'error', message: 'Could not complete task. Try again.' })
+      addToast({ type: 'error', message: i18n.t('gtd.completeFailed') })
     },
   })
 }

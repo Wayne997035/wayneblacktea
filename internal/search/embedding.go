@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
 )
 
 const geminiEmbedURL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent"
@@ -74,6 +74,9 @@ type EmbeddingClient struct {
 func NewEmbeddingClient() *EmbeddingClient {
 	safeClient := httpguard.NewSafeHTTPClient()
 	httpguard.SetClientBudget(safeClient, 30*time.Second)
+	// [F1224-794] A redirect would take the API key to another host, and with a 307
+	// or 308 the text too. The answer itself comes back instead, and is no 200.
+	safeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	return &EmbeddingClient{
 		apiKey: os.Getenv("GEMINI_API_KEY"),

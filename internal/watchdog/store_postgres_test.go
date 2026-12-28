@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/watchdog"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"

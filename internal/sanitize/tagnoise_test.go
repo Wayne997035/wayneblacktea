@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/sanitize"
 )
 
 func TestContainsToolCallFragment(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"context"
 	"testing"
 
-	localai "github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	localai "github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 	"github.com/google/uuid"
 )
 

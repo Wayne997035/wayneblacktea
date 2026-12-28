@@ -125,6 +125,18 @@ describe('isPlanned', () => {
   })
 })
 
+// [F1224-324] Same rule as the task list: an all-day date stays planned until the
+// Taipei day ends.
+describe('isPlanned due today', () => {
+  it.each([
+    ['2026-12-24T00:00:00Z', '2026-12-24T01:00:00Z', true],
+    ['2026-12-24T00:00:00Z', '2026-12-24T16:00:00Z', false],
+    ['2026-12-24T03:00:00Z', '2026-12-24T03:00:01Z', false],
+  ])('task_due %s at %s planned=%s', (occurred_at, now, planned) => {
+    expect(isPlanned({ kind: 'task_due', occurred_at }, new Date(now))).toBe(planned)
+  })
+})
+
 function evt(kind: TimelineKind, occurredAt: string, title = `${kind} title`): TimelineEvent {
   return { kind, occurred_at: occurredAt, ref_id: `${kind}-${occurredAt}`, title }
 }

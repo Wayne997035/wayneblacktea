@@ -1,6 +1,11 @@
 package llm
 
-import "github.com/anthropics/anthropic-sdk-go/option"
+import (
+	"errors"
+	"net/http"
+
+	"github.com/anthropics/anthropic-sdk-go/option"
+)
 
 // AnthropicResponseCap returns the option that bounds every Anthropic SDK
 // response body to 1 MiB (claudeMaxBody), the same cap ClaudeClient uses.
@@ -12,3 +17,17 @@ import "github.com/anthropics/anthropic-sdk-go/option"
 func AnthropicResponseCap() option.RequestOption {
 	return option.WithMiddleware(capResponseBody)
 }
+
+// AnthropicNoRedirect returns the option that makes an Anthropic SDK client
+// refuse every redirect. net/http would take the X-Api-Key header along to
+// another host, and with a 307 or 308 the conversation and its picture too.
+// Except for that it is the client the SDK uses by default.
+//
+// Every anthropic.NewClient MUST pass it. [F1224-787]
+func AnthropicNoRedirect() option.RequestOption {
+	return option.WithHTTPClient(&http.Client{CheckRedirect: refuseRedirect})
+}
+
+var errRedirect = errors.New("llm: the provider answered with a redirect")
+
+func refuseRedirect(*http.Request, []*http.Request) error { return errRedirect }

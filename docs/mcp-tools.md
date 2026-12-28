@@ -252,7 +252,7 @@ Read-only: causes zero DB writes. In `discipline.DeliberatelyExcludedTools` — 
 
 ### `assemble_context`
 
-Assembles a ranked, budget-bounded context pack for the current task from stored memory — decisions, knowledge, procedural how-tos, atoms, outcomes, and related session history — trimmed to fit a character budget. Call before starting a non-trivial task to get a compact brief instead of re-reading the whole workspace. Read-only: `persist=true` is rejected outright (reserved for a future phase).
+Assembles a ranked, budget-bounded context pack for the current task from stored memory — decisions, knowledge, procedural how-tos, atoms, outcomes, and related session history — trimmed to fit a character budget. Call before starting a non-trivial task to get a compact brief instead of re-reading the whole workspace. Read-only: `persist=true` is rejected outright (reserved for a future phase). Memory atoms, procedural memories and skills are picked by how many terms they share with `objective`; Chinese is compared by pairs of neighbouring characters.
 
 | Arg | Required |
 |-----|----------|
@@ -362,7 +362,7 @@ Auto-proposes a concept card; response includes `concept_proposal_id` when propo
 
 ### `search_knowledge`
 
-`query` required. Optional `limit` (default 10, **max 20**: a larger value is silently clamped to 20 — the response is a bare array with no room for a flag). Each result's `content` is clipped to 800 runes with a visible `…` marker (rows are never dropped); read the single item for the full text. Full-text + vector similarity. Call before fetching a URL.
+`query` required. Optional `limit` (default 10, **max 20**: a larger value is silently clamped to 20 — the response is a bare array with no room for a flag). Each result's `content` is clipped to 800 runes with a visible `…` marker (rows are never dropped); read the single item for the full text. Full-text + vector similarity. Chinese is compared by pairs of neighbouring characters, so a whole sentence finds what it is about; the rarer a pair, the more it counts. When neither full-text nor vector search finds anything, the items that share the most words with the query are returned instead; common words do not count. Call before fetching a URL.
 
 ### `sync_to_notion`
 
@@ -401,7 +401,7 @@ Call when user says tomorrow / later. `intent` required. Optional `repo_name`, `
 
 ### `confirm_proposal`
 
-`proposal_id` (UUID) and `action` (`accept` / `reject`) required. **Significant.** `accept` creates the entity and marks the proposal accepted in one transaction, on both backends. A playbook is the exception: it is created first and the proposal is marked after, so if marking fails the playbook already exists.
+`proposal_id` (UUID) and `action` (`accept` / `reject`) required. **Significant.** `accept` creates the entity and marks the proposal accepted in one transaction, on both backends. A playbook is the exception: it is created first and the proposal is marked after, so if marking fails the playbook already exists. Accepting a `concept_status` proposal creates nothing: it sets an existing concept to `mastered` or `not_helpful`, which takes it out of the reviews. If that concept is gone or its status has changed since, the call fails and the proposal stays pending.
 
 > "Call `list_pending_proposals`, then `confirm_proposal` with action=accept."
 

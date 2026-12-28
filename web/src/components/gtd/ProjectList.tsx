@@ -48,7 +48,7 @@ export function ProjectList({ projects, onEdit }: ProjectListProps) {
               aria-selected={selected}
               aria-controls="gtd-project-tabpanel"
               onClick={() => setActiveTab(key)}
-              className="px-4 py-2 text-body transition-colors"
+              className="min-h-11 sm:min-h-0 px-4 py-2 text-body transition-colors"
               style={{
                 color: selected ? 'var(--color-text-primary)' : 'var(--color-text-muted)',
                 borderBottom: selected ? '2px solid var(--color-accent-blue)' : '2px solid transparent',

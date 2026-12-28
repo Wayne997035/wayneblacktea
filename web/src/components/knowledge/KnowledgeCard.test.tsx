@@ -244,3 +244,20 @@ describe('KnowledgeCard add-to-learning error handling', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+// [F1224-757] The stars were only revealed by hovering over two words.
+describe('KnowledgeCard rating by keyboard', () => {
+  it('the rating opens from the keyboard', async () => {
+    const user = userEvent.setup()
+    render(<KnowledgeCard item={baseItem} />)
+    const opener = screen.getByRole('button', { name: 'Rate this item' })
+
+    opener.focus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.getByRole('button', { name: 'Rate 1 out of 5' })).toHaveFocus()
+    expect(screen.getAllByRole('button', { name: /^Rate \d out of 5$/ })).toHaveLength(5)
+    // Nothing is rated by opening it.
+    expect(screen.getByLabelText('Learning value: 0 out of 5')).toBeInTheDocument()
+  })
+})

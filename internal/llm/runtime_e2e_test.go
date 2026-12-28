@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
 )
 
 // TestRouterModelCaller_DrivesRealOpenRouterClient wires the production path

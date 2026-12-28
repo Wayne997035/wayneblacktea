@@ -3,7 +3,7 @@ package mcp
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/contextpack"
 )
 
 // [PR217 R2-S1] [F1204-07] MCP free-text bodies and context pack fields share one cap.

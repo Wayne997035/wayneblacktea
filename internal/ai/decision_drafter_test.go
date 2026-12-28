@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
 )
 
 // [F1209-03] [F1209-04] The classifier and drafter timeouts bound the whole

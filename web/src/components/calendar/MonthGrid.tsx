@@ -23,7 +23,7 @@ interface MonthGridProps {
  * MonthGrid renders a 7×6 calendar with up to 3 event chips per cell
  * (Google Calendar style). Each chip shows a colour dot + truncated title;
  * any overflow becomes a "+N more" hint that opens DayDrawer for the full
- * list. Future planning chips (kind=task_due with occurred_at > now)
+ * list. Future planning chips (kind=task_due and not yet due, see isPlanned)
  * render with a dashed orange outline so they read as "scheduled, not yet
  * done".
  *
@@ -60,7 +60,7 @@ export function MonthGrid({ anchor, events, kindFilter, onDayClick }: MonthGridP
   }, [i18n.language])
 
   return (
-    <div className="w-full" role="grid" aria-label="Month grid">
+    <div className="w-full" role="grid" aria-label={t('calendar.monthGridLabel')}>
       <div className="grid grid-cols-7 gap-px mb-1">
         {weekdays.map((w) => (
           <div
@@ -94,7 +94,7 @@ export function MonthGrid({ anchor, events, kindFilter, onDayClick }: MonthGridP
                 background: 'var(--color-bg-card)',
                 color: inMonth
                   ? 'var(--color-text-primary)'
-                  : 'var(--color-text-disabled)',
+                  : 'var(--color-text-muted)',
                 outline: isToday ? '2px solid var(--color-accent-blue)' : 'none',
                 outlineOffset: '-2px',
               }}

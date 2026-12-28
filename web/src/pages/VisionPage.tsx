@@ -1,11 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { uiLocale } from '../utils/locale'
 import { useVision, useCreateVision, useUpdateVision } from '../hooks/useVision'
+import { useRefocusOnFailure } from '../hooks/useRefocusOnFailure'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 import type { VisionItemSummary, VisionStatus } from '../types/api'
+import { guardEscape } from '../utils/guardEscape'
+import { focusIfLost } from '../utils/focusIfLost'
 
 // --- Status configuration ---
 // [F1224-162] Every visible string and aria-label on this page comes from vision.*.
@@ -41,14 +44,26 @@ function VisionStatusBadge({ status }: StatusBadgeProps) {
 
 interface VisionCardProps {
   item: VisionItemSummary
+  filter: StatusFilter
 }
 
-function VisionCard({ item }: VisionCardProps) {
+function VisionCard({ item, filter }: VisionCardProps) {
   const { t } = useTranslation()
   const { mutate: update, isPending } = useUpdateVision()
 
   function handleStatusChange(e: React.ChangeEvent<HTMLSelectElement>) {
-    update({ id: item.id, data: { status: e.target.value as VisionStatus } })
+    const select = e.currentTarget
+    const status = e.target.value as VisionStatus
+    // [F1224-754] On a filtered tab the card leaves with its old status.
+    const leaves = filter !== 'all' && status !== filter
+    update(
+      { id: item.id, data: { status } },
+      {
+        onSuccess: () =>
+          focusIfLost(() => (leaves || !select.isConnected ? document.getElementById('vision-heading') : select)),
+        onError: () => focusIfLost(() => select),
+      },
+    )
   }
 
   return (
@@ -107,7 +122,7 @@ function VisionCard({ item }: VisionCardProps) {
           value={item.status}
           onChange={handleStatusChange}
           disabled={isPending}
-          className="rounded-md px-2 py-1 text-body-sm"
+          className="rounded-md px-2 py-1 text-body-sm min-h-11 sm:min-h-0"
           style={{
             background: 'var(--color-bg-input)',
             border: '1px solid var(--color-border)',
@@ -140,7 +155,43 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
   const [whyBlocked, setWhyBlocked] = useState('')
   const [titleError, setTitleError] = useState(false)
   const [whyError, setWhyError] = useState(false)
-  const { mutate: create, isPending } = useCreateVision()
+  const { mutate: create, isPending, isError } = useCreateVision()
+  const submitRef = useRefocusOnFailure(isError) // [F1224-704]
+  // [F1224-702] The same native dialog as GoalModal.
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  )
+  const isDirtyRef = useRef(false)
+  isDirtyRef.current = title.length > 0 || whyBlocked.length > 0
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    dialog.showModal()
+    const handleClose = () => {
+      const trigger = triggerRef.current
+      if (trigger && document.contains(trigger)) {
+        trigger.focus()
+      }
+      onClose()
+    }
+    const unguard = guardEscape(dialog, () => isDirtyRef.current, () => window.confirm(t('common.errors.unsavedChanges')))
+    dialog.addEventListener('close', handleClose)
+    return () => {
+      dialog.removeEventListener('close', handleClose)
+      unguard()
+    }
+  }, [onClose, t])
+
+  function handleBackdropClick(e: React.MouseEvent<HTMLDialogElement>) {
+    if (e.target !== dialogRef.current) return
+    if (!isDirtyRef.current || window.confirm(t('common.errors.unsavedChanges'))) {
+      dialogRef.current.close()
+    }
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -164,7 +215,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
 
     create(
       { title: title.trim(), why_blocked: whyBlocked.trim() },
-      { onSuccess: onClose },
+      { onSuccess: () => dialogRef.current?.close() },
     )
   }
 
@@ -176,18 +227,26 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
 
   // [F0925-25]
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'var(--color-overlay-50)' }}
-      role="dialog"
+    <dialog
+      ref={dialogRef}
       aria-modal="true"
-      aria-label={t('vision.form.dialogLabel')}
+      aria-labelledby="vision-create-title"
+      onClick={handleBackdropClick}
+      style={{ background: 'transparent' }}
     >
       <div
         className="rounded-lg p-6 w-full max-w-md"
-        style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+        style={{
+          background: 'var(--color-bg-card)',
+          border: '1px solid var(--color-border)',
+          minWidth: 'min(400px, 90vw)',
+        }}
       >
-        <h2 className="text-page-title mb-4" style={{ color: 'var(--color-text-primary)' }}>
+        <h2
+          id="vision-create-title"
+          className="text-page-title mb-4"
+          style={{ color: 'var(--color-text-primary)' }}
+        >
           {t('vision.form.heading')}
         </h2>
 
@@ -209,7 +268,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               aria-required="true"
               aria-describedby={titleError ? 'vision-title-error' : undefined}
               maxLength={255}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full rounded-md px-3 py-2 text-body min-h-11 sm:min-h-0"
               style={inputStyle}
             />
             {titleError && (
@@ -236,7 +295,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               aria-describedby={whyError ? 'vision-why-error' : undefined}
               rows={4}
               maxLength={2000}
-              className="w-full rounded-md px-3 py-2 text-body resize-none"
+              className="w-full rounded-md px-3 py-2 text-body resize-none min-h-11 sm:min-h-0"
               style={inputStyle}
               placeholder={t('vision.form.whyPlaceholder')}
             />
@@ -247,11 +306,17 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
             )}
           </div>
 
+          {isError && (
+            <p role="alert" className="text-body-sm mb-4" style={{ color: 'var(--color-error)' }}>
+              {t('common.errors.saveFailed')}
+            </p>
+          )}
+
           <div className="flex justify-end gap-3">
             <button
               type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-md text-body-sm"
+              onClick={() => dialogRef.current?.close()}
+              className="px-4 py-2 rounded-md text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -262,11 +327,12 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               {t('common.cancel')}
             </button>
             <button
+              ref={submitRef}
               type="submit"
               disabled={isPending}
-              className="px-4 py-2 rounded-md text-body-sm"
+              className="px-4 py-2 rounded-md text-body-sm min-h-11 sm:min-h-0"
               style={{
-                background: 'var(--color-accent-blue)',
+                background: 'var(--color-accent-fill)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
                 cursor: isPending ? 'not-allowed' : 'pointer',
@@ -278,7 +344,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   )
 }
 
@@ -292,6 +358,7 @@ export function VisionPage() {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<StatusFilter>('all')
   const [showCreate, setShowCreate] = useState(false)
+  const newButtonRef = useRef<HTMLButtonElement>(null)
 
   const { data: items, isLoading, isError } = useVision(
     activeTab === 'all' ? undefined : activeTab,
@@ -300,15 +367,16 @@ export function VisionPage() {
   return (
     <div className="p-6 max-w-[900px] mx-auto">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
+        <h1 id="vision-heading" tabIndex={-1} className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
           {t('vision.title')}
         </h1>
         <button
+          ref={newButtonRef}
           type="button"
           onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
+          className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
           style={{
-            background: 'var(--color-accent-blue)',
+            background: 'var(--color-accent-fill)',
             color: 'var(--color-bg-base)',
             border: 'none',
             cursor: 'pointer',
@@ -340,9 +408,9 @@ export function VisionPage() {
             aria-selected={activeTab === tab}
             aria-controls="vision-tabpanel"
             onClick={() => setActiveTab(tab)}
-            className="px-4 py-1.5 rounded-md text-body-sm transition-colors"
+            className="px-4 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
-              background: activeTab === tab ? 'var(--color-accent-blue)' : 'transparent',
+              background: activeTab === tab ? 'var(--color-accent-fill)' : 'transparent',
               color: activeTab === tab ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
               border: 'none',
               cursor: 'pointer',
@@ -375,17 +443,25 @@ export function VisionPage() {
             ))}
           </div>
         ) : !items || items.length === 0 ? (
-          <EmptyState messageKey="vision.empty" />
+          // [F1224-753]
+          isError ? null : <EmptyState messageKey="vision.empty" />
         ) : (
           <div className="space-y-3">
             {items.map((item) => (
-              <VisionCard key={item.id} item={item} />
+              <VisionCard key={item.id} item={item} filter={activeTab} />
             ))}
           </div>
         )}
       </div>
 
-      {showCreate && <CreateVisionForm onClose={() => setShowCreate(false)} />}
+      {showCreate && (
+        <CreateVisionForm
+          onClose={() => {
+            setShowCreate(false)
+            focusIfLost(() => newButtonRef.current) // [F1224-754]
+          }}
+        />
+      )}
     </div>
   )
 }

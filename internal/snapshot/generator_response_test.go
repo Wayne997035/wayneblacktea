@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 )

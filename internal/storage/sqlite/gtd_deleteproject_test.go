@@ -7,8 +7,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 	"github.com/google/uuid"
 )
 

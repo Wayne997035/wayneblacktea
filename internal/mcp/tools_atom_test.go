@@ -15,11 +15,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 	"github.com/google/uuid"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
@@ -510,6 +510,10 @@ func (s *p230aAtomStore) Traverse(context.Context, uuid.UUID, int) (*atom.Traver
 }
 
 func (s *p230aAtomStore) Search(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
+	return nil, nil
+}
+
+func (s *p230aAtomStore) SearchText(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
 	return nil, nil
 }
 func (s *p230aAtomStore) PruneAtoms(context.Context, time.Time) (int64, error) { return 0, nil }

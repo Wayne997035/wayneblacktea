@@ -249,3 +249,11 @@ func TestCostMicroUSD_UnlistedGroqModelUnknown(t *testing.T) {
 		t.Errorf("CostMicroUSD(gpt-oss-20b) = %d, %v; want 0, false", got, known)
 	}
 }
+
+// [F1224-356] The stronger model is priced: 2 / 10 USD per MTok.
+func TestCostMicroUSD_Sonnet56(t *testing.T) {
+	micro, known := CostMicroUSD("claude-sonnet-5-6", 3000, 1500)
+	if !known || micro != 21000 {
+		t.Errorf("CostMicroUSD = %d known=%v, want 21000 known", micro, known)
+	}
+}

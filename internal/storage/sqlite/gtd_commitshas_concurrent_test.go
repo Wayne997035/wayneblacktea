@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
 )
 
 // TestCompleteTask_ConcurrentArtifactAppend_SQLite is the SQLite bad-case

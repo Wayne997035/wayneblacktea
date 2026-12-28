@@ -1,8 +1,10 @@
 import { CheckSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { uiLocale } from '../../utils/locale'
+// [F1224-342]
+import { formatDueDate } from '../../utils/dateFormat'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import { useDashboardNextTask } from '../../hooks/useDashboardNextTask'
 
 interface NextTaskCardProps {
@@ -46,13 +48,9 @@ function getPriorityStyle(priority: number | null): PriorityStyle | null {
   }
 }
 
-function formatDueDate(due: string): string {
-  return new Date(due).toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' })
-}
-
 export function NextTaskCard({ onNavigate }: NextTaskCardProps) {
   const { t } = useTranslation()
-  const { data, isLoading } = useDashboardNextTask()
+  const { data, isLoading, isError, refetch } = useDashboardNextTask()
 
   // Loading state
   if (isLoading) {
@@ -73,6 +71,18 @@ export function NextTaskCard({ onNavigate }: NextTaskCardProps) {
             <LoadingSkeleton style={{ width: '50px', height: '12px' }} />
           </div>
         </div>
+      </div>
+    )
+  }
+
+  // [F1224-760]
+  if (isError && data === undefined) {
+    return (
+      <div
+        className="rounded-lg p-4"
+        style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
+      >
+        <LoadFailed onRetry={refetch} />
       </div>
     )
   }
@@ -110,7 +120,9 @@ export function NextTaskCard({ onNavigate }: NextTaskCardProps) {
     <article
       role="button"
       tabIndex={0}
-      aria-label={`Next task: ${task.title}${priorityLabel ? `, priority ${priorityLabel}` : ''}`}
+      aria-label={priorityLabel
+        ? t('dashboard.a11y.nextTaskWithPriority', { title: task.title, priority: priorityLabel })
+        : t('dashboard.a11y.nextTask', { title: task.title })}
       className="rounded-lg p-4"
       style={{
         background: 'var(--color-bg-card)',
@@ -153,7 +165,7 @@ export function NextTaskCard({ onNavigate }: NextTaskCardProps) {
 
       {task.due_date && (
         <p className="text-caption" style={{ color: 'var(--color-text-muted)' }}>
-          {t('dashboard.widgets.dueDate', { date: formatDueDate(task.due_date) })}
+          {t('dashboard.widgets.dueDate', { date: formatDueDate(task.due_date, { relative: false }) })}
         </p>
       )}
     </article>

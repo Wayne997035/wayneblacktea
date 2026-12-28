@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 	"github.com/google/uuid"
 )
 
@@ -53,7 +53,7 @@ func (a *sqliteAcceptAdapter) ReadPending(ctx context.Context) (*db.PendingPropo
 // PrepareOutOfBand overrides BaseAcceptAdapter's no-op only for
 // TypeKnowledge: it runs KnowledgeStore.Prepare (URL dedup only — SQLite has
 // no embedding client wired up yet, see knowledge.PreparedItem.Vec's doc
-// comment) before any transaction opens. The other 6 types fall through to
+// comment) before any transaction opens. The other types fall through to
 // the embedded BaseAcceptAdapter.
 func (a *sqliteAcceptAdapter) PrepareOutOfBand(ctx context.Context, prop *db.PendingProposal) (any, error) {
 	if proposal.Type(prop.Type) != proposal.TypeKnowledge {
@@ -110,6 +110,8 @@ func (a *sqliteAcceptAdapter) Materialize(ctx context.Context, prop *db.PendingP
 		return a.materializeProject(ctx, prop)
 	case proposal.TypeConcept:
 		return a.materializeConcept(ctx, prop)
+	case proposal.TypeConceptStatus:
+		return a.materializeConceptStatus(ctx, prop)
 	case proposal.TypeKnowledge:
 		return a.materializeKnowledge(ctx, prepared)
 	case proposal.TypeTask:
@@ -199,6 +201,24 @@ func (a *sqliteAcceptAdapter) materializeConcept(ctx context.Context, prop *db.P
 	concept, err := a.deps.Learning.conceptByIDTx(ctx, a.tx, conceptID)
 	if err != nil { // [F205-06] the tx read-back that makes SQLite return *db.Concept like PG
 		return nil, fmt.Errorf("re-reading concept %s: %w", conceptID, err)
+	}
+	return concept, nil
+}
+
+// materializeConceptStatus changes the status of the concept the proposal
+// names inside the open tx and returns that concept; nothing is created.
+// [F1224-695]
+func (a *sqliteAcceptAdapter) materializeConceptStatus(ctx context.Context, prop *db.PendingProposal) (any, error) {
+	id, p, err := proposal.DecodeConceptStatusPayload(prop.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("%w", err)
+	}
+	if a.deps.Learning == nil {
+		return nil, fmt.Errorf("concept_status proposal materialisation requires SQLite learning store")
+	}
+	concept, err := a.deps.Learning.ApplySuggestedStatusTx(ctx, a.tx, id, p.NewStatus)
+	if err != nil {
+		return nil, &proposal.OpError{Op: "updating concept status", Err: err}
 	}
 	return concept, nil
 }

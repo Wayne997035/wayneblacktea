@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discord"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discord"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
 	"github.com/labstack/echo/v4"
 )
 
@@ -31,7 +31,7 @@ func TestWireLLMNotifier_NilClientReturnsNilNotifier(t *testing.T) {
 func statusRequest(t *testing.T, method string) *httptest.ResponseRecorder {
 	t.Helper()
 	e := echo.New()
-	e.Group("/api", apimw.APIKeyMiddleware("0123456789abcdef0123456789abcdef"))
+	e.Group("/api", apimw.APIKeyMiddleware("0123456789abcdef0123456789abcdef", nil, "", nil))
 	registerLLMStatusRoute(e, handler.NewLLMHealthHandler(nil))
 	req := httptest.NewRequestWithContext(context.Background(), method, "/health/llm-status", nil)
 	req.RemoteAddr = "192.0.2.10:4321"

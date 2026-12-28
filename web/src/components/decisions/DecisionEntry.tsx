@@ -83,7 +83,7 @@ export function DecisionEntry({ decision }: DecisionEntryProps) {
         onClick={() => setIsExpanded((v) => !v)}
         aria-expanded={isExpanded}
         aria-controls={bodyId}
-        className="text-caption underline-offset-2 hover:underline transition-colors"
+        className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 text-left text-caption underline-offset-2 hover:underline transition-colors"
         style={{ color: 'var(--color-accent-blue)', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
       >
         {isExpanded ? t('decisions.collapse') : t('decisions.showFull')}

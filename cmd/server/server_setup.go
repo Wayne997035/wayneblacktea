@@ -10,8 +10,8 @@ import (
 	"github.com/labstack/echo/v4"
 	echolog "github.com/labstack/echo/v4/middleware"
 
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 )
 
 // resolveServerEnv reads the env the server needs before it touches any

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	localai "github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	localai "github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
 )
 
 // TestKnowledgeStore_SearchByCosine_EmptyInput verifies input validation:

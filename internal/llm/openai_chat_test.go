@@ -102,36 +102,34 @@ func TestOpenAIChatGenerate_ErrorClassification(t *testing.T) {
 	}
 }
 
-// TestOpenAIChatGenerate_ToolsRejected_NoRequestSent: Tools is the caller's
-// fault: invalid_request, not Retryable, and nothing goes on the wire.
+// TestOpenAIChatGenerate_ToolsRejected_NoRequestSent: OpenRouter does not
+// take tools: invalid_request, not Retryable, and nothing goes on the wire.
+// [F1224-34]
 func TestOpenAIChatGenerate_ToolsRejected_NoRequestSent(t *testing.T) {
 	// [F1209-19]
-	for _, p := range chatProviders(t) {
-		t.Run(p.name, func(t *testing.T) {
-			var hits atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				hits.Add(1)
-				_, _ = w.Write([]byte(chatOKBody))
-			}))
-			defer srv.Close()
-			res, err := p.make(srv.URL).Generate(context.Background(), GenerateRequest{
-				User:  "u",
-				Tools: []ToolDef{{Name: "t"}},
-			})
-			if err == nil {
-				t.Fatal("err = nil, want an error")
-			}
-			var retry *Retryable
-			if errors.As(err, &retry) {
-				t.Errorf("err is *Retryable, want a plain caller error: %v", err)
-			}
-			if res.ErrorClass != reasonInvalidRequest {
-				t.Errorf("ErrorClass = %q, want %q", res.ErrorClass, reasonInvalidRequest)
-			}
-			if n := hits.Load(); n != 0 {
-				t.Errorf("server saw %d requests, want 0", n)
-			}
-		})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(chatOKBody))
+	}))
+	defer srv.Close()
+	c := newTestOpenRouterClient(t, srv.URL, "m1", nil)
+	res, err := c.Generate(context.Background(), GenerateRequest{
+		User:  "u",
+		Tools: []ToolDef{{Name: "t"}},
+	})
+	if err == nil {
+		t.Fatal("err = nil, want an error")
+	}
+	var retry *Retryable
+	if errors.As(err, &retry) {
+		t.Errorf("err is *Retryable, want a plain caller error: %v", err)
+	}
+	if res.ErrorClass != reasonInvalidRequest {
+		t.Errorf("ErrorClass = %q, want %q", res.ErrorClass, reasonInvalidRequest)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("server saw %d requests, want 0", n)
 	}
 }
 
@@ -182,9 +180,10 @@ func TestOpenAIChatGenerate_KeyNeverInErrorOrLog(t *testing.T) {
 	}
 }
 
-// TestOpenAICompatGenerate_Capabilities: both clients are text-only.
-// Defined once here; groq_generate_test.go / openrouter_generate_test.go
-// must not redeclare it. [F1209-20][F1209-21]
+// TestOpenAICompatGenerate_Capabilities: both clients take text; only Groq
+// takes tools. Defined once here; groq_generate_test.go /
+// openrouter_generate_test.go must not redeclare it.
+// [F1209-20][F1209-21][F1224-36]
 func TestOpenAICompatGenerate_Capabilities(t *testing.T) {
 	for _, p := range chatProviders(t) {
 		t.Run(p.name, func(t *testing.T) {
@@ -192,8 +191,8 @@ func TestOpenAICompatGenerate_Capabilities(t *testing.T) {
 			if !caps.Text {
 				t.Error("Text = false, want true")
 			}
-			if caps.ToolCalling {
-				t.Error("ToolCalling = true, want false")
+			if want := p.name == provGroq; caps.ToolCalling != want {
+				t.Errorf("ToolCalling = %v, want %v", caps.ToolCalling, want)
 			}
 			if caps.ImageInput {
 				t.Error("ImageInput = true, want false")

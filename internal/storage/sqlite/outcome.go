@@ -9,7 +9,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
 	"github.com/google/uuid"
 )
 

@@ -3,9 +3,11 @@ import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useLogDecision } from '../../hooks/useDecisions'
 import { useToastStore } from '../../stores/toastStore'
+import { useRefocusOnFailure } from '../../hooks/useRefocusOnFailure'
 import type { Project } from '../../types/api'
 import { FormField } from '../ui/FormField'
 import { inputBaseStyle, onInputBlur, onInputFocus } from '../ui/formStyles'
+import { guardEscape } from '../../utils/guardEscape'
 
 interface DecisionCreateModalProps {
   projects: Project[];
@@ -34,6 +36,7 @@ export function DecisionCreateModal({
 }: DecisionCreateModalProps) {
   const { t } = useTranslation()
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
   // See GoalModal — capture trigger so we can restore focus on close.
   const triggerRef = useRef<HTMLElement | null>(
     typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
@@ -42,6 +45,7 @@ export function DecisionCreateModal({
   )
   const { addToast } = useToastStore()
   const logDecision = useLogDecision()
+  const submitRef = useRefocusOnFailure(logDecision.isError) // [F1224-704]
 
   const [title, setTitle] = useState('')
   const [context, setContext] = useState('')
@@ -77,19 +81,18 @@ export function DecisionCreateModal({
       onClose()
     }
     dialog.addEventListener('close', handleClose)
-    const onCancel = (e: Event) => {
-      if (!isDirtyRef.current) return
-      e.preventDefault()
-      if (window.confirm(t('common.errors.unsavedChanges'))) {
-        dialog.close()
-      }
-    }
-    dialog.addEventListener('cancel', onCancel)
+    const unguard = guardEscape(dialog, () => isDirtyRef.current, () => window.confirm(t('common.errors.unsavedChanges')))
     return () => {
       dialog.removeEventListener('close', handleClose)
-      dialog.removeEventListener('cancel', onCancel)
+      unguard()
     }
   }, [onClose, t])
+
+  // [F1224-701] Once, after the effect above: showModal() moves the focus to the first
+  // control (the close button), after React's autoFocus has already run.
+  useEffect(() => {
+    titleRef.current?.focus()
+  }, [])
 
   function validate(): FieldErrors {
     const errs: FieldErrors = {}
@@ -198,8 +201,8 @@ export function DecisionCreateModal({
           <button
             type="button"
             onClick={attemptClose}
-            aria-label="Close"
-            className="flex items-center justify-center w-8 h-8 rounded-md transition-colors"
+            aria-label={t('common.close')}
+            className="flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 rounded-md transition-colors"
             style={{ color: 'var(--color-text-muted)' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -221,6 +224,7 @@ export function DecisionCreateModal({
           >
             <input
               id="decision-create-title"
+              ref={titleRef}
               type="text"
               autoFocus
               value={title}
@@ -234,7 +238,7 @@ export function DecisionCreateModal({
               maxLength={TITLE_MAX}
               aria-required="true"
               aria-describedby={fieldErrors.title ? 'decision-create-title-err' : undefined}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
               style={inputBaseStyle}
               onFocus={onInputFocus}
               onBlur={onInputBlur}
@@ -380,7 +384,7 @@ export function DecisionCreateModal({
                   placeholder={t('decisions.modal.repoPlaceholder')}
                   maxLength={REPO_MAX}
                   aria-describedby={fieldErrors.repoName ? 'decision-create-repo-err' : undefined}
-                  className="w-full rounded-md px-3 py-2 text-body"
+                  className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
                   style={inputBaseStyle}
                   onFocus={onInputFocus}
                   onBlur={onInputBlur}
@@ -396,7 +400,7 @@ export function DecisionCreateModal({
                   id="decision-create-project"
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
-                  className="w-full rounded-md px-3 py-2 text-body"
+                  className="w-full min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
                   style={{
                     background: 'var(--color-bg-input)',
                     border: '1px solid var(--color-border)',
@@ -426,7 +430,7 @@ export function DecisionCreateModal({
             <button
               type="button"
               onClick={attemptClose}
-              className="flex-1 py-2 rounded-md text-body transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body transition-colors"
               style={{
                 border: '1px solid var(--color-border)',
                 color: 'var(--color-text-muted)',
@@ -436,11 +440,12 @@ export function DecisionCreateModal({
               {t('common.cancel')}
             </button>
             <button
+              ref={submitRef}
               type="submit"
               disabled={logDecision.isPending}
-              className="flex-1 py-2 rounded-md text-body font-medium transition-colors"
+              className="flex-1 min-h-11 sm:min-h-0 py-2 rounded-md text-body font-medium transition-colors"
               style={{
-                background: 'var(--color-accent-blue)',
+                background: 'var(--color-accent-fill)',
                 color: 'var(--color-bg-base)',
                 border: 'none',
                 cursor: logDecision.isPending ? 'not-allowed' : 'pointer',

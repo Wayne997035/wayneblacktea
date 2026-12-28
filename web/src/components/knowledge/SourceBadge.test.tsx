@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import i18next from 'i18next'
 import { SourceBadge } from './SourceBadge'
 
 describe('SourceBadge', () => {
@@ -25,5 +26,13 @@ describe('SourceBadge', () => {
     const button = screen.getByText('Agent').closest('button')!
     expect(button.style.background).toBe('var(--color-source-agent-bg)')
     expect(button.style.color).toBe('var(--color-source-agent-text)')
+  })
+
+  // [F1224-341]
+  it('is Chinese in zh-TW, keeping the source title as written', async () => {
+    await i18next.changeLanguage('zh-TW')
+    render(<SourceBadge type="article" sourceTitle="Read me" />)
+    expect(screen.getByRole('button', { name: '來源：文章 — Read me' })).toHaveTextContent('文章')
+    await i18next.changeLanguage('en')
   })
 })

@@ -15,7 +15,7 @@ MCP 設定裡寫的是 `http://127.0.0.1:<port>/mcp`,很容易看到就一路追
 
 版號 = `v<世代>.<x>.<PR 號>+<merge 日期 YYYYMMDD,台北時間>`,例 `v2.1.230+20261205`。
 
-- **世代**(第一位)= master 目前的世代,現在是 2;WBT 3.0 全部開發完的那支 PR 才升 3,升了不回頭。Go 規定主版號 ≥2 的 tag 要配 module path 尾巴 `/vN`(https://go.dev/ref/mod#major-version-suffixes),所以升世代的那支 PR 要同時改 module path。
+- **世代**(第一位)= master 目前的世代,現在是 3,升了不回頭。Go 規定主版號 ≥2 的 tag 要配 module path 尾巴 `/vN`(https://go.dev/ref/mod#major-version-suffixes),所以升世代的那支 PR 要同時改 module path。
 - **x**(第二位):`feat` PR 讓 x +1;`fix` / `chore` / `docs` / `refactor` 只換 PR 號,x 不動。類型看 PR 標題的 Conventional Commits 前綴(https://www.conventionalcommits.org/)。
 - **第三位 = PR 號**,版號一看就知道是哪支 PR。
 - `+` 後面是 semver 的 build metadata(https://semver.org/#spec-item-10),只給人看、不影響排序。
@@ -57,6 +57,25 @@ curl -s -H "X-API-Key: $API_KEY" https://$RAILWAY_PUBLIC_DOMAIN/api/health/disco
 log 裡每次失敗都有 `discord bot: Start failed` 前綴、成功有 `discord bot started`。
 
 ⚠ **event handler goroutine 的 panic 仍未涵蓋**。discordgo 每個回呼跑在自己的 goroutine(`event.go` 的 `go eh.eventHandler.Handle(...)`),而該 library 全樹 `recover()` 零命中;`echolog.Recover()` 是 echo middleware,接不到那些 goroutine。那條路還是會殺掉整台 server。
+
+### 退回上一版:資料庫已經升級過時
+
+伺服器啟動時會自己跑 migration。舊版程式不認得新版加的 migration,直接部署回去會開不起來:`auto-migrate: … no migration found for version <N>`。`WBT_AUTO_MIGRATE=false` 讓它跳過這一步。
+
+⚠ **NEVER 按 Railway 的 Rollback**:它把環境變數也退回那次部署當時的值,剛設的 `WBT_AUTO_MIGRATE` 會不見(https://docs.railway.com/guides/deployment-actions )。要從舊版原始碼重新部署,用現在的變數:
+
+```bash
+railway variable set 'WBT_AUTO_MIGRATE=false' --skip-deploys
+railway variable set 'WBT_VERSION=<要退回的那一版的版號>' --skip-deploys
+git worktree add /tmp/wbt-rollback <要退回的 tag>
+cd /tmp/wbt-rollback && railway link && railway up
+```
+
+部署完讀 `wayneblacktea://system/build-info` 確認版號(`railway up` 沒有 commit 資訊,`commit` 會是 `none`),log 要有 `auto-migrate disabled via WBT_AUTO_MIGRATE`。新版的表與資料原封不動留著,舊版不會去讀。
+
+再升回新版之前 MUST 先 `railway variable set 'WBT_AUTO_MIGRATE=true' --skip-deploys`:沒改回來,之後每一版的新 migration 都不會跑,而且啟動時不會報錯。NEVER 用 `railway variable delete`:它沒有 `--skip-deploys`,會先讓舊版在沒有這個變數的狀態下重新部署。
+
+**這個做法只在新版的 migration 全是「新增」時成立**(加表、加索引、放寬檢查)。有刪欄位、改欄位型別或改寫資料的 migration,退版前要先決定怎麼還原資料。3.0(migration 93 起)全是新增;2.6.238 與 3.0 之間來回走過一遍,兩版寫入的資料都在。
 
 ## Aiven PostgreSQL — 本機連線
 

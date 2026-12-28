@@ -3,12 +3,12 @@ package mcp
 import (
 	"os"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/completioncandidate"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/completioncandidate"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/mergedprs"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 )
 
 // CapabilityReport records which optional MCP capabilities WireOptionalCapabilities

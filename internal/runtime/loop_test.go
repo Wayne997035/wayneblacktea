@@ -15,9 +15,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
 )
 
 // countingCaller counts Generate calls. If failAfter > 0 it calls t.Fatalf once
@@ -1560,5 +1561,22 @@ func TestRuntimeLoop_HistoryNeutralisedBeforeModel(t *testing.T) {
 		if !strings.Contains(m.Content, "before") || !strings.Contains(m.Content, safetext.BoundaryMarkerPlaceholder) {
 			t.Errorf("history[%d] = %q, want the text kept with the marker replaced by the placeholder", i, m.Content)
 		}
+	}
+}
+
+// A refusal has its own error code; other provider failures stay model errors.
+// [F1224-355]
+func TestRunLoop_RefusalErrorCode(t *testing.T) {
+	for reason, want := range map[string]string{"refusal": "model_refused", "http_5xx": "model_error"} {
+		t.Run(reason, func(t *testing.T) {
+			failure := fmt.Errorf("runtime: provider claude: %w",
+				&llm.Retryable{Provider: "claude", Reason: reason})
+			caller := &countingCaller{t: t, err: failure}
+			run, err := RunLoop(context.Background(), caller, RunParams{Budget: NewInteractiveBudget()},
+				LoopOptions{ContextAssembler: newFakeAssembler(t)})
+			if err == nil || run.Status != StatusFailed || run.ErrorCode != want || run.FinalOutput != "" {
+				t.Errorf("run = %+v err = %v, want failed %s", run, err, want)
+			}
+		})
 	}
 }

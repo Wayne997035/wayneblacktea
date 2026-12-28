@@ -28,21 +28,21 @@ import (
 	"os"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -340,6 +340,7 @@ func fetchDueReviewsPostgres(ctx context.Context, pool *pgxpool.Pool, wsID *uuid
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= NOW()
 		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND ($1::uuid IS NULL OR c.workspace_id = $1)
 		ORDER BY rs.due_date ASC
 		LIMIT $2`
@@ -379,6 +380,7 @@ func fetchDueReviewsSQLite(ctx context.Context, sdb *wbtsqlite.DB, limit int) []
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND (?1 IS NULL OR c.workspace_id = ?1)
 		ORDER BY rs.due_date ASC
 		LIMIT ?2`

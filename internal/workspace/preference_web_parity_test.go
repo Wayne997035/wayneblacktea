@@ -7,7 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/workspace"
 )
 
 var (

@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/likeescape"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/likeescape"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
 	"github.com/google/uuid"
 )
 
@@ -250,7 +251,44 @@ func (s *AtomStore) Search(ctx context.Context, workspaceID *uuid.UUID, query st
 		  AND (content LIKE ?2 ESCAPE '\' OR keywords LIKE ?2 ESCAPE '\' OR tags LIKE ?2 ESCAPE '\')
 		ORDER BY created_at DESC
 		LIMIT ?3`
-	rows, err := s.db.conn.QueryContext(ctx, q, wsArg, pattern, limit)
+	return s.searchRows(ctx, q, wsArg, pattern, limit)
+}
+
+// atomTextSource mirrors textSource in internal/atom. [F1224-733]
+var atomTextSource = textmatch.Source{
+	Table: "memory_atoms", Title: "lower(t.keywords || ' ' || t.tags)",
+	Body: "lower(substr(t.content, 1, ?2))", Strength: textmatch.NoStrength, Where: "true",
+}
+
+// SearchText returns the atoms that share the most with text, best first. A
+// text without a term to look up is searched as Search does. [F1224-733]
+func (s *AtomStore) SearchText(ctx context.Context, workspaceID *uuid.UUID, text string, limit int) ([]atom.Atom, error) {
+	terms := textmatch.Terms(text)
+	if len(terms) == 0 {
+		return s.Search(ctx, workspaceID, text, limit)
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+	var wsArg any
+	if workspaceID != nil {
+		wsArg = workspaceID.String()
+	}
+	ids, idList, err := s.db.findByTerms(ctx, atomTextSource, terms, wsArg, limit)
+	if err != nil {
+		return nil, err
+	}
+	atoms, err := s.searchRows(ctx, `SELECT `+atomSelectCols+` FROM memory_atoms
+		WHERE id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR workspace_id = ?2)`, idList, wsArg)
+	if err != nil {
+		return nil, err
+	}
+	return textmatch.InOrder(ids, atoms, func(a atom.Atom) uuid.UUID { return a.ID }), nil
+}
+
+// searchRows runs a query that selects atomSelectCols.
+func (s *AtomStore) searchRows(ctx context.Context, q string, args ...any) ([]atom.Atom, error) {
+	rows, err := s.db.conn.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, errWrap("AtomStore.Search", err)
 	}

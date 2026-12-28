@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/httpguard"
 )
 
 // ErrClientNotConfigured indicates post was invoked on a nil receiver, i.e.
@@ -70,6 +70,14 @@ func scrubURLError(err error) error {
 type webhookPayload struct {
 	Content string         `json:"content,omitempty"`
 	Embeds  []webhookEmbed `json:"embeds,omitempty"`
+	// AllowedMentions is set by post on every message.
+	AllowedMentions allowedMentions `json:"allowed_mentions"`
+}
+
+// allowedMentions limits who a message may ping. A webhook message without it
+// pings everyone it names; an empty Parse pings nobody. [F1224-682]
+type allowedMentions struct {
+	Parse []string `json:"parse"`
 }
 
 type webhookEmbed struct {
@@ -109,6 +117,7 @@ func (c *Client) post(ctx context.Context, payload webhookPayload) error {
 	if c == nil {
 		return ErrClientNotConfigured
 	}
+	payload.AllowedMentions = allowedMentions{Parse: []string{}}
 
 	body, err := json.Marshal(payload)
 	if err != nil {

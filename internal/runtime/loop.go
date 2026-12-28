@@ -14,9 +14,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/capability"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/perception"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
 )
 
 var (
@@ -52,6 +55,12 @@ const (
 	// FinishReasonContextCompilerUnavailable means the run could not compile
 	// its context pack (no assembler given), so no model call was made.
 	FinishReasonContextCompilerUnavailable FinishReason = "context_compiler_unavailable"
+	// FinishReasonToolUse marks a turn that asked for a tool call. It never ends
+	// a run. [F1224-25]
+	FinishReasonToolUse FinishReason = "tool_use"
+	// FinishReasonApprovalRequired means a proposed write waits for the user,
+	// so the model was not asked again. [F1224-302]
+	FinishReasonApprovalRequired FinishReason = "approval_required"
 )
 
 const (
@@ -62,7 +71,20 @@ const (
 )
 
 // ErrorCode values stored in Run.ErrorCode.
-const errorCodeModel = "model_error"
+const (
+	errorCodeModel   = "model_error"
+	errorCodeRefused = "model_refused" // [F1224-355]
+)
+
+// modelErrorCode is the Run.ErrorCode of a failed model call: a refusal has its
+// own, everything else is a model error. [F1224-355]
+func modelErrorCode(err error) string {
+	var provErr *llm.Retryable
+	if errors.As(err, &provErr) && provErr.Reason == llm.ReasonRefusal {
+		return errorCodeRefused
+	}
+	return errorCodeModel
+}
 
 // LoopOptions carries optional loop behaviour.
 type LoopOptions struct {
@@ -80,6 +102,16 @@ type LoopOptions struct {
 	// fails the run with ErrContextAssemblerRequired before any Generate call.
 	// [F1127-53]
 	ContextAssembler *contextpack.Assembler
+	// Capabilities, when set, offers its capabilities to the model as tools and
+	// runs the calls it asks for. nil offers no tools. [F1224-25]
+	Capabilities CapabilityInvoker
+}
+
+// CapabilityInvoker is the Capability Gateway as the loop sees it;
+// *capability.Gateway satisfies it. [F1224-25]
+type CapabilityInvoker interface {
+	Declarations() []capability.Declaration
+	Invoke(ctx context.Context, inv capability.Invocation) capability.Outcome
 }
 
 // resolve returns the effective per-call deadline and duplicate threshold,
@@ -112,6 +144,15 @@ type GenerateRequest struct {
 	// because 0 means "no cost limit" to the router. 0 when the run has no cost
 	// cap. [F1209-16] [F1209-24]
 	RemainingCostMicroUSD int64
+	// Tools are the tools the model may call on this turn. [F1224-25]
+	Tools []llm.ToolDef
+	// Observations are the results of earlier tool calls, oldest first.
+	Observations []Observation
+	// Persona is how the reply should be written. nil means the defaults.
+	// [F1224-370]
+	Persona *PersonaSettings
+	// Image is RunParams.Image, on every turn. [F1224-538]
+	Image *llm.Image
 }
 
 // ChatMessage is one prior conversation message. [F1209-16]
@@ -156,6 +197,11 @@ type GenerateResponse struct {
 	Model        string
 	InputTokens  int
 	OutputTokens int
+	// Intents are the tool calls the model asked for. [F1224-25]
+	Intents []Intent
+	// Perception is the fields of a reply about a picture, nil without one. In
+	// memory only. [F1224-582]
+	Perception *perception.Report
 }
 
 // ModelCaller produces one model turn.
@@ -187,7 +233,13 @@ func sha256Digest(s string) string {
 func compileContext(
 	ctx context.Context, assembler *contextpack.Assembler, p RunParams,
 ) (*contextpack.Pack, string, error) {
+	// [F1224-557] A deep analysis run is full whatever the caller asked for.
+	profile := p.ContextProfile
+	if p.Trigger.Type == triggerDeepAnalysis {
+		profile = contextpack.ProfileFull
+	}
 	pack, err := assembler.Assemble(ctx, contextpack.Request{
+		Profile:      profile,
 		Objective:    p.Objective,
 		RepoName:     p.RepoName,
 		ProjectID:    p.ProjectID,
@@ -386,6 +438,16 @@ func attachWorkSession(ctx context.Context, run *Run, p RunParams, opts LoopOpti
 // ErrContextAssemblerRequired, with no Generate call. The context pack is
 // compiled with runCtx, so MaxDuration bounds it, and goes into every turn's
 // GenerateRequest. [F1127-52]
+//
+// With opts.Capabilities set, every turn but the last one MaxTurns allows
+// offers the declared tools, so the model always gets a turn to answer in text.
+// A response with Intents on such a turn does not end the run and leaves
+// FinalOutput alone: the first intent is invoked (with runCtx), the others are
+// not run, and the outcome is fed to the next turn as an Observation.
+// [F1224-25] [F1224-29] The duplicate guard keys such a turn on the capability
+// name and canonical arguments instead of Output: a call repeated right after
+// its own result is not invoked again, and the rest of the run offers no tools,
+// so the model answers from the results it has. [F1224-26] [F1224-239]
 func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts LoopOptions) (Run, error) {
 	if p.Budget.MaxTurns <= 0 || p.Budget.MaxDuration <= 0 {
 		return Run{}, fmt.Errorf("%w: MaxTurns=%d MaxDuration=%s must both be positive",
@@ -454,6 +516,16 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 		StartedAt:         start,
 		ContextCompiledAt: compiledAt,
 	}
+	// [F1224-559] How much context each run sends: sizes only, never content.
+	slog.Info("runtime: context compiled", "run_id", run.ID,
+		"budget_chars", pack.BudgetChars, "used_chars", pack.UsedChars, "items", len(pack.Items))
+
+	// [F1224-539] A run with a picture offers no tools: words in the picture
+	// must not be able to change anything.
+	tools := toolDefs(opts.Capabilities) // [F1224-25] read once per run
+	if p.Image != nil {
+		tools = nil
+	}
 
 	// [F1127-43] The single finalization point: every created-Run termination
 	// below comes back through runTurns, so attach runs exactly once and no
@@ -461,6 +533,7 @@ func RunLoop(origCtx context.Context, caller ModelCaller, p RunParams, opts Loop
 	// above return before this point on purpose and never look up a session.
 	run, err := runTurns(origCtx, runCtx, caller, run, loopTiming{
 		start: start, callDeadline: callDeadline, dupThreshold: dupThreshold, pack: pack, history: history,
+		caps: opts.Capabilities, tools: tools, image: p.Image,
 	})
 	attachWorkSession(origCtx, &run, p, opts)
 	return run, err
@@ -483,6 +556,18 @@ type loopTiming struct {
 	dupThreshold int
 	pack         *contextpack.Pack
 	history      []ChatMessage // normalised by normalizeHistory [F1209-23]
+	caps         CapabilityInvoker
+	tools        []llm.ToolDef
+	image        *llm.Image
+}
+
+// toolsFor returns the tools offered on turn seq: none on the last turn
+// maxTurns allows. [F1224-29]
+func (tm loopTiming) toolsFor(seq, maxTurns int) []llm.ToolDef {
+	if seq >= maxTurns {
+		return nil
+	}
+	return tm.tools
 }
 
 // runTurns is the turn loop of RunLoop: it runs turns until the model signals
@@ -502,9 +587,9 @@ func runTurns(
 	}
 
 	var (
-		lastOutput string
-		dupRun     int
-		spent      int64 // [F1209-24] micro-USD spent by the turns so far
+		guard        dupGuard
+		observations []Observation
+		spent        int64 // [F1209-24] micro-USD spent by the turns so far
 	)
 
 	for seq := 1; ; seq++ {
@@ -523,6 +608,7 @@ func runTurns(
 		}
 
 		turnStart := time.Now()
+		tools := tm.toolsFor(seq, run.Budget.MaxTurns)
 		callCtx, ccancel := context.WithTimeout(runCtx, callDeadline)
 		resp, err := caller.Generate(callCtx, GenerateRequest{
 			ContextDigest: run.ContextDigest,
@@ -531,13 +617,16 @@ func runTurns(
 			History:       tm.history,
 			// [F1209-24]
 			RemainingCostMicroUSD: remainingCost(run.Budget.MaxCostMicroUSD, spent),
+			Tools:                 tools,
+			Observations:          observations,
+			Image:                 tm.image,
 		})
 		callErr := callCtx.Err() // read before ccancel, which sets Canceled
 		ccancel()
 		if err != nil {
 			status, reason, modelErr, ferr := classifyGenerateFailure(origCtx, runCtx, callErr, err, seq, callDeadline)
 			if modelErr {
-				run.ErrorCode = errorCodeModel
+				run.ErrorCode = modelErrorCode(err)
 			}
 			finish(status, reason)
 			return run, ferr
@@ -545,8 +634,15 @@ func runTurns(
 
 		turnEnd := time.Now()
 		spent += max(resp.CostMicroUSD, 0) // [F1209-24] a negative cost never lowers the total
+		// [F1224-25] Intents count only on a turn that offered tools.
+		intentTurn := len(tools) > 0 && len(resp.Intents) > 0
+		turnReason := resp.FinishReason
+		if intentTurn {
+			turnReason = FinishReasonToolUse
+		}
+		turnID := uuid.New()
 		run.Turns = append(run.Turns, Turn{
-			ID:            uuid.New(),
+			ID:            turnID,
 			RunID:         run.ID,
 			Sequence:      seq,
 			ModelProvider: resp.Provider, // [F1209-24]
@@ -555,14 +651,40 @@ func runTurns(
 			OutputDigest:  sha256Digest(resp.Output),
 			StartedAt:     turnStart,
 			FinishedAt:    &turnEnd,
-			FinishReason:  resp.FinishReason,
+			FinishReason:  turnReason,
 		})
-		// [F1124-30] Carry the model output forward as the user-visible answer.
-		run.FinalOutput = resp.Output
 		run.HadCapabilityWrite = run.HadCapabilityWrite || resp.HadCapabilityWrite
 
 		// [F1127-13] resp.RawReasoning is deliberately never read here: it is
 		// not copied into Turn, Run, an error or a log record.
+
+		if intentTurn {
+			// [F1224-26] [F1224-239] Judged before invoking, so the repeat never
+			// runs. The result is already in observations: ask without tools.
+			if guard.observe(intentKey(resp.Intents[0])) > 1 {
+				tm.tools = nil
+				continue
+			}
+			// [F1224-502] The caller may have stopped the run while the model was
+			// answering: nothing is called for it any more.
+			if cerr := origCtx.Err(); cerr != nil {
+				finish(StatusCancelled, FinishReasonCancelled)
+				return run, fmt.Errorf("runtime: run cancelled before the call of turn %d: %w", seq, cerr)
+			}
+			observations = invokeIntent(runCtx, tm.caps, &run, seq, turnID, resp.Intents, observations)
+			// [F1224-302] A proposal ends the run: the model gets no turn in
+			// which to claim the write happened or to propose more.
+			if sentence, waiting := awaitingApproval(run); waiting {
+				run.FinalOutput = sentence
+				finish(StatusCompleted, FinishReasonApprovalRequired)
+				return run, nil
+			}
+			continue
+		}
+
+		// [F1124-30] Carry the model output forward as the user-visible answer.
+		run.FinalOutput = resp.Output
+		run.Perception = resp.Perception // [F1224-582]
 
 		if resp.FinishReason != "" {
 			finish(StatusCompleted, resp.FinishReason)
@@ -571,13 +693,7 @@ func runTurns(
 
 		// [F1127-11] Duplicate-call guard: dupThreshold consecutive identical
 		// outputs mean a stuck loop; stop before MaxTurns would.
-		if seq > 1 && resp.Output == lastOutput {
-			dupRun++
-		} else {
-			dupRun = 1
-		}
-		lastOutput = resp.Output
-		if dupRun >= dupThreshold {
+		if dupRun := guard.observe(outputKeyPrefix + resp.Output); dupRun >= dupThreshold {
 			finish(StatusFailed, FinishReasonDuplicateCallGuard)
 			return run, fmt.Errorf("%w: %d consecutive identical outputs", ErrDuplicateCallGuard, dupRun)
 		}

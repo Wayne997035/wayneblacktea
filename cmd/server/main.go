@@ -22,25 +22,30 @@ import (
 
 	"github.com/joho/godotenv"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/completioncandidate"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decay"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discord"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discordbot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	mcpsrv "github.com/Wayne997035/wayneblacktea/v2/internal/mcp"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/notion"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/timeline"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/completioncandidate"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decay"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discord"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discordbot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	mcpsrv "github.com/Wayne997035/wayneblacktea/v3/internal/mcp"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/mergedprs"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/notion"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/operator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	presencestore "github.com/Wayne997035/wayneblacktea/v3/internal/presence/store"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/scheduler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/timeline"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
@@ -119,16 +124,22 @@ func run() error {
 	// production ran a no-fallback chain pointed at a decommissioned model
 	// for three days without a single line of warning.
 	aiw.chain.LogStartup()
+	// [F1224-604] The standing operators; set before anything takes aiw.
+	aiw.operators = newOperatorService(stores, aiw, nil)
 	// [F1209-27] Build the conversation Runner; nil when no provider key is
 	// set. [F1209-37] The presence routes below hand it to /presence.
 	runtimeCands := llm.BuildGenerateClientsFromEnv()
-	runner := wireRuntime(stores, runtimeCands)
+	// The one query behind GET /api/today and the get_progress capability.
+	progress := today.New(stores.GTD(), stores.Proposal())
+	gateway, runner := wireConversation(stores, runtimeCands, progress)
 	slog.Info("runtime: conversation runner",
 		"ready", runner != nil, "candidates", describeRuntimeCandidates(runtimeCands))
 
 	// --- HTTP handlers ------------------------------------------------
 	handlers := wireHandlers(stores, aiw, apiKey, snapStore, candidateStore, mergedPRsStore, activityStore)
 	defer handlers.postToolUse.Stop()
+	// Set once, before e.Start: the Discord health handler exists only now.
+	progress.SetSetupSource(todaySetup(len(runtimeCands), aiw.chain.Health, handlers.discordHealth.Load))
 
 	e := echo.New()
 	e.HideBanner = true
@@ -142,26 +153,34 @@ func run() error {
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
 	})
-	// Browser login page POSTs the user-entered key once to receive the wbt_session cookie.
-	// Rate-limited to 10 req/min per IP to mitigate brute-force on the key.
-	sessionRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStoreWithConfig(echolog.RateLimiterMemoryStoreConfig{
-		Rate:      rate.Limit(10.0 / 60.0), // 10 req/min per IP
-		Burst:     3,
-		ExpiresIn: 5 * time.Minute,
-	}))
-	e.POST("/api/session", handlers.authSession.IssueSession, sessionRL)
-
-	api := e.Group("/api", apimw.APIKeyMiddleware(apiKey))
+	api := e.Group("/api", apimw.APIKeyMiddleware(apiKey, stores.WebSession(), allowedOrigins, nil))
 	// [F1209-37] Web text chat: POST /api/presence/sessions + the WebSocket
 	// control channel, behind the api group's auth. A nil runner makes each
 	// message answer runtime_unavailable instead of failing to start.
-	registerPresence(api, newRunnerStarter(runner), allowedOrigins)
+	hub := registerPresence(api, newRunnerStarter(runner), allowedOrigins, apiKey, stores.WebSession(), presenceTiming{})
+	// [F1224-357] Re-answering with the stronger model; nil without
+	// CLAUDE_API_KEY. Handed over here, before e.Start, as it must be.
+	hub.SetRetryStarter(newReanswerStarter(stores, gateway))
+	// [F1224-428] Conversation summaries, so a reload or a restart resumes.
+	hub.SetRecovery(stores.PresenceSession(), stores.WorkspaceID())
+	hub.SetImages(seesImages(runner, runtimeCands))
 	// Unauthenticated, minimal LLM status for an external uptime monitor.
 	// MUST be registered on the root `e`, never on `api` (GTD decision 39604c84).
 	registerLLMStatusRoute(e, handlers.llmHealth)
 	mutationRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(30))
+	registerSessionRoutes(e, api, handlers.authSession, mutationRL)
+	registerApprovalRoutes(api, newApprovalHandler(gateway, hub), mutationRL)
+	registerRunRoutes(api, newRunHandler(stores)) // [F1224-568]
+	// [F1224-605]
+	registerOperatorRoutes(api, handler.NewOperatorHandler(aiw.operators), mutationRL)
+	// [F1224-377] No LLM key needed: the settings are stored either way.
+	registerPersonaRoutes(api, handler.NewPersonaHandler(stores.Persona()), mutationRL)
+	// [F1224-460] Speech-to-text; off without GROQ_API_KEY.
+	registerVoiceRoutes(api, newVoiceTranscriber(os.Getenv("GROQ_API_KEY")))
 
 	api.GET("/context/today", handlers.ctx.GetTodayContext)
+	registerTodayRoutes(e, api, handler.NewTodayHandler(wireNotices(progress, stores)))
+	registerAttentionRoutes(api, handler.NewAttentionHandler(stores.AttentionMute(), nil), mutationRL)
 
 	api.GET("/goals", handlers.gtd.ListGoals)
 	api.POST("/goals", handlers.gtd.CreateGoal, mutationRL)
@@ -297,10 +316,11 @@ func run() error {
 	// an unauthenticated flood, so the rate limit must bound cost for
 	// wrong-key requests too, not only ones that already cleared auth. Every
 	// other rate limiter in this file sits after its group's auth middleware
-	// (api := e.Group("/api", apimw.APIKeyMiddleware(apiKey)) runs first,
+	// (api := e.Group("/api", apimw.APIKeyMiddleware(...)) runs first,
 	// mutationRL/etc. second) because none of their dispatch threat models
 	// call out an unauthenticated-flood scenario the way U19's does.
-	e.Any("/mcp", echo.WrapHandler(httpMCPHandler), newMCPRateLimiter(), apimw.APIKeyMiddleware(apiKey))
+	e.Any("/mcp", echo.WrapHandler(httpMCPHandler), newMCPRateLimiter(),
+		apimw.APIKeyMiddleware(apiKey, stores.WebSession(), allowedOrigins, nil))
 
 	distFS, err := fs.Sub(staticFiles, "web/dist")
 	if err != nil {
@@ -331,6 +351,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// [F1224-604] Deferred calls run last first: the scheduler stops, then the
+	// operators' runs end, then the stores close.
+	defer aiw.operators.Shutdown()
 	sched.Start()
 	defer sched.Stop()
 
@@ -377,6 +400,21 @@ const mcpRateLimit = 120
 // full server.
 func newMCPRateLimiter() echo.MiddlewareFunc {
 	return echolog.RateLimiter(echolog.NewRateLimiterMemoryStore(mcpRateLimit))
+}
+
+// registerApprovalRoutes adds the three endpoints of the proposed writes to the
+// authenticated group; the two decisions are rate-limited. [F1224-310]
+func registerApprovalRoutes(api *echo.Group, h *handler.ApprovalHandler, mutationRL echo.MiddlewareFunc) {
+	api.GET("/runtime/actions", h.List)
+	api.POST("/runtime/actions/:id/approve", h.Approve, mutationRL)
+	api.POST("/runtime/actions/:id/reject", h.Reject, mutationRL)
+}
+
+// registerPersonaRoutes adds the read and replace of the persona to the
+// authenticated group; the replace is rate-limited. [F1224-377]
+func registerPersonaRoutes(api *echo.Group, h *handler.PersonaHandler, mutationRL echo.MiddlewareFunc) {
+	api.GET("/control/persona", h.Get)
+	api.PUT("/control/persona", h.Put, mutationRL)
 }
 
 // registerGTDDeleteRoutes adds the hard-delete endpoints to the authenticated
@@ -854,6 +892,8 @@ type aiWiring struct {
 	conceptReviewer ai.ConceptReviewerIface
 	classifier      *ai.ActivityClassifier
 	reflector       ai.ReflectorIface
+	// operators is set by run() after wireAI; nil means no operator tick.
+	operators *operator.Service
 }
 
 // buildChainFromEnv and newCostRecorder are seams so tests can drive wireAI
@@ -1020,9 +1060,11 @@ func wireHandlers(
 	}
 	if pool := stores.PgxPool(); pool != nil {
 		dashH.SetAICostStore(aicost.NewPgStore(pool, stores.WorkspaceID()))
+	} else if d := stores.SqliteDB(); d != nil { // [F1224-765]
+		dashH.SetAICostStore(wbtsqlite.NewAICostStore(d, stores.WorkspaceID()))
 	}
 	visionH := handler.NewVisionHandler(stores.Vision())
-	authSessH := handler.NewAuthSessionHandler(apiKey)
+	authSessH := handler.NewAuthSessionHandler(apiKey, stores.WebSession(), nil)
 	timelineAgg := &timeline.Aggregator{
 		Tasks:     stores.GTD(),
 		Projects:  stores.GTD(), // [F1203-64]
@@ -1136,6 +1178,18 @@ func wireScheduler(
 			return nil, fmt.Errorf("wiring discipline event m8 pruner: %w", err)
 		}
 	}
+	if err := registerWebSessionPruner(sched, stores.WebSession()); err != nil {
+		return nil, err
+	}
+	if err := registerApprovalPruners(sched, stores); err != nil {
+		return nil, err
+	}
+	if err := registerNoticeJobs(sched, stores); err != nil {
+		return nil, err
+	}
+	if err := registerPresenceSessionPruner(sched, stores.PresenceSession()); err != nil {
+		return nil, err
+	}
 	if pool := stores.PgxPool(); pool != nil {
 		// [F1203-03] register every Postgres-only pruner from the list so the
 		// wiring is testable without a database.
@@ -1148,13 +1202,89 @@ func wireScheduler(
 	return sched, nil
 }
 
+// registerWebSessionPruner deletes login sessions 24 hours after they expired,
+// on both backends. [F1224-260]
+func registerWebSessionPruner(sched *scheduler.Scheduler, sessions websession.Store) error {
+	if err := sched.WithPruner(scheduler.PrunerSpec{
+		Name:      "web_session",
+		Store:     sessions,
+		Retention: 24 * time.Hour,
+		Hour:      5,
+		Minute:    10,
+	}); err != nil {
+		return fmt.Errorf("wiring web_session pruner: %w", err)
+	}
+	return nil
+}
+
+// registerPresenceSessionPruner deletes conversation summaries 30 days after
+// their last write, on both backends. [F1224-428]
+func registerPresenceSessionPruner(sched *scheduler.Scheduler, sessions presencestore.Store) error {
+	if err := sched.WithPruner(scheduler.PrunerSpec{
+		Name:      "presence_session",
+		Store:     sessions,
+		Retention: 30 * 24 * time.Hour,
+		Hour:      5,
+		Minute:    25,
+	}); err != nil {
+		return fmt.Errorf("wiring presence_session pruner: %w", err)
+	}
+	return nil
+}
+
+// registerApprovalPruners keeps proposals, which carry what the user wrote, for
+// 30 days on both backends. SQLite also gets the token prune, the run prune
+// and the cost ledger prune here; on Postgres those are in pgPrunerSpecs.
+// [F1224-314] [F1224-316] [F1224-569] [F1224-765]
+func registerApprovalPruners(sched *scheduler.Scheduler, stores storage.ServerStores) error {
+	const retention = 30 * 24 * time.Hour
+	var specs []scheduler.PrunerSpec
+	if ledger := newApprovalLedger(stores); ledger != nil {
+		specs = append(specs, scheduler.PrunerSpec{
+			Name: "action_approval_request", Store: ledger, Retention: retention, Hour: 5, Minute: 15,
+		})
+	}
+	if d := stores.SqliteDB(); d != nil {
+		specs = append(specs, scheduler.PrunerSpec{
+			Name: "action_approval_sqlite", Store: wbtsqlite.NewApprovalStore(d, nil), Retention: retention, Hour: 5, Minute: 20,
+		}, scheduler.PrunerSpec{
+			Name: "runtime_run_sqlite", Store: wbtsqlite.NewRuntimeStore(d), Retention: retention, Hour: 5, Minute: 35,
+		}, scheduler.PrunerSpec{ // [F1224-765]
+			Name: "ai_cost_ledger_sqlite", Store: wbtsqlite.NewAICostStore(d, nil), Retention: retention, Hour: 5, Minute: 40,
+		})
+	}
+	for _, spec := range specs {
+		if err := sched.WithPruner(spec); err != nil {
+			return fmt.Errorf("wiring %s pruner: %w", spec.Name, err)
+		}
+	}
+	return nil
+}
+
+// registerSessionRoutes mounts the four login-session endpoints. POST stays on
+// the root: the login page presents the key in a header and holds no session
+// yet. The other three sit behind the api group's auth. [F1224-257]
+func registerSessionRoutes(e *echo.Echo, api *echo.Group, h *handler.AuthSessionHandler, mutationRL echo.MiddlewareFunc) {
+	// Rate-limited to 10 req/min per IP to mitigate brute-force on the key.
+	loginRL := echolog.RateLimiter(echolog.NewRateLimiterMemoryStoreWithConfig(echolog.RateLimiterMemoryStoreConfig{
+		Rate:      rate.Limit(10.0 / 60.0),
+		Burst:     3,
+		ExpiresIn: 5 * time.Minute,
+	}))
+	e.POST("/api/session", h.IssueSession, loginRL)
+	api.DELETE("/session", h.Logout, mutationRL)
+	api.GET("/sessions", h.ListSessions)
+	api.DELETE("/sessions/:id", h.RevokeSession, mutationRL)
+}
+
 // pgPrunerSpecs lists the Postgres-only pruners wireScheduler registers, in
 // registration order. Building the specs only wraps pool; it is not
 // dereferenced until a scheduled run fires.
 func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
 	return []scheduler.PrunerSpec{
-		// Wire ai_cost_ledger pruner — PG-only, 30-day TTL per §1.3. 04:15 avoids
-		// overlap with the 03:00-04:00 prune cluster.
+		// Wire ai_cost_ledger pruner, 30-day TTL per §1.3 (the SQLite job is in
+		// registerApprovalPruners). 04:15 avoids overlap with the 03:00-04:00
+		// prune cluster.
 		{
 			Name:      "ai_cost_ledger",
 			Store:     scheduler.NewAICostLedgerPrunerAdapter(pool),
@@ -1162,7 +1292,8 @@ func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
 			Hour:      4,
 			Minute:    15,
 		},
-		// [F1127-36] runtime_runs + runtime_turns + trace_spans, PG-only, 30-day
+		// [F1127-36] runtime_runs + runtime_turns + trace_spans on Postgres (the
+		// SQLite job is in registerApprovalPruners, [F1224-569]), 30-day
 		// TTL (one row per run / model call / span: high-volume telemetry, §1.3).
 		// 04:55 is the first free slot after the 04:50 job. The conversation
 		// Runner (wireRuntime) writes these tables on Postgres for every
@@ -1173,6 +1304,14 @@ func pgPrunerSpecs(pool *pgxpool.Pool) []scheduler.PrunerSpec {
 			Retention: 30 * 24 * time.Hour,
 			Hour:      4,
 			Minute:    55,
+		},
+		// [F1224-49] action_approvals, PG-only, 30 days past expires_at.
+		{
+			Name:      "action_approval",
+			Store:     policy.NewPGApprovalStore(pool, nil),
+			Retention: 30 * 24 * time.Hour,
+			Hour:      5,
+			Minute:    5,
 		},
 	}
 }

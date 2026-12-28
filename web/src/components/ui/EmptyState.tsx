@@ -20,7 +20,7 @@ export function EmptyState({ icon: Icon = Inbox, messageKey, ctaLabelKey, onCta 
         <button
           type="button"
           onClick={onCta}
-          className="mt-4 rounded-md px-4 py-2 text-body-sm transition-colors"
+          className="mt-4 rounded-md px-4 py-2 text-body-sm transition-colors min-h-11 sm:min-h-0"
           style={{
             border: '1px solid var(--color-accent-blue)',
             color: 'var(--color-accent-blue)',
@@ -28,7 +28,7 @@ export function EmptyState({ icon: Icon = Inbox, messageKey, ctaLabelKey, onCta 
           }}
           onMouseEnter={(e) => {
             const el = e.currentTarget
-            el.style.background = 'var(--color-accent-blue)'
+            el.style.background = 'var(--color-accent-fill)'
             el.style.color = 'var(--color-bg-base)'
           }}
           onMouseLeave={(e) => {

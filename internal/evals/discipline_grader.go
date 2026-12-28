@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discipline"
 )
 
 // DisciplineChecker reports whether an MCP tool name requires a preceding

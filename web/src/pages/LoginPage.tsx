@@ -1,12 +1,22 @@
 import { useState } from 'react'
-import { loginWithKey } from '../lib/api'
+import { useTranslation } from 'react-i18next'
+import { ApiError, loginWithKey } from '../lib/api'
 import { useAuthStore } from '../stores/authStore'
+
+// [F1224-282] A request that got no HTTP response is the server's problem, not the key's.
+function errorKey(err: unknown): string {
+  const status = err instanceof ApiError ? err.status : 0
+  if (status === 401) return 'auth.wrongKey'
+  if (status === 429) return 'auth.tooMany'
+  return 'auth.serverUnavailable'
+}
 
 export function LoginPage() {
   const [key, setKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const setStatus = useAuthStore((s) => s.setStatus)
+  const { t } = useTranslation()
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -17,12 +27,7 @@ export function LoginPage() {
       setKey('')
       setStatus('authenticated')
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : ''
-      if (msg.startsWith('429')) {
-        setError('Too many attempts, wait a moment')
-      } else {
-        setError('Invalid API key')
-      }
+      setError(errorKey(err))
     } finally {
       setLoading(false)
     }
@@ -49,12 +54,13 @@ export function LoginPage() {
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <input
             type="password"
-            placeholder="Enter API key"
+            placeholder={t('auth.keyPlaceholder')}
+            aria-label={t('auth.keyPlaceholder')}
             value={key}
             onChange={(e) => setKey(e.target.value)}
             autoComplete="current-password"
             required
-            className="w-full px-4 py-2 rounded-lg text-sm outline-none"
+            className="w-full min-h-11 sm:min-h-0 px-4 py-2 rounded-lg text-sm outline-none"
             style={{
               background: 'var(--color-bg-input)',
               border: '1px solid var(--color-border)',
@@ -68,20 +74,20 @@ export function LoginPage() {
             }}
           />
           {error && (
-            <p className="text-sm" style={{ color: 'var(--color-error)' }}>
-              {error}
+            <p role="alert" className="text-sm" style={{ color: 'var(--color-error)' }}>
+              {t(error)}
             </p>
           )}
           <button
             type="submit"
             disabled={loading || key.length === 0}
-            className="w-full py-2 rounded-lg text-sm font-medium transition-opacity disabled:opacity-50"
+            className="w-full min-h-11 sm:min-h-0 py-2 rounded-lg text-sm font-medium transition-opacity disabled:opacity-50"
             style={{
-              background: 'var(--color-accent-blue)',
+              background: 'var(--color-accent-fill)',
               color: 'var(--color-bg-base)', // [F0925-25]
             }}
           >
-            {loading ? 'Signing in…' : 'Sign in'}
+            {t(loading ? 'auth.signingIn' : 'auth.signIn')}
           </button>
         </form>
       </div>

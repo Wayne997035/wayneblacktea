@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 )
 
 // [GTD d76ebc56] repo_name reaches three write paths — decision, session and

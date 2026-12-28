@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import i18next from 'i18next'
 import { StaleBadge } from './StaleBadge'
 
 describe('StaleBadge', () => {
@@ -28,5 +29,13 @@ describe('StaleBadge', () => {
     render(<StaleBadge stale={true} />)
     const badge = screen.getByLabelText(/reconcile needed/i)
     expect(badge.style.background).toBe('var(--color-warning-bg)')
+  })
+
+  // [F1224-341]
+  it('is Chinese in zh-TW', async () => {
+    await i18next.changeLanguage('zh-TW')
+    render(<StaleBadge stale={true} />)
+    expect(screen.getByText('資料過期，需要對帳')).toHaveAttribute('aria-label', '儀表板資料可能過期，需要對帳')
+    await i18next.changeLanguage('en')
   })
 })

@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
+
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 const (
@@ -18,8 +22,12 @@ const (
 	// every direct-call feature (atomizer, drafter, reflection, summarizer,
 	// reviewer, classifier, snapshot, llm fallback). [F1210-02]
 	DefaultClaudeModel = "claude-haiku-5-5"
-	claudeTimeout      = 30 * time.Second
-	claudeMaxBody      = 1 << 20 // response cap, same as groqMaxBody [F1124-60]
+	// StrongClaudeModel answers a turn the user asks to have answered again.
+	// Its thinking cannot be turned off, so it must stay out of
+	// thinkingOffModels and needs a large output cap. [F1224-354]
+	StrongClaudeModel = "claude-sonnet-5-6"
+	claudeTimeout     = 30 * time.Second
+	claudeMaxBody     = 1 << 20 // response cap, same as groqMaxBody [F1124-60]
 
 	// claudeProviderName is the stable provider label returned by Name().
 	claudeProviderName = "claude"
@@ -30,8 +38,17 @@ const (
 // (ActivityClassifier, ConceptReviewer) keep their own MaxTokens / model
 // constants and pass them through JSONRequest.
 type ClaudeClient struct {
-	client *anthropic.Client
-	model  string
+	client  *anthropic.Client
+	model   string
+	timeout time.Duration // of one call; zero means claudeTimeout
+}
+
+// callTimeout bounds one call. [F1224-354]
+func (c *ClaudeClient) callTimeout() time.Duration {
+	if c.timeout > 0 {
+		return c.timeout
+	}
+	return claudeTimeout
 }
 
 // ClaudeConfig holds construction inputs read from env. Empty Model defaults
@@ -39,6 +56,12 @@ type ClaudeClient struct {
 type ClaudeConfig struct {
 	APIKey string
 	Model  string
+	// Timeout bounds one call. Zero means 30s. [F1224-354]
+	Timeout time.Duration
+	// DisableRetries turns off the SDK's own resending, which by default sends
+	// a request up to three times on connection errors, 408, 409, 429 and 5xx.
+	// For a paid model where one button press must be one request. [F1224-354]
+	DisableRetries bool
 }
 
 // NewClaudeClient builds a ClaudeClient. Returns (nil, nil) when APIKey is
@@ -63,10 +86,14 @@ func newClaudeClientOpts(cfg ClaudeConfig, model string, extra ...option.Request
 	opts := []option.RequestOption{
 		option.WithAPIKey(cfg.APIKey),
 		option.WithMiddleware(capResponseBody),
+		AnthropicNoRedirect(),
+	}
+	if cfg.DisableRetries {
+		opts = append(opts, option.WithMaxRetries(0))
 	}
 	opts = append(opts, extra...)
 	c := anthropic.NewClient(opts...)
-	return &ClaudeClient{client: &c, model: model}
+	return &ClaudeClient{client: &c, model: model, timeout: cfg.Timeout}
 }
 
 // capResponseBody wraps the response body in a 1 MiB reader (client.go package
@@ -118,7 +145,7 @@ func (c *ClaudeClient) CompleteJSONUsage(ctx context.Context, req JSONRequest) (
 }
 
 func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage *Usage) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, claudeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.callTimeout())
 	defer cancel()
 
 	maxTokens := req.MaxTokens
@@ -156,6 +183,15 @@ func (c *ClaudeClient) completeJSON(ctx context.Context, req JSONRequest, usage 
 	}
 	return text, nil
 }
+
+// reasonSchemaEnforcement is both the stop_reason of a reply that could not be
+// made to follow its schema and the Retryable.Reason of it; the SDK has no
+// constant for it. [F1224-581]
+const reasonSchemaEnforcement = "schema_enforcement_failed"
+
+// ReasonRefusal is the Retryable.Reason of a reply the model refused to give.
+// [F1224-355]
+const ReasonRefusal = "refusal"
 
 // classifyClaudeErr maps an Anthropic SDK error to a chain reason label.
 // Uses the SDK's typed *anthropic.Error (which exposes StatusCode) so that
@@ -235,13 +271,14 @@ const claudeMaxContext = 200_000
 
 // Capabilities implements GenerateClient. [F1123-50]
 //
-// ImageInput is false [F1124-63]: Generate only sends text today. The image
-// path lands in slice 11; whoever adds it MUST flip ImageInput to true here and
-// update TestClaudeProvider_Capabilities_ImageInputMatchesGeneratePath.
+// ImageInput is true because Generate sends GenerateRequest.Image as an image
+// block [F1124-63] [F1224-537];
+// TestClaudeProvider_Capabilities_ImageInputMatchesGeneratePath keeps the two
+// in step.
 func (c *ClaudeClient) Capabilities() Capabilities {
 	return Capabilities{
 		Text:        true,
-		ImageInput:  false,
+		ImageInput:  true,
 		ToolCalling: true,
 		MaxContext:  claudeMaxContext,
 	}
@@ -267,7 +304,7 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 		return res, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, claudeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.callTimeout())
 	defer cancel()
 
 	maxTokens := req.MaxTokens
@@ -277,9 +314,7 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: int64(maxTokens),
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(req.User)),
-		},
+		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(userBlocks(req)...)},
 	}
 	if req.System != "" {
 		params.System = []anthropic.TextBlockParam{{Text: req.System}}
@@ -289,6 +324,10 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	}
 	if len(tools) > 0 {
 		params.Tools = tools
+	}
+	if err := setReplySchema(&params, req.JSONSchema); err != nil {
+		res.ErrorClass = reasonInvalidRequest
+		return res, err
 	}
 	// [F1213-01] Same as completeJSON: a model that thinks by default must not
 	// spend the output cap on thinking before it answers.
@@ -303,6 +342,14 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 	}
 	// [F1213-01] Before the empty-content return so a cut-off empty reply is logged once.
 	NoteTruncation(req.Task, c.model, resp, params.MaxTokens)
+	// Filled before any failure below: those tokens were spent.
+	res.StopReason = string(resp.StopReason)
+	res.Usage = Usage{InputTokens: int(resp.Usage.InputTokens), OutputTokens: int(resp.Usage.OutputTokens)}
+	// Judged before the empty-content case. [F1224-355] [F1224-581]
+	if reason, discard := discardedReply(resp.StopReason); discard != nil {
+		res.ErrorClass = reason
+		return res, &Retryable{Provider: c.Name(), Reason: reason, Err: discard}
+	}
 	if len(resp.Content) == 0 {
 		res.ErrorClass = reasonEmptyContent
 		return res, &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no content blocks")}
@@ -318,8 +365,6 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 		}
 	}
 	res.Text = text.String()
-	res.StopReason = string(resp.StopReason)
-	res.Usage = Usage{InputTokens: int(resp.Usage.InputTokens), OutputTokens: int(resp.Usage.OutputTokens)}
 	// [F1124-62] Blocks present but neither text nor tool_use (e.g. thinking
 	// only) is an empty answer; tool-only responses remain successful.
 	if res.Text == "" && len(res.ToolCalls) == 0 {
@@ -327,6 +372,61 @@ func (c *ClaudeClient) Generate(ctx context.Context, req GenerateRequest) (Gener
 		return res, &Retryable{Provider: c.Name(), Reason: reasonEmptyContent, Err: errors.New("no text or tool_use content")}
 	}
 	return res, nil
+}
+
+// discardedReply says why the output of an HTTP 200 reply must be thrown away:
+// a refusal, or a reply that could not be made to follow its schema. A nil error
+// means it is kept. [F1224-355] [F1224-581]
+func discardedReply(stop anthropic.StopReason) (string, error) {
+	if stop == anthropic.StopReasonRefusal {
+		return ReasonRefusal, errors.New("model refused")
+	}
+	if stop == reasonSchemaEnforcement {
+		return reasonSchemaEnforcement, errors.New("reply broke the schema")
+	}
+	return "", nil
+}
+
+// setReplySchema asks for a reply following schema, when there is one. The SDK
+// type holds the schema as a map, which would send its keys sorted, so the bytes
+// are sent as they are. [F1224-581]
+func setReplySchema(params *anthropic.MessageNewParams, schema json.RawMessage) error {
+	if len(schema) == 0 {
+		return nil
+	}
+	body, err := json.Marshal(struct {
+		Type   string          `json:"type"`
+		Schema json.RawMessage `json:"schema"`
+	}{Type: "json_schema", Schema: schema})
+	if err != nil {
+		return fmt.Errorf("llm: invalid reply schema: %w", err)
+	}
+	params.OutputConfig.Format = param.Override[anthropic.JSONOutputFormatParam](json.RawMessage(body))
+	return nil
+}
+
+// userBlocks is the content of the user message. A picture goes before the
+// question, between the two fence markers, so words visible in it are read as
+// data. [F1224-537]
+func userBlocks(req GenerateRequest) []anthropic.ContentBlockParamUnion {
+	if req.Image == nil {
+		return []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(req.User)}
+	}
+	return []anthropic.ContentBlockParamUnion{
+		anthropic.NewTextBlock(safetext.AttachedImageMarkerStart),
+		anthropic.NewImageBlockBase64(req.Image.MediaType, base64.StdEncoding.EncodeToString(req.Image.Data)),
+		anthropic.NewTextBlock(afterImage(req)),
+	}
+}
+
+// afterImage is the block after the picture: the note, still inside the fence,
+// the closing marker and the question. [F1224-580]
+func afterImage(req GenerateRequest) string {
+	text := safetext.AttachedImageMarkerEnd + "\n\n" + req.User
+	if req.Image.Note != "" {
+		text = req.Image.Note + "\n" + text
+	}
+	return text
 }
 
 // toClaudeTools converts ToolDefs to SDK params. Any invalid schema fails the

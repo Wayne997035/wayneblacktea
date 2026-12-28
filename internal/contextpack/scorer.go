@@ -1,10 +1,13 @@
 package contextpack
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
 )
 
 // score computes a relevance score and the human-readable reasons behind it
@@ -15,7 +18,8 @@ import (
 // Weighted signals:
 //   - +0.30 item's provenance matches the caller's current repo/project/task
 //   - +0.20 item shares a file with req.FilesTouched
-//   - +0.20 item's Summary contains a keyword from req.Objective
+//   - +0.20 item's Summary, or the text it was found by, contains a keyword
+//     from req.Objective
 //   - +0.10 item is flagged recent by its store
 //   - +0.10 item has a proven track record (success_count or confidence)
 //   - +0.15 item is a past failure outcome (worth heeding)
@@ -36,7 +40,7 @@ func score(item Item, req Request) (float64, []string) {
 	if sharesTouchedFile(prov["files"], req.FilesTouched) {
 		add(0.20, "shares a touched file")
 	}
-	if keywordMatch(req.Objective, item.Summary) {
+	if item.matched || keywordMatch(req.Objective, item.Summary) { // [F1224-737]
 		add(0.20, "keyword match")
 	}
 	if prov["recent"] == provTrue {
@@ -95,7 +99,7 @@ func sharesTouchedFile(filesCSV string, touched []string) bool {
 const provTrue = "true"
 
 // keywordMatch reports whether any word (len >= 3) of objective is a
-// substring of summary, case-insensitively.
+// substring of summary, case-insensitively, or summary shares a term with it.
 func keywordMatch(objective, summary string) bool {
 	if objective == "" || summary == "" {
 		return false
@@ -109,7 +113,17 @@ func keywordMatch(objective, summary string) bool {
 			return true
 		}
 	}
-	return false
+	return sharesTerm(objective, summary)
+}
+
+// sharesTerm reports whether any of texts holds a term of objective: a pair of
+// neighbouring Chinese characters, or a word without the punctuation around it.
+// [F1224-737]
+func sharesTerm(objective string, texts ...string) bool {
+	text := strings.ToLower(strings.Join(texts, "\n"))
+	return slices.ContainsFunc(textmatch.Terms(objective), func(term string) bool {
+		return strings.Contains(text, term)
+	})
 }
 
 // provenTrackRecord reports whether an item's provenance shows either a
@@ -149,8 +163,8 @@ var typeCap = map[string]int{
 const defaultTypeCap = 5
 
 // capPerType enforces a per-type cap on the candidate set, keeping the
-// highest-scored items of each type. Ties break on item.ID (string order)
-// so the result is deterministic regardless of input order.
+// highest-scored items of each type. Ties keep the retrieval order, which is the
+// search rank or newest first. [F1224-737]
 func capPerType(items []Item) []Item {
 	byType := make(map[string][]Item)
 	var order []string
@@ -165,10 +179,7 @@ func capPerType(items []Item) []Item {
 	for _, t := range order {
 		group := byType[t]
 		sort.SliceStable(group, func(i, j int) bool {
-			if group[i].Score != group[j].Score {
-				return group[i].Score > group[j].Score
-			}
-			return group[i].ID.String() < group[j].ID.String()
+			return group[i].Score > group[j].Score
 		})
 
 		limit := defaultTypeCap

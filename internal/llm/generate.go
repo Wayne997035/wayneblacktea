@@ -37,7 +37,8 @@ type ToolDef struct {
 }
 
 // ToolCallResult is one tool_use intent returned by the model. It is only
-// parsed, never executed, by this package.
+// parsed, never executed, by this package. Name and Input are untrusted model
+// output.
 type ToolCallResult struct {
 	ID    string
 	Name  string
@@ -50,8 +51,17 @@ type Usage struct {
 	OutputTokens int
 }
 
-// GenerateRequest is the provider-neutral input to Generate. Text only: the
-// image-sending path is added by slice 11.
+// Image is one picture sent with a request. [F1224-537]
+type Image struct {
+	MediaType string
+	Data      []byte
+	// Note is what a program read in the picture, sent inside its fence; ""
+	// sends nothing. [F1224-580]
+	Note string
+}
+
+// GenerateRequest is the provider-neutral input to Generate. Text, plus at most
+// one picture that only a provider with Capabilities.ImageInput accepts.
 type GenerateRequest struct {
 	Task        string
 	System      string
@@ -59,6 +69,10 @@ type GenerateRequest struct {
 	MaxTokens   int
 	Temperature float64
 	Tools       []ToolDef // optional; populated only when the caller needs tool-calling
+	Image       *Image    // optional; nil means a text-only request [F1224-537]
+	// JSONSchema, when set, is the JSON schema the reply must follow. It is
+	// bytes so the order of its keys is sent as written. [F1224-581]
+	JSONSchema json.RawMessage
 }
 
 // GenerateResult is the normalised outcome of a Generate call. [F1123-51]

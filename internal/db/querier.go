@@ -30,6 +30,9 @@ type Querier interface {
 	// completed_at keeps the original value when the task is already completed
 	// (re-completing only to add an artifact must not move the completion time).
 	CompleteTask(ctx context.Context, arg CompleteTaskParams) (Task, error)
+	// [F1224-41] [F1224-43] [F1224-44] [F1224-45] [F1224-46] The single statement
+	// that decides an approval: never read first and update afterwards.
+	ConsumeActionApproval(ctx context.Context, arg ConsumeActionApprovalParams) (int64, error)
 	CountCompletedTasksThisWeek(ctx context.Context, workspaceID pgtype.UUID) (int64, error)
 	// COUNT-only twin of ListProjectTasksAllStatuses, same WHERE
 	// clause — delete_project's step-1 preview only ever needed len(tasks), not
@@ -39,6 +42,8 @@ type Querier interface {
 	// (1) completed this week, OR
 	// (2) pending/in_progress AND (due_date this week OR created this week)
 	CountWeeklyRelevantTasks(ctx context.Context, workspaceID pgtype.UUID) (int64, error)
+	// [F1224-40]
+	CreateActionApproval(ctx context.Context, arg CreateActionApprovalParams) error
 	CreateActivityLog(ctx context.Context, arg CreateActivityLogParams) (ActivityLog, error)
 	CreateConcept(ctx context.Context, arg CreateConceptParams) (Concept, error)
 	// actor_session_id / confirmed_by_human (migration 000076): caller-code-path
@@ -49,11 +54,18 @@ type Querier interface {
 	CreatePendingProposal(ctx context.Context, arg CreatePendingProposalParams) (PendingProposal, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateReviewSchedule(ctx context.Context, arg CreateReviewScheduleParams) (ReviewSchedule, error)
+	// runtime_actions: Capability Gateway audit (migrations/000093).
+	// [F1224-11]
+	CreateRuntimeAction(ctx context.Context, arg CreateRuntimeActionParams) error
 	// [F1127-30] One INSERT per run; the caller supplies id (Run.ID) so GetByID can find it.
 	CreateRuntimeRun(ctx context.Context, arg CreateRuntimeRunParams) (RuntimeRun, error)
 	// [F1127-31] usage_json is passed through as its own parameter ('{}' for empty, decided by the store).
 	CreateRuntimeTurn(ctx context.Context, arg CreateRuntimeTurnParams) (RuntimeTurn, error)
 	CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error)
+	// [F1224-48]
+	DeleteActionApprovalsExpiredBefore(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
+	// [F1224-21]
+	DeleteRuntimeActionsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	DeleteRuntimeRunsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	DeleteRuntimeTurnsOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
 	// The Go-side store wraps this in a transaction together with cleanup of
@@ -66,7 +78,12 @@ type Querier interface {
 	// [F1223-47] [F1223-70] Expired spans. A statement of its own so Postgres can
 	// use idx_trace_spans_started_at: an OR with the subquery below forces a scan.
 	DeleteTraceSpansOlderThan(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error)
+	// [F1224-17]
+	FinishRuntimeAction(ctx context.Context, arg FinishRuntimeActionParams) (int64, error)
+	// [F1224-47]
+	GetActionApproval(ctx context.Context, id uuid.UUID) (ActionApproval, error)
 	GetAllPendingTasks(ctx context.Context, workspaceID pgtype.UUID) ([]Task, error)
+	GetConcept(ctx context.Context, arg GetConceptParams) (Concept, error)
 	GetPendingProposal(ctx context.Context, arg GetPendingProposalParams) (PendingProposal, error)
 	GetProjectByID(ctx context.Context, arg GetProjectByIDParams) (Project, error)
 	GetProjectByName(ctx context.Context, arg GetProjectByNameParams) (Project, error)
@@ -118,6 +135,7 @@ type Querier interface {
 	// 0 at the Go layer (decision.ListParams zero value) so existing callers are
 	// unaffected.
 	ListDecisionsFiltered(ctx context.Context, arg ListDecisionsFilteredParams) ([]Decision, error)
+	// [F1224-774] An archived concept is no longer reviewed.
 	ListDueReviews(ctx context.Context, arg ListDueReviewsParams) ([]ListDueReviewsRow, error)
 	// [F170-06] row_limit/row_offset — same reasoning as gtd.sql's
 	// ListActiveProjects. The `id DESC` tiebreaker also brings this query into
@@ -131,6 +149,8 @@ type Querier interface {
 	// regress. Ordering: newest activity first via COALESCE(updated_at, created_at)
 	// DESC so completed rows surface in roughly the order they were finished.
 	ListProjectTasksAllStatuses(ctx context.Context, arg ListProjectTasksAllStatusesParams) ([]Task, error)
+	// [F1224-20]
+	ListRuntimeActionsByRun(ctx context.Context, runID uuid.UUID) ([]RuntimeAction, error)
 	ListRuntimeTurnsByRun(ctx context.Context, runID uuid.UUID) ([]RuntimeTurn, error)
 	// The multi-row INSERT is hand-written (internal/trace/store.go): one statement
 	// through db.DBTX.Exec, which sqlc cannot express without widening DBTX.
@@ -139,7 +159,9 @@ type Querier interface {
 	ResolveHandoff(ctx context.Context, arg ResolveHandoffParams) (int64, error)
 	ResolvePendingProposal(ctx context.Context, arg ResolvePendingProposalParams) (PendingProposal, error)
 	ReviewedSince(ctx context.Context, arg ReviewedSinceParams) ([]ReviewedSinceRow, error)
-	UpdateConceptStatus(ctx context.Context, arg UpdateConceptStatusParams) (Concept, error)
+	// [F1224-695] Applies an accepted concept_status proposal. Only an active
+	// concept of the caller's workspace changes.
+	SetActiveConceptStatus(ctx context.Context, arg SetActiveConceptStatusParams) (Concept, error)
 	UpdateGoal(ctx context.Context, arg UpdateGoalParams) (Goal, error)
 	UpdateKnowledgeEmbedding(ctx context.Context, arg UpdateKnowledgeEmbeddingParams) error
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)

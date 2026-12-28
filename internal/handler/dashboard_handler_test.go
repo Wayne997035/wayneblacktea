@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v4"
@@ -249,7 +249,7 @@ func TestDashboardHandler_GetStats_WeeklyInvariant(t *testing.T) {
 func TestDashboardHandler_GetStats_Unauthorized(t *testing.T) {
 	const apiKey = "secret"
 	e := echo.New()
-	e.Use(apimw.APIKeyMiddleware(apiKey))
+	e.Use(apimw.APIKeyMiddleware(apiKey, nil, "", nil))
 	h := handler.NewDashboardHandler(
 		&fakeDashboardGTDStore{completed: 3, total: 5},
 		&fakeDashboardDecisionStore{list: []db.Decision{}},

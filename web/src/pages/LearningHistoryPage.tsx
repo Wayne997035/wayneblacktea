@@ -1,8 +1,10 @@
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { taipeiDay } from '../utils/dueDate'
 import { uiLocale } from '../utils/locale'
 import { useLearningHistory } from '../hooks/useLearningHistory'
 import { useLearningStats } from '../hooks/useLearningStats'
+import { LoadFailed } from '../components/ui/LoadFailed'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import type { ConceptHistoryItem, ConceptLearningStatus } from '../types/api'
 
@@ -27,36 +29,36 @@ function isValidFilter(s: string | null): s is FilterStatus {
 // ----- Heatmap helpers -----
 
 /**
- * Build a map of "YYYY-MM-DD" -> count from last_reviewed_at dates.
+ * [F1224-400] Build a map of Taipei day "YYYY-MM-DD" -> count from last_reviewed_at.
  */
 function buildDayCountMap(items: ConceptHistoryItem[]): Map<string, number> {
   const map = new Map<string, number>()
   for (const item of items) {
     if (item.last_reviewed_at) {
-      const day = item.last_reviewed_at.slice(0, 10)
+      const day = taipeiDay(new Date(item.last_reviewed_at))
       map.set(day, (map.get(day) ?? 0) + 1)
     }
   }
   return map
 }
 
+const DAY_MS = 86_400_000
+
 /**
- * Generate the last 90 calendar days as Date objects (oldest first).
+ * [F1224-400] The last 90 Taipei days as "YYYY-MM-DD", oldest first. Counted in
+ * UTC from today's date text, so the browser's timezone never moves a day.
  */
-function last90Days(): Date[] {
-  const days: Date[] = []
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  for (let i = 89; i >= 0; i--) {
-    const d = new Date(today)
-    d.setDate(today.getDate() - i)
-    days.push(d)
-  }
-  return days
+function last90Days(): string[] {
+  const today = Date.parse(taipeiDay())
+  return Array.from({ length: 90 }, (_, i) =>
+    new Date(today - (89 - i) * DAY_MS).toISOString().slice(0, 10))
 }
 
-function toIsoDate(d: Date): string {
-  return d.toISOString().slice(0, 10)
+/** [F1224-401] Monday-first weekday initials in the interface language. */
+function weekdayInitials(): string[] {
+  const format = new Intl.DateTimeFormat(uiLocale(), { weekday: 'narrow', timeZone: 'UTC' })
+  // 2024-01-01 was a Monday.
+  return Array.from({ length: 7 }, (_, i) => format.format(Date.UTC(2024, 0, 1 + i)))
 }
 
 /** Returns 0–4 intensity level for a count. */
@@ -79,11 +81,11 @@ const HEAT_COLORS: Record<0 | 1 | 2 | 3 | 4, string> = {
 
 // ----- Status badge -----
 
-const STATUS_STYLES: Record<ConceptLearningStatus, { bg: string; color: string; label: string }> = {
-  new:       { bg: 'var(--color-status-archived-bg)',   color: 'var(--color-status-archived-text)',  label: 'New' },
-  learning:  { bg: 'var(--color-status-completed-bg)',  color: 'var(--color-status-completed-text)', label: 'Learning' },
-  reviewing: { bg: 'var(--color-status-on-hold-bg)',    color: 'var(--color-status-on-hold-text)',   label: 'Reviewing' },
-  mastered:  { bg: 'var(--color-status-active-bg)',     color: 'var(--color-status-active-text)',    label: 'Mastered' },
+const STATUS_STYLES: Record<ConceptLearningStatus, { bg: string; color: string; labelKey: string }> = {
+  new:       { bg: 'var(--color-status-archived-bg)',   color: 'var(--color-status-archived-text)',  labelKey: 'learningHistory.filterNew' },
+  learning:  { bg: 'var(--color-status-completed-bg)',  color: 'var(--color-status-completed-text)', labelKey: 'learningHistory.filterLearning' },
+  reviewing: { bg: 'var(--color-status-on-hold-bg)',    color: 'var(--color-status-on-hold-text)',   labelKey: 'learningHistory.filterReviewing' },
+  mastered:  { bg: 'var(--color-status-active-bg)',     color: 'var(--color-status-active-text)',    labelKey: 'learningHistory.filterMastered' },
 }
 
 // ----- Sub-components -----
@@ -156,7 +158,7 @@ function Heatmap({ items }: HeatmapProps) {
   // Pad days to align to start on Monday (0=Sun, 1=Mon, ...)
   // Find the day-of-week of the first day (0=Sun) and shift to Mon=0 system
   const firstDay = days[0]
-  const rawDow = firstDay.getDay() // 0=Sun
+  const rawDow = new Date(firstDay).getUTCDay() // 0=Sun
   // We want Mon=0..Sun=6. If rawDow=0 (Sun), padding=6; if rawDow=1 (Mon), padding=0
   const padding = rawDow === 0 ? 6 : rawDow - 1
   const paddingCells = Array.from({ length: padding })
@@ -181,7 +183,7 @@ function Heatmap({ items }: HeatmapProps) {
           marginBottom: '3px',
         }}
       >
-        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
+        {weekdayInitials().map((d, i) => (
           <div
             key={i}
             className="text-caption text-center"
@@ -206,12 +208,11 @@ function Heatmap({ items }: HeatmapProps) {
           <div key={`pad-${i}`} style={{ aspectRatio: '1', borderRadius: '2px' }} />
         ))}
         {/* Day cells */}
-        {days.map((day) => {
-          const dateStr = toIsoDate(day)
+        {days.map((dateStr) => {
           const count = countMap.get(dateStr) ?? 0
           const level = heatLevel(count)
           const label = count > 0
-            ? `${dateStr}: ${count} review${count > 1 ? 's' : ''}`
+            ? t('learningHistory.heatmapDay', { date: dateStr, count })
             : dateStr
           return (
             <div
@@ -232,7 +233,7 @@ function Heatmap({ items }: HeatmapProps) {
       </div>
       {/* Legend */}
       <div className="flex items-center gap-2 mt-3 justify-end">
-        <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>Less</span>
+        <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>{t('learningHistory.heatmapLess')}</span>
         {([0, 1, 2, 3, 4] as const).map((level) => (
           <div
             key={level}
@@ -244,7 +245,7 @@ function Heatmap({ items }: HeatmapProps) {
             }}
           />
         ))}
-        <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>More</span>
+        <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>{t('learningHistory.heatmapMore')}</span>
       </div>
     </div>
   )
@@ -283,7 +284,7 @@ function ConceptCard({ item }: ConceptCardProps) {
           className="text-label rounded-full px-2 py-0.5 shrink-0"
           style={{ background: style.bg, color: style.color }}
         >
-          {style.label}
+          {t(style.labelKey)}
         </span>
       </div>
 
@@ -346,6 +347,9 @@ export function LearningHistoryPage() {
   const statsQuery = useLearningStats()
 
   const items = historyQuery.data ?? []
+  // [F1224-770]
+  const historyFailed = historyQuery.isError && historyQuery.data === undefined
+  const statsFailed = statsQuery.isError && statsQuery.data === undefined
 
   return (
     <div className="p-6 max-w-[960px] mx-auto">
@@ -355,16 +359,22 @@ export function LearningHistoryPage() {
       </h1>
 
       {/* Stats bar */}
-      <StatsBar
-        isLoading={statsQuery.isLoading}
-        totalReviews={statsQuery.data?.total_reviews ?? null}
-        streakDays={statsQuery.data?.streak_days ?? null}
-        mastered={statsQuery.data?.mastered ?? null}
-        totalConcepts={statsQuery.data?.total_concepts ?? null}
-      />
+      {statsFailed ? (
+        <div className="mb-6">
+          <LoadFailed onRetry={statsQuery.refetch} />
+        </div>
+      ) : (
+        <StatsBar
+          isLoading={statsQuery.isLoading}
+          totalReviews={statsQuery.data?.total_reviews ?? null}
+          streakDays={statsQuery.data?.streak_days ?? null}
+          mastered={statsQuery.data?.mastered ?? null}
+          totalConcepts={statsQuery.data?.total_concepts ?? null}
+        />
+      )}
 
-      {/* 90-day heatmap (all items, not filtered) */}
-      {historyQuery.isLoading ? (
+      {/* 90-day heatmap (all items, not filtered); without the list there is nothing to draw */}
+      {historyFailed ? null : historyQuery.isLoading ? (
         <LoadingSkeleton className="h-40 w-full rounded-lg mb-6" />
       ) : (
         <Heatmap items={items} />
@@ -373,7 +383,7 @@ export function LearningHistoryPage() {
       {/* Filter tabs */}
       <div
         role="tablist"
-        aria-label="Learning status filter"
+        aria-label={t('learningHistory.statusFilterLabel')}
         className="flex gap-1 mb-4 flex-wrap"
       >
         {FILTER_OPTIONS.map((opt) => {
@@ -385,9 +395,9 @@ export function LearningHistoryPage() {
               type="button"
               aria-selected={isActive}
               onClick={() => setFilter(opt.key)}
-              className="rounded-md px-3 py-1.5 text-body-sm transition-colors"
+              className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 rounded-md px-3 py-1.5 text-body-sm transition-colors"
               style={{
-                background: isActive ? 'var(--color-accent-blue)' : 'var(--color-bg-hover)',
+                background: isActive ? 'var(--color-accent-fill)' : 'var(--color-bg-hover)',
                 color: isActive ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
                 border: 'none',
                 cursor: 'pointer',
@@ -407,18 +417,8 @@ export function LearningHistoryPage() {
             <LoadingSkeleton key={i} className="h-24 w-full rounded-lg" />
           ))}
         </div>
-      ) : historyQuery.isError ? (
-        <div
-          className="rounded-md p-3 text-body-sm"
-          style={{
-            background: 'var(--color-error-bg)', // [F0925-25]
-            border: '1px solid var(--color-error)',
-            color: 'var(--color-error)',
-          }}
-          role="alert"
-        >
-          {t('error.loadFailed')}
-        </div>
+      ) : historyFailed ? (
+        <LoadFailed onRetry={historyQuery.refetch} />
       ) : items.length === 0 ? (
         <div
           className="text-body-sm py-12 text-center"

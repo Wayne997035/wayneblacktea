@@ -13,7 +13,7 @@ import (
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v3/migrations/sqlite"
 )
 
 // schemaEntry is one row of a normalized sqlite_master dump: object type
@@ -401,6 +401,50 @@ var expectedNewEntries = map[string]bool{
 	// from a migration numbered above frozenSnapshotVersion belongs here
 	// rather than in testdata/schema_golden.sql.
 	"table|f170_21_due_date_backup": true,
+
+	// migrations/sqlite/000093_runtime_actions.up.sql [F1224-11]: the
+	// Capability Gateway audit table and its two indexes, net-new.
+	"table|runtime_actions":                true,
+	"index|idx_runtime_actions_run":        true,
+	"index|idx_runtime_actions_started_at": true,
+
+	// migrations/sqlite/000094_action_approvals.up.sql: single-use approval
+	// tokens (GTD ac6ed696). Net-new versus the frozen golden baseline.
+	"table|action_approvals":            true,
+	"index|idx_action_approvals_expiry": true,
+
+	// migrations/sqlite/000095_web_sessions.up.sql [F1224-250]: browser login
+	// sessions (GTD 212e2214), net-new.
+	"table|web_sessions":                true,
+	"index|uq_web_sessions_token_hash":  true,
+	"index|idx_web_sessions_expires_at": true,
+
+	// migrations/sqlite/000096_action_approval_requests.up.sql [F1224-308]:
+	// writes awaiting user approval (GTD dfd089fa), net-new.
+	"table|action_approval_requests":             true,
+	"index|idx_action_approval_requests_created": true,
+
+	// migrations/sqlite/000097_interaction_profiles.up.sql [F1224-373]: the
+	// stored persona, net-new.
+	"table|interaction_profiles": true,
+
+	// migrations/sqlite/000098_presence_sessions.up.sql [F1224-394]:
+	// presence conversation summaries (GTD 357b8a7d), net-new.
+	"table|presence_sessions":                true,
+	"index|idx_presence_sessions_updated_at": true,
+
+	// migrations/sqlite/000099_attention_mutes.up.sql [F1224-450]: dismissed
+	// notices, net-new.
+	"table|attention_mutes": true,
+
+	// migrations/sqlite/000100_activity_log_action_idx.up.sql [F1224-527]:
+	// serves LatestActionAt, net-new.
+	"index|idx_activity_log_action_created_at": true,
+
+	// migrations/sqlite/000101_operators.up.sql and
+	// 000102_operator_state.up.sql [F1224-590]: the standing operators, net-new.
+	"table|operators":      true,
+	"table|operator_state": true,
 
 	// migrations/sqlite/000081_query_indexes.up.sql (F0925-11): 8 of the 10
 	// PG existing-debt indexes (PR #193 scan, decision e0bfb453) — skips

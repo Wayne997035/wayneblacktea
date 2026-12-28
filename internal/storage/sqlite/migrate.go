@@ -10,7 +10,7 @@ import (
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v3/migrations/sqlite"
 )
 
 // latestSQLiteSchemaVersion MUST match the highest numbered migration file
@@ -37,7 +37,18 @@ import (
 // [F1127-37] 89 -> 90 for migrations/sqlite/000090_runtime_turns (GTD 55d814f6, seq 3d).
 // [F1203-75] 90 -> 91 for migrations/sqlite/000091_tasks_completed_at.
 // [F1223-42] 91 -> 92 for migrations/sqlite/000092_trace_spans (GTD 5a207d9b).
-const latestSQLiteSchemaVersion = 92
+// [F1224-11] 92 -> 93 for migrations/sqlite/000093_runtime_actions (GTD 435fad6b).
+// [F1224-42] 93 -> 94 for migrations/sqlite/000094_action_approvals (GTD ac6ed696).
+// [F1224-250] 94 -> 95 for migrations/sqlite/000095_web_sessions (GTD 212e2214).
+// [F1224-308] 95 -> 96 for migrations/sqlite/000096_action_approval_requests (GTD dfd089fa).
+// [F1224-373] 96 -> 97 for migrations/sqlite/000097_interaction_profiles.
+// [F1224-394] 97 -> 98 for migrations/sqlite/000098_presence_sessions (GTD 357b8a7d).
+// [F1224-450] 98 -> 99 for migrations/sqlite/000099_attention_mutes (GTD c9482f8b).
+// [F1224-527] 99 -> 100 for migrations/sqlite/000100_activity_log_action_idx (GTD c9482f8b).
+// [F1224-590] 100 -> 101 for migrations/sqlite/000101_operators (GTD 492137fe).
+// [F1224-590] 101 -> 102 for migrations/sqlite/000102_operator_state (GTD 492137fe).
+// [F1224-690] 102 -> 103 for migrations/sqlite/000103_pending_proposals_concept_status_type (GTD 5811e87e).
+const latestSQLiteSchemaVersion = 103
 
 // frozenSnapshotVersion is the highest migration number whose schema changes
 // are ALREADY reflected in internal/storage/sqlite/schema.sql (the retired

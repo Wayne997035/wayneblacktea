@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 	"github.com/google/uuid"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
@@ -440,6 +440,7 @@ func TestBaseline_Accept_ErrorTexts(t *testing.T) {
 	for _, typ := range []proposal.Type{
 		proposal.TypeGoal, proposal.TypeProject, proposal.TypeConcept, proposal.TypeDecision,
 		proposal.TypeKnowledge, proposal.TypeTask, proposal.TypePlaybook,
+		proposal.TypeConceptStatus, // [F1224-697]
 	} {
 		t.Run("decode failure "+string(typ), func(t *testing.T) {
 			t.Parallel()

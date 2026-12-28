@@ -33,17 +33,17 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -184,7 +184,7 @@ type stubAtomStore struct{}
 
 var _ contextpack.AtomReadPort = (*stubAtomStore)(nil)
 
-func (s *stubAtomStore) Search(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
+func (s *stubAtomStore) SearchText(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
 	return nil, nil
 }
 
@@ -197,7 +197,7 @@ type stubProceduralStore struct{}
 
 var _ contextpack.ProceduralReadPort = (*stubProceduralStore)(nil)
 
-func (s *stubProceduralStore) Query(_ context.Context, _ procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
+func (s *stubProceduralStore) SearchText(_ context.Context, _ procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
 	return nil, nil
 }
 
@@ -210,7 +210,7 @@ type stubSkillStore struct{}
 
 var _ contextpack.SkillReadPort = (*stubSkillStore)(nil)
 
-func (s *stubSkillStore) Search(_ context.Context, _ skill.SearchFilter) ([]*skill.Skill, error) {
+func (s *stubSkillStore) SearchText(_ context.Context, _ skill.SearchFilter) ([]*skill.Skill, error) {
 	return nil, nil
 }
 

@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/likeescape"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/likeescape"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -352,7 +353,42 @@ func (s *Store) Search(ctx context.Context, workspaceID *uuid.UUID, query string
 		ORDER BY created_at DESC
 		LIMIT $3`
 
-	rows, err := s.pool.Query(ctx, q, wsUUID, pattern, limit)
+	return s.searchRows(ctx, q, wsUUID, pattern, limit)
+}
+
+// textSource looks a sentence up in the content, and in the keywords and tags
+// as the title. [F1224-733]
+var textSource = textmatch.Source{
+	Table: "memory_atoms", Title: "lower(t.keywords::text || ' ' || t.tags::text)",
+	Body: "lower(substr(t.content, 1, $2::int4))", Strength: textmatch.NoStrength, Where: "true",
+}
+
+// SearchText returns the atoms that share the most with text, best first. A
+// text without a term to look up is searched as Search does. [F1224-733]
+func (s *Store) SearchText(ctx context.Context, workspaceID *uuid.UUID, text string, limit int) ([]Atom, error) {
+	terms := textmatch.Terms(text)
+	if len(terms) == 0 {
+		return s.Search(ctx, workspaceID, text, limit)
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+	ws := toUUID(workspaceID)
+	ids, err := textmatch.FindPostgres(ctx, s.pool, textSource, terms, ws, limit)
+	if err != nil {
+		return nil, fmt.Errorf("searching atoms: %w", err)
+	}
+	atoms, err := s.searchRows(ctx, `SELECT `+atomSelectCols+` FROM memory_atoms
+		WHERE id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR workspace_id = $2)`, ids, ws)
+	if err != nil {
+		return nil, err
+	}
+	return textmatch.InOrder(ids, atoms, func(a Atom) uuid.UUID { return a.ID }), nil
+}
+
+// searchRows runs a query that selects atomSelectCols.
+func (s *Store) searchRows(ctx context.Context, q string, args ...any) ([]Atom, error) {
+	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("searching atoms: %w", err)
 	}

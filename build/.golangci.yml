@@ -131,6 +131,10 @@ linters:
         linters:
           - unqueryvet # name is a program-generated counter (newIsolatedTestDB); Postgres CREATE/DROP DATABASE cannot bind the database identifier as a query parameter
         source: "CREATE DATABASE `\\+name|DROP DATABASE IF EXISTS `\\+name\\+` WITH \\(FORCE\\)"
+      - path: "internal/runtime/coexistence_test\\.go"
+        linters:
+          - unqueryvet # name is a table listed by sqlite_master, never input; SQLite cannot bind an identifier as a query parameter
+        source: "SELECT COUNT\\(\\*\\) FROM \"`\\+name\\+`\"`"
 
 issues:
   max-issues-per-linter: 0

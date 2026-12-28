@@ -40,6 +40,16 @@ describe('DayDrawer', () => {
     expect(screen.getByText('No events on this day')).toBeInTheDocument()
   })
 
+  // [F1224-795] jsdom has no layout, so this is only where the drawer starts.
+  it('opens below the page header', () => {
+    renderInRouter(
+      <DayDrawer day={new Date(2025, 4, 15)} events={[]} kindFilter={allFilter} onClose={() => {}} />,
+    )
+    const drawer = screen.getByRole('dialog')
+    expect(drawer.style.top).toBe('var(--spacing-header)')
+    expect(drawer).not.toHaveClass('top-0')
+  })
+
   it('groups events by kind and shows count per kind', () => {
     // Mid-day UTC timestamps for timezone-stable date bucketing.
     const events: TimelineEvent[] = [

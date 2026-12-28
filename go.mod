@@ -1,5 +1,5 @@
-// [F1130-01] Major version 2 needs the /v2 suffix: https://go.dev/ref/mod#major-version-suffixes
-module github.com/Wayne997035/wayneblacktea/v2
+// [F1130-01] Major version 3 needs the /v3 suffix: https://go.dev/ref/mod#major-version-suffixes
+module github.com/Wayne997035/wayneblacktea/v3
 
 go 1.26.12
 
@@ -13,6 +13,7 @@ require (
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/joho/godotenv v1.5.1
 	github.com/labstack/echo/v4 v4.16.6
+	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/mark3labs/mcp-go v0.49.0
 	github.com/moby/patternmatcher v0.6.1
 	github.com/pgvector/pgvector-go v0.3.0
@@ -103,6 +104,7 @@ require (
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/xerrors v0.0.0-20231012003039-104605ab7028 // indirect
 	modernc.org/libc v1.72.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect

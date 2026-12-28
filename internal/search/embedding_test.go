@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +128,30 @@ func TestEmbeddingClient_MalformedResponse(t *testing.T) {
 	}
 	if vec != nil {
 		t.Errorf("expected nil vector on error, got %v", vec)
+	}
+}
+
+// [F1224-794]
+func TestNewEmbeddingClient_RefusesRedirects(t *testing.T) {
+	t.Setenv("GEMINI_API_KEY", "test-api-key")
+	for _, status := range []int{301, 302, 307, 308} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var hosts []string
+			c := NewEmbeddingClient()
+			c.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				hosts = append(hosts, r.URL.Host)
+				resp := jsonResponse(status, nil)
+				resp.Header.Set("Location", "https://93.184.216.34/?q=note")
+				return resp, nil
+			})
+			_, err := c.Embed(context.Background(), "note")
+			if err == nil || strings.Contains(err.Error(), "note") {
+				t.Errorf("err = %v, want one without the address", err)
+			}
+			if !slices.Equal(hosts, []string{"generativelanguage.googleapis.com"}) {
+				t.Errorf("asked %q, want Gemini alone", hosts)
+			}
+		})
 	}
 }
 

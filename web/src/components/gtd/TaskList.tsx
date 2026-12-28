@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { TaskRow } from './TaskRow'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import { useTasksByProject, useAllTasks, useCompleteTask } from '../../hooks/useTasks'
 import type { Project } from '../../types/api'
 
@@ -17,9 +18,11 @@ interface SingleProjectTasksProps {
 }
 
 function SingleProjectTasks({ projectId, projects }: SingleProjectTasksProps) {
-  const { data: tasks = [], isLoading } = useTasksByProject(projectId)
+  const { data, isLoading, isError, refetch } = useTasksByProject(projectId)
+  const tasks = data ?? []
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
   const completeTask = useCompleteTask(projectId)
+  const { t } = useTranslation()
 
   if (isLoading) {
     return (
@@ -30,11 +33,15 @@ function SingleProjectTasks({ projectId, projects }: SingleProjectTasksProps) {
       </div>
     )
   }
+  // [F1224-760]
+  if (isError && data === undefined) {
+    return <LoadFailed onRetry={refetch} />
+  }
   if (tasks.length === 0) {
     return <EmptyState messageKey="gtd.noTasks" />
   }
   return (
-    <ul aria-label="Task list" className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
+    <ul aria-label={t('gtd.taskList')} className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
       {tasks.map((task) => {
         const project = task.project_id ? projects.find((p) => p.id === task.project_id) : undefined
         return (
@@ -58,9 +65,11 @@ interface AllProjectsTasksProps {
 }
 
 function AllProjectsTasks({ projects, linkedTaskId }: AllProjectsTasksProps) {
-  const { data: tasks = [], isLoading } = useAllTasks()
+  const { data, isLoading, isError, refetch } = useAllTasks()
+  const tasks = useMemo(() => data ?? [], [data])
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
   const completeTask = useCompleteTask()
+  const { t } = useTranslation()
   const didAutoExpand = useRef(false)
 
   useEffect(() => {
@@ -85,11 +94,15 @@ function AllProjectsTasks({ projects, linkedTaskId }: AllProjectsTasksProps) {
       </div>
     )
   }
+  // [F1224-760]
+  if (isError && data === undefined) {
+    return <LoadFailed onRetry={refetch} />
+  }
   if (tasks.length === 0) {
     return <EmptyState messageKey="gtd.noTasks" />
   }
   return (
-    <ul aria-label="Task list" className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
+    <ul aria-label={t('gtd.taskList')} className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
       {tasks.map((task) => {
         const project = task.project_id ? projects.find((p) => p.id === task.project_id) : undefined
         return (
@@ -120,7 +133,7 @@ export function TaskList({ projects, linkedTaskId }: TaskListProps) {
         <select
           value={shownProjectId}
           onChange={(e) => setSelectedProjectId(e.target.value)}
-          className="rounded-md px-3 py-2 text-body"
+          className="min-h-11 sm:min-h-0 rounded-md px-3 py-2 text-body"
           style={{
             background: 'var(--color-bg-input)',
             border: '1px solid var(--color-border)',

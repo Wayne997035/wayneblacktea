@@ -11,8 +11,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/playbook"
 	"github.com/google/uuid"
 )
 

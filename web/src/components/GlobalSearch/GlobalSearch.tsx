@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Search, X } from 'lucide-react'
 import { useGlobalSearch } from '../../hooks/useGlobalSearch'
 import { SearchResultItem } from './SearchResultItem'
+import { LoadFailed } from '../ui/LoadFailed'
 import type { SearchResult } from '../../types/api'
 
 const MAX_QUERY_LENGTH = 500
@@ -39,7 +40,7 @@ export function GlobalSearch({ isOpen, onClose }: GlobalSearchProps) {
     }
   }, [isOpen])
 
-  const { data, isFetching } = useGlobalSearch(debouncedQuery)
+  const { data, isFetching, isError, refetch } = useGlobalSearch(debouncedQuery)
   const results = useMemo(() => data?.results ?? [], [data?.results])
 
   // Reset active index when result set changes
@@ -84,7 +85,8 @@ export function GlobalSearch({ isOpen, onClose }: GlobalSearchProps) {
   if (!isOpen) return null
 
   const showEmpty = debouncedQuery.length === 0
-  const showNoResults = debouncedQuery.length >= 1 && !isFetching && results.length === 0
+  const failed = isError && data === undefined // [F1224-760]
+  const showNoResults = !failed && debouncedQuery.length >= 1 && !isFetching && results.length === 0
 
   const palette = (
     <>
@@ -158,14 +160,27 @@ export function GlobalSearch({ isOpen, onClose }: GlobalSearchProps) {
           )}
           <button
             type="button"
-            aria-label="Close search"
+            aria-label={t('search.close')}
             onClick={onClose}
-            className="flex items-center justify-center rounded"
-            style={{ color: 'var(--color-text-muted)', width: '28px', height: '28px', flexShrink: 0 }}
+            className="flex items-center justify-center w-11 h-11 sm:w-7 sm:h-7 rounded"
+            style={{ color: 'var(--color-text-muted)', flexShrink: 0 }}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
+
+        {/* Outside the listbox: it is not a result. The button goes away once the
+            search runs again, so the focus is back in the input first. */}
+        {failed && (
+          <div className="p-3">
+            <LoadFailed
+              onRetry={() => {
+                inputRef.current?.focus()
+                void refetch()
+              }}
+            />
+          </div>
+        )}
 
         {/* Results area */}
         <div

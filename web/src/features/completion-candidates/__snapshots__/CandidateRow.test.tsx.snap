@@ -118,7 +118,7 @@ exports[`CandidateRow snapshot > renders pr_merged_fuzzy reason with medium conf
     <button
       aria-disabled="true"
       aria-label="Accept candidate"
-      class="rounded px-2 py-1 text-xs font-medium bg-[var(--color-success)] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+      class="rounded px-2 py-1 text-xs font-medium bg-[var(--color-success)] text-[var(--color-bg-base)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
       disabled=""
       title="Not yet available"
       type="button"

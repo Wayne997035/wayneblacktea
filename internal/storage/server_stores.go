@@ -13,27 +13,31 @@ package storage
 import (
 	"io"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decay"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discipline"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/watchdog"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decay"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discipline"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/playbook"
+	presencestore "github.com/Wayne997035/wayneblacktea/v3/internal/presence/store"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/vision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/watchdog"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/workspace"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -82,6 +86,16 @@ type ServerStores interface {
 	Reflection() reflection.StoreIface
 	BehaviorRule() behaviorrule.StoreIface
 	DisciplineEventStore() watchdog.DisciplineEventStoreIface
+	// WebSession holds the browser login sessions.
+	WebSession() websession.Store
+	// PresenceSession holds the presence conversation summaries. [F1224-395]
+	PresenceSession() presencestore.Store
+
+	// Persona holds the stored conversation persona. [F1224-373]
+	Persona() runtime.PersonaStore
+
+	// AttentionMute holds the notices the user dismissed. [F1224-451]
+	AttentionMute() today.MuteStore
 
 	// KnowledgePruner / LearningPruner return decay.PrunerStore for the
 	// active backend's knowledge / concepts stores. Both the Postgres and

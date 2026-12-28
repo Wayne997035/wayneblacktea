@@ -113,6 +113,22 @@ class TestMaskDsn(unittest.TestCase):
                 self.assertNotIn(PW, out)
                 self.assertIn("***", out)
 
+    def test_a_run_of_short_pieces_is_masked(self):
+        # psql cuts at one separator only, so what it prints can hold several pieces
+        # that are each too short to look for on their own.
+        out = _redact_dsn('could not translate host name "Rq&2Zp=w9Lx@h" to address',
+                          "postgres://u:k7@Rq&2Zp=w9Lx@h/db")
+        self.assertEqual(out, 'could not translate host name "***@h" to address')
+
+    def test_a_longer_piece_is_masked_before_a_shorter_one_inside_it(self):
+        out = _redact_dsn('host name "summer2024Winter"', "postgres://u:summer@summer2024Winter@h/db")
+        self.assertEqual(out, 'host name "***"')
+
+    def test_quote_inside_a_quoted_password_is_masked(self):
+        out = _redact_dsn(f'missing "=" after "{PW}\'" in connection info string',
+                          f"host=h password='ab'{PW}' dbname=d")
+        self.assertNotIn(PW, out)
+
     def test_ordinary_messages_stay_readable(self):
         dsn = f"postgres://h:5432/db?sslmode=require&password={PW}@x"
         for message in ('password authentication failed for user "u"', 'invalid sslmode value: "requires"',

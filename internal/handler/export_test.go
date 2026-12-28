@@ -4,17 +4,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
 )
 
 // Exported wrappers for internal functions — only compiled in test builds.
-
-// BuildAuthTokenForTest exposes buildAuthToken for unit testing.
-func BuildAuthTokenForTest(apiKey, ts string) string {
-	return buildAuthToken(apiKey, ts)
-}
 
 // ValidateBranchNameForTest exposes validateBranchName for unit testing.
 // Empty return string == valid; non-empty == error message.
@@ -25,11 +20,6 @@ func ValidateBranchNameForTest(s string) string {
 // ShouldAutoAcceptForTest exposes shouldAutoAccept for unit testing.
 func ShouldAutoAcceptForTest(confidence float64, description string) bool {
 	return shouldAutoAccept(confidence, description)
-}
-
-// ValidateAuthTokenForTest exposes validateAuthToken for unit testing.
-func ValidateAuthTokenForTest(apiKey, token string) bool {
-	return validateAuthToken(apiKey, token)
 }
 
 // AutoCreateTaskForTest exposes autoCreateTask so a test can check that the

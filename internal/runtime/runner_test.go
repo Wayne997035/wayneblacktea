@@ -14,8 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/trace"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
 )
 
 // [F1209-17]
@@ -394,7 +395,11 @@ func startRunnerPostgres() (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range []string{"000089_runtime_runs.up.sql", "000090_runtime_turns.up.sql", "000092_trace_spans.up.sql"} {
+	// [F1224-21] PruneOlderThan also reads runtime_actions.
+	for _, f := range []string{
+		"000089_runtime_runs.up.sql", "000090_runtime_turns.up.sql", "000092_trace_spans.up.sql",
+		"000093_runtime_actions.up.sql",
+	} {
 		body, err := migrationfs.FS.ReadFile(f)
 		if err != nil {
 			return nil, err
@@ -465,5 +470,126 @@ func checkPersistedTurn(t *testing.T, i int, tr TurnRecord) {
 	}
 	if u := parseUsage(t, tr.UsageJSON); u.InputTokens != 100 || u.OutputTokens != 50 || u.CostMicroUSD != 300 {
 		t.Errorf("turn %d usage = %+v", i, u)
+	}
+}
+
+// personaFake is a PersonaStore that counts reads.
+type personaFake struct {
+	mu       sync.Mutex
+	settings PersonaSettings
+	reads    int
+	err      error
+	deadline time.Time
+	bounded  bool
+}
+
+func (f *personaFake) GetPersona(ctx context.Context) (PersonaSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	f.deadline, f.bounded = ctx.Deadline()
+	return f.settings, f.err
+}
+
+func (f *personaFake) UpsertPersona(_ context.Context, s PersonaSettings) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settings = s
+	return nil
+}
+
+// runPersona runs once, with caps as the tools, and returns the Persona of every
+// request.
+func runPersona(
+	t *testing.T, store PersonaStore, caps CapabilityInvoker,
+	caller func(context.Context, GenerateRequest) (GenerateResponse, error),
+) []*PersonaSettings {
+	t.Helper()
+	var seen []*PersonaSettings
+	r := NewRunner(modelCallerFunc(func(ctx context.Context, req GenerateRequest) (GenerateResponse, error) {
+		seen = append(seen, req.Persona)
+		return caller(ctx, req)
+	}), LoopOptions{ContextAssembler: newFakeAssembler(t), Capabilities: caps}, nil).WithPersonaStore(store)
+	params := runnerParams()
+	params.Principal = Principal{Kind: policy.KindHuman, ID: "u1"} // allowed to use tools
+	run, err := r.Run(context.Background(), params)
+	if err != nil || run.Status != StatusCompleted {
+		t.Fatalf("err=%v status=%q", err, run.Status)
+	}
+	return seen
+}
+
+func stopCaller(context.Context, GenerateRequest) (GenerateResponse, error) {
+	return GenerateResponse{Output: "done", FinishReason: "stop"}, nil
+}
+
+// [F1224-374] A saved change is used by the next run.
+func TestRunner_PersonaReadPerRun(t *testing.T) {
+	first, second := customPersona("execution"), customPersona("incident")
+	store := &personaFake{settings: first}
+	for i, want := range []PersonaSettings{first, second} {
+		if err := store.UpsertPersona(context.Background(), want); err != nil {
+			t.Fatal(err)
+		}
+		seen := runPersona(t, store, nil, stopCaller)
+		if len(seen) != 1 || seen[0] == nil || *seen[0] != want {
+			t.Fatalf("run %d: persona = %+v, want %+v", i+1, seen, want)
+		}
+	}
+}
+
+// [F1224-374] One run reads once and every call of it gets the same values,
+// even when the settings change in between.
+func TestRunner_PersonaSameForAllTurns(t *testing.T) {
+	first := customPersona("execution")
+	store := &personaFake{settings: first}
+	calls := 0
+	gateway, executed := probeGateway(t)
+	seen := runPersona(t, store, gateway, func(context.Context, GenerateRequest) (GenerateResponse, error) {
+		calls++
+		if calls == 1 {
+			if err := store.UpsertPersona(context.Background(), customPersona("incident")); err != nil {
+				return GenerateResponse{}, err
+			}
+			return wants("", `{}`), nil
+		}
+		return GenerateResponse{Output: "done", FinishReason: "stop"}, nil
+	})
+	if len(seen) != 2 || store.reads != 1 || *executed != 1 {
+		t.Fatalf("calls=%d reads=%d tools run=%d, want 2 calls, 1 read, 1 tool", len(seen), store.reads, *executed)
+	}
+	for i, p := range seen {
+		if p == nil || *p != first {
+			t.Errorf("call %d persona = %+v, want %+v", i+1, p, first)
+		}
+	}
+}
+
+// [F1224-374] An unreadable or invalid setting never fails the run, and the
+// read is bounded even when the caller set no deadline.
+func TestRunner_PersonaLoadFailure_FallsBackToDefault(t *testing.T) {
+	invalid := customPersona("execution")
+	invalid.Profile.Verbosity = "secret free text"
+	for name, store := range map[string]*personaFake{
+		"read error": {settings: customPersona("incident"), err: errors.New("boom")},
+		"timeout":    {err: context.DeadlineExceeded},
+		"invalid":    {settings: invalid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureSlog(t)
+			seen := runPersona(t, store, nil, stopCaller)
+			if len(seen) != 1 || seen[0] == nil || *seen[0] != DefaultPersonaSettings() {
+				t.Fatalf("persona = %+v, want the defaults", seen)
+			}
+			if got := BuildSystemPrompt("", seen[0], true); !strings.HasSuffix(got, wantInvariants) {
+				t.Errorf("system = %q", got)
+			}
+			if !store.bounded || time.Until(store.deadline) > 5*time.Second {
+				t.Errorf("read deadline = %v (set %v), want at most 5s", store.deadline, store.bounded)
+			}
+			if out := logs.String(); !strings.Contains(out, "persona") || strings.Contains(out, "secret free text") {
+				t.Errorf("log = %q", out)
+			}
+		})
 	}
 }

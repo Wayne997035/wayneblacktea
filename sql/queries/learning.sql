@@ -4,12 +4,14 @@ VALUES ($1, $2, $3, $4)
 RETURNING *;
 
 -- name: ListDueReviews :many
+-- [F1224-774] An archived concept is no longer reviewed.
 SELECT c.id, c.title, c.content, c.tags, c.created_at, c.updated_at, c.status,
        rs.id as schedule_id, rs.stability, rs.difficulty, rs.due_date, rs.review_count
 FROM concepts c
 JOIN review_schedule rs ON rs.concept_id = c.id
 WHERE rs.due_date <= NOW()
   AND c.status = 'active'
+  AND c.archived_at IS NULL
   AND (sqlc.narg('workspace_id')::uuid IS NULL OR c.workspace_id = sqlc.narg('workspace_id'))
 ORDER BY rs.due_date ASC
 LIMIT sqlc.arg('limit_n');
@@ -32,15 +34,25 @@ SELECT c.id, c.title, c.content, rs.review_count, rs.stability
 FROM concepts c
 JOIN review_schedule rs ON rs.concept_id = c.id
 WHERE c.status = 'active'
+  AND c.archived_at IS NULL
   AND rs.review_count >= sqlc.arg('min_review_count')
   AND (sqlc.narg('workspace_id')::uuid IS NULL OR c.workspace_id = sqlc.narg('workspace_id'))
 ORDER BY rs.review_count DESC;
 
--- name: UpdateConceptStatus :one
+-- name: SetActiveConceptStatus :one
+-- [F1224-695] Applies an accepted concept_status proposal. Only an active
+-- concept of the caller's workspace changes.
 UPDATE concepts
 SET status = sqlc.arg('status'), updated_at = NOW()
 WHERE id = sqlc.arg('id')
+  AND status = 'active'
+  AND (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'))
 RETURNING *;
+
+-- name: GetConcept :one
+SELECT * FROM concepts
+WHERE id = sqlc.arg('id')
+  AND (sqlc.narg('workspace_id')::uuid IS NULL OR workspace_id = sqlc.narg('workspace_id'));
 
 -- name: ListConcepts :many
 SELECT * FROM concepts

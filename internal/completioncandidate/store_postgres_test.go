@@ -6,11 +6,12 @@ import (
 	"context"
 	"flag"
 	"log"
+	"maps"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/completioncandidate"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/completioncandidate"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -236,6 +237,50 @@ func TestCandidateStore_PG_FinishWorkGap(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected finish_work_gap candidate for task %s, not found in %d candidates", taskID, len(candidates))
+	}
+}
+
+// [F1224-767] Every rule reads its matches before it writes any: with one
+// connection in the pool a write during the read would wait forever.
+func TestCandidateStore_PG_DetectOnOneConnection(t *testing.T) {
+	cfg := openTestPgPool(t).Config()
+	cfg.MaxConns = 1
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	wsID, sessID := uuid.New(), uuid.New()
+	stale, gap, artifact, signal := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	now := time.Now().UTC()
+	insertPgTask(t, pool, wsID, stale, "in_progress", now.Add(-48*time.Hour))
+	for _, id := range []uuid.UUID{gap, artifact, signal} {
+		insertPgTask(t, pool, wsID, id, "pending", now)
+	}
+	insertPgSession(t, pool, wsID, sessID, now.Add(-time.Hour))
+	insertPgSessionTask(t, pool, sessID, gap)
+	for id, action := range map[uuid.UUID]string{artifact: "worksession:finished", signal: "task:updated"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO activity_log (workspace_id, action, notes) VALUES ($1, $2, $3)`,
+			wsID, action, "done "+id.String()); err != nil {
+			t.Fatalf("activity: %v", err)
+		}
+	}
+	found, err := completioncandidate.NewPgStore(pool, &wsID).DetectAndUpsert(ctx, completioncandidate.DetectParams{})
+	if err != nil {
+		t.Fatalf("DetectAndUpsert: %v", err)
+	}
+	got := map[uuid.UUID]completioncandidate.Reason{}
+	for _, c := range found {
+		got[c.TaskID] = c.Reason
+	}
+	want := map[uuid.UUID]completioncandidate.Reason{
+		stale: completioncandidate.ReasonStaleInProgress, gap: completioncandidate.ReasonFinishWorkGap,
+		artifact: completioncandidate.ReasonArtifactEvidence, signal: completioncandidate.ReasonCompletionSignal,
+	}
+	if len(found) != 4 || !maps.Equal(got, want) {
+		t.Errorf("found %+v, want %v", found, want)
 	}
 }
 

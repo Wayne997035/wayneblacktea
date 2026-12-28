@@ -6,8 +6,8 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/google/uuid"
@@ -16,6 +16,9 @@ import (
 const (
 	defaultReviewerModel    = llm.DefaultClaudeModel // [F1210-02]
 	reviewerMaxConceptBatch = 50
+	// reviewerMaxTokens leaves room for one row per concept of a full batch; a cut
+	// off array cannot be parsed. Unused room costs nothing. [F1224-708]
+	reviewerMaxTokens = 4096
 
 	reviewerSystemPrompt = "You are evaluating spaced-repetition flashcards. " +
 		"For each concept, decide if the learner has mastered it (status: mastered) " +
@@ -86,7 +89,7 @@ func (r *ConceptReviewer) costRecorder() aicost.Recorder {
 // The model defaults to llm.DefaultClaudeModel for cost efficiency.
 func NewConceptReviewer(apiKey string) *ConceptReviewer {
 	// [F1124-74] 1 MiB response cap.
-	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap())
+	client := anthropic.NewClient(option.WithAPIKey(apiKey), llm.AnthropicResponseCap(), llm.AnthropicNoRedirect())
 	return newConceptReviewerWithClient(&client, defaultReviewerModel)
 }
 
@@ -105,9 +108,12 @@ func NewConceptReviewerFromLLM(client llm.JSONClient) *ConceptReviewer {
 
 // ReviewConcepts sends a batch of concepts to the configured provider and
 // returns status recommendations. Batches are capped at reviewerMaxConceptBatch
-// (50) to stay within token limits. On any error the function logs a warn and
-// returns an empty slice — callers must not rely on a non-nil return for
-// partial results.
+// (50) to stay within token limits.
+//
+// A nil result means no review happened: every provider failed or the reply was
+// unusable (logged as a warn, except when there are no providers), and also
+// when concepts is empty. A non-nil empty slice means the review happened and
+// there is nothing to change.
 func (r *ConceptReviewer) ReviewConcepts(ctx context.Context, concepts []ReviewInput) []ReviewResult {
 	if len(concepts) == 0 {
 		return nil
@@ -177,7 +183,7 @@ func (r *ConceptReviewer) reviewViaLLM(ctx context.Context, payload []byte) []Re
 		Task:        "review",
 		System:      reviewerSystemPrompt,
 		User:        string(payload),
-		MaxTokens:   2048,
+		MaxTokens:   reviewerMaxTokens,
 		Temperature: 0.2,
 		// Reviewer expects a JSON array, not an object — JSONMode requests
 		// json_object on providers that support it, which most accept as
@@ -199,7 +205,7 @@ func (r *ConceptReviewer) reviewViaLLM(ctx context.Context, payload []byte) []Re
 func (r *ConceptReviewer) reviewViaSDK(ctx context.Context, payload []byte) []ReviewResult {
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(r.model),
-		MaxTokens: 2048,
+		MaxTokens: reviewerMaxTokens,
 		System: []anthropic.TextBlockParam{
 			{Text: reviewerSystemPrompt},
 		},

@@ -3,7 +3,7 @@ package ai
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
 )
 
 // [F1210-02] every Claude feature default must follow the single source

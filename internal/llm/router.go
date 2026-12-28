@@ -2,10 +2,11 @@ package llm
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
 )
 
 // [F1124-50] Deterministic router over GenerateClient candidates. The nine
@@ -34,16 +35,20 @@ const (
 //	chat:           groq, claude, openrouter, openai-compatible
 //	classify:       groq, openrouter, openai-compatible, claude
 //	deep_reasoning: claude, openrouter, openai-compatible, groq
-//	conversation:   openrouter, groq, claude, openai-compatible
+//	conversation:   claude, groq, openrouter, openai-compatible
 //
 // A candidate absent from a class's list sorts after the listed ones, in
 // Candidates slice order. An empty or unknown TaskClass uses Candidates order.
+// This table only orders candidates; who can be one is decided by
+// runtimeProviders. [F1224-650]
 var taskClassPriority = map[TaskClass][]string{
 	"chat":           {"groq", "claude", "openrouter", "openai-compatible"},
 	"classify":       {"groq", "openrouter", "openai-compatible", "claude"},
 	"deep_reasoning": {"claude", "openrouter", "openai-compatible", "groq"},
-	// [F1209-13] The free chain first, Claude as the third fallback.
-	TaskClassConversation: {"openrouter", "groq", "claude", "openai-compatible"},
+	// [F1224-240] Claude first: a free Groq account gets 100 requests a day per
+	// model, a question that uses a tool costs two or three of them, and the
+	// background classifiers share that quota.
+	TaskClassConversation: {"claude", "groq", "openrouter", "openai-compatible"},
 }
 
 // TaskClassConversation is the class for interactive conversation turns.
@@ -96,10 +101,17 @@ func NewRouter(cfg RouterConfig) (*Router, error) {
 	if len(cfg.Candidates) == 0 {
 		return nil, errors.New("llm router: at least one candidate is required")
 	}
+	seen := make(map[string]struct{}, len(cfg.Candidates))
 	for _, c := range cfg.Candidates {
 		if c == nil {
 			return nil, errors.New("llm router: nil candidate")
 		}
+		// [F1224-653] health, exclude and priority all go by name.
+		name := c.Name()
+		if _, dup := seen[name]; dup {
+			return nil, fmt.Errorf("llm router: duplicate candidate %q", name)
+		}
+		seen[name] = struct{}{}
 	}
 	priv := make(map[string]struct{}, len(cfg.PrivateProviders))
 	for _, n := range cfg.PrivateProviders {

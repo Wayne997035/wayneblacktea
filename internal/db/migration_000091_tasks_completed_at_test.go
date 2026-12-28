@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
 )
 
 // TestMigration000091_BackfillsCompletedAtFromUpdatedAt proves the up

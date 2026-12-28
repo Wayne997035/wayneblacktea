@@ -9,8 +9,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 	"github.com/google/uuid"
 )
 

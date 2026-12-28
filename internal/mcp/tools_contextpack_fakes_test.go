@@ -25,18 +25,18 @@ import (
 	"context"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/behaviorrule"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/reflection"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/behaviorrule"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/reflection"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -358,6 +358,10 @@ func (noopAtomStore) Search(context.Context, *uuid.UUID, string, int) ([]atom.At
 	return nil, nil
 }
 
+func (noopAtomStore) SearchText(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
+	return nil, nil
+}
+
 func (noopAtomStore) PruneAtoms(context.Context, time.Time) (int64, error) { return 0, nil }
 
 func (noopAtomStore) SetDigestStatus(context.Context, uuid.UUID, string, string) error { return nil }
@@ -387,6 +391,10 @@ func (noopProceduralStore) Query(context.Context, procedural.QueryFilter) ([]pro
 	return nil, nil
 }
 
+func (noopProceduralStore) SearchText(context.Context, procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
+	return nil, nil
+}
+
 func (noopProceduralStore) MarkUsed(context.Context, uuid.UUID) (*procedural.ProceduralMemory, error) {
 	return nil, nil
 }
@@ -402,6 +410,10 @@ var _ skill.StoreIface = noopSkillStore{}
 func (noopSkillStore) Add(context.Context, skill.AddParams) (*skill.Skill, error) { return nil, nil }
 
 func (noopSkillStore) Search(context.Context, skill.SearchFilter) ([]*skill.Skill, error) {
+	return nil, nil
+}
+
+func (noopSkillStore) SearchText(context.Context, skill.SearchFilter) ([]*skill.Skill, error) {
 	return nil, nil
 }
 

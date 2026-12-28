@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — wbt-3.0 (breaking for some callers)
+
+- The Go module path ends in `/v3`: `go install github.com/Wayne997035/wayneblacktea/v3/cmd/wbt@latest`. `…/v2/cmd/wbt@latest` stays at the last 2.x version.
+- The weekly concept review no longer changes concepts by itself: it raises `concept_status` proposals, and a concept changes only when one is accepted. `GET /api/proposals` lists them and accepts `type=concept_status`.
+- Four weekly scheduler jobs (reflection, consolidation, knowledge consolidation, playbook promotion) are now run by the standing operators at the same times.
+- Signing in on the web creates a session of 30 days that can be ended from the workspace page. Everyone signs in once more after the upgrade.
+- A write authorised by the browser cookie must send an `Origin` that equals one entry of `ALLOWED_ORIGINS` exactly; otherwise it answers 403 `bad_origin`.
+- The chat uses only Claude and Groq, Claude first. `AI_FALLBACK_PROVIDERS` can narrow that set but not add to it, and a model without a price in the rate table is left out with a warning at startup.
+
+### Added — wbt-3.0
+
+- Home page: what is in progress, what waits for you and what was done today (`GET /api/today`), with at most one reminder above it that can be dismissed, postponed or turned off by kind.
+- Chat: the assistant can look up progress and recent decisions, and can propose a new task. A proposed write shows a card with every argument and runs only after it is approved; an approval expires after 24 hours.
+- Chat: any reply can be answered again by Claude Sonnet 5.6, and either version can be the one later turns read.
+- Chat: a stop button. An answer that was stopped before it was seen is taken out of the history.
+- Chat: a conversation survives a reload, a dropped connection and a server restart, with a bounded and redacted summary. A question that was still being answered comes back too, marked as not finished, and can be sent again. It can be discarded. The chat WebSocket takes an optional `client_id`, a UUID of the page, that lets that page take its session back.
+- Chat: voice input with Groq transcription, and answers read aloud while voice mode is on. Speaking stops the reading or the reply in progress. Needs `GROQ_API_KEY`.
+- Chat: one picture per question, from a file, a paste, a drop or the camera. It is resized in the page, kept in memory only, and read by Claude; at most 100 looks a day.
+- Chat: one QR code and one linear barcode per picture are read by a decoder on the server, apart from what the model says it sees, and can be copied.
+- Chat: a persona with six settings (`GET` and `PUT /api/control/persona`).
+- Chat: a question whose reply failed can be sent again with one button, and stays in the conversation so that "try again" means that question.
+- Run history at `/runs` and `GET /api/runtime/runs`: what each conversation and operator run did, how it ended, which models it used and what it cost. Kept for 30 days.
+- Four standing operators on the run history page (`GET /api/operators` and five controls): activity review, activity digest, knowledge digest and playbook review. Each can be paused, turned off, run now or tried without saving anything. A run is limited to US$0.03, five model calls and five minutes, all four together to US$0.10 a day, and an operator that fails three times in a row stops. They only create proposals.
+- Discord: one message at nine in the morning, Taipei time, with what is due today, how many concepts wait for review and which scheduled jobs failed. No message when there is nothing to say.
+- Knowledge search compares Chinese by pairs of neighbouring characters, so a whole question finds the notes about it. Nothing is sent to a provider for this.
+- Memory atoms, procedural memories and skills are found by a whole question, in Chinese or English, in the chat, in a second answer and in `assemble_context`. They used to need the exact phrase.
+- Knowledge search returns the items that share the most words with the question when neither full-text nor vector search finds anything.
+
+### Fixed — wbt-3.0
+
+- Web: a list, card or calendar that could not be read says so and can be tried again. It used to look empty. What was read before stays on screen.
+- Web: a dialog with typed text asks before it closes, also when Escape is pressed more than once.
+- Web: the page header and the bars below it stay in place while a page scrolls, and nothing scrolls sideways on a phone. The calendar bar scrolls away there.
+- Web: the add menu on the GTD page works with the keyboard alone, and a key pressed on a button inside a card no longer opens the card.
+- Web: controls are at least 44 px high on a phone.
+- Web: text is readable in both themes. Some labels could hardly be seen in the light one.
+- Web: a failed save says that the save failed, and a list that is cut short says so.
+- Web: the focus stays on the page after a proposal is handled, a concept is rated or a form is closed. A knowledge entry can be rated with the keyboard.
+- Web: the pending proposals on the knowledge page start folded, and on a phone so does the overview above the chat.
+- Web: the details of a day in the calendar open below the page header, which used to cover their title and close button.
+- The AI cost card also works on SQLite, and cost rows are removed after their retention there too.
+- Finding completed tasks no longer needs a second database connection while it reads the first.
+- A context pack that is full keeps what the search found, also when the matching words are not in the summary it shows.
+- An archived concept is no longer up for review, sent to the model or counted as mastered. The history and the totals already left it out.
+- A concept is archived only when its review has been due, and left, for 90 days. Before, every concept older than 90 days was archived, also one reviewed the same day.
+
+### Security — wbt-3.0
+
+- Claude, Groq and the Gemini embeddings no longer follow a redirect. Claude and Gemini used to take the API key along to the new host, and all three what was sent.
+- Browser sessions are stored as hashed tokens, can be revoked, and are checked again while a chat connection is open.
+- Limits on the chat: 12 messages a minute with a burst of 6, and US$0.20 for one run.
+- A run that carries a picture is offered no tools.
+
+### Internal — wbt-3.0
+
+- Migrations 000093 to 000103 on both backends. They add tables, one index and one proposal type.
+
 ### Changed — wbt-2.0 close-out (breaking for some callers)
 
 - `add_vision_item` always returns `{"item": …, "warnings": […]}`; it used to return the bare item when there were no warnings.

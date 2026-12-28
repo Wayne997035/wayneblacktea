@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 interface LoadingSkeletonProps {
   className?: string;
   lines?: number;
@@ -5,8 +7,9 @@ interface LoadingSkeletonProps {
 }
 
 export function LoadingSkeleton({ className = '', lines = 1, style }: LoadingSkeletonProps) {
+  const { t } = useTranslation()
   return (
-    <div role="status" aria-label="Loading...">
+    <div role="status" aria-label={t('common.loading')}>
       {Array.from({ length: lines }, (_, i) => (
         <div
           key={i}

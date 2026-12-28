@@ -18,6 +18,10 @@ type StoreIface interface {
 	// scoped to f.WorkspaceID when non-nil, ordered by success_count DESC.
 	Search(ctx context.Context, f SearchFilter) ([]*Skill, error)
 
+	// SearchText is Search for a sentence in f.Query: it returns the skills that
+	// share the most of its words, best first. [F1224-735]
+	SearchText(ctx context.Context, f SearchFilter) ([]*Skill, error)
+
 	// IncrementSuccess increments success_count and sets last_used_at = NOW().
 	// Returns ErrNotFound when no matching row exists.
 	IncrementSuccess(ctx context.Context, id string, workspaceID *string) (*Skill, error)

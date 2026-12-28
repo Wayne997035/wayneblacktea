@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -61,7 +61,7 @@ func (a *pgAcceptAdapter) ReadPending(ctx context.Context) (*db.PendingProposal,
 // PrepareOutOfBand overrides BaseAcceptAdapter's no-op only for
 // TypeKnowledge: it runs knowledge.Store.Prepare (embedding generation +
 // cosine-similarity dedup check — an external network call plus read-only
-// DB queries) before any transaction opens. The other 6 types fall through
+// DB queries) before any transaction opens. The other types fall through
 // to the embedded BaseAcceptAdapter.
 func (a *pgAcceptAdapter) PrepareOutOfBand(ctx context.Context, prop *db.PendingProposal) (any, error) {
 	if Type(prop.Type) != TypeKnowledge {
@@ -111,6 +111,8 @@ func (a *pgAcceptAdapter) Materialize(ctx context.Context, prop *db.PendingPropo
 		return a.materializeProject(ctx, prop)
 	case TypeConcept:
 		return a.materializeConcept(ctx, prop)
+	case TypeConceptStatus:
+		return a.materializeConceptStatus(ctx, prop)
 	case TypeDecision:
 		return a.materializeDecision(ctx, prop)
 	case TypeTask:
@@ -165,6 +167,23 @@ func (a *pgAcceptAdapter) materializeConcept(ctx context.Context, prop *db.Pendi
 	concept, err := a.deps.Learning.WithTx(a.tx).CreateConcept(ctx, cp.Title, cp.Content, cp.Tags)
 	if err != nil {
 		return nil, &OpError{Op: "creating concept", Err: err} // [F1208-123]
+	}
+	return concept, nil
+}
+
+// materializeConceptStatus changes the status of the concept the proposal
+// names and returns that concept; nothing is created. [F1224-695]
+func (a *pgAcceptAdapter) materializeConceptStatus(ctx context.Context, prop *db.PendingProposal) (any, error) {
+	id, p, err := DecodeConceptStatusPayload(prop.Payload)
+	if err != nil {
+		return nil, err
+	}
+	if a.deps.Learning == nil {
+		return nil, fmt.Errorf("concept_status proposal materialisation requires PG learning store")
+	}
+	concept, err := a.deps.Learning.WithTx(a.tx).ApplySuggestedStatus(ctx, id, p.NewStatus)
+	if err != nil {
+		return nil, &OpError{Op: "updating concept status", Err: err}
 	}
 	return concept, nil
 }

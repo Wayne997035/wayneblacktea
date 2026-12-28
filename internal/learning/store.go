@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -15,6 +15,10 @@ import (
 
 // ErrNotFound is returned when a requested entity does not exist.
 var ErrNotFound = errors.New("learning: not found")
+
+// ErrStatusChanged is returned when a concept already has a status other than
+// active and other than the one being applied. [F1224-695]
+var ErrStatusChanged = errors.New("learning: concept status changed")
 
 // Store handles all database operations for the Learning bounded context.
 type Store struct {
@@ -81,7 +85,8 @@ func (s *Store) CreateConcept(ctx context.Context, title, content string, tags [
 	return &concept, nil
 }
 
-// DueReviews returns concepts whose review is due, up to the given limit.
+// DueReviews returns concepts whose review is due, up to the given limit. An
+// archived concept is no longer reviewed. [F1224-774]
 func (s *Store) DueReviews(ctx context.Context, limit int) ([]DueReview, error) {
 	rows, err := s.q.ListDueReviews(ctx, db.ListDueReviewsParams{
 		LimitN:      int32(limit), //nolint:gosec // limit is bounded by caller
@@ -195,16 +200,34 @@ func (s *Store) ListForAIReview(ctx context.Context, minReviewCount int) ([]Conc
 	return out, nil
 }
 
-// UpdateConceptStatus sets the status column of the given concept.
-// Valid values are "active", "mastered", and "not_helpful".
-func (s *Store) UpdateConceptStatus(ctx context.Context, id uuid.UUID, status string) error {
-	if _, err := s.q.UpdateConceptStatus(ctx, db.UpdateConceptStatusParams{
-		ID:     id,
-		Status: status,
-	}); err != nil {
-		return fmt.Errorf("updating concept %s status to %q: %w", id, status, err)
+// ApplySuggestedStatus moves an active concept to status, for an accepted
+// concept_status proposal, and returns the row as it is afterwards. A concept
+// that already has that status is returned unchanged; any other status is
+// ErrStatusChanged; no row in this workspace is ErrNotFound. It uses s.q only,
+// so it runs inside the transaction of a WithTx store. [F1224-695]
+func (s *Store) ApplySuggestedStatus(ctx context.Context, id uuid.UUID, status string) (*db.Concept, error) {
+	updated, err := s.q.SetActiveConceptStatus(ctx, db.SetActiveConceptStatusParams{
+		ID:          id,
+		Status:      status,
+		WorkspaceID: s.workspaceID,
+	})
+	if err == nil {
+		return &updated, nil
 	}
-	return nil
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("applying status to concept %s: %w", id, err)
+	}
+	current, err := s.q.GetConcept(ctx, db.GetConceptParams{ID: id, WorkspaceID: s.workspaceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading concept %s: %w", id, err)
+	}
+	if current.Status != status {
+		return nil, ErrStatusChanged
+	}
+	return &current, nil
 }
 
 // ReviewHistory returns all concepts joined with their review schedule,
@@ -287,7 +310,10 @@ func (s *Store) LearningStats(ctx context.Context) (*LearningStatsResult, error)
 		  COUNT(*) FILTER (WHERE rs.last_review_at > NOW() - INTERVAL '7 days'
 		                    AND rs.review_count > 0)                              AS reviews_7d,
 		  COUNT(*) FILTER (WHERE rs.review_count >= 15
-		                    AND rs.stability * 9 > 30)                            AS mastered,
+		                    AND rs.stability * 9 > 30
+		                    AND EXISTS (SELECT 1 FROM concepts c
+		                                 WHERE c.id = rs.concept_id
+		                                   AND c.archived_at IS NULL))            AS mastered,
 		  (SELECT COUNT(*) FROM concepts c2
 		    WHERE c2.archived_at IS NULL
 		      AND ($1::uuid IS NULL OR c2.workspace_id = $1))                    AS total_concepts
@@ -305,9 +331,9 @@ func (s *Store) LearningStats(ctx context.Context) (*LearningStatsResult, error)
 		return nil, fmt.Errorf("learning stats: %w", err)
 	}
 
-	// Compute streak: count consecutive days ending today where ≥1 review occurred.
+	// [F1224-402] Streak: consecutive Taipei days ending today with ≥1 review.
 	const streakQ = `
-		SELECT DISTINCT DATE(last_review_at AT TIME ZONE 'UTC') AS review_day
+		SELECT DISTINCT DATE(last_review_at AT TIME ZONE 'Asia/Taipei') AS review_day
 		FROM review_schedule
 		WHERE review_count > 0
 		  AND ($1::uuid IS NULL OR workspace_id = $1)
@@ -318,9 +344,8 @@ func (s *Store) LearningStats(ctx context.Context) (*LearningStatsResult, error)
 	}
 	defer streakRows.Close()
 
-	today := time.Now().UTC().Truncate(24 * time.Hour)
 	streak := 0
-	expected := today
+	expected := ReviewDay(time.Now())
 	for streakRows.Next() {
 		var d pgtype.Date
 		if err := streakRows.Scan(&d); err != nil {
@@ -388,13 +413,19 @@ func (s *Store) ReviewedSince(ctx context.Context, since time.Time, limit int) (
 //   - not already archived (archived_at IS NULL)
 //   - older than cutoff (created_at < cutoff)
 //   - Ebbinghaus strength < strengthThreshold
+//   - not in use: their review has been due, and left, since before cutoff
 //
+// The last condition is needed because a review moves review_schedule, not the
+// recall columns the strength is computed from. [F1224-774]
 // Decisions table is NEVER touched by this method.
 func (s *Store) SoftPruneDecayed(ctx context.Context, cutoff time.Time, strengthThreshold float64) (int64, error) {
 	const q = `UPDATE concepts
 		SET archived_at = NOW()
 		WHERE archived_at IS NULL
 		  AND created_at < $1
+		  AND NOT EXISTS (SELECT 1 FROM review_schedule rs
+		                   WHERE rs.concept_id = concepts.id
+		                     AND rs.due_date >= $1)
 		  AND GREATEST(0.0, LEAST(1.0,
 			importance
 			* EXP(-base_lambda * (1.0 - importance * 0.8)

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
 )
 
 // TestDecisionStore_SearchByCosine_ReturnsCapabilityError verifies that a

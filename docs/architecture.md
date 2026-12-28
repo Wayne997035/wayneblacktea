@@ -127,7 +127,7 @@ SQLite schema evolution runs through golang-migrate against the embedded `migrat
 
 ## Bounded contexts
 
-22 bounded contexts (spanning 24 `internal/*` store-owning packages — `Watchdog / Discipline` bundles three packages into one row, see below); each owns its schema tables and service layer. They share a workspace scope predicate but do not reach into each other's stores directly.
+23 bounded contexts (spanning 25 `internal/*` store-owning packages — `Watchdog / Discipline` bundles three packages into one row, see below); each owns its schema tables and service layer. They share a workspace scope predicate but do not reach into each other's stores directly.
 
 | Context | Key tables | Operations |
 |---------|-----------|-----------|
@@ -142,11 +142,12 @@ SQLite schema evolution runs through golang-migrate against the embedded `migrat
 | Status Snapshots | `project_status_snapshots` | Weekly project status digest with a 24h cache, force-refreshed by the `saturday-status-snapshot` job |
 | Memory Atoms | `memory_atoms`, `memory_links` | Atomic fact units extracted from decisions/knowledge/procedural memories; directed graph via typed links |
 | Outcomes & Evaluations | `outcomes`, `evaluations` | Closes the Action→Result loop: `record_outcome` captures what happened, `evaluate_outcome` attaches structured analysis |
-| Reflections | `reflections` | Weekly Haiku-generated knowledge proposals summarised from `activity_log` + recent decisions |
+| Reflections | `reflections` | Reflection records built from recent activity + decisions; the weekly knowledge proposals from the same input come from the `activity_review` operator |
 | Behavior Rules | `behavior_rules` | AI-derived or manually-authored agent-behavior rules; proposal → active promotion via `apply_behavior_rules` outcomes |
 | Skills | `skills` | Named skill records (triggers/steps/failure-modes/verification-checklist) consolidated from memory atoms, with success/failure counters |
 | Procedural Memories | `procedural_memories` | Reusable how-to approach records (`add_procedural` / `query_procedural` / `mark_procedural_used`) |
-| Playbooks | `playbooks` | Generalised procedural rules derived from recurring decisions, produced by the weekly playbook-promoter job, surfaced via `list_playbooks` |
+| Playbooks | `playbooks` | Generalised procedural rules derived from recurring decisions, proposed weekly by the `playbook_review` operator, surfaced via `list_playbooks` |
+| Operators | `operators`, `operator_state` | Standing model jobs with a fixed manifest and budget; their only write is a proposal awaiting confirmation |
 | Watchdog / Discipline | `discipline_events`, `discipline_events_m8`, `guard_events`, `guard_bypasses` | MCP tool-call drift detection (`discipline` pkg), in-process meta-cognition event logging (`watchdog` pkg), and Bash-command guard/bypass audit (`guard` pkg) — 3 packages, 1 conceptual context |
 | AI Cost Ledger | `ai_cost_ledger` | Per-call Anthropic API token usage + computed USD cost; fire-and-forget goroutine writes bounded by a semaphore |
 | Vision | `vision_items` | Deferred "future work" capture ("未來想做" / "之後再說") |
@@ -156,14 +157,15 @@ SQLite schema evolution runs through golang-migrate against the embedded `migrat
 
 ## Scheduler jobs
 
-The table lists every job registered via `gocron.WithName` in `internal/scheduler/` (`scheduler.go`, the single-purpose jobs in `behavior_governance.go` / `atom_bridge.go` / `atom_consolidation.go`, and the 5-job loop in `cognitive_jobs.go`). All times are Asia/Taipei; prune jobs and AI-calling jobs use `gocron.WithSingletonMode(LimitModeReschedule)` so a slow run is dropped rather than piled up.
+The table lists every job registered via `gocron.WithName` in `internal/scheduler/` (`scheduler.go`, the single-purpose jobs in `behavior_governance.go` / `atom_bridge.go` / `atom_consolidation.go`, and the 5-job loop in `cognitive_jobs.go`). The daily prune jobs are registered through `Scheduler.WithPruner` with the specs built in `cmd/server`. All times are Asia/Taipei; prune jobs and AI-calling jobs use `gocron.WithSingletonMode(LimitModeReschedule)` so a slow run is dropped rather than piled up.
+
+The four weekly model jobs that only create proposals are not scheduler jobs of their own. They run as standing operators (`internal/operator`, missions in `internal/scheduler/operator_missions.go`), each with a weekly slot: `activity_review` and `activity_digest` on Saturday 23:00, `knowledge_digest` on Sunday 01:00, `playbook_review` on Sunday 03:00. `operator-tick` starts whatever is due, and `/api/operators` pauses, disables, runs and dry-runs them.
 
 | Job (`gocron.WithName`) | Schedule | What it does |
 |-----|-----------|-------------|
-| `sunday-knowledge-consolidation` | Weekly Sunday 01:00 | Clusters recent `knowledge_items` sharing ≥2 tags and proposes consolidated knowledge entries |
+| `operator-tick` | Every minute, and once at startup | Records runs whose lease ran out and starts the operators whose slot has come; wired only when the server builds the operators |
 | `cognitive-proposal-cleanup` | Daily 02:00 | Marks scheduler-originated pending proposals `rejected` (reason `expired by scheduler`) once older than 30 days |
-| `weekly-ai-concept-review` | Weekly Sunday 02:00 | Claude reviews low-retention concepts and proposes archival or reinforcement |
-| `sunday-playbook-promoter` | Weekly Sunday 03:00 | Turns clusters of ≥3 recent decisions into 2-5 playbook candidates via Haiku |
+| `weekly-ai-concept-review` | Weekly Sunday 02:00 | Asks the model about active concepts with at least 5 reviews and creates a pending concept_status proposal for each one it would mark mastered or not_helpful; nothing changes until it is accepted |
 | `cognitive-behavior-rule-candidate` | Weekly Saturday 03:00 | Reviews the last 7 days of reflections with detected patterns and proposes behavior-rule candidates |
 | `daily-pending-proposals-prune` | Daily 03:00 | Marks stale pending `task` proposals (30 days) and pending `goal` / `project` / `concept` / `knowledge` / `playbook` proposals (90 days) rejected, then deletes long-resolved `pending_proposals` rows per per-status retention |
 | `daily-merged-prs-observed-prune` | Daily 03:00 | Deletes `merged_prs_observed` rows older than 30 days |
@@ -174,7 +176,7 @@ The table lists every job registered via `gocron.WithName` in `internal/schedule
 | `daily-discipline-event-m8-prune` | Daily 03:50 | Deletes `discipline_events_m8` rows older than 90 days |
 | `daily-behavior-rule-prune` | Daily 04:00 | Deletes rejected/deprecated `behavior_rules` rows older than 365 days (active/proposed rows are never auto-pruned) |
 | `cognitive-weekly-goal-review` | Weekly Sunday 04:00 | Creates one pending knowledge proposal per active goal for weekly review |
-| `daily-ai-cost-ledger-prune` | Daily 04:15 | Deletes `ai_cost_ledger` rows older than 30 days (Postgres-only) |
+| `daily-ai-cost-ledger-prune` | Daily 04:15 | Deletes `ai_cost_ledger` rows older than 30 days (on SQLite `daily-ai_cost_ledger_sqlite-prune`, daily 05:40) |
 | `weekly-behavior-governance` | Weekly Wednesday 04:15 | Applies recent outcomes to linked behavior rules (confidence up/down) and auto-deprecates active rules stuck below 0.10 confidence for 30+ days |
 | `weekly-atom-bridge` | Weekly Saturday 04:15 | Promotes consolidated memory atoms (content ≥80 chars, ≥2 tags) into pending knowledge proposals |
 | `daily-work-session-evidence-prune` | Daily 04:20 | Deletes `work_session_evidence` rows older than 90 days |
@@ -182,15 +184,14 @@ The table lists every job registered via `gocron.WithName` in `internal/schedule
 | `daily-activity-log-prune` | Daily 04:35 | Deletes `activity_log` rows older than 365 days |
 | `daily-project-status-snapshot-prune` | Daily 04:40 | Deletes `project_status_snapshots` rows older than 180 days (Postgres-only) |
 | `daily-session-handoff-prune` | Daily 04:45 | Deletes resolved `session_handoffs` rows older than 365 days (open handoffs are never pruned) |
-| `daily-runtime_run-prune` | Daily 04:55 | Deletes `trace_spans`, `runtime_runs` and `runtime_turns` rows whose `started_at` is older than 30 days, and the spans of the deleted runs (Postgres-only) |
-| `daily-review-reminder` | Daily 08:00 | Notifies Discord when spaced-repetition reviews are due |
+| `daily-runtime_run-prune` | Daily 04:55 | Deletes `trace_spans`, `runtime_actions`, `runtime_runs` and `runtime_turns` rows whose `started_at` is older than 30 days, and the spans of the deleted runs (Postgres; SQLite has its own job, `daily-runtime_run_sqlite-prune`, at 05:35) |
+| `daily-action_approval-prune` | Daily 05:05 | Deletes `action_approvals` rows whose `expires_at` is more than 30 days past (Postgres-only) |
 | `daily-notion-briefing` | Daily 08:00 | Posts active tasks + pending handoffs to the Notion morning briefing page |
+| `daily-review-reminder` | Daily 09:00 | Sends one Discord message with the tasks due today, the number of concepts due for review and the scheduled jobs that failed in the last 24 hours; sends nothing when there is nothing to say |
 | `cognitive-stuck-task-detection` | Daily 09:00 | Finds `in_progress` tasks not updated in 7 days and proposes a follow-up task per stuck task |
 | `daily-decay-prune` | Daily 23:00 | Runs the memory-decay pruner over stale rows |
 | `daily-discipline-prune` | Daily 23:00 | Deletes `discipline_events` rows older than 30 days |
 | `daily-candidate-prune` | Daily 23:00 | Deletes resolved `completion_candidates` rows older than 30 days |
-| `saturday-reflection` | Weekly Saturday 23:00 | Summarises the last 7 days of activity + decisions into knowledge proposals |
-| `saturday-consolidation` | Weekly Saturday 23:00 | Clusters 30 days of `activity_log` by actor prefix and proposes merged knowledge entries |
 | `saturday-status-snapshot` | Weekly Saturday 23:00 | Force-refreshes `project_status_snapshots` for every known slug regardless of the 24h cache |
 | `daily-guard-prune` | Daily 23:30 | Deletes `guard_events` + `guard_bypasses` rows older than 30 days |
 
@@ -202,6 +203,15 @@ wayneblacktea exposes two MCP transports that share the same tool registry (`int
 - **HTTP** (`POST /mcp`, `cmd/server/main.go`) — mounted on the same Echo router as the REST API via `mcphttp.NewStreamableHTTPServer`, so a client connects with `claude mcp add --transport http wayneblacktea http://<host>/mcp`. Auth is `apimw.APIKeyMiddleware`: the `X-API-Key` header (or the `wbt_session` httpOnly cookie for the React SPA). Unlike stdio, the HTTP transport **reuses the same `stores` / pgxpool instance already constructed for the Echo HTTP handlers** — per `main.go:397`, "no separate DB connections needed" — so it does not open a second connection pool per request or per MCP session.
 
 Both transports wire the same optional AI features (activity classifier, decision drafter, snapshot support, completion-candidate + merged-PRs stores) through a single shared assembly function, `internal/mcp.WireOptionalCapabilities` (backed by `internal/mcp.Resolve{Snapshot,Candidate,MergedPRs}Store`) — `cmd/server/main.go` and `internal/mcprunner.Run` both call it immediately after `mcp.New(stores)` instead of hand-wiring `With*` calls independently, which is what keeps the two transports from silently drifting apart. Each capability is gated on its own precondition (LLM provider chain configured; `CLAUDE_API_KEY` + a Postgres pool for snapshot; a resolvable store for completion-candidates / merged-PRs) — never on transport-specific state — and a `CapabilityReport` is logged after wiring so any capability left unset is an observed fact, not a silent omission. A registry test (`internal/mcp/capabilities_test.go`) fails when the set of `With*` setters on `Server` changes; `TestWireOptionalCapabilities_ReportMatchesServerFields` (`internal/mcp/capabilities_wiring_test.go`) fails when a capability is reported as wired while its `Server` field is still empty, or when `CapabilityReport` gains a boolean without a row in that test.
+
+## Conversation capabilities
+
+The chat loop may ask only for capabilities registered in `cmd/server/runtime_wiring.go`, and the Capability Gateway (`internal/capability/gateway.go`) allows only reads.
+
+| Capability | Returns |
+|------------|---------|
+| `list_recent_decisions` | The most recent recorded decisions, optionally for one repository |
+| `get_progress` | Tasks in progress, items waiting on the user, tasks completed today and the server version. It reads `internal/today`, the same query `GET /api/today` serves |
 
 ## Dashboard
 

@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import i18n from 'i18next'
 import { apiFetch } from '../lib/api'
 import { useToastStore } from '../stores/toastStore'
 import type { VisionItem, VisionItemSummary, CreateVisionRequest, UpdateVisionRequest, VisionStatus } from '../types/api'
@@ -25,8 +26,9 @@ export function useCreateVision() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['vision'] })
     },
-    onError: (err) => {
-      addToast({ type: 'error', message: err.message ?? 'Failed to create vision item' })
+    onError: () => {
+      // [F1224-702] The server's own words stay off the screen.
+      addToast({ type: 'error', message: i18n.t('vision.createFailed') })
     },
   })
 }
@@ -43,8 +45,9 @@ export function useUpdateVision() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['vision'] })
     },
-    onError: (err) => {
-      addToast({ type: 'error', message: err.message ?? 'Failed to update vision item' })
+    onError: () => {
+      // [F1224-702]
+      addToast({ type: 'error', message: i18n.t('vision.updateFailed') })
     },
   })
 }

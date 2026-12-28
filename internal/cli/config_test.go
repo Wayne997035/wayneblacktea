@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/cli"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/cli"
 	"gopkg.in/yaml.v3"
 )
 

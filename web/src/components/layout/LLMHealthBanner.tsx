@@ -11,7 +11,7 @@ import type { LLMProviderHealth } from '../../types/api'
 function describeProvider(p: LLMProviderHealth, t: TFunction): string {
   return p.last_reason
     ? t('llmHealth.providerFailing', { provider: p.provider, model: p.model, reason: p.last_reason })
-    : `${p.provider}(${p.model})`
+    : t('llmHealth.provider', { provider: p.provider, model: p.model })
 }
 
 export function LLMHealthBanner() {
@@ -27,7 +27,7 @@ export function LLMHealthBanner() {
   const failing = (data.providers ?? [])
     .filter((p) => p.sustained)
     .map((p) => describeProvider(p, t))
-    .join('; ')
+    .join(t('llmHealth.separator'))
   const degraded = data.status === 'degraded'
   // [F1207-41] [F1207-43] empty list shows the headline only, no dangling dash
   const text = degraded

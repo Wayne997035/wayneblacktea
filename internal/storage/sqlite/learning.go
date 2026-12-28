@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decay"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decay"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
 	"github.com/google/uuid"
 )
 
@@ -127,6 +127,7 @@ func (s *LearningStore) CreateConceptTx(ctx context.Context, tx *sql.Tx, title, 
 }
 
 // DueReviews returns concepts whose review schedule is due and status is active.
+// An archived concept is no longer reviewed. [F1224-774]
 func (s *LearningStore) DueReviews(ctx context.Context, limit int) ([]learning.DueReview, error) {
 	const q = `SELECT c.id, rs.id, c.title, c.content, rs.stability, rs.difficulty,
 			rs.due_date, rs.review_count
@@ -134,6 +135,7 @@ func (s *LearningStore) DueReviews(ctx context.Context, limit int) ([]learning.D
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= ?1
 		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND (?2 IS NULL OR c.workspace_id = ?2)
 		ORDER BY rs.due_date ASC, rs.id ASC
 		LIMIT ?3`
@@ -229,6 +231,8 @@ func (s *LearningStore) CountDueReviews(ctx context.Context) (int, error) {
 		FROM concepts c
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= ?1
+		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND (?2 IS NULL OR c.workspace_id = ?2)`
 	var count int
 	if err := s.db.conn.QueryRowContext(ctx, q, sqliteNowMillis(), s.db.workspaceArg()).Scan(&count); err != nil {
@@ -244,6 +248,7 @@ func (s *LearningStore) ListForAIReview(ctx context.Context, minReviewCount int)
 		FROM concepts c
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND rs.review_count >= ?1
 		  AND (?2 IS NULL OR c.workspace_id = ?2)
 		ORDER BY rs.review_count DESC`
@@ -270,20 +275,36 @@ func (s *LearningStore) ListForAIReview(ctx context.Context, minReviewCount int)
 	return out, errWrap("ListForAIReview iter", rows.Err())
 }
 
-// UpdateConceptStatus sets the status column for the given concept.
-func (s *LearningStore) UpdateConceptStatus(ctx context.Context, id uuid.UUID, status string) error {
+// ApplySuggestedStatusTx moves an active concept to status inside tx, for an
+// accepted concept_status proposal, and returns the row as it is afterwards.
+// Same outcomes as learning.Store.ApplySuggestedStatus. The changed row comes
+// back from the UPDATE itself, so no later read can hide a missing condition.
+// Every statement goes through tx: the pool has one connection and tx holds it.
+// [F1224-695]
+func (s *LearningStore) ApplySuggestedStatusTx(
+	ctx context.Context, tx *sql.Tx, id uuid.UUID, status string,
+) (*db.Concept, error) {
 	const q = `UPDATE concepts
 		SET status = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id = ?1`
-	res, err := s.db.conn.ExecContext(ctx, q, id.String(), status)
+		WHERE id = ?1
+		  AND status = 'active'
+		  AND (?3 IS NULL OR workspace_id = ?3)
+		RETURNING ` + conceptsSelectCols
+	updated, err := scanConcept(tx.QueryRowContext(ctx, q, id.String(), status, s.db.workspaceArg()).Scan)
+	if err == nil {
+		return &updated, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, errWrap("ApplySuggestedStatusTx", err)
+	}
+	current, err := s.conceptByIDTx(ctx, tx, id)
 	if err != nil {
-		return errWrap("UpdateConceptStatus", err)
+		return nil, err
 	}
-	affected, _ := res.RowsAffected()
-	if affected == 0 {
-		return learning.ErrNotFound
+	if current.Status != status {
+		return nil, learning.ErrStatusChanged
 	}
-	return nil
+	return current, nil
 }
 
 // ReviewHistory returns all non-archived concepts joined with their review
@@ -367,7 +388,10 @@ func (s *LearningStore) LearningStats(ctx context.Context) (*learning.LearningSt
 		       COUNT(CASE WHEN rs.last_review_at >= ?1
 		                   AND rs.review_count > 0 THEN 1 END) AS reviews_7d,
 		       COUNT(CASE WHEN rs.review_count >= 15
-		                   AND rs.stability * 9 > 30 THEN 1 END) AS mastered,
+		                   AND rs.stability * 9 > 30
+		                   AND EXISTS (SELECT 1 FROM concepts c
+		                                WHERE c.id = rs.concept_id
+		                                  AND c.archived_at IS NULL) THEN 1 END) AS mastered,
 		       (SELECT COUNT(*) FROM concepts c2
 		         WHERE c2.archived_at IS NULL
 		           AND (?2 IS NULL OR c2.workspace_id = ?2)) AS total_concepts
@@ -385,8 +409,8 @@ func (s *LearningStore) LearningStats(ctx context.Context) (*learning.LearningSt
 		return nil, errWrap("LearningStats", err)
 	}
 
-	// Compute streak: count consecutive days ending today with ≥1 review.
-	const streakQ = `SELECT DISTINCT DATE(last_review_at) AS review_day
+	// [F1224-402] Streak: consecutive Taipei days ending today with ≥1 review.
+	const streakQ = `SELECT DISTINCT DATE(last_review_at, '+8 hours') AS review_day
 		FROM review_schedule
 		WHERE review_count > 0
 		  AND (?1 IS NULL OR workspace_id = ?1)
@@ -397,9 +421,8 @@ func (s *LearningStore) LearningStats(ctx context.Context) (*learning.LearningSt
 	}
 	defer func() { _ = streakRows.Close() }()
 
-	today := time.Now().UTC().Truncate(24 * time.Hour)
 	streak := 0
-	expected := today
+	expected := learning.ReviewDay(time.Now())
 	for streakRows.Next() {
 		var dayStr sql.NullString
 		if err := streakRows.Scan(&dayStr); err != nil {
@@ -533,13 +556,19 @@ func (s *LearningStore) conceptByIDTx(ctx context.Context, tx *sql.Tx, id uuid.U
 //   - not already archived (archived_at IS NULL)
 //   - older than cutoff (created_at < cutoff, i.e. age > 90 days)
 //   - Ebbinghaus strength (computed app-side) < strengthThreshold
+//   - not in use: their review has been due, and left, since before cutoff
 //
+// The last condition is needed because a review moves review_schedule, not the
+// recall columns the strength is computed from. [F1224-774]
 // Decisions table is never touched.
 func (s *LearningStore) SoftPruneDecayed(ctx context.Context, cutoff time.Time, strengthThreshold float64) (int64, error) {
 	cutoffStr := cutoff.UTC().Format(sqliteMillisLayout)
 	const selQ = `SELECT ` + conceptsSelectCols + ` FROM concepts
 		WHERE archived_at IS NULL
 		  AND created_at < ?1
+		  AND NOT EXISTS (SELECT 1 FROM review_schedule rs
+		                   WHERE rs.concept_id = concepts.id
+		                     AND rs.due_date >= ?1)
 		  AND (?2 IS NULL OR workspace_id = ?2)`
 	rows, err := s.db.conn.QueryContext(ctx, selQ, cutoffStr, s.db.workspaceArg())
 	if err != nil {

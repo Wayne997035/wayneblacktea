@@ -3,7 +3,7 @@ package runtime
 import (
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/trace"
 	"github.com/google/uuid"
 )
 
@@ -14,8 +14,8 @@ const (
 )
 
 // buildSpans turns a finished run into its trace: trigger, context_compile
-// (only when a compile ran), one model_call per Generate call, result, with
-// Sequence counting from 0. Pure apart from new span ids.
+// (only when a compile ran), one model_call per Generate call, each followed by
+// the capability spans of its turn, result, with Sequence counting from 0. Pure apart from new span ids.
 //
 // Conversation text (objective, history, model output, reasoning, context
 // pack, error messages) never goes into Summary or Metadata; it appears only
@@ -23,7 +23,7 @@ const (
 // trace.Prepare, which covers every string field of a span. [F1223-43]
 // [F1223-46] [F1223-71]
 func buildSpans(p RunParams, run Run, calls []callRecord) []trace.Span {
-	spans := make([]trace.Span, 0, len(calls)+3)
+	spans := make([]trace.Span, 0, len(calls)+len(run.Capabilities)+3)
 	add := func(s trace.Span) {
 		s.ID, s.RunID, s.Sequence = uuid.New(), run.ID, len(spans)
 		spans = append(spans, s)
@@ -53,6 +53,11 @@ func buildSpans(p RunParams, run Run, calls []callRecord) []trace.Span {
 
 	for i, c := range calls {
 		add(modelCallSpan(i+1, run, c))
+		for _, r := range run.Capabilities { // [F1224-231]
+			if r.Turn == i+1 {
+				add(capabilitySpan(r))
+			}
+		}
 	}
 
 	finished := run.StartedAt
@@ -87,6 +92,21 @@ func modelCallSpan(turn int, run Run, c callRecord) trace.Span {
 			FinishReason: string(reason), ErrorCode: errorCode,
 			InputTokens: c.usage.InputTokens, OutputTokens: c.usage.OutputTokens,
 			CostMicroUSD: c.usage.CostMicroUSD,
+		},
+	}
+}
+
+// capabilitySpan is the span of one Gateway outcome. Arguments and evidence
+// appear only as digests. [F1224-231]
+func capabilitySpan(r CapabilityRecord) trace.Span {
+	o := r.Outcome
+	return trace.Span{
+		Type: trace.SpanCapability, StartedAt: o.StartedAt, FinishedAt: o.FinishedAt,
+		InputDigest:  trace.DigestText(o.NormalizedArgs),
+		OutputDigest: trace.DigestText(o.Evidence),
+		Summary:      fmt.Sprintf("capability %s %s", o.Capability, o.Status),
+		Metadata: trace.Metadata{
+			Capability: o.Capability, Status: string(o.Status), ErrorCode: o.ErrorCode, Turn: r.Turn,
 		},
 	}
 }

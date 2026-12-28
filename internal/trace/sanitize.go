@@ -9,8 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 // maxFieldRunes bounds Summary and every Metadata string; a clipped value gets
@@ -152,6 +152,7 @@ func Prepare(spans []Span) []Span {
 		for _, f := range []*string{
 			&s.Summary, &m.Status, &m.TriggerType, &m.TriggerRef, &m.PrincipalKind,
 			&m.Provider, &m.Model, &m.FinishReason, &m.ErrorCode,
+			&m.Capability, // [F1224-231]
 		} {
 			*f = safetext.ClipSafe(Sanitize(*f), maxFieldRunes)
 		}

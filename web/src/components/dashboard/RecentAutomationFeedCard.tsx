@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { EmptyState } from '../ui/EmptyState'
+import { LoadFailed } from '../ui/LoadFailed'
 import { useAutomationFeed } from '../../hooks/useAutomationFeed'
 import { formatRelative } from '../../lib/formatRelative'
 import type { AutomationFeedItem } from '../../types/api'
@@ -55,7 +56,7 @@ function FeedRow({ item }: FeedRowProps) {
 
 export function RecentAutomationFeedCard() {
   const { t } = useTranslation() // [F1224-163] re-render on language change
-  const { data, isLoading, isError } = useAutomationFeed(10)
+  const { data, isLoading, isError, refetch } = useAutomationFeed(10)
 
   if (isLoading) {
     return (
@@ -80,7 +81,8 @@ export function RecentAutomationFeedCard() {
     )
   }
 
-  if (isError) {
+  // [F1224-770]
+  if (isError && data === undefined) {
     return (
       <div
         className="rounded-lg p-4"
@@ -90,9 +92,9 @@ export function RecentAutomationFeedCard() {
         }}
       >
         <div className="text-label mb-2" style={{ color: 'var(--color-text-muted)' }}>
-          MCP Automation Feed
+          {t('dashboard.automationFeed')}
         </div>
-        <EmptyState messageKey="error.loadFailed" />
+        <LoadFailed onRetry={refetch} />
       </div>
     )
   }
@@ -110,7 +112,7 @@ export function RecentAutomationFeedCard() {
     >
       <div className="px-4 pt-4 pb-2 flex items-center justify-between">
         <span className="text-label" style={{ color: 'var(--color-text-muted)' }}>
-          MCP Automation Feed
+          {t('dashboard.automationFeed')}
         </span>
         {fetchedAt && (
           <span className="text-caption" style={{ color: 'var(--color-text-muted)' }}>

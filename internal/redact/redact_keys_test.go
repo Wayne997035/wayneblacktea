@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
 )
 
 type fakeKey struct{ name, text, label string }

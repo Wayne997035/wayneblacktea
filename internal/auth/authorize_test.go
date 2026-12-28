@@ -2,40 +2,21 @@ package auth_test
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/auth"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/auth"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )
 
-// buildSignedToken replicates the token format used by authorize.go:
-// "<unix_sec>.<hex(hmac-sha256(apiKey, unix_sec_str))>"
-// This mirrors the internal buildTokenValue function — kept in sync by the
-// TestAuthenticate_Cookie_Valid test which validates a freshly-built token.
-func buildSignedToken(apiKey string, ts time.Time) string {
-	tsStr := strconv.FormatInt(ts.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(apiKey))
-	_, _ = fmt.Fprint(mac, tsStr)
-	sig := hex.EncodeToString(mac.Sum(nil))
-	return tsStr + "." + sig
-}
-
-// buildRealToken is an alias used in tests for readability.
-func buildRealToken(apiKey string, ts time.Time) string {
-	return buildSignedToken(apiKey, ts)
-}
-
 func TestAuthenticate_APIKey_Success(t *testing.T) {
 	const apiKey = "test-api-key-abc123"
-	got, err := auth.Authenticate(apiKey, apiKey, "")
+	got, err := auth.Authenticate(apiKey, apiKey)
 	if err != nil {
 		t.Fatalf("expected no error with valid API key, got: %v", err)
 	}
@@ -51,69 +32,91 @@ func TestAuthenticate_APIKey_Success(t *testing.T) {
 	}
 }
 
-func TestAuthenticate_Cookie_Valid(t *testing.T) {
-	const apiKey = "cookie-test-key"
-	token := buildRealToken(apiKey, time.Now())
-
-	_, err := auth.Authenticate(apiKey, "", token)
-	if err != nil {
-		t.Fatalf("expected no error with valid cookie token, got: %v", err)
+func TestAuthenticate_BadKey(t *testing.T) {
+	for name, rawKey := range map[string]string{"wrong X-API-Key header": "wrong-key", "empty rawKey": ""} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := auth.Authenticate("correct-key", rawKey); !errors.Is(err, auth.ErrUnauthorized) {
+				t.Errorf("err = %v, want ErrUnauthorized", err)
+			}
+		})
+	}
+	if _, err := auth.Authenticate("", ""); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Errorf("empty config and empty header: err = %v, want ErrUnauthorized", err)
 	}
 }
 
-func TestAuthenticate_BadKey(t *testing.T) {
-	const apiKey = "correct-key"
-	tests := []struct {
-		name   string
-		rawKey string
-		token  string
-	}{
-		{
-			name:   "wrong X-API-Key header",
-			rawKey: "wrong-key",
-			token:  "",
-		},
-		{
-			name:   "empty rawKey and empty cookie",
-			rawKey: "",
-			token:  "",
-		},
-		{
-			name:   "empty rawKey with garbage cookie value",
-			rawKey: "",
-			token:  "invalidcookieformat",
-		},
-		{
-			name:   "empty rawKey with malformed cookie (no dot)",
-			rawKey: "",
-			token:  "nodotpresent",
-		},
-		{
-			name:   "empty rawKey with only dot cookie",
-			rawKey: "",
-			token:  ".",
-		},
-	}
+// lookupFunc adapts a function to auth.SessionLookup.
+type lookupFunc func(hash, fingerprint string) (websession.Session, bool, error)
 
-	for _, tc := range tests {
+func (f lookupFunc) Lookup(_ context.Context, hash, fingerprint string, _ time.Time) (websession.Session, bool, error) {
+	return f(hash, fingerprint)
+}
+
+// [F1224-250] [F1224-253] [F1224-255] [F1224-261] The cookie is looked up by
+// its SHA-256 under the current key's fingerprint; a store failure is not the
+// same answer as "no such session".
+func TestAuthenticateSession(t *testing.T) {
+	const key, presented = "cookie-test-key", "opaque-value"
+	live := websession.Session{ID: uuid.New()}
+	boom := errors.New("boom")
+	store := lookupFunc(func(hash, fp string) (websession.Session, bool, error) {
+		switch {
+		case hash == websession.HashToken("broken"):
+			return websession.Session{}, false, boom
+		case hash == websession.HashToken(presented) && fp == websession.Fingerprint(key):
+			return live, true, nil
+		}
+		return websession.Session{}, false, nil
+	})
+	cases := []struct {
+		name, key, token string
+		want             error
+	}{
+		{"live session", key, presented, nil},
+		{"unknown token", key, "other", auth.ErrUnauthorized},
+		{"empty token", key, "", auth.ErrUnauthorized},
+		{"legacy signed token", key, "1700000000.deadbeef", auth.ErrUnauthorized},
+		{"another API key", "rotated", presented, auth.ErrUnauthorized},
+		{"store failure", key, "broken", auth.ErrSessionStore},
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := auth.Authenticate(apiKey, tc.rawKey, tc.token)
-			if err == nil {
-				t.Errorf("expected error for invalid credentials (%s), got nil", tc.name)
+			_, sess, err := auth.AuthenticateSession(context.Background(), store, tc.key, tc.token, time.Now())
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if tc.want == nil && sess.ID != live.ID {
+				t.Fatalf("session = %+v", sess)
 			}
 		})
 	}
 }
 
-func TestAuthenticate_ExpiredCookie(t *testing.T) {
-	const apiKey = "cookie-test-key"
-	// Build a token with a timestamp 25 hours in the past (beyond the 24h window).
-	expiredTime := time.Now().Add(-25 * time.Hour)
-	token := buildRealToken(apiKey, expiredTime)
+// [F1224-257] The session id travels in the request context.
+func TestSessionID(t *testing.T) {
+	if _, ok := auth.SessionID(context.Background()); ok {
+		t.Fatal("empty context reports a session")
+	}
+	id := uuid.New()
+	got, ok := auth.SessionID(auth.WithSessionID(context.Background(), id))
+	if !ok || got != id {
+		t.Fatalf("SessionID = %v, %v", got, ok)
+	}
+}
 
-	_, err := auth.Authenticate(apiKey, "", token)
-	if err == nil {
-		t.Fatal("expected error for expired cookie token, got nil")
+// [F1224-264] One cookie definition for login, re-send and logout.
+func TestSessionCookie(t *testing.T) {
+	for _, tc := range []struct {
+		env    string
+		tls    bool
+		secure bool
+	}{{"", false, false}, {"", true, true}, {"production", false, true}, {"staging", false, false}} {
+		t.Setenv("APP_ENV", tc.env)
+		c := auth.SessionCookie("v", 60, tc.tls)
+		if c.Name != "wbt_session" || c.Value != "v" || c.MaxAge != 60 || c.Path != "/" || c.Domain != "" ||
+			!c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Secure != tc.secure {
+			t.Errorf("env=%q tls=%v: cookie = %+v", tc.env, tc.tls, c)
+		}
 	}
 }
 
@@ -161,24 +164,4 @@ func TestAuthorized_ZeroConstruction_IsImpossibleOutsidePackage(t *testing.T) {
 	// The compile-time guarantee is documented above and enforced by the Go
 	// type system on every build.
 	t.Log("Compile-time guarantee verified by type system: auth.Authorized{} outside auth package is rejected at compile time.")
-}
-
-// [SE229-02] A token's expiry is its issue time plus the 24h window, the same
-// window Authenticate enforces; malformed tokens report no expiry.
-func TestSessionExpiresAt(t *testing.T) {
-	const signer = "expiry-test"
-	issued := time.Unix(time.Now().Add(-3*time.Hour).Unix(), 0)
-	token := buildRealToken(signer, issued)
-	got, ok := auth.SessionExpiresAt(token)
-	if !ok || !got.Equal(issued.Add(24*time.Hour)) {
-		t.Fatalf("SessionExpiresAt = %v, %v; want %v, true", got, ok, issued.Add(24*time.Hour))
-	}
-	if _, err := auth.Authenticate(signer, "", token); err != nil {
-		t.Fatalf("token inside the window must still authenticate: %v", err)
-	}
-	for _, bad := range []string{"", "nodot", ".sig", "abc.sig"} {
-		if _, ok := auth.SessionExpiresAt(bad); ok {
-			t.Errorf("SessionExpiresAt(%q) ok = true, want false", bad)
-		}
-	}
 }

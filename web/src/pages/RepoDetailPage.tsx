@@ -1,6 +1,8 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { uiLocale } from '../utils/locale'
+// [F1224-342]
+import { formatDueDate } from '../utils/dateFormat'
 import { ArrowLeft, GitBranch } from 'lucide-react'
 import { useRepoOverview } from '../hooks/useRepoOverview'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
@@ -41,10 +43,10 @@ function fmtMonth(iso?: string): string {
  * Order is preserved from the input array (newest first), so the resulting
  * map iterates newest-month-first when iterated via Object.entries.
  */
-function groupByMonth(tasks: RepoOverviewCompletedTask[]): Map<string, RepoOverviewCompletedTask[]> {
+function groupByMonth(tasks: RepoOverviewCompletedTask[], earlier: string): Map<string, RepoOverviewCompletedTask[]> {
   const groups = new Map<string, RepoOverviewCompletedTask[]>()
   for (const task of tasks) {
-    const label = fmtMonth(task.completed_at) || 'Earlier'
+    const label = fmtMonth(task.completed_at) || earlier
     const existing = groups.get(label) ?? []
     existing.push(task)
     groups.set(label, existing)
@@ -80,7 +82,7 @@ function HeaderSection({ repo }: { repo: RepoOverviewSummary }) {
         <span
           className="w-2 h-2 rounded-full shrink-0"
           style={{ background: repo.status === 'active' ? 'var(--color-success)' : 'var(--color-text-muted)' }}
-          aria-label={`Status: ${repo.status}`}
+          aria-label={t('common.statusValue', { status: repo.status })}
         />
       </div>
       {repo.description && (
@@ -163,7 +165,7 @@ function PendingSection({ tasks }: { tasks: RepoOverviewPendingTask[] }) {
               </span>
               {task.due_date && (
                 <span className="text-caption shrink-0" style={{ color: 'var(--color-text-muted)' }}>
-                  {fmtDate(task.due_date)}
+                  {formatDueDate(task.due_date, { relative: false, year: true })}
                 </span>
               )}
             </li>
@@ -176,7 +178,7 @@ function PendingSection({ tasks }: { tasks: RepoOverviewPendingTask[] }) {
 
 function CompletedSection({ tasks }: { tasks: RepoOverviewCompletedTask[] }) {
   const { t } = useTranslation()
-  const groups = groupByMonth(tasks)
+  const groups = groupByMonth(tasks, t('workspace.repoDetail.earlier'))
   return (
     <section aria-labelledby="repo-detail-completed">
       <h2
@@ -382,7 +384,7 @@ function HandoffsSection({ handoffs }: { handoffs: RepoOverviewHandoff[] }) {
                 className="text-caption px-1.5 rounded-full font-mono shrink-0 mt-0.5"
                 style={{
                   background: h.status === 'open' ? 'var(--color-warning)' : 'var(--color-success)',
-                  color: 'var(--color-white)', // [F0925-25]
+                  color: 'var(--color-bg-base)', // [F1224-750]
                 }}
               >
                 {h.status === 'open'

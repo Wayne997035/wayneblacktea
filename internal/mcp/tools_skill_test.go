@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
 	mcpmsg "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -47,6 +47,10 @@ func (s *stubSkillStore) GetByID(_ context.Context, _ string, _ *string) (*skill
 func (s *stubSkillStore) Search(_ context.Context, f skill.SearchFilter) ([]*skill.Skill, error) {
 	s.lastSearchFilter = f
 	return s.returnList, s.returnErr
+}
+
+func (s *stubSkillStore) SearchText(ctx context.Context, f skill.SearchFilter) ([]*skill.Skill, error) {
+	return s.Search(ctx, f)
 }
 
 func (s *stubSkillStore) IncrementSuccess(_ context.Context, _ string, _ *string) (*skill.Skill, error) {
