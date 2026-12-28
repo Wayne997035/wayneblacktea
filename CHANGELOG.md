@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Four standing operators on the run history page (`GET /api/operators` and five controls): activity review, activity digest, knowledge digest and playbook review. Each can be paused, turned off, run now or tried without saving anything. A run is limited to US$0.03, five model calls and five minutes, all four together to US$0.10 a day, and an operator that fails three times in a row stops. They only create proposals.
 - Discord: one message at nine in the morning, Taipei time, with what is due today, how many concepts wait for review and which scheduled jobs failed. No message when there is nothing to say.
 - Knowledge search compares Chinese by pairs of neighbouring characters, so a whole question finds the notes about it. Nothing is sent to a provider for this.
+- Memory atoms, procedural memories and skills are found by a whole question, in Chinese or English, in the chat, in a second answer and in `assemble_context`. They used to need the exact phrase.
+- Knowledge search returns the items that share the most words with the question when neither full-text nor vector search finds anything.
 
 ### Fixed — wbt-3.0
 
@@ -41,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Web: controls are at least 44 px high on a phone.
 - The AI cost card also works on SQLite, and cost rows are removed after their retention there too.
 - Finding completed tasks no longer needs a second database connection while it reads the first.
+- A context pack that is full keeps what the search found, also when the matching words are not in the summary it shows.
 - An archived concept is no longer up for review, sent to the model or counted as mastered. The history and the totals already left it out.
 - A concept is archived only when its review has been due, and left, for 90 days. Before, every concept older than 90 days was archived, also one reviewed the same day.
 

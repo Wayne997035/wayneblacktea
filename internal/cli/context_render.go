@@ -168,15 +168,14 @@ const (
 // pack.Items is already sorted by descending Score (contextpack.go
 // Assemble()'s sort.SliceStable, preserved through trimToBudget), so simply
 // filtering it by Type below keeps that ordering per-section — no extra sort
-// needed here for behaviour change #1. Note the tie-break for EQUAL-score
-// items of the same Type is Item.ID.String() ascending (contextpack's
-// scorer.go capPerType, which runs before the global sort) — a
-// backend-generated random UUID, not recency or any other stable signal. Two
-// items that tie in score can therefore render in a different relative
-// order between the Postgres and SQLite backends even for logically
-// identical fixture data (see the two decisions in
-// session_context_pg_sqlite_parity_test.go's cross-backend golden test,
-// which are deliberately keyword-differentiated to avoid this).
+// needed here for behaviour change #1. EQUAL-score items of the same Type keep
+// the order they were retrieved in (contextpack's scorer.go capPerType, which
+// runs before the global sort): the search rank, or newest first by timestamps
+// each backend writes itself. Two items that tie in score can therefore still
+// render in a different relative order between the Postgres and SQLite backends
+// for logically identical fixture data (see the two decisions in
+// session_context_pg_sqlite_parity_test.go's cross-backend golden test, which
+// are deliberately keyword-differentiated to avoid this). [F1224-737]
 //
 // Returns "" when there is nothing to say — matching the pre-A5a hook's
 // behaviour of an empty systemMessage — so callers never wrap an empty
