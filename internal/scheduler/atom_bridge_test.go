@@ -49,6 +49,10 @@ func (s *bridgeAtomStore) Traverse(_ context.Context, _ uuid.UUID, _ int) (*atom
 func (s *bridgeAtomStore) Search(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
 	return nil, nil
 }
+
+func (s *bridgeAtomStore) SearchText(_ context.Context, _ *uuid.UUID, _ string, _ int) ([]atom.Atom, error) {
+	return nil, nil
+}
 func (s *bridgeAtomStore) PruneAtoms(_ context.Context, _ time.Time) (int64, error) { return 0, nil }
 func (s *bridgeAtomStore) SetDigestStatus(_ context.Context, id uuid.UUID, status string, _ string) error {
 	s.setStatusCalls = append(s.setStatusCalls, setStatusCall{atomID: id, status: status})

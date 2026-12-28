@@ -11,6 +11,7 @@ import (
 	"github.com/Wayne997035/wayneblacktea/v2/internal/likeescape"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
 )
@@ -191,10 +192,49 @@ func (s *ProceduralStore) Query(ctx context.Context, f procedural.QueryFilter) (
 
 	args = append(args, limit)
 	where := "WHERE " + strings.Join(whereParts, " AND ")
-	//nolint:gosec // G202: only column names and ?N placeholders; no user input interpolated
 	q := `SELECT ` + proceduralSelectCols + ` FROM procedural_memories ` + where +
 		fmt.Sprintf(` ORDER BY success_count DESC, created_at DESC LIMIT ?%d`, len(args))
 
+	return s.queryRows(ctx, q, args...)
+}
+
+// proceduralTextSource mirrors textSource in internal/procedural. [F1224-734]
+var proceduralTextSource = textmatch.Source{
+	Table: "procedural_memories", Title: "lower(t.title)",
+	Body:     "lower(substr(t.when_to_use || ' ' || t.approach_md, 1, ?2))",
+	Strength: textmatch.NoStrength, Where: "(?4 = '' OR t.repo_name = ?4)",
+}
+
+// SearchText returns the memories that share the most with f.Keywords, a
+// sentence, best first. Without a term to look up it is Query. [F1224-734]
+func (s *ProceduralStore) SearchText(
+	ctx context.Context, f procedural.QueryFilter,
+) ([]procedural.ProceduralMemory, error) {
+	terms := textmatch.Terms(f.Keywords)
+	if len(terms) == 0 {
+		return s.Query(ctx, f)
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	ws := s.db.workspaceArg()
+	ids, idList, err := s.db.findByTerms(ctx, proceduralTextSource, terms, ws, limit, f.RepoName)
+	if err != nil {
+		return nil, err
+	}
+	mems, err := s.queryRows(ctx, `SELECT `+proceduralSelectCols+` FROM procedural_memories
+		WHERE id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR workspace_id = ?2)`, idList, ws)
+	if err != nil {
+		return nil, err
+	}
+	return textmatch.InOrder(ids, mems, func(m procedural.ProceduralMemory) uuid.UUID { return m.ID }), nil
+}
+
+// queryRows runs a query that selects proceduralSelectCols.
+func (s *ProceduralStore) queryRows(
+	ctx context.Context, q string, args ...any,
+) ([]procedural.ProceduralMemory, error) {
 	rows, err := s.db.conn.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, errWrap("ProceduralStore.Query", err)

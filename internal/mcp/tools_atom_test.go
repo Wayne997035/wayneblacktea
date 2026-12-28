@@ -512,6 +512,10 @@ func (s *p230aAtomStore) Traverse(context.Context, uuid.UUID, int) (*atom.Traver
 func (s *p230aAtomStore) Search(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
 	return nil, nil
 }
+
+func (s *p230aAtomStore) SearchText(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
+	return nil, nil
+}
 func (s *p230aAtomStore) PruneAtoms(context.Context, time.Time) (int64, error) { return 0, nil }
 func (s *p230aAtomStore) SetDigestStatus(context.Context, uuid.UUID, string, string) error {
 	return nil

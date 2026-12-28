@@ -49,6 +49,10 @@ func (s *stubSkillStore) Search(_ context.Context, f skill.SearchFilter) ([]*ski
 	return s.returnList, s.returnErr
 }
 
+func (s *stubSkillStore) SearchText(ctx context.Context, f skill.SearchFilter) ([]*skill.Skill, error) {
+	return s.Search(ctx, f)
+}
+
 func (s *stubSkillStore) IncrementSuccess(_ context.Context, _ string, _ *string) (*skill.Skill, error) {
 	if s.returnErr != nil {
 		return nil, s.returnErr

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
 )
 
 // knowledgeSearchItems are title and content, oldest first.
@@ -61,8 +62,19 @@ func RunKnowledgeTextSearch(t *testing.T, store, other knowledge.StoreIface, bac
 	t.Run(backend+"/recall", func(t *testing.T) { knowledgeRecall(t, store, ids["週末食譜"]) })
 	t.Run(backend+"/workspace", func(t *testing.T) { knowledgeWorkspace(t, store, other) })
 	t.Run(backend+"/coarse", func(t *testing.T) { knowledgeCoarse(t, store) })
+	// the query must carry what fades an item: recall it, and it comes first [F1224-732]
+	t.Run(backend+"/used lately first", func(t *testing.T) {
+		addKnowledge(t, store, "盆栽甲", "每週澆水一次。")
+		addKnowledge(t, store, "盆栽乙", "每週澆水一次。")
+		if got := titlesOf(t, store.Search, "盆栽甲", 10); !slices.Equal(got, []string{"盆栽甲"}) {
+			t.Fatalf("got %q, want only the older one recalled", got)
+		}
+		if got := titlesOf(t, store.SearchReadOnly, "盆栽", 10); !slices.Equal(got, []string{"盆栽甲", "盆栽乙"}) {
+			t.Errorf("got %q, want the one used lately first", got)
+		}
+	})
 	t.Run(backend+"/long content", func(t *testing.T) {
-		addKnowledge(t, store, "長文", strings.Repeat("字", knowledge.HanScanRunes-3)+"獨角獸飛行傘")
+		addKnowledge(t, store, "長文", strings.Repeat("字", textmatch.ScanRunes-3)+"獨角獸飛行傘")
 		if got := titlesOf(t, store.SearchReadOnly, "獨角獸", 10); !slices.Equal(got, []string{"長文"}) {
 			t.Errorf("inside the compared part: %q", got)
 		}
@@ -103,7 +115,7 @@ func knowledgeQuestions(t *testing.T, store knowledge.StoreIface) {
 		"mixed":           {"Railway 的部署怎麼做比較好", []string{"Railway 部署怎麼做", "部署流程踩坑", "值班筆記"}},
 		"english in it":   {"goroutine 為什麼會外洩", []string{"goroutine leak"}},
 		"english only":    {"goroutine leak", []string{"goroutine leak"}},
-		"every word":      {"goroutine database", nil},
+		"one word of two": {"goroutine database", []string{"goroutine leak"}}, // [F1224-738]
 		"no topic":        {"這是什麼", nil},
 		"nothing like it": {"寵物美容價格", nil},
 		"topic at end":    {far.String() + "。資料庫備份要保留幾天", []string{"資料庫備份"}},
@@ -148,6 +160,83 @@ func knowledgeWorkspace(t *testing.T, store, other knowledge.StoreIface) {
 	if got := titlesOf(t, store.SearchReadOnly, "炒蛋", 1); !slices.Equal(got, []string{"週末食譜"}) {
 		t.Errorf("got %q, want the item of this workspace", got)
 	}
+}
+
+// RunKnowledgeEnglishFound checks searches full-text search answers: every word
+// is needed, and nothing is added. store must be empty and have a workspace.
+// [F1224-738]
+func RunKnowledgeEnglishFound(t *testing.T, store knowledge.StoreIface, backend string) {
+	t.Helper()
+	addEnglish(t, store)
+	for name, tc := range map[string]struct {
+		query string
+		limit int
+		want  []string
+	}{
+		"both words":     {"login timeout", 10, []string{"Login page", "Login timeout"}},
+		"both, one only": {"login timeout", 1, []string{"Login page"}},
+		"one item":       {"rounded corners", 10, []string{"Login form"}},
+	} {
+		if got := titlesOf(t, store.SearchReadOnly, tc.query, tc.limit); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %s: got %q, want %q", backend, name, got, tc.want)
+		}
+	}
+}
+
+// RunKnowledgeEnglishFallback checks questions full-text search has no answer
+// to. store must be empty and have a workspace. [F1224-738]
+func RunKnowledgeEnglishFallback(t *testing.T, store knowledge.StoreIface, backend string) {
+	t.Helper()
+	page := addEnglish(t, store)
+	const question = "How did we fix the login page timeout?"
+	for name, tc := range map[string]struct {
+		query string
+		limit int
+		want  []string
+	}{
+		"question":          {question, 10, []string{"Login page", "Login timeout"}},
+		"limit":             {question, 1, []string{"Login page"}},
+		"content only":      {"Why are rounded things ugly?", 10, []string{"Login form"}},
+		"one shared word":   {"Did anyone water the garden?", 10, []string{"Water the plants"}},
+		"only common words": {"How did we get that to work with the other?", 10, nil},
+		"words no item has": {"What should we cook tonight?", 10, nil},
+	} {
+		if got := titlesOf(t, store.SearchReadOnly, tc.query, tc.limit); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %s: got %q, want %q", backend, name, got, tc.want)
+		}
+	}
+	for name, search := range map[string]knowledgeSearch{"Search": store.Search, "SearchCoarse": store.SearchCoarse} {
+		if got := titlesOf(t, search, question, 1); !slices.Equal(got, []string{"Login page"}) {
+			t.Errorf("%s: %s: got %q, want the best one", backend, name, got)
+		}
+	}
+	// the quokka and the two above; SearchReadOnly does not count
+	if item, err := store.GetByID(context.Background(), page); err != nil || item.RecallCount != 3 {
+		t.Errorf("%s: recalled %+v (%v), want 3 times", backend, item, err)
+	}
+	const zebra = "How did we paint the zebra crossing?"
+	addKnowledge(t, store, "Street notes",
+		"# Street\n\n## zebra crossing\n\nWhite stripes.\n\n## lamp post\n\nBright at night.\n")
+	if got := titlesOf(t, store.SearchReadOnly, zebra, 10); len(got) < 2 {
+		t.Errorf("%s: got %q, want the item and its section", backend, got)
+	}
+	if got := titlesOf(t, store.SearchCoarse, zebra, 10); !slices.Equal(got, []string{"Street notes"}) {
+		t.Errorf("%s: coarse: got %q, want the item only", backend, got)
+	}
+}
+
+// addEnglish stores the English items and returns the first one, which it has
+// recalled once: full-text search puts it first, shared words alone would not.
+func addEnglish(t *testing.T, store knowledge.StoreIface) (page uuid.UUID) {
+	t.Helper()
+	page = addKnowledge(t, store, "Login page", "The timeout for login: login again after the timeout, the quokka said so.")
+	addKnowledge(t, store, "Login timeout", "Raise it in the settings.")
+	addKnowledge(t, store, "Login form", "Rounded corners on every field.")
+	addKnowledge(t, store, "Water the plants", "Every week. This is how the timer works with the other network.")
+	if got := titlesOf(t, store.Search, "quokka", 10); !slices.Equal(got, []string{"Login page"}) {
+		t.Fatalf("got %q, want one item", got)
+	}
+	return page
 }
 
 func knowledgeCoarse(t *testing.T, store knowledge.StoreIface) {

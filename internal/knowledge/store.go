@@ -430,7 +430,21 @@ func (s *Store) findSimilarAtLevel(ctx context.Context, vec []float32, level int
 	return title, similarity, true, nil
 }
 
-// searchCore performs the text + optional vector-similarity fan-out shared by
+// searchCore is textAndVector, and orSharedWords when that found nothing. The
+// latter's items are the text hits too, so Search counts their recall.
+// [F1224-738]
+func (s *Store) searchCore(
+	ctx context.Context, query string, limit int, throttleEmbed bool,
+) (merged, ftsItems, vecItems []db.KnowledgeItem, err error) {
+	merged, ftsItems, vecItems, err = s.textAndVector(ctx, query, limit, throttleEmbed)
+	if err != nil || len(merged) > 0 {
+		return merged, ftsItems, vecItems, err
+	}
+	merged, err = s.orSharedWords(ctx, query, limit, false, merged)
+	return merged, merged, nil, err
+}
+
+// textAndVector performs the text + optional vector-similarity fan-out shared by
 // Search and SearchReadOnly: textSearch, then (if an embedding client
 // is available and the query has more than 3 words) a vector similarity pass
 // merged in via Reciprocal Rank Fusion. It performs no writes; it
@@ -439,7 +453,7 @@ func (s *Store) findSimilarAtLevel(ctx context.Context, vec []float32, level int
 // call against contextPackEmbedBudget — only SearchReadOnly's assemble_context
 // path sets this true; Search (search_knowledge, recall-bumping) stays
 // unthrottled.
-func (s *Store) searchCore(
+func (s *Store) textAndVector(
 	ctx context.Context, query string, limit int, throttleEmbed bool,
 ) (merged, ftsItems, vecItems []db.KnowledgeItem, err error) {
 	ftsItems, err = s.textSearch(ctx, query, limit, false)
@@ -559,6 +573,9 @@ func (s *Store) SearchReadOnly(ctx context.Context, query string, limit int) ([]
 func (s *Store) SearchCoarse(ctx context.Context, query string, limit int) ([]db.KnowledgeItem, error) {
 	items, err := s.textSearch(ctx, query, limit, true)
 	if err != nil {
+		return nil, err
+	}
+	if items, err = s.orSharedWords(ctx, query, limit, true, items); err != nil { // [F1224-738]
 		return nil, err
 	}
 	s.bumpRecall(ctx, items)

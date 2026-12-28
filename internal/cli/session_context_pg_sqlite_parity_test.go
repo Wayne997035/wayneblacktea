@@ -214,16 +214,13 @@ func TestRenderSessionContext_PostgresSQLiteGoldenParity(t *testing.T) {
 
 	// Intent/ContextSummary are crafted to keyword-match ONLY "beta decision"
 	// below (via the word "beta") — see the decisions comment for why this
-	// matters: contextpack.capPerType (scorer.go) tie-breaks EQUAL-score
-	// items within a type by Item.ID.String() (ascending), and Item.ID is a
-	// backend-generated random UUID that differs between the Postgres and
-	// SQLite rows for "the same" logical decision. Two decisions that tied
-	// in score would therefore render in a relative order that is NOT
-	// guaranteed to agree between backends — a real trap this test fell into
-	// during development (see git history) before switching to a
-	// keyword-differentiated score. "the"/"decision" are deliberately
-	// avoided here so they don't accidentally keyword-match BOTH decisions'
-	// titles and re-collapse the intended score gap back to a tie.
+	// matters: contextpack.capPerType (scorer.go) keeps EQUAL-score items
+	// within a type in retrieval order, and for decisions that is newest
+	// first, by timestamps each backend writes itself. The intended order is
+	// therefore given by a keyword-differentiated score, not left to a tie.
+	// "the"/"decision" are deliberately avoided here so they don't accidentally
+	// keyword-match BOTH decisions' titles and re-collapse the intended score
+	// gap back to a tie. [F1224-737]
 	handoffParams := session.HandoffParams{
 		Intent:         "investigate the beta issue",
 		ContextSummary: "focus on beta findings",
@@ -238,8 +235,7 @@ func TestRenderSessionContext_PostgresSQLiteGoldenParity(t *testing.T) {
 	// "beta decision" keyword-matches the objective above (+0.20, scorer.go)
 	// on top of the +0.10 recent / +0.15 logged-decision every decision here
 	// gets, so it deterministically outscores "alpha decision" (0.45 vs
-	// 0.25) regardless of either backend's randomly-generated Item.ID —
-	// removing the tie-break hazard described above. Decision/Context/
+	// 0.25) on both backends, so no tie is involved. Decision/Context/
 	// Rationale text is deliberately free of every objective keyword ("the",
 	// "beta", "issue", "focus", "findings") for "alpha decision" so it stays
 	// at exactly 0.25.

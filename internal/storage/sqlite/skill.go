@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/likeescape"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
 	"github.com/google/uuid"
 )
 
@@ -189,7 +190,41 @@ func (s *SkillStore) Search(ctx context.Context, f skill.SearchFilter) ([]*skill
 		ORDER BY success_count DESC
 		LIMIT ?3`
 
-	rows, err := s.db.conn.QueryContext(ctx, q, wsArg, pattern, limit)
+	return s.searchRows(ctx, q, wsArg, pattern, limit)
+}
+
+// skillTextSource mirrors textSource in internal/skill. [F1224-735]
+var skillTextSource = textmatch.Source{
+	Table: "skills", Title: "lower(t.name)", Body: "lower(substr(t.description, 1, ?2))",
+	Strength: textmatch.NoStrength, Where: "true",
+}
+
+// SearchText returns the skills that share the most with f.Query, a sentence,
+// best first. Without a term to look up it is Search. [F1224-735]
+func (s *SkillStore) SearchText(ctx context.Context, f skill.SearchFilter) ([]*skill.Skill, error) {
+	terms := textmatch.Terms(f.Query)
+	if len(terms) == 0 {
+		return s.Search(ctx, f)
+	}
+	wsArg := stringToNullableArg(f.WorkspaceID)
+	ids, idList, err := s.db.findByTerms(ctx, skillTextSource, terms, wsArg, skill.ClampListLimit(f.Limit))
+	if err != nil {
+		return nil, err
+	}
+	skills, err := s.searchRows(ctx, `SELECT `+skillSelectCols+` FROM skills
+		WHERE id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR workspace_id = ?2)`, idList, wsArg)
+	if err != nil {
+		return nil, err
+	}
+	return textmatch.InOrder(ids, skills, func(sk *skill.Skill) uuid.UUID {
+		id, _ := uuid.Parse(sk.ID) // a uuid column
+		return id
+	}), nil
+}
+
+// searchRows runs a query that selects skillSelectCols.
+func (s *SkillStore) searchRows(ctx context.Context, q string, args ...any) ([]*skill.Skill, error) {
+	rows, err := s.db.conn.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, errWrap("SkillStore.Search", err)
 	}

@@ -358,6 +358,10 @@ func (noopAtomStore) Search(context.Context, *uuid.UUID, string, int) ([]atom.At
 	return nil, nil
 }
 
+func (noopAtomStore) SearchText(context.Context, *uuid.UUID, string, int) ([]atom.Atom, error) {
+	return nil, nil
+}
+
 func (noopAtomStore) PruneAtoms(context.Context, time.Time) (int64, error) { return 0, nil }
 
 func (noopAtomStore) SetDigestStatus(context.Context, uuid.UUID, string, string) error { return nil }
@@ -387,6 +391,10 @@ func (noopProceduralStore) Query(context.Context, procedural.QueryFilter) ([]pro
 	return nil, nil
 }
 
+func (noopProceduralStore) SearchText(context.Context, procedural.QueryFilter) ([]procedural.ProceduralMemory, error) {
+	return nil, nil
+}
+
 func (noopProceduralStore) MarkUsed(context.Context, uuid.UUID) (*procedural.ProceduralMemory, error) {
 	return nil, nil
 }
@@ -402,6 +410,10 @@ var _ skill.StoreIface = noopSkillStore{}
 func (noopSkillStore) Add(context.Context, skill.AddParams) (*skill.Skill, error) { return nil, nil }
 
 func (noopSkillStore) Search(context.Context, skill.SearchFilter) ([]*skill.Skill, error) {
+	return nil, nil
+}
+
+func (noopSkillStore) SearchText(context.Context, skill.SearchFilter) ([]*skill.Skill, error) {
 	return nil, nil
 }
 

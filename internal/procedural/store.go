@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -203,6 +204,42 @@ func (s *Store) Query(ctx context.Context, f QueryFilter) ([]ProceduralMemory, e
 	q := `SELECT ` + selectCols + ` FROM procedural_memories ` + where +
 		fmt.Sprintf(` ORDER BY success_count DESC, created_at DESC LIMIT $%d`, len(args))
 
+	return s.queryRows(ctx, q, args...)
+}
+
+// textSource looks a sentence up in the title, and in when to use it and how.
+// $4 is the repo, "" for all. [F1224-734]
+var textSource = textmatch.Source{
+	Table: "procedural_memories", Title: "lower(t.title)",
+	Body:     "lower(substr(t.when_to_use || ' ' || t.approach_md, 1, $2::int4))",
+	Strength: textmatch.NoStrength, Where: "($4::text = '' OR t.repo_name = $4)",
+}
+
+// SearchText returns the memories that share the most with f.Keywords, a
+// sentence, best first. Without a term to look up it is Query. [F1224-734]
+func (s *Store) SearchText(ctx context.Context, f QueryFilter) ([]ProceduralMemory, error) {
+	terms := textmatch.Terms(f.Keywords)
+	if len(terms) == 0 {
+		return s.Query(ctx, f)
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	ids, err := textmatch.FindPostgres(ctx, s.pool, textSource, terms, s.workspaceID, limit, f.RepoName)
+	if err != nil {
+		return nil, fmt.Errorf("querying procedural memories: %w", err)
+	}
+	mems, err := s.queryRows(ctx, `SELECT `+selectCols+` FROM procedural_memories
+		WHERE id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR workspace_id = $2)`, ids, s.workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return textmatch.InOrder(ids, mems, func(m ProceduralMemory) uuid.UUID { return m.ID }), nil
+}
+
+// queryRows runs a query that selects selectCols.
+func (s *Store) queryRows(ctx context.Context, q string, args ...any) ([]ProceduralMemory, error) {
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying procedural memories: %w", err)

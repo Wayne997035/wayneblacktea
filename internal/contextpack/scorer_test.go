@@ -252,6 +252,26 @@ func TestScore(t *testing.T) {
 	}
 }
 
+// [F1224-737] A Chinese objective has no spaces: a pair of its characters in the
+// summary is a keyword match.
+func TestScore_ChineseKeyword(t *testing.T) {
+	for name, tc := range map[string]struct {
+		objective, summary string
+		want               float64
+	}{
+		"a pair":        {"我之前是怎麼處理部署的", "部署流程", 0.20},
+		"no pair":       {"我之前是怎麼處理部署的", "週末食譜", 0},
+		"no topic":      {"這是什麼", "沒有主題的筆記", 0},
+		"english word":  {"fix login", "Login page", 0.20},
+		"english other": {"fix login", "部署流程", 0},
+		"before a mark": {"How did we handle the last deploy?", "Deploy on Railway", 0.20},
+	} {
+		if got, _ := score(Item{Type: TypeProcedure, Summary: tc.summary}, Request{Objective: tc.objective}); got != tc.want {
+			t.Errorf("%s: score = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestCapPerType_KnowledgeCappedAtFive(t *testing.T) {
 	items := make([]Item, 6)
 	for i := range items {
@@ -361,8 +381,8 @@ func TestCapPerType_TieAtCapBoundaryIsDeterministic(t *testing.T) {
 	if !kept[clearWinner] {
 		t.Errorf("expected clear winner %s to survive the cap, kept=%v", clearWinner, kept)
 	}
-	if !kept[lowID] {
-		t.Errorf("expected lower-ID item %s to win the tiebreak over %s, kept=%v", lowID, highID, kept)
+	if !kept[highID] { // [F1224-737]
+		t.Errorf("expected %s, retrieved before %s, to win the tiebreak, kept=%v", highID, lowID, kept)
 	}
 }
 

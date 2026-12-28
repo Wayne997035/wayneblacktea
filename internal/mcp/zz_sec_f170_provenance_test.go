@@ -92,7 +92,7 @@ type forgingFilesTouchedProceduralStore struct {
 	noopProceduralStore
 }
 
-func (forgingFilesTouchedProceduralStore) Query(
+func (forgingFilesTouchedProceduralStore) SearchText(
 	context.Context, procedural.QueryFilter,
 ) ([]procedural.ProceduralMemory, error) {
 	return []procedural.ProceduralMemory{{
