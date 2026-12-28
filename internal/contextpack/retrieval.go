@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -271,7 +272,9 @@ func (a *Assembler) retrieveKnowledge(ctx context.Context, req Request, warnings
 		if k.ArchivedAt.Valid {
 			continue
 		}
-		items = append(items, itemFromKnowledge(k))
+		item := itemFromKnowledge(k)
+		item.matched = sharesTerm(req.Objective, k.Title, k.Content) // [F1224-737]
+		items = append(items, item)
 	}
 	return items
 }
@@ -287,7 +290,9 @@ func (a *Assembler) retrieveAtoms(ctx context.Context, req Request, ws *uuid.UUI
 		return items
 	}
 	for _, at := range ats {
-		items = append(items, itemFromAtom(at))
+		item := itemFromAtom(at)
+		item.matched = sharesTerm(req.Objective, slices.Concat([]string{at.Content}, at.Keywords, at.Tags)...)
+		items = append(items, item)
 	}
 	return items
 }
@@ -308,7 +313,9 @@ func (a *Assembler) retrieveProcedural(ctx context.Context, req Request, ws *uui
 		return items
 	}
 	for _, p := range ps {
-		items = append(items, itemFromProcedural(p))
+		item := itemFromProcedural(p)
+		item.matched = sharesTerm(req.Objective, p.Title, p.WhenToUse, p.ApproachMD)
+		items = append(items, item)
 	}
 	return items
 }
@@ -330,6 +337,7 @@ func (a *Assembler) retrieveSkills(ctx context.Context, req Request, wsStr *stri
 			slog.Warn("contextpack.retrieve: skill row has invalid id, skipping", "id", sk.ID, "error", err)
 			continue
 		}
+		item.matched = sharesTerm(req.Objective, sk.Name, sk.Description)
 		items = append(items, item)
 	}
 	return items

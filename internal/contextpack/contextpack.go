@@ -66,6 +66,10 @@ type Item struct {
 	// ProvenanceInfo is the typed provenance (real timestamps, layer);
 	// Provenance above stays the untouched free-form map. [F1127-51]
 	ProvenanceInfo ItemProvenance `json:"provenance_info"`
+	// matched: the text the search read shares a term with the objective, also
+	// where Summary does not show it. Only the flag is kept: the whole text is
+	// not neutralised and must not travel with the Item. [F1224-737]
+	matched bool
 }
 
 // Warning surfaces a non-fatal issue encountered while assembling the pack

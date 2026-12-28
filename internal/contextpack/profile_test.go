@@ -265,3 +265,95 @@ func TestCompactProfile_Budget(t *testing.T) {
 		})
 	}
 }
+
+// addUnsearched adds, five of each, the items a pack takes without searching.
+// Their summaries fill the budget and none of them is about deploying.
+func addUnsearched(f *fakes, filler string) {
+	for rank := byte(1); rank <= 5; rank++ {
+		f.decision.all = append(f.decision.all, db.Decision{ID: rankID(rank), Title: filler, CreatedAt: tsNow()})
+		f.outcome.failedResults = append(f.outcome.failedResults, outcome.Outcome{
+			ID: rankID(rank), Result: "failure", Notes: filler, CreatedAt: tsNow().Time,
+		})
+		f.rule.rules = append(f.rule.rules, &behaviorrule.BehaviorRule{
+			ID: rankID(rank), Condition: filler, Status: "active", Confidence: 0.9, CreatedAt: tsNow().Time,
+		})
+	}
+}
+
+// [F1224-737] In a full pack what a Chinese question found is not pushed out by
+// items nobody searched for.
+func TestFullProfile_KeepsWhatAChineseQuestionFound(t *testing.T) {
+	f := newFakes()
+	filler := strings.Repeat("x", 600)
+	addUnsearched(f, filler)
+	for rank := byte(1); rank <= 5; rank++ {
+		f.knowledge.searchResults = append(f.knowledge.searchResults, db.KnowledgeItem{
+			ID: rankID(rank), Title: "部署", Content: filler, CreatedAt: tsNow(),
+		})
+		f.atom.searchResults = append(f.atom.searchResults, atom.Atom{
+			ID: rankID(rank), Content: "部署" + filler, CreatedAt: tsNow().Time,
+		})
+		f.procedural.queryResults = append(f.procedural.queryResults, procedural.ProceduralMemory{
+			ID: rankID(rank), Title: "部署", WhenToUse: filler, CreatedAt: tsNow().Time,
+		})
+		f.skill.searchResults = append(f.skill.searchResults, &skill.Skill{
+			ID: rankID(rank).String(), Name: "部署", Description: filler, CreatedAt: tsNow().Time,
+		})
+	}
+	pack, err := f.assembler().Assemble(context.Background(), Request{Objective: "我之前是怎麼處理部署的"})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	for _, typ := range []string{TypeProcedure, TypeSkill} {
+		var got []uuid.UUID
+		for _, it := range pack.Items {
+			if it.Type == typ {
+				got = append(got, it.ID)
+			}
+		}
+		// the three best of the search, though their ids are the highest
+		if want := []uuid.UUID{rankID(1), rankID(2), rankID(3)}; !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", typ, got, want)
+		}
+	}
+}
+
+// [F1224-737] What was found by a text the summary leaves out is kept too, in a
+// pack too full for everything.
+func TestFullProfile_KeepsFindsTheSummaryHides(t *testing.T) {
+	const found = "部署 deploy"
+	filler := strings.Repeat("x", 600)
+	f := newFakes()
+	addUnsearched(f, filler)
+	for rank := byte(1); rank <= 5; rank++ {
+		f.knowledge.searchResults = append(f.knowledge.searchResults, db.KnowledgeItem{
+			ID: rankID(rank), Title: filler, Content: found, CreatedAt: tsNow(),
+		})
+		at := atom.Atom{ID: rankID(rank), Content: filler, Tags: []string{found}, CreatedAt: tsNow().Time}
+		if rank <= 2 {
+			at.Keywords, at.Tags = at.Tags, nil
+		}
+		f.atom.searchResults = append(f.atom.searchResults, at)
+		f.procedural.queryResults = append(f.procedural.queryResults, procedural.ProceduralMemory{
+			ID: rankID(rank), Title: filler, ApproachMD: found, CreatedAt: tsNow().Time,
+		})
+		f.skill.searchResults = append(f.skill.searchResults, &skill.Skill{
+			ID: rankID(rank).String(), Name: filler, Description: found, CreatedAt: tsNow().Time,
+		})
+	}
+	for _, objective := range []string{"我之前是怎麼處理部署的", "How did we handle the last deploy?"} {
+		pack, err := f.assembler().Assemble(context.Background(), Request{Objective: objective})
+		if err != nil {
+			t.Fatalf("Assemble: %v", err)
+		}
+		got := map[string]int{}
+		for _, it := range pack.Items {
+			got[it.Type]++
+		}
+		for typ, want := range map[string]int{TypeKnowledge: 5, TypeAtom: 5, TypeProcedure: 3, TypeSkill: 3} {
+			if got[typ] != want {
+				t.Errorf("%s: %d %s items, want %d (all: %v)", objective, got[typ], typ, want, got)
+			}
+		}
+	}
+}
