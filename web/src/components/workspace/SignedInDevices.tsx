@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { useRefocusWhenDone } from '../../hooks/useRefocusWhenDone'
 import { useRevokeSession, useSessions, useSignOut } from '../../hooks/useSessions'
 import { describeUserAgent } from '../../utils/userAgent'
 import type { WebSession } from '../../types/api'
@@ -15,6 +16,7 @@ export function SignedInDevices() {
   const { data: sessions, isPending, isError } = useSessions()
   const revoke = useRevokeSession()
   const signOut = useSignOut()
+  const pressed = useRefocusWhenDone(revoke.isPending || signOut.isPending, 'signed-in-devices')
 
   const dates = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' })
   const formatDate = (iso: string) => {
@@ -23,8 +25,9 @@ export function SignedInDevices() {
   }
   const deviceName = (s: WebSession) => describeUserAgent(s.user_agent) || t('devices.unknownDevice')
 
-  const onRevoke = (s: WebSession) => {
+  const onRevoke = (s: WebSession, button: HTMLElement) => {
     if (!window.confirm(t('devices.confirmRevoke', { device: deviceName(s) }))) return
+    pressed(button)
     revoke.mutate(s.id)
   }
 
@@ -34,7 +37,7 @@ export function SignedInDevices() {
       style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       aria-labelledby="signed-in-devices"
     >
-      <h2 id="signed-in-devices" className="text-body-sm mb-2" style={{ color: 'var(--color-text-primary)' }}>
+      <h2 id="signed-in-devices" tabIndex={-1} className="text-body-sm mb-2" style={{ color: 'var(--color-text-primary)' }}>
         {t('devices.title')}
       </h2>
 
@@ -79,7 +82,7 @@ export function SignedInDevices() {
                   style={buttonStyle}
                   aria-label={t('devices.revokeLabel', { device: deviceName(s) })}
                   disabled={revoke.isPending}
-                  onClick={() => onRevoke(s)}
+                  onClick={(e) => onRevoke(s, e.currentTarget)}
                 >
                   {t('devices.revoke')}
                 </button>
@@ -100,7 +103,10 @@ export function SignedInDevices() {
         className={`${buttonClass} mt-3`}
         style={buttonStyle}
         disabled={signOut.isPending}
-        onClick={() => signOut.mutate()}
+        onClick={(e) => {
+          pressed(e.currentTarget)
+          signOut.mutate()
+        }}
       >
         {t('devices.signOutHere')}
       </button>

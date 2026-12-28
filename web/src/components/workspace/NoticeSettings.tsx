@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { NOTICE_KINDS, useMuteActions, useMutes } from '../../hooks/useAttention'
+import { useRefocusWhenDone } from '../../hooks/useRefocusWhenDone'
 
 // [F1224-488] The reminder switch and the kinds turned off. It shows what the
 // server holds; when that cannot be read it offers nothing to press.
@@ -11,6 +12,7 @@ export function NoticeSettings() {
   const { t } = useTranslation()
   const { data: mutes, isPending, isError } = useMutes()
   const { busy, failed, put, remove } = useMuteActions()
+  const pressed = useRefocusWhenDone(busy, 'notice-settings')
 
   const muted = new Set(mutes?.map((m) => m.key))
   const closed = NOTICE_KINDS.filter((kind) => muted.has(`kind:${kind}`))
@@ -21,7 +23,7 @@ export function NoticeSettings() {
       style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
       aria-labelledby="notice-settings"
     >
-      <h2 id="notice-settings" className="text-body-sm mb-2" style={textStyle}>
+      <h2 id="notice-settings" tabIndex={-1} className="text-body-sm mb-2" style={textStyle}>
         {t('notice.settings.title')}
       </h2>
 
@@ -40,7 +42,11 @@ export function NoticeSettings() {
               type="checkbox"
               checked={!muted.has('all')}
               disabled={busy}
-              onChange={(e) => (e.target.checked ? remove('all') : put('all', 'forever'))}
+              onChange={(e) => {
+                pressed(e.currentTarget)
+                if (e.target.checked) remove('all')
+                else put('all', 'forever')
+              }}
             />
             {t('notice.settings.enabled')}
           </label>
@@ -72,7 +78,10 @@ export function NoticeSettings() {
                     style={{ border: '1px solid var(--color-border)', ...textStyle }}
                     aria-label={t('notice.settings.reopenLabel', { kind: t(`notice.kind.${kind}`) })}
                     disabled={busy}
-                    onClick={() => remove(`kind:${kind}`)}
+                    onClick={(e) => {
+                      pressed(e.currentTarget)
+                      remove(`kind:${kind}`)
+                    }}
                   >
                     {t('notice.settings.reopen')}
                   </button>

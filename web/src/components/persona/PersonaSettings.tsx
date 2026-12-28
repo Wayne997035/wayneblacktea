@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { usePersona } from '../../hooks/usePersona'
+import { useRefocusWhenDone } from '../../hooks/useRefocusWhenDone'
 import { CONTEXT_MODES, VERBOSITY_LEVELS, type ContextMode, type Persona, type Verbosity } from '../../types/api'
 
 const NUMBER_FIELDS = ['directness', 'humor', 'initiative', 'challenge_level'] as const
@@ -23,6 +24,8 @@ export function PersonaSettings({ onUnsavedChange }: PersonaSettingsProps) {
   const { t } = useTranslation()
   const id = useId()
   const { query, mutation, save } = usePersona()
+  const locked = mutation.isPending || query.isFetching
+  const pressed = useRefocusWhenDone(locked)
   // [F1224-381] Only what the user changed; everything else stays the server's
   // value. Nothing is read back from the controls, which a browser rounds.
   const [edits, setEdits] = useState<Partial<Persona>>({})
@@ -73,7 +76,7 @@ export function PersonaSettings({ onUnsavedChange }: PersonaSettingsProps) {
         </p>
       ) : (
         // Locked while a save or a re-read is running, so neither overwrites an edit.
-        <fieldset disabled={mutation.isPending || query.isFetching} className="min-w-0 flex flex-col gap-3">
+        <fieldset disabled={locked} className="min-w-0 flex flex-col gap-3">
           {NUMBER_FIELDS.map((field) => (
             <div key={field} className="flex flex-wrap items-center justify-between gap-x-3">
               <label htmlFor={`${id}-${field}`} className="text-body-sm" style={textStyle}>
@@ -144,7 +147,10 @@ export function PersonaSettings({ onUnsavedChange }: PersonaSettingsProps) {
               type="button"
               className="rounded-md px-4 min-h-11 text-body-sm disabled:opacity-50"
               style={{ border: '1px solid var(--color-border)', ...textStyle }}
-              onClick={() => save(shown, () => setEdits({}))}
+              onClick={(e) => {
+                pressed(e.currentTarget)
+                save(shown, () => setEdits({}))
+              }}
             >
               {t('persona.save')}
             </button>

@@ -1,5 +1,6 @@
 // [F1224-704] A browser drops the focus of a control that is disabled while its request
-// runs. When a slow request fails, the focus goes back to that control.
+// runs. When a slow request fails, the focus goes back to that control; when one succeeds
+// and takes the control with it, to the heading of its section. [F1224-783]
 import type { ReactElement } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
@@ -8,21 +9,34 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { QuickAddModal } from '../components/gtd/QuickAddModal'
 import { DecisionCreateModal } from '../components/decisions/DecisionCreateModal'
+import { PersonaSettings } from '../components/persona/PersonaSettings'
+import { NoticeSettings } from '../components/workspace/NoticeSettings'
+import { SignedInDevices } from '../components/workspace/SignedInDevices'
 import { VisionPage } from './VisionPage'
 import { KnowledgePage } from './KnowledgePage'
 import { ReviewsPage } from './ReviewsPage'
 import { WorkspacePage } from './WorkspacePage'
 
-const READS: Record<string, unknown> = {
+const AT = '2026-12-01T04:00:00Z'
+const PERSONA = { directness: 0.3, humor: 0.1, initiative: 0.2, challenge_level: 0.4, verbosity: 'detailed', context_mode: 'exploration' }
+const DEVICE = { id: 'd2', user_agent: 'other', created_at: AT, last_seen_at: AT, expires_at: AT, current: false }
+const INITIAL: Record<string, unknown> = {
   '/api/workspace/settings': { model_preference: 'claude-sonnet-4-6' },
   '/api/learning/suggestions': { knowledge_items: [], decisions: [] },
-  '/api/attention/mutes': { mutes: [] },
+  '/api/attention/mutes': { mutes: [{ key: 'kind:due', until: null, created_at: AT }] },
+  '/api/sessions': [DEVICE],
+  '/api/control/persona': PERSONA,
 }
+let READS = INITIAL
 
 /** Fails the write request that is waiting. */
 let fail: () => Promise<void>
+/** Lets it succeed; from then on the reads answer with after. */
+let succeed: (after: Record<string, unknown>, body?: unknown) => Promise<void>
 
 beforeEach(() => {
+  READS = INITIAL
+  vi.stubGlobal('confirm', () => true)
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
@@ -32,6 +46,10 @@ beforeEach(() => {
       return new Promise<Response>((resolve) => {
         fail = async () => {
           await act(async () => resolve(new Response('{"error":"boom"}', { status: 500 })))
+        }
+        succeed = async (after, body) => {
+          READS = { ...INITIAL, ...after }
+          await act(async () => resolve(body ? new Response(JSON.stringify(body)) : new Response(null, { status: 204 })))
         }
       })
     }),
@@ -71,6 +89,22 @@ async function press(user: UserEvent, control: HTMLElement) {
 
 async function type(user: UserEvent, label: RegExp, text = 'x') {
   await user.type(screen.getByLabelText(label), text)
+}
+
+// [F1224-783]
+const reopen = async (user: UserEvent) => {
+  show(<NoticeSettings />)
+  return press(user, await screen.findByRole('button', { name: /^Turn back on/ }))
+}
+const signOutDevice = async (user: UserEvent) => {
+  show(<SignedInDevices />)
+  return press(user, await screen.findByRole('button', { name: /^Sign out (other|Unknown)/ }))
+}
+const savePersona = async (user: UserEvent) => {
+  show(<PersonaSettings />)
+  const save = await screen.findByRole('button', { name: 'Save' })
+  await waitFor(() => expect(save).toBeEnabled())
+  return press(user, save)
 }
 
 const cases: [string, (user: UserEvent) => Promise<HTMLElement>][] = [
@@ -123,6 +157,9 @@ const cases: [string, (user: UserEvent) => Promise<HTMLElement>][] = [
       return press(user, button('Add'))
     },
   ],
+  ['reopen a reminder', reopen],
+  ['sign out a device', signOutDevice],
+  ['save the persona', savePersona],
   [
     'model preference',
     async (user) => {
@@ -142,7 +179,29 @@ describe('focus after a slow failure', () => {
     dropFocus()
     await fail()
     await waitFor(() => expect(control).toBeEnabled())
-    expect(control).toHaveFocus()
+    await waitFor(() => expect(control).toHaveFocus())
+  })
+
+  // [F1224-783]
+  it.each<[string, typeof reopen, Record<string, unknown>, string]>([
+    ['a reminder turned back on', reopen, { '/api/attention/mutes': { mutes: [] } }, 'Reminders'],
+    ['a device signed out', signOutDevice, { '/api/sessions': [] }, 'Signed-in devices'],
+  ])('a success that takes the button away leaves the focus on the heading: %s', async (_name, start, after, heading) => {
+    const control = await start(userEvent.setup())
+    await waitFor(() => expect(control).toBeDisabled())
+    dropFocus()
+    await succeed(after)
+    await waitFor(() => expect(screen.getByRole('heading', { name: heading })).toHaveFocus())
+    expect(control).not.toBeInTheDocument()
+  })
+
+  // [F1224-783]
+  it('a saved persona leaves the focus on the button', async () => {
+    const control = await savePersona(userEvent.setup())
+    await waitFor(() => expect(control).toBeDisabled())
+    dropFocus()
+    await succeed({}, PERSONA)
+    await waitFor(() => expect(control).toHaveFocus())
   })
 
   // [F1224-704] Control: someone who moved on is left where they are.
