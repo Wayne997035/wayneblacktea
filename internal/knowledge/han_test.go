@@ -22,12 +22,13 @@ func TestSearchText(t *testing.T) { // [F1224-711]
 		want              []byte
 	}{
 		"english as written": {query: " slow  query ", full: " slow  query ", want: []byte{2, 3}},
-		"chinese":            {query: "備份", pairs: []string{"備份"}, want: []byte{1, 2}},
+		"chinese":            {query: "備份", pairs: []string{"備份"}, full: "備份", want: []byte{1, 2, 3}}, // [F1224-777]
 		"both":               {query: "備份 pgx", pairs: []string{"備份"}, full: "pgx", want: []byte{2, 1, 3}},
 		"stop and english":   {query: "這是 pgx", full: "pgx", want: []byte{2, 3}},
 		"only stop":          {query: "這是", full: "這是", want: []byte{2, 3}},
 		"pairs fail":         {query: "備份 pgx", pairs: []string{"備份"}, pairsErr: failed},
 		"full text fails":    {query: "備份 pgx", pairs: []string{"備份"}, full: "pgx", fullErr: failed},
+		"chinese, it fails":  {query: "備份", pairs: []string{"備份"}, full: "備份", fullErr: failed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var pairs []string

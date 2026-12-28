@@ -81,6 +81,15 @@ func RunKnowledgeTextSearch(t *testing.T, store, other knowledge.StoreIface, bac
 		if got := titlesOf(t, store.SearchReadOnly, "飛行傘", 10); len(got) != 0 {
 			t.Errorf("behind the compared part: %q", got)
 		}
+		// a word on its own is found there too, after the others [F1224-777]
+		addKnowledge(t, store, "長文二", strings.Repeat("abc ", textmatch.ScanRunes/4)+"熱氣球 end")
+		addKnowledge(t, store, "短文", "熱氣球")
+		if got := titlesOf(t, store.SearchReadOnly, "熱氣球", 10); !slices.Equal(got, []string{"短文", "長文二"}) {
+			t.Errorf("a word behind the compared part: %q", got)
+		}
+		if got := titlesOf(t, store.SearchReadOnly, "熱氣球", 1); !slices.Equal(got, []string{"短文"}) {
+			t.Errorf("no room for it: %q", got)
+		}
 	})
 	t.Run(backend+"/archived", func(t *testing.T) { // last: it archives everything
 		pruner, ok := store.(interface {

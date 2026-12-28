@@ -7,6 +7,7 @@ package knowledge
 import (
 	"cmp"
 	"context"
+	"slices"
 
 	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
@@ -15,7 +16,9 @@ import (
 // SearchText is the text search of both backends: byPairs for the Chinese in
 // query, fullText for the rest of it, merged by rank. A query without Chinese
 // goes to fullText as written, and so does one with nothing but characters that
-// carry no topic. [F1224-711]
+// carry no topic. [F1224-711] byPairs reads only the start of a long content, so
+// for nothing but Chinese the items only fullText finds follow its own, which
+// keep the order both backends share. [F1224-777]
 func SearchText(
 	ctx context.Context, query string, limit int,
 	byPairs func(ctx context.Context, pairs []string, limit int) ([]db.KnowledgeItem, error),
@@ -29,14 +32,22 @@ func SearchText(
 	if err != nil {
 		return nil, err
 	}
-	if rest == "" {
-		return found, nil
-	}
-	other, err := fullText(ctx, rest, limit)
+	other, err := fullText(ctx, cmp.Or(rest, query), limit)
 	if err != nil {
 		return nil, err
 	}
-	return mergeRRF(found, other, limit), nil
+	if rest != "" {
+		return mergeRRF(found, other, limit), nil
+	}
+	for _, it := range other {
+		if len(found) >= limit {
+			break
+		}
+		if !slices.ContainsFunc(found, func(f db.KnowledgeItem) bool { return f.ID == it.ID }) {
+			found = append(found, it)
+		}
+	}
+	return found, nil
 }
 
 // OrSharedWords returns found, or when a search found nothing at all the items
