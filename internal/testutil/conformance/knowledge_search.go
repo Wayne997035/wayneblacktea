@@ -46,6 +46,7 @@ func addKnowledge(t *testing.T, store knowledge.StoreIface, title, content strin
 	if err != nil {
 		t.Fatalf("AddItem: %v", err)
 	}
+	time.Sleep(2 * time.Millisecond) // SQLite keeps milliseconds; of two equal hits the newer comes first
 	return item.ID
 }
 
@@ -89,6 +90,22 @@ func RunKnowledgeTextSearch(t *testing.T, store, other knowledge.StoreIface, bac
 		}
 		if got := titlesOf(t, store.SearchReadOnly, "熱氣球", 1); !slices.Equal(got, []string{"短文"}) {
 			t.Errorf("no room for it: %q", got)
+		}
+		// notes that hold a part of the query do not crowd it out [F1224-793]
+		addKnowledge(t, store, "長文三", strings.Repeat("abc ", textmatch.ScanRunes/4)+"極光觀測站 end")
+		addKnowledge(t, store, "部分一", "極光觀測")
+		addKnowledge(t, store, "部分二", "極光觀測")
+		if got := titlesOf(t, store.SearchReadOnly, "極光觀測站", 2); len(got) != 2 || got[1] != "長文三" {
+			t.Errorf("crowded out: %q", got)
+		}
+		// but those that hold all of it inside a sentence stay
+		addKnowledge(t, store, "整句一", "本週去了極光觀測站參觀")
+		addKnowledge(t, store, "整句二", "下週再去極光觀測站拍照")
+		if got := titlesOf(t, store.SearchReadOnly, "極光觀測站", 2); !slices.Equal(got, []string{"整句二", "整句一"}) {
+			t.Errorf("taken from whole matches: %q", got)
+		}
+		if got := titlesOf(t, store.SearchReadOnly, "極光觀測站", 3); !slices.Equal(got, []string{"整句二", "整句一", "長文三"}) {
+			t.Errorf("taken from a part match: %q", got)
 		}
 	})
 	t.Run(backend+"/archived", func(t *testing.T) { // last: it archives everything

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
 )
 
 func TestSearchText(t *testing.T) { // [F1224-711]
@@ -51,6 +53,60 @@ func TestSearchText(t *testing.T) { // [F1224-711]
 				}
 				return
 			}
+			if err != nil {
+				t.Fatalf("SearchText: %v", err)
+			}
+			var ids []byte
+			for _, it := range got {
+				ids = append(ids, it.ID[15])
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Errorf("items = %v, want %v", ids, tc.want)
+			}
+		})
+	}
+}
+
+// [F1224-793] For nothing but Chinese, an item too long to be compared to its end takes
+// the place of one that holds only a part of the query; every other item only gets a
+// place that is free.
+func TestSearchText_KeepsPlacesForLongItems(t *testing.T) {
+	const query = "資料庫備份 還原"
+	const part, whole = "資料庫備份", "本週做了資料庫備份與還原演練"
+	long := strings.Repeat("字", textmatch.ScanRunes) + " 資料庫備份 還原"
+	read := string([]rune(long)[len([]rune(long))-textmatch.ScanRunes:])
+	items := func(content string, ids ...byte) []db.KnowledgeItem {
+		var out []db.KnowledgeItem
+		for _, n := range ids {
+			out = append(out, db.KnowledgeItem{ID: uuid.UUID{15: n}, Content: content})
+		}
+		return out
+	}
+	five, ten := []byte{1, 2, 3, 4, 5}, []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	titled := db.KnowledgeItem{ID: uuid.UUID{15: 2}, Title: whole}
+	for name, tc := range map[string]struct {
+		limit        int
+		found, other []db.KnowledgeItem
+		want         []byte
+	}{
+		"full, one long":           {5, items(part, five...), items(long, 9), []byte{1, 2, 3, 4, 9}},
+		"full, more long":          {5, items(part, five...), items(long, 8, 9), []byte{1, 2, 3, 4, 8}},
+		"full, as long as is read": {5, items(part, five...), items(read, 9), five},
+		"full, short":              {5, items(part, five...), items(whole, 9), five},
+		"full, long but found":     {5, append(items(part, 1, 2, 3, 4), items(long, 5)...), items(long, 5), five},
+		"full, another long found": {5, append(items(part, 1, 2, 3, 4), items(long, 5)...), items(long, 5, 9), []byte{1, 2, 3, 5, 9}},
+		"full, all in a sentence":  {5, items(whole, five...), items(long, 9), five},
+		"full, one in a sentence":  {2, append(items(part, 1), items(whole, 2)...), items(long, 9), []byte{2, 9}},
+		"full, one in a title":     {2, append(items(part, 1), titled), items(long, 9), []byte{2, 9}},
+		"room for all":             {5, items(part, 1), append(items(whole, 8), items(long, 9)...), []byte{1, 9, 8}},
+		"room for one":             {5, items(part, 1, 2, 3, 4), append(items(whole, 8), items(long, 9)...), []byte{1, 2, 3, 4, 9}},
+		"one place":                {1, items(part, 1), items(long, 9), []byte{1}},
+		"a fifth":                  {10, items(part, ten...), items(long, 11, 12, 13), []byte{1, 2, 3, 4, 5, 6, 7, 8, 11, 12}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := SearchText(context.Background(), query, tc.limit,
+				func(context.Context, []string, int) ([]db.KnowledgeItem, error) { return tc.found, nil },
+				func(context.Context, string, int) ([]db.KnowledgeItem, error) { return tc.other, nil })
 			if err != nil {
 				t.Fatalf("SearchText: %v", err)
 			}

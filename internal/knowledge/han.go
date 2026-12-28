@@ -8,6 +8,9 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
 	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
@@ -18,7 +21,9 @@ import (
 // goes to fullText as written, and so does one with nothing but characters that
 // carry no topic. [F1224-711] byPairs reads only the start of a long content, so
 // for nothing but Chinese the items only fullText finds follow its own, which
-// keep the order both backends share. [F1224-777]
+// keep the order both backends share. [F1224-777] An item too long for byPairs to
+// have read to its end may take the place of one that holds a part of query only.
+// [F1224-793]
 func SearchText(
 	ctx context.Context, query string, limit int,
 	byPairs func(ctx context.Context, pairs []string, limit int) ([]db.KnowledgeItem, error),
@@ -39,15 +44,44 @@ func SearchText(
 	if rest != "" {
 		return mergeRRF(found, other, limit), nil
 	}
+	var long, short []db.KnowledgeItem
 	for _, it := range other {
-		if len(found) >= limit {
-			break
-		}
-		if !slices.ContainsFunc(found, func(f db.KnowledgeItem) bool { return f.ID == it.ID }) {
-			found = append(found, it)
+		switch {
+		case slices.ContainsFunc(found, func(f db.KnowledgeItem) bool { return f.ID == it.ID }):
+		case utf8.RuneCountInString(it.Content) > textmatch.ScanRunes:
+			long = append(long, it)
+		default:
+			short = append(short, it)
 		}
 	}
-	return found, nil
+	places := min(len(long), placesForLong(limit))
+	for i := len(found) - 1; i >= 0 && len(found)+places > limit; i-- {
+		if !holdsAll(found[i], query) {
+			found = slices.Delete(found, i, i+1)
+		}
+	}
+	found = append(append(found, long...), short...)
+	return found[:min(len(found), limit)], nil
+}
+
+// placesForLong is how many of limit places long items may take from others: a
+// fifth, but one at least, and never the only place. [F1224-793]
+func placesForLong(limit int) int {
+	if limit < 2 {
+		return 0
+	}
+	return max(limit/5, 1)
+}
+
+// holdsAll reports whether it has every run of Chinese in query, also inside a
+// sentence, where full-text search does not find it. [F1224-793]
+func holdsAll(it db.KnowledgeItem, query string) bool {
+	for _, run := range strings.FieldsFunc(query, func(r rune) bool { return !unicode.Is(unicode.Han, r) }) {
+		if !strings.Contains(it.Title, run) && !strings.Contains(it.Content, run) {
+			return false
+		}
+	}
+	return true
 }
 
 // OrSharedWords returns found, or when a search found nothing at all the items
