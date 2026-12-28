@@ -339,4 +339,63 @@ describe('ChatView recovery', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(en.presence.degraded)
     expect(screen.queryByText(en.presence.reconnecting)).toBeNull()
   })
+
+  // [F1224-791]
+  it('brings back the question a reload cut off', async () => {
+    session = () => Promise.resolve({ id: STORED, resumed: true })
+    const context = (unfinished: unknown) => ({ summary: [], recent_runs: [], unfinished })
+    const again = () => screen.queryByRole('button', { name: en.presence.tryAgain })
+    const first = await setup()
+    frame('context.updated', context({ text: 'cut off <b>here</b>', image: false }))
+    frame('presence.state', { state: 'READY' })
+    expect(screen.getByText('cut off <b>here</b>')).toBeInTheDocument()
+    expect(screen.getByText(en.presence.unfinished)).toBeInTheDocument()
+    expect(screen.queryByText(en.image.attachedBefore)).toBeNull()
+
+    // the line drops: the page already has the question and shows it once
+    act(() => lastSocket().serverClose())
+    await tick(1000)
+    act(() => lastSocket().open())
+    frame('context.updated', context({ text: 'cut off <b>here</b>', image: false }))
+    expect(screen.getAllByText('cut off <b>here</b>')).toHaveLength(1)
+
+    fireEvent.click(again()!)
+    const sent = lastSocket().sent.map((m) => JSON.parse(m) as unknown)
+    expect(sent).toEqual([{ type: 'user.text', payload: { text: 'cut off <b>here</b>' } }])
+    first.unmount()
+
+    // an image is not kept, so sending the words alone is not offered
+    const second = await setup()
+    frame('context.updated', context({ text: 'what is this', image: true }))
+    expect(screen.getByText('what is this')).toBeInTheDocument()
+    expect(screen.getByText(en.image.attachedBefore)).toBeInTheDocument()
+    expect(screen.getByText(en.presence.unfinished)).toBeInTheDocument()
+    expect(again()).toBeNull()
+    second.unmount()
+
+    // the server lost the conversation, not the page: it still has its question
+    localStorage.clear()
+    session = () => Promise.resolve({ id: STORED, resumed: false })
+    const third = await setup()
+    ask('first question')
+    frame('presence.state', { state: 'REASONING' })
+    act(() => lastSocket().serverClose())
+    await tick(1000)
+    act(() => lastSocket().open())
+    expect(notice()).not.toBeNull()
+    expect(screen.getAllByText('first question')).toHaveLength(1)
+    expect(screen.getByText(en.presence.unfinished)).toBeInTheDocument()
+    expect(again()).not.toBeNull()
+    // asking for a new conversation leaves nothing of the old one
+    fireEvent.click(screen.getByRole('button', { name: en.presence.newConversation }))
+    expect(screen.queryByText('first question')).toBeNull()
+    third.unmount()
+
+    // a payload of the wrong shape draws nothing
+    await setup()
+    for (const bad of [undefined, null, 'x', {}, { text: '' }, { text: 5, image: true }]) {
+      frame('context.updated', context(bad))
+      expect(screen.queryByText(en.presence.unfinished)).toBeNull()
+    }
+  })
 })

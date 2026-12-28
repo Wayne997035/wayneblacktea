@@ -77,6 +77,8 @@ interface Question {
   text: string
   /** [F1224-544] thumbnail of the image sent with it; only this page has it */
   preview?: string
+  /** [F1224-791] it had an image, which a reload has lost */
+  imageLost?: boolean
   /** [F1224-416] the line dropped before an answer came */
   unfinished?: boolean
   /** [F1224-505] stopped before an answer came; never together with unfinished */
@@ -111,6 +113,13 @@ function unanswered(entries: Entry[], summary: unknown): Entry[] {
   // a question that got an error back was not answered; only a cut-off one may have been
   if (question.unfinished) return summaryHolds(summary, question.text) ? [] : [question, ...errors]
   return errors.length > 0 ? [question, ...errors] : []
+}
+
+// [F1224-791] The question the server kept because no page was told how it ended.
+function toUnfinished(value: unknown, id: number): Question | null {
+  const { text, image } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  if (typeof text !== 'string' || text === '') return null
+  return { id, role: 'user', text, unfinished: true, imageLost: image === true }
 }
 
 type ResultPayload = Partial<Record<keyof RuntimeResultPayload, unknown>>
@@ -216,7 +225,10 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
       // [F1224-417] asking for a new conversation is not a failure to restore one
       if (cause === 'requested') setRestoreFailed(false)
       else if (cause === 'not_restored' || hasContentRef.current) setRestoreFailed(true)
-      clearTranscript()
+      // [F1224-791] the question the line cut off is on no server: it stays, to be sent again
+      clearTranscript((prev) =>
+        cause === 'requested' ? [] : unanswered(prev, undefined).filter((e) => e.role === 'user' && e.unfinished),
+      )
       // [F1224-515] whatever was being read belongs to the old conversation
       voiceRef.current?.hush()
     },
@@ -266,7 +278,12 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
     // [F1224-415] the summary replaces the transcript, it is never appended
     if (frame.type === 'context.updated') {
       // [F1224-674] the summary has no unanswered question: that one stays under it
-      clearTranscript((prev) => unanswered(prev, frame.payload.summary))
+      // [F1224-791] a page that was reloaded has none of its own: it gets the server's
+      const kept = toUnfinished(frame.payload.unfinished, nextId.current++)
+      clearTranscript((prev) => {
+        const own = unanswered(prev, frame.payload.summary)
+        return own.length > 0 || kept === null ? own : [kept]
+      })
       setSummary(frame.payload)
       refreshToday()
       void refreshApprovals()
@@ -442,7 +459,7 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
   const tryAgain = (className: string, index: number, questionId?: number, code?: string) => {
     if (index !== entries.length - 1 || code === 'invalid_text' || code === 'model_refused') return null
     const question = entries.find((e): e is Question => e.role === 'user' && e.id === questionId)
-    if (!question || question.preview) return null
+    if (!question || question.preview || question.imageLost) return null // [F1224-791]
     return (
       <TryAgainButton
         className={className}
@@ -661,6 +678,11 @@ export function ChatView({ webSocketCtor }: ChatViewProps) {
                 <span className="sr-only">{entry.role === 'user' ? t('presence.you') : t('presence.assistant')}: </span>
                 {entry.role === 'user' && entry.preview && (
                   <img src={entry.preview} alt={t('image.sentAlt')} className="mb-2 block max-h-24 max-w-full rounded-md" />
+                )}
+                {entry.role === 'user' && entry.imageLost && (
+                  <span className="block text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                    {t('image.attachedBefore')}
+                  </span>
                 )}
                 {entry.role === 'user' ? entry.text : answer?.proposal ? t('approvals.chatProposed') : answer?.text}
                 {/* [F1224-585] [F1224-588] keyed: nothing of the other version's state stays */}

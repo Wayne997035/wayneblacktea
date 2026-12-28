@@ -244,6 +244,18 @@ describe('useControlChannel', () => {
     expect(localStorage.getItem(KEY)).toBe(STORED)
   })
 
+  // [F1224-790]
+  it('stores the id as soon as a run starts', async () => {
+    vi.useFakeTimers()
+    vi.mocked(apiFetch).mockResolvedValue({ id: STORED })
+    await mount()
+    act(() => lastSocket().open())
+    emit('presence.state', 1, { state: 'READY' })
+    expect(localStorage.getItem(KEY)).toBeNull()
+    emit('presence.state', 2, { state: 'REASONING' })
+    expect(localStorage.getItem(KEY)).toBe(STORED)
+  })
+
   // [F1224-413]
   it('keeps the stored id across failed first attempts', async () => {
     vi.useFakeTimers()

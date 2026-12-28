@@ -216,8 +216,10 @@ export function useControlChannel({
           return
         }
         // [F1224-413] worth resuming only once a run has been accepted
+        // [F1224-790] REASONING says so at once: a reload may come before the result
         // [F1224-509] a run stopped after it proposed was accepted too, and sends no result
         const accepted =
+          (frame.type === 'presence.state' && frame.payload.state === 'REASONING') ||
           (frame.type === 'runtime.result' && frame.payload.status !== 'rejected') ||
           (frame.type === 'runtime.interrupted' && frame.payload.proposal === true)
         if (accepted && storedId !== currentId) {
