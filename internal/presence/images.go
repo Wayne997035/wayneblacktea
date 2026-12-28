@@ -32,6 +32,8 @@ const (
 	maxImageBytes = 1_000_000
 	// maxImageSide is the longest side accepted, in pixels.
 	maxImageSide = 1568
+	// maxScans is far above the ten or so of an ordinary progressive JPEG.
+	maxScans = 100
 	// jpegQuality is high because the browser already compressed once and text
 	// must stay readable.
 	jpegQuality = 95
@@ -249,7 +251,10 @@ func (h *handler) uploadImage(c echo.Context) error {
 	return c.JSON(http.StatusCreated, map[string]string{"image_id": h.images.putRead(clean, codes).String()})
 }
 
-var errImageDimensions = errors.New("presence: image dimensions over the limit")
+var (
+	errImageDimensions = errors.New("presence: image dimensions over the limit")
+	errImageScans      = errors.New("presence: too many scans in the image")
+)
 
 // reencodeJPEG checks data is a JPEG within maxImageSide and returns it encoded
 // again, which drops position data, the orientation tag and anything appended
@@ -263,6 +268,12 @@ func reencodeJPEG(data []byte, look func(image.Image)) ([]byte, error) {
 	}
 	if cfg.Width > maxImageSide || cfg.Height > maxImageSide {
 		return nil, errImageDimensions
+	}
+	// Every scan of a progressive JPEG walks the whole picture, however little it
+	// holds, and the decoder cannot be stopped. FF DA never occurs in pixel data,
+	// where FF is followed by 00. [F1224-785]
+	if bytes.Count(data, []byte{0xff, 0xda}) > maxScans {
+		return nil, errImageScans
 	}
 	img, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {

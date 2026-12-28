@@ -194,6 +194,7 @@ func TestPresenceImages_RejectsBadInput(t *testing.T) {
 		"too wide":             {"image/jpeg", jpegOf(t, 1569, 1), 413, tooLarge},
 		"too tall":             {"image/jpeg", jpegOf(t, 1, 1569), 413, tooLarge},
 		"huge header, no data": {"image/jpeg", withDimensions(t, good, 4000, 4000), 413, tooLarge},
+		"too many scans":       {"image/jpeg", withScans(good, maxScans), 415, unsupported}, // [F1224-785]
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := imageEnv(t, Config{}, true)
@@ -204,6 +205,15 @@ func TestPresenceImages_RejectsBadInput(t *testing.T) {
 	t.Run("largest accepted", func(t *testing.T) {
 		imageEnv(t, Config{}, true).upload(jpegOf(t, 1568, 1568))
 	})
+	t.Run("most scans accepted", func(t *testing.T) {
+		imageEnv(t, Config{}, true).upload(withScans(good, maxScans-1))
+	})
+}
+
+// withScans is data, a JPEG of one scan, with n more scan headers. They follow its
+// end, where the decoder does not look: only counting them can refuse the picture.
+func withScans(data []byte, n int) []byte {
+	return slices.Concat(data, bytes.Repeat([]byte{0xff, 0xda}, n))
 }
 
 // has reports whether the store still holds id, without using it.
