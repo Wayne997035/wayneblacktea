@@ -29,9 +29,9 @@ func (s *Service) Morning(ctx context.Context, now time.Time) (Morning, error) {
 	if s.mutes == nil {
 		return m, nil
 	}
-	muted, ok := s.silenced(ctx, now)
-	if !ok {
-		return m, nil
+	muted, err := s.silenced(ctx, now)
+	if err != nil || muted == nil {
+		return m, err // [F1224-778] nothing read is a failure, not a quiet day
 	}
 
 	tasks, taskErr := s.activeTasks(ctx)

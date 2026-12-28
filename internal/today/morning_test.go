@@ -2,6 +2,7 @@ package today_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -114,7 +115,11 @@ func TestMorning_RespectsMutes(t *testing.T) {
 		wantMorning(t, "three_dismissed_today", morningAt(t, noticeService(b, capped, clock)), nil, 0, nil)
 
 		broken := &noticeMutes{err: errNoticeSource}
-		wantMorning(t, "mutes_unreadable", morningAt(t, noticeService(b, broken, clock)), nil, 0, nil)
+		m, err := noticeService(b, broken, clock).Morning(context.Background(), now)
+		if !errors.Is(err, errNoticeSource) { // [F1224-778]
+			t.Errorf("mutes_unreadable: err = %v, want the read failure", err)
+		}
+		wantMorning(t, "mutes_unreadable", m, nil, 0, nil)
 		wantMorning(t, "no_sources", morningAt(t, today.New(b.tasks, b.proposals)), nil, 0, nil)
 	})
 }

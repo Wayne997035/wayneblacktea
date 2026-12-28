@@ -43,8 +43,8 @@ func (s *Service) notice(ctx context.Context, now time.Time) *Notice {
 	if s.mutes == nil {
 		return nil
 	}
-	muted, ok := s.silenced(ctx, now)
-	if !ok {
+	muted, err := s.silenced(ctx, now)
+	if err != nil || muted == nil {
 		return nil
 	}
 	tasks := s.noticeTasks(ctx)
@@ -64,14 +64,14 @@ func (s *Service) notice(ctx context.Context, now time.Time) *Notice {
 	return nil
 }
 
-// silenced reads the mutes. ok is false when nothing at all may be said: the
+// silenced reads the mutes. It returns nil when nothing at all may be said: the
 // mutes cannot be read, so anything could be one the user dismissed
 // [F1224-445], or three single notices were dismissed today. [F1224-444]
-func (s *Service) silenced(ctx context.Context, now time.Time) (silencer, bool) {
+func (s *Service) silenced(ctx context.Context, now time.Time) (silencer, error) {
 	rows, err := s.mutes.ListMutes(ctx)
 	if err != nil {
 		slog.Warn("today: notice mutes unavailable", "error", err)
-		return nil, false
+		return nil, fmt.Errorf("today: read mutes: %w", err)
 	}
 	today := now.In(zone).Format(time.DateOnly)
 	active := map[string]bool{}
@@ -86,11 +86,11 @@ func (s *Service) silenced(ctx context.Context, now time.Time) (silencer, bool) 
 		}
 	}
 	if dismissed >= dailyCap {
-		return nil, false
+		return nil, nil //nolint:nilnil // documented above: silence that is no failure
 	}
 	return func(kind, key string) bool {
 		return active[muteAll] || active[kindPrefix+kind] || active[key]
-	}, true
+	}, nil
 }
 
 // noticeTasks is the pending and in-progress tasks, nil when unreadable: the
