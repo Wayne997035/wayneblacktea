@@ -9,7 +9,9 @@ import { useToastStore } from '../../stores/toastStore'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { PendingProposalCard } from './PendingProposalCard'
 import { PROPOSAL_TYPE_ORDER, isKnownProposalType, proposalTypeKey } from '../../utils/proposalDisplay'
-import { batchFailureKey, confirmFailureKey } from '../../utils/batchFailure'
+import { ALREADY_RESOLVED_KEY, batchFailureKey, confirmFailureKey } from '../../utils/batchFailure'
+import { focusIfLost, neighbourCard } from '../../utils/focusIfLost'
+import { reachesTypeLimit } from '../../utils/proposalLimit'
 import type { PendingProposal, ProposalType, ProposalStatus } from '../../types/api'
 
 // ----- types -----
@@ -50,6 +52,9 @@ function groupByType(proposals: PendingProposal[]): Map<GroupKey, PendingProposa
   return result
 }
 
+// [F1224-754] The heading of KnowledgePage, for when this whole section goes away.
+const pageHeading = () => document.getElementById('knowledge-heading')
+
 // ----- component -----
 
 export function PendingProposalsSection() {
@@ -69,8 +74,9 @@ export function PendingProposalsSection() {
     })
   }
 
-  // Section collapse
-  const [sectionCollapsed, setSectionCollapsed] = useState(false)
+  // [F1224-751] Folded, so a long queue does not push the knowledge list away;
+  // an address that names a status is asking for this section.
+  const [sectionOpen, setSectionOpen] = useState(() => isValidStatus(rawStatus))
 
   // Per-type group collapse state
   const [collapsedGroups, setCollapsedGroups] = useState<Set<GroupKey>>(new Set())
@@ -98,6 +104,11 @@ export function PendingProposalsSection() {
 
   // Batch confirm dialog (for batch >= 5)
   const batchDialogRef = useRef<HTMLDialogElement>(null)
+  // [F1224-754] Places the focus can go back to.
+  const headerRef = useRef<HTMLButtonElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const acceptBarRef = useRef<HTMLButtonElement>(null)
+  const rejectBarRef = useRef<HTMLButtonElement>(null)
   const [pendingBatchAction, setPendingBatchAction] = useState<'accept' | 'reject' | null>(null)
 
   // For pending tab: use the original hook (no regression)
@@ -194,9 +205,29 @@ export function PendingProposalsSection() {
   const someSelected = selectedIds.size > 0 && !allSelected
   const selectedCount = selectedIds.size
 
+  // [F1224-754] With nothing pending left the section disappears.
+  function emptiesSection(gone: Set<string>) {
+    return activeTab === 'pending' && !proposals.some((p) => !gone.has(p.id) && !optimisticResolutions.has(p.id))
+  }
+
+  // [F1224-754] Where the focus goes after one card. Worked out before the request is sent.
+  function focusPlan(id: string, action: 'accept' | 'reject') {
+    const card = document.getElementById(`proposal-title-${id}`)?.closest('article') ?? null
+    const button = card?.querySelector<HTMLElement>(`[data-action="${action}"]`)
+    const next = neighbourCard(listRef.current, card)
+    const emptied = emptiesSection(new Set([id]))
+    const onward = () => (emptied ? pageHeading() : next?.isConnected ? next : headerRef.current)
+    return {
+      done: () => focusIfLost(onward),
+      failed: (error: Error) =>
+        focusIfLost(confirmFailureKey(error) === ALREADY_RESOLVED_KEY ? onward : () => button),
+    }
+  }
+
   // --- Single-item actions ---
 
   function handleAccept(id: string) {
+    const focus = focusPlan(id, 'accept')
     setPendingId(id)
     setFailure(null)
     resolveMutation.mutate(
@@ -216,16 +247,19 @@ export function PendingProposalsSection() {
           setTimeout(() => {
             addToast({ type: 'info', message: t('proposals.movedToAccepted') })
           }, 3000)
+          focus.done()
         },
         onError: (error) => {
           setPendingId(null)
           setFailure({ id, key: confirmFailureKey(error) })
+          focus.failed(error)
         },
       },
     )
   }
 
   function handleReject(id: string) {
+    const focus = focusPlan(id, 'reject')
     setPendingId(id)
     setFailure(null)
     resolveMutation.mutate(
@@ -245,10 +279,12 @@ export function PendingProposalsSection() {
           setTimeout(() => {
             addToast({ type: 'info', message: t('proposals.movedToRejected') })
           }, 3000)
+          focus.done()
         },
         onError: (error) => {
           setPendingId(null)
           setFailure({ id, key: confirmFailureKey(error) })
+          focus.failed(error)
         },
       },
     )
@@ -258,6 +294,7 @@ export function PendingProposalsSection() {
 
   function executeBatch(action: 'accept' | 'reject') {
     const ids = Array.from(selectedIds)
+    const bar = () => (action === 'accept' ? acceptBarRef : rejectBarRef).current
     batchMutation.mutate(
       { ids, action },
       {
@@ -299,9 +336,14 @@ export function PendingProposalsSection() {
           if (skipped > 0) {
             addToast({ type: 'info', message: t('knowledge.proposals.batchSkippedToast', { count: skipped }) })
           }
+          // [F1224-754] Skipped and already handled rows are gone on the next read too.
+          const gone = results.filter((r) => r.ok || r.skipped || batchFailureKey(r.error) === ALREADY_RESOLVED_KEY)
+          const emptied = emptiesSection(new Set(gone.map((r) => r.id)))
+          focusIfLost(() => (emptied ? pageHeading() : bar() ?? headerRef.current))
         },
         onError: () => {
-          addToast({ type: 'error', message: t('error.loadFailed') })
+          addToast({ type: 'error', message: t('common.errors.saveFailed') }) // [F1224-752]
+          focusIfLost(bar) // [F1224-754]
         },
       },
     )
@@ -338,6 +380,12 @@ export function PendingProposalsSection() {
     ? '…'
     : t('knowledge.proposals.awaiting', { count: pendingCount })
 
+  // [F1224-755] The pending list is not cut; the other three are.
+  const cut = activeTab !== 'pending' && reachesTypeLimit(rawProposals)
+
+  // Folded, the title row carries the count whichever tab is selected.
+  const showSummary = !sectionOpen || activeTab === 'pending'
+
   // Tab definitions
   const tabs: { key: TabStatus; labelKey: string; count: number | null }[] = [
     { key: 'pending', labelKey: 'proposals.tabs.pending', count: pendingCount },
@@ -356,68 +404,50 @@ export function PendingProposalsSection() {
         position: 'relative',
       }}
     >
-      {/* Section header */}
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <h2
-            id="proposals-heading"
-            className="text-label"
-            style={{ color: 'var(--color-text-muted)' }}
-          >
-            {t('knowledge.proposals.sectionTitle')}
-          </h2>
-          {!isLoading && !isError && activeTab === 'pending' && (
+      {/* [F1224-751] Section header: the whole row folds and unfolds the section */}
+      <h2 id="proposals-heading" className="text-label" style={{ color: 'var(--color-text-muted)' }}>
+        <button
+          ref={headerRef}
+          type="button"
+          onClick={() => setSectionOpen((open) => !open)}
+          aria-expanded={sectionOpen}
+          aria-controls="proposals-list"
+          className="flex items-center gap-2 flex-wrap w-full min-h-11 text-left rounded"
+          style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, font: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit', color: 'inherit' }}
+        >
+          <span>{t('knowledge.proposals.sectionTitle')}</span>
+          {showSummary && (
             <span
-              className="text-label rounded-full px-2 py-0.5"
-              style={{
-                background: 'var(--color-status-on-hold-bg)',
-                color: 'var(--color-status-on-hold-text)',
-              }}
+              className="rounded-full px-2 py-0.5"
+              style={isError
+                ? { background: 'var(--color-error-bg)', color: 'var(--color-error)' }
+                : { background: 'var(--color-status-on-hold-bg)', color: 'var(--color-status-on-hold-text)' }}
             >
-              {countLabel}
+              {isError ? t('error.loadFailed') : countLabel}
             </span>
           )}
           {/* Source summary (only on pending tab) */}
           {!isLoading && !isError && activeTab === 'pending' && proposals.length > 0 && (
-            <span
-              className="text-caption"
-              style={{ color: 'var(--color-text-muted)' }}
-            >
+            <span className="text-caption normal-case" style={{ letterSpacing: 'normal' }}>
               {articleCount > 0 && t('knowledge.proposals.fromArticles', { count: articleCount })}
               {articleCount > 0 && agentCount > 0 && ' / '}
               {agentCount > 0 && t('knowledge.proposals.agentProposed', { count: agentCount })}
             </span>
           )}
-        </div>
-        <button
-          type="button"
-          onClick={() => setSectionCollapsed((c) => !c)}
-          aria-expanded={!sectionCollapsed}
-          aria-controls="proposals-list"
-          aria-label={sectionCollapsed
-            ? t('knowledge.proposals.expand', 'Expand proposals section')
-            : t('knowledge.proposals.collapse', 'Collapse proposals section')}
-          className="rounded p-1 transition-colors"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--color-text-muted)',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-bg-hover)' }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-        >
-          {sectionCollapsed
-            ? <ChevronRight size={14} aria-hidden="true" />
-            : <ChevronDown size={14} aria-hidden="true" />}
+          {sectionOpen
+            ? <ChevronDown size={14} aria-hidden="true" className="ml-auto shrink-0" />
+            : <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0" />}
         </button>
-      </div>
+      </h2>
 
+      <div id="proposals-list" ref={listRef}>
+        {sectionOpen && (
+          <>
       {/* Status tabs */}
       <div
         role="tablist"
         aria-label={t('knowledge.proposals.statusTabs')}
-        className="flex gap-1 mb-4 flex-wrap"
+        className="flex gap-1 mt-3 mb-4 flex-wrap"
       >
         {tabs.map((tab) => {
           const isActive = activeTab === tab.key
@@ -428,7 +458,7 @@ export function PendingProposalsSection() {
               type="button"
               aria-selected={isActive}
               onClick={() => setActiveTab(tab.key)}
-              className="rounded-md px-3 py-1.5 text-body-sm transition-colors flex items-center gap-1.5"
+              className="rounded-md px-3 py-1.5 text-body-sm transition-colors flex items-center gap-1.5 min-h-11 sm:min-h-0"
               style={{
                 background: isActive ? 'var(--color-accent-blue)' : 'var(--color-bg-hover)',
                 color: isActive ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
@@ -449,6 +479,7 @@ export function PendingProposalsSection() {
                   }}
                 >
                   {tab.count}
+                  {cut && isActive && '+'}
                 </span>
               )}
             </button>
@@ -457,8 +488,6 @@ export function PendingProposalsSection() {
       </div>
 
       {/* Body */}
-      {!sectionCollapsed && (
-        <div id="proposals-list">
           {isLoading ? (
             <div className="grid gap-3">
               <LoadingSkeleton className="h-32 w-full" />
@@ -478,10 +507,10 @@ export function PendingProposalsSection() {
               <button
                 type="button"
                 onClick={() => void refetch()}
-                className="rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80"
+                className="rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80 min-h-11 sm:min-h-0"
                 style={{
                   background: 'var(--color-error)',
-                  color: 'var(--color-white)', // [F0925-25]
+                  color: 'var(--color-bg-base)', // [F1224-750]
                   border: 'none',
                   cursor: 'pointer',
                 }}
@@ -502,7 +531,7 @@ export function PendingProposalsSection() {
               {activeTab === 'pending' && (
                 <div className="flex items-center gap-3 mb-4 flex-wrap">
                   {/* Select all checkbox */}
-                  <label className="flex items-center gap-2 text-body-sm" style={{ color: 'var(--color-text-muted)', cursor: 'pointer' }}>
+                  <label className="flex items-center gap-2 text-body-sm min-h-11 sm:min-h-0" style={{ color: 'var(--color-text-muted)', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       checked={allSelected}
@@ -525,7 +554,7 @@ export function PendingProposalsSection() {
                   <button
                     type="button"
                     onClick={() => selectAllOfType('concept')}
-                    className="rounded px-2 py-0.5 text-label transition-opacity hover:opacity-80"
+                    className="rounded px-2 py-0.5 text-label transition-opacity hover:opacity-80 min-h-11 sm:min-h-0"
                     style={{
                       background: 'var(--color-bg-hover)',
                       border: '1px solid var(--color-border)',
@@ -538,7 +567,7 @@ export function PendingProposalsSection() {
                   <button
                     type="button"
                     onClick={selectAllAutoSource}
-                    className="rounded px-2 py-0.5 text-label transition-opacity hover:opacity-80"
+                    className="rounded px-2 py-0.5 text-label transition-opacity hover:opacity-80 min-h-11 sm:min-h-0"
                     style={{
                       background: 'var(--color-bg-hover)',
                       border: '1px solid var(--color-border)',
@@ -549,6 +578,13 @@ export function PendingProposalsSection() {
                     {t('knowledge.proposals.allAgentProposed')}
                   </button>
                 </div>
+              )}
+
+              {/* [F1224-755] */}
+              {cut && (
+                <p className="text-body-sm mb-3" style={{ color: 'var(--color-text-muted)' }}>
+                  {t('proposals.truncated')}
+                </p>
               )}
 
               {/* Groups by type */}
@@ -564,7 +600,7 @@ export function PendingProposalsSection() {
                       type="button"
                       onClick={() => toggleGroup(type)}
                       aria-expanded={!isGroupCollapsed}
-                      className="flex items-center gap-2 mb-2 w-full text-left"
+                      className="flex items-center gap-2 mb-2 w-full text-left min-h-11 sm:min-h-0"
                       style={{
                         background: 'transparent',
                         border: 'none',
@@ -616,11 +652,12 @@ export function PendingProposalsSection() {
               })}
             </>
           )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
 
       {/* Footer sticky bar — shown when items are selected */}
-      {selectedCount > 0 && !sectionCollapsed && !isLoading && !isError && activeTab === 'pending' && (
+      {selectedCount > 0 && sectionOpen && !isLoading && !isError && activeTab === 'pending' && (
         <div
           className="sticky bottom-0 flex items-center justify-between gap-3 mt-4 rounded-md px-4 py-3"
           style={{
@@ -637,9 +674,10 @@ export function PendingProposalsSection() {
           <div className="flex gap-2">
             <button
               type="button"
+              ref={rejectBarRef}
               onClick={() => handleBatchAction('reject')}
               disabled={batchMutation.isPending}
-              className="rounded-md px-4 py-2 text-body-sm transition-opacity"
+              className="rounded-md px-4 py-2 text-body-sm transition-opacity min-h-11 sm:min-h-0"
               style={{
                 background: 'transparent',
                 border: '1px solid var(--color-error)',
@@ -652,9 +690,10 @@ export function PendingProposalsSection() {
             </button>
             <button
               type="button"
+              ref={acceptBarRef}
               onClick={() => handleBatchAction('accept')}
               disabled={batchMutation.isPending}
-              className="rounded-md px-4 py-2 text-body-sm transition-opacity"
+              className="rounded-md px-4 py-2 text-body-sm transition-opacity min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',
@@ -706,7 +745,7 @@ export function PendingProposalsSection() {
             <button
               type="button"
               onClick={handleBatchDialogCancel}
-              className="rounded-md px-4 py-2 text-body-sm"
+              className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'transparent',
                 border: '1px solid var(--color-border)',
@@ -719,12 +758,12 @@ export function PendingProposalsSection() {
             <button
               type="button"
               onClick={handleBatchDialogConfirm}
-              className="rounded-md px-4 py-2 text-body-sm"
+              className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: pendingBatchAction === 'accept'
                   ? 'var(--color-accent-blue)'
                   : 'var(--color-error)',
-                color: pendingBatchAction === 'accept' ? 'var(--color-bg-base)' : 'var(--color-white)', // [F0925-25]
+                color: 'var(--color-bg-base)', // [F1224-750]
                 border: 'none',
                 cursor: 'pointer',
               }}

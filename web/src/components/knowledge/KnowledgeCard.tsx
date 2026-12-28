@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { uiLocale } from '../../utils/locale'
 import { ExternalLink } from 'lucide-react'
@@ -42,6 +42,13 @@ function InteractiveStarRating({ value, itemId }: InteractiveStarRatingProps) {
   const [hovered, setHovered] = useState<number | null>(null)
   const [error, setError] = useState(false)
   const updateKnowledge = useUpdateKnowledge()
+  // [F1224-757] Opened by pressing the words, for those who cannot hover.
+  const [opened, setOpened] = useState(false)
+  const firstStarRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (opened) firstStarRef.current?.focus()
+  }, [opened])
 
   const displayValue = hovered ?? value
 
@@ -63,18 +70,20 @@ function InteractiveStarRating({ value, itemId }: InteractiveStarRatingProps) {
     </span>
   )
 
-  if (value === null && hovered === null) {
+  if (value === null && hovered === null && !opened) {
     return (
       <>
-        <span
-          className="text-caption"
-          style={{ color: 'var(--color-text-disabled)', cursor: 'pointer' }}
+        <button
+          type="button"
+          className="inline-flex items-center text-caption min-h-11 sm:min-h-0 min-w-11 sm:min-w-0"
+          style={{ color: 'var(--color-text-muted)', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}
           onMouseEnter={() => setHovered(1)}
+          onClick={() => setOpened(true)}
           aria-label={t('knowledge.card.rateAria')}
         >
           {/* [F0925-24] */}
           {t('knowledge.card.rateLabel')}
-        </span>
+        </button>
         {errorBlock}
       </>
     )
@@ -84,7 +93,7 @@ function InteractiveStarRating({ value, itemId }: InteractiveStarRatingProps) {
     <>
       <span
         aria-label={t('knowledge.card.learningValue', { value: displayValue ?? 0 })}
-        className="text-caption inline-flex"
+        className="text-caption inline-flex flex-wrap"
         style={{ cursor: 'pointer' }}
         onMouseLeave={() => setHovered(null)}
       >
@@ -93,11 +102,12 @@ function InteractiveStarRating({ value, itemId }: InteractiveStarRatingProps) {
           return (
             <button
               key={i}
+              ref={i === 0 ? firstStarRef : undefined}
               type="button"
               aria-label={t('knowledge.card.rateStar', { star: starNum })}
               onClick={() => handleClick(starNum)}
               onMouseEnter={() => setHovered(starNum)}
-              className="transition-colors"
+              className="transition-colors min-h-11 sm:min-h-0 min-w-11 sm:min-w-0"
               style={{
                 background: 'transparent',
                 border: 'none',
@@ -213,7 +223,7 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
               type="button"
               aria-expanded={sourceExpanded}
               onClick={() => setSourceExpanded((v) => !v)}
-              className={`text-label px-2 py-0.5 max-w-full text-left ${
+              className={`text-label px-2 py-0.5 max-w-full text-left min-h-11 sm:min-h-0 ${
                 sourceExpanded ? 'rounded-lg whitespace-normal break-words' : 'rounded-full truncate'
               }`}
               title={item.source}
@@ -249,7 +259,7 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
           ))}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           {/* Interactive learning value stars */}
           <InteractiveStarRating value={item.learning_value} itemId={item.id} />
 
@@ -259,9 +269,8 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
             onClick={handleAddToLearning}
             disabled={addToLearning.isPending || added}
             aria-label={t('knowledge.card.addToLearningAria', { title: item.title })}
-            className="text-label rounded px-2 py-0.5 transition-opacity"
+            className="text-label rounded px-2 py-0.5 transition-opacity min-h-11 sm:min-h-7"
             style={{
-              minHeight: '28px',
               // [F0925-25]
               background: added ? 'var(--color-accent-green-bg)' : 'var(--color-bg-hover)',
               color: added ? 'var(--color-accent-green)' : 'var(--color-accent-blue)',
@@ -300,7 +309,7 @@ export function KnowledgeCard({ item }: KnowledgeCardProps) {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={t('knowledge.card.openLink', { title: item.title })}
-                className="transition-colors"
+                className="inline-flex items-center justify-center transition-colors min-h-11 sm:min-h-0 min-w-11 sm:min-w-0"
                 style={{ color: 'var(--color-accent-blue)' }}
               >
                 <ExternalLink size={14} aria-hidden="true" />

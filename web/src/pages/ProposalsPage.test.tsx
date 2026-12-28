@@ -1,6 +1,6 @@
 // [F1224-331] The proposals page shows every type, including ones it does not know.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import i18next from 'i18next'
@@ -216,4 +216,154 @@ describe('ProposalsPage proposal handled elsewhere', () => {
       { type: 'info', message: 'Not processed: Already handled or removed.' },
     ])
   })
+})
+
+// [F1224-753]
+describe('ProposalsPage failed read', () => {
+  it('a failed read is not an empty list', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('boom', { status: 500 }))))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <ProposalsPage />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
+    expect(screen.queryByText(i18next.t('proposals.allCaughtUp'))).toBeNull()
+  })
+})
+
+// jsdom keeps the focus on a disabled control, so take it away and remove its holder
+// (as in refocus.test.tsx).
+function dropFocus() {
+  const holder = document.body.appendChild(document.createElement('input'))
+  holder.focus()
+  holder.remove()
+  expect(document.body).toHaveFocus()
+}
+
+/** Lets the frame in which the focus is moved go by. */
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 80)))
+
+// [F1224-754]
+describe('ProposalsPage focus', () => {
+  let answer: (status: number, error?: string, drop?: string) => Promise<void>
+
+  beforeEach(() => {
+    let list = proposals.slice(0, 3)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        if (init?.method !== 'POST') return Promise.resolve(new Response(JSON.stringify(list)))
+        return new Promise<Response>((resolve) => {
+          answer = async (status, error, drop) => {
+            list = list.filter((p) => p.id !== drop)
+            await act(async () => resolve(new Response(JSON.stringify({ error }), { status })))
+          }
+        })
+      }),
+    )
+  })
+
+  const cardOf = (title: string) => screen.getByText(title).closest('article') as HTMLElement
+
+  async function accept(title: string) {
+    const button = within(cardOf(title)).getByRole('button', { name: 'Accept' })
+    await userEvent.setup().click(button)
+    await waitFor(() => expect(button).toBeDisabled())
+    dropFocus()
+    return button
+  }
+
+  it.each([
+    ['the next card', 'goal title', 'p1', 'project title'],
+    ['the previous card after the last one', 'task title', 'p3', 'project title'],
+  ])('handling a proposal moves the focus to the next one: %s', async (_name, title, id, expected) => {
+    await renderPage()
+    await accept(title)
+    await answer(200, undefined, id)
+
+    await waitFor(() => expect(screen.queryByText(title)).toBeNull())
+    await waitFor(() => expect(cardOf(expected)).toHaveFocus())
+  })
+
+  it('handling a proposal moves the focus to the next one: a rejection too', async () => {
+    await renderPage()
+    const user = userEvent.setup()
+    const reject = within(cardOf('goal title')).getByRole('button', { name: 'Reject' })
+    await user.click(reject)
+    await user.click(within(cardOf('goal title')).getByRole('button', { name: 'Reject this proposal?' }))
+    dropFocus()
+    await answer(200, undefined, 'p1')
+
+    await waitFor(() => expect(cardOf('project title')).toHaveFocus())
+  })
+
+  it('handling a proposal moves the focus to the next one: the heading when none is left', async () => {
+    await renderPage()
+    await accept('goal title')
+    await answer(200, undefined, 'p1')
+    await waitFor(() => expect(screen.queryByText('goal title')).toBeNull())
+    await accept('project title')
+    await answer(200, undefined, 'p2')
+    await waitFor(() => expect(screen.queryByText('project title')).toBeNull())
+    await accept('task title')
+    await answer(200, undefined, 'p3')
+
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+  })
+
+  it('handling a proposal moves the focus to the next one: back to the button on failure', async () => {
+    await renderPage()
+    const button = await accept('project title')
+    await answer(500, 'boom')
+
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
+  it('handling a proposal moves the focus to the next one: handled elsewhere', async () => {
+    await renderPage()
+    await accept('goal title')
+    await answer(409, 'proposal already resolved', 'p1')
+
+    await waitFor(() => expect(screen.queryByText('goal title')).toBeNull())
+    await waitFor(() => expect(cardOf('project title')).toHaveFocus())
+  })
+
+  it('handling a proposal moves the focus to the next one: not when the reader has moved on', async () => {
+    await renderPage()
+    await accept('goal title')
+    const elsewhere = document.body.appendChild(document.createElement('input'))
+    elsewhere.focus()
+    await answer(200, undefined, 'p1')
+
+    await waitFor(() => expect(screen.queryByText('goal title')).toBeNull())
+    await settle()
+    expect(elsewhere).toHaveFocus()
+    elsewhere.remove()
+  })
+})
+
+// [F1224-755]
+describe('ProposalsPage long lists', () => {
+  const note = 'Only the newest 200 of each type are listed.'
+  const many = (count: number, type: string) =>
+    Array.from({ length: count }, (_, i) => ({ ...proposals[2], id: `${type}${i}`, type, payload: { title: `${type} ${i}` } }))
+
+  it.each([
+    ['accepted', 'one type at the limit', many(200, 'task'), true],
+    ['accepted', 'two types below it', [...many(150, 'task'), ...many(150, 'goal')], false],
+    ['pending', 'a long pending list', many(1000, 'task'), false],
+  ])(
+    'says when a list is cut short: %s, %s',
+    async (tab, _name, rows, cut) => {
+      vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify(rows)))))
+      await renderPage()
+      if (tab !== 'pending') await userEvent.setup().click(screen.getByRole('tab', { name: 'Accepted' }))
+      await screen.findAllByRole('article')
+      expect(screen.queryByText(note) !== null).toBe(cut)
+    },
+    60_000,
+  )
 })

@@ -49,7 +49,7 @@ async function runBatch(action: 'accept' | 'reject', response: unknown) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/knowledge?status=pending']}>
         <PendingProposalsSection />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -114,7 +114,7 @@ describe('PendingProposalsSection batch results', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={['/knowledge?status=pending']}>
           <PendingProposalsSection />
         </MemoryRouter>
       </QueryClientProvider>,
@@ -189,7 +189,7 @@ function renderSection() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/knowledge?status=pending']}>
         <PendingProposalsSection />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -217,8 +217,10 @@ describe('PendingProposalsSection groups', () => {
     renderSection()
     await screen.findByRole('article', { name: 'when it breaks' })
 
+    // [F1224-751] The section's own title button is expanded too.
     const headings = screen
       .getAllByRole('button', { expanded: true })
+      .filter((b) => !b.closest('h2'))
       .map((b) => b.textContent)
       .filter(Boolean)
     expect(headings).toEqual(['Decisions1', 'Playbooks1', 'Other2'])
@@ -425,8 +427,10 @@ describe('PendingProposalsSection concept status', () => {
     renderSection()
     await screen.findByRole('article', { name: 'forgetting curve' })
 
+    // [F1224-751] The section's own title button is expanded too.
     const headings = screen
       .getAllByRole('button', { expanded: true })
+      .filter((b) => !b.closest('h2'))
       .map((b) => b.textContent)
       .filter(Boolean)
     expect(headings).toEqual(['Concepts1', 'Concept status changes1', 'Knowledge1'])
@@ -471,12 +475,12 @@ describe('PendingProposalsSection single failure reasons', () => {
       'en',
       'Not processed: Its concept no longer exists.',
       'Not processed: Already handled or removed.',
-      'Failed to load — Retry',
+      'Could not save. Try again.',
     ],
     ['zh-TW', '沒有處理：對應的概念已經不存在。', '沒有處理：已經處理過或不存在。', undefined],
   ])('says why a single accept was refused (%s)', async (lng, missing, handled, fallback) => {
     await i18next.changeLanguage(lng)
-    const plain = fallback ?? `${i18next.t('error.loadFailed')} — ${i18next.t('common.retry')}`
+    const plain = fallback ?? i18next.t('common.errors.saveFailed')
     serveConfirm(
       [suggestion('s1', 'first'), suggestion('s2', 'second'), suggestion('s3', 'third')],
       new Map([
@@ -557,4 +561,376 @@ describe('PendingProposalsSection single failure reasons', () => {
     expect(checkbox('task 1')).toBeChecked()
     expect(checkbox('task 2')).toBeChecked()
   })
+})
+
+// [F1224-751] [F1224-756] A long queue no longer pushes the knowledge list away.
+describe('PendingProposalsSection folding', () => {
+  const titleButton = () => screen.getByRole('button', { name: /PENDING PROPOSALS/ })
+
+  function renderAt(path: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <PendingProposalsSection />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('starts folded with the count, and unfolds', async () => {
+    serve(five)
+    renderAt('/knowledge')
+    const user = userEvent.setup()
+    await waitFor(() => expect(titleButton()).toHaveTextContent('5 awaiting review'))
+    const none = () => {
+      expect(titleButton()).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryAllByRole('article')).toHaveLength(0)
+      expect(screen.queryAllByRole('tab')).toHaveLength(0)
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    }
+    none()
+    expect(titleButton()).toHaveClass('min-h-11')
+
+    await user.click(titleButton())
+    expect(titleButton()).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById(titleButton().getAttribute('aria-controls') as string)).not.toBeNull()
+    expect(screen.getAllByRole('article')).toHaveLength(5)
+    expect(screen.getAllByRole('tab')).toHaveLength(4)
+
+    await user.click(titleButton())
+    none()
+  })
+
+  // Folded, a failed read is still visible.
+  it('starts folded with the count, and unfolds: a failed read says so', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('boom', { status: 500 }))))
+    renderAt('/knowledge')
+    await waitFor(() => expect(titleButton()).toHaveTextContent('Failed to load'))
+    expect(titleButton()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+
+    await userEvent.setup().click(titleButton())
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  // A link to one of the status tabs opens the section.
+  it('starts unfolded when the address names a status', async () => {
+    serve(five)
+    renderAt('/knowledge?status=pending')
+    await screen.findByRole('article', { name: 'task 1' })
+    expect(titleButton()).toHaveAttribute('aria-expanded', 'true')
+  })
+})
+
+// jsdom keeps the focus on a disabled control, so take it away and remove its holder
+// (as in refocus.test.tsx).
+function dropFocus() {
+  const holder = document.body.appendChild(document.createElement('input'))
+  holder.focus()
+  holder.remove()
+  expect(document.body).toHaveFocus()
+}
+
+/** Lets the frame in which the focus is moved go by. */
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 80)))
+
+interface Answer {
+  status?: number
+  body?: unknown
+  /** Rows the next read of the list no longer has. */
+  drop?: string[]
+}
+
+/** A server that holds each write until it is answered. */
+function liveServer(rows: { id: string }[]) {
+  let list = rows
+  let release: (answer: Answer) => void = () => {}
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return Promise.resolve(new Response(JSON.stringify(list)))
+      return new Promise<Response>((resolve) => {
+        release = ({ status = 200, body = {}, drop = [] }) => {
+          list = list.filter((r) => !drop.includes(r.id))
+          resolve(new Response(JSON.stringify(body), { status }))
+        }
+      })
+    }),
+  )
+  return {
+    async answer(answer: Answer) {
+      await act(async () => release(answer))
+    },
+  }
+}
+
+// The page heading lives in KnowledgePage.
+function renderWithHeading() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/knowledge?status=pending']}>
+        <h1 id="knowledge-heading" tabIndex={-1}>Knowledge</h1>
+        <input aria-label="elsewhere" />
+        <PendingProposalsSection />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const three = five.slice(0, 3)
+const taskCard = (n: number) => screen.getByRole('article', { name: `task ${n}` })
+const queryTaskCard = (n: number) => screen.queryByRole('article', { name: `task ${n}` })
+const heading = () => screen.getByRole('heading', { level: 1 })
+const sectionButton = () => screen.getByRole('button', { name: /PENDING PROPOSALS/ })
+const on = (n: number, name: string) => within(taskCard(n)).getByRole('button', { name })
+
+async function pressAccept(n: number) {
+  const button = on(n, 'Accept')
+  await userEvent.setup().click(button)
+  await waitFor(() => expect(button).toBeDisabled())
+  dropFocus()
+  return button
+}
+
+// [F1224-754] One card at a time.
+describe('PendingProposalsSection single focus', () => {
+  it.each([
+    ['the next card', 1, 2],
+    ['the previous card after the last one', 3, 2],
+  ])('one card at a time keeps the focus: %s', async (_name, handled, expected) => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    await pressAccept(handled)
+    await server.answer({ drop: [`f${handled}`] })
+
+    await waitFor(() => expect(queryTaskCard(handled)).toBeNull())
+    await waitFor(() => expect(taskCard(expected)).toHaveFocus())
+  })
+
+  it('one card at a time keeps the focus: the heading when nothing is pending', async () => {
+    const server = liveServer([five[0]])
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    await pressAccept(1)
+    await server.answer({ drop: ['f1'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await waitFor(() => expect(heading()).toHaveFocus())
+  })
+
+  it('one card at a time keeps the focus: a rejection goes to the next card', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    const user = userEvent.setup()
+    await user.click(on(1, 'Reject'))
+    await user.click(within(document.querySelector('dialog[open]') as HTMLElement).getByRole('button', { name: 'Reject' }))
+    dropFocus()
+    await server.answer({ drop: ['f1'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await waitFor(() => expect(taskCard(2)).toHaveFocus())
+  })
+
+  it('one card at a time keeps the focus: the button after a failure', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    const button = await pressAccept(2)
+    await server.answer({ status: 500, body: { error: 'boom' } })
+
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
+  it('one card at a time keeps the focus: the card reject button after a failed rejection', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    const user = userEvent.setup()
+    const button = on(2, 'Reject')
+    await user.click(button)
+    await user.click(within(document.querySelector('dialog[open]') as HTMLElement).getByRole('button', { name: 'Reject' }))
+    dropFocus()
+    await server.answer({ status: 500, body: { error: 'boom' } })
+
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
+  it('one card at a time keeps the focus: handled elsewhere goes to the next card', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    await pressAccept(1)
+    await server.answer({ status: 409, body: { error: 'proposal not found or already resolved' }, drop: ['f1'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await waitFor(() => expect(taskCard(2)).toHaveFocus())
+  })
+
+  it('one card at a time keeps the focus: handled elsewhere with nothing left', async () => {
+    const server = liveServer([five[0]])
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    await pressAccept(1)
+    await server.answer({ status: 409, body: { error: 'proposal not found or already resolved' }, drop: ['f1'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await waitFor(() => expect(heading()).toHaveFocus())
+  })
+
+  // A card that is only waiting to be dropped from the list is not a place to land.
+  it('one card at a time keeps the focus: skips a card that is about to leave', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    await pressAccept(2)
+    await server.answer({}) // the read still has it
+    await waitFor(() => expect(within(taskCard(2)).queryByRole('button', { name: 'Accept' })).toBeNull())
+    await pressAccept(3)
+    await server.answer({ drop: ['f2', 'f3'] })
+
+    await waitFor(() => expect(queryTaskCard(3)).toBeNull())
+    await waitFor(() => expect(taskCard(1)).toHaveFocus())
+  })
+
+  it('one card at a time keeps the focus: not when the reader has moved on', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await screen.findByRole('article', { name: 'task 1' })
+    await pressAccept(1)
+    const elsewhere = screen.getByLabelText('elsewhere')
+    elsewhere.focus()
+    await server.answer({ drop: ['f1'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await settle()
+    expect(elsewhere).toHaveFocus()
+  })
+})
+
+// [F1224-752] [F1224-754] A batch says what failed and leaves the focus somewhere useful.
+describe('PendingProposalsSection batch focus', () => {
+  const ok = (...ids: string[]) => ({ results: ids.map((id) => ({ id, ok: true })) })
+
+  async function acceptSelected(numbers: number[]) {
+    const user = userEvent.setup()
+    await screen.findByRole('article', { name: 'task 1' })
+    for (const n of numbers) await user.click(screen.getByRole('checkbox', { name: `Select proposal: task ${n}` }))
+    const button = screen.getByRole('button', { name: `Accept ${numbers.length}` })
+    await user.click(button)
+    await waitFor(() => expect(button).toBeDisabled())
+    dropFocus()
+    return button
+  }
+
+  it('a batch keeps the focus', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await acceptSelected([1, 2])
+    await server.answer({ body: ok('f1', 'f2'), drop: ['f1', 'f2'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await waitFor(() => expect(sectionButton()).toHaveFocus())
+  })
+
+  it('a batch keeps the focus: the heading when nothing is pending', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await acceptSelected([1, 2, 3])
+    await server.answer({ body: ok('f1', 'f2', 'f3'), drop: ['f1', 'f2', 'f3'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await waitFor(() => expect(heading()).toHaveFocus())
+  })
+
+  it('a batch keeps the focus: the heading when the rest was handled elsewhere', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await acceptSelected([1, 2, 3])
+    const gone = { id: 'f3', ok: false, error: 'proposal not found or already resolved' }
+    await server.answer({ body: { results: [...ok('f1', 'f2').results, gone] }, drop: ['f1', 'f2', 'f3'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await waitFor(() => expect(heading()).toHaveFocus())
+  })
+
+  it('a batch keeps the focus: the same button when a row failed', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    await acceptSelected([1, 2])
+    const results = [{ id: 'f1', ok: true }, { id: 'f2', ok: false, error: 'vague' }]
+    await server.answer({ body: { results }, drop: ['f1'] })
+
+    await waitFor(() => expect(queryTaskCard(1)).toBeNull())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept 1' })).toHaveFocus())
+  })
+
+  it('a batch keeps the focus: the same button after a failed request', async () => {
+    const server = liveServer(three)
+    renderWithHeading()
+    const button = await acceptSelected([1, 2])
+    await server.answer({ status: 500, body: { error: 'boom' } })
+
+    await waitFor(() => expect(button).toHaveFocus())
+    expect(toasts()).toEqual([{ type: 'error', message: 'Could not save. Try again.' }])
+  })
+
+  it('a batch keeps the focus: the bar button after the confirm window', async () => {
+    const server = liveServer(five)
+    renderWithHeading()
+    await acceptAll5()
+    dropFocus()
+    await server.answer({ status: 500, body: { error: 'boom' } })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept 5' })).toHaveFocus())
+  })
+
+  async function acceptAll5() {
+    const user = userEvent.setup()
+    await screen.findByRole('article', { name: 'task 1' })
+    await user.click(screen.getByRole('checkbox', { name: 'Select all proposals' }))
+    await user.click(screen.getByRole('button', { name: 'Accept 5' }))
+    const dialog = document.querySelector('dialog[open]') as HTMLElement
+    await user.click(within(dialog).getByRole('button', { name: 'Accept all' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept 5' })).toBeDisabled())
+  }
+})
+
+// [F1224-755] The server lists at most 200 of each type, except for what is pending.
+describe('PendingProposalsSection long lists', () => {
+  const many = (count: number) => Array.from({ length: count }, (_, i) => row(`m${i}`, 'task', { title: `many ${i}` }))
+  const note = 'Only the newest 200 of each type are listed.'
+
+  async function open(status: string, rows: unknown[]) {
+    serve(rows)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/knowledge?status=${status}`]}>
+          <PendingProposalsSection />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('article', { name: 'many 0' })
+  }
+
+  const selectedTab = () => screen.getByRole('tab', { selected: true }).textContent
+
+  it.each([
+    ['accepted', 200, true],
+    ['all', 200, true],
+    ['rejected', 199, false],
+    ['pending', 1000, false],
+  ])(
+    'says when a list is cut short: %s with %i',
+    async (status, count, cut) => {
+      await open(status, many(count))
+      expect(screen.queryByText(note) !== null).toBe(cut)
+      expect(selectedTab()?.endsWith(`${count}${cut ? '+' : ''}`)).toBe(true)
+    },
+    60_000,
+  )
 })

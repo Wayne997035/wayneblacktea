@@ -8,7 +8,9 @@ import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
 import { ProposalBody } from '../components/knowledge/ProposalBody'
 import { proposalBadgeStyle, proposalBody, proposalTitle, proposalTypeKey } from '../utils/proposalDisplay'
-import { confirmFailureKey } from '../utils/batchFailure'
+import { ALREADY_RESOLVED_KEY, confirmFailureKey } from '../utils/batchFailure'
+import { focusIfLost, neighbourCard } from '../utils/focusIfLost'
+import { reachesTypeLimit } from '../utils/proposalLimit'
 import type { PendingProposal } from '../types/api'
 
 type Tab = 'pending' | 'accepted' | 'rejected' | 'all'
@@ -47,7 +49,8 @@ function ProposalStatusBadge({ status }: { status: PendingProposal['status'] }) 
 
 function ProposalCard({ proposal }: { proposal: PendingProposal }) {
   const { t } = useTranslation()
-  const { mutate: resolve, isPending, isError, error } = useResolveProposal()
+  const { mutate: resolve, isPending, isSuccess, isError, error } = useResolveProposal()
+  const cardRef = useRef<HTMLElement>(null)
   // [F1224-699] A known refusal is named; "try again" would not help there.
   const reasonKey = confirmFailureKey(error)
   const [confirming, setConfirming] = useState(false)
@@ -70,21 +73,36 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
   const title = proposalTitle(proposal)
   const content = proposalBody(proposal, t)
 
-  function handleAccept() {
-    resolve({ id: proposal.id, action: 'accept' })
+  // [F1224-754] On success the next card; on failure the button that was pressed, unless
+  // the proposal turns out to be handled already and the card is about to be dropped.
+  function send(action: 'accept' | 'reject', button: HTMLButtonElement) {
+    const card = cardRef.current
+    const next = neighbourCard(card?.parentElement, card)
+    const onward = () => (next?.isConnected ? next : document.getElementById('proposals-page-heading'))
+    resolve(
+      { id: proposal.id, action },
+      {
+        onSuccess: () => focusIfLost(onward),
+        onError: (err) =>
+          focusIfLost(confirmFailureKey(err) === ALREADY_RESOLVED_KEY ? onward : () => button),
+      },
+    )
   }
 
-  function handleReject() {
+  function handleReject(button: HTMLButtonElement) {
     if (!confirming) {
       setConfirming(true)
       return
     }
-    resolve({ id: proposal.id, action: 'reject' })
+    send('reject', button)
     setConfirming(false)
   }
 
   return (
     <article
+      ref={cardRef}
+      tabIndex={-1}
+      data-leaving={isSuccess && proposal.status === 'pending' ? '' : undefined}
       className="rounded-lg p-4"
       style={{
         background: 'var(--color-bg-card)',
@@ -132,8 +150,8 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
           <button
             type="button"
             disabled={isPending}
-            onClick={handleAccept}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-body-sm transition-colors"
+            onClick={(e) => send('accept', e.currentTarget)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
               background: 'var(--color-status-completed-bg)',
               color: 'var(--color-status-completed-text)',
@@ -149,8 +167,8 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
           <button
             type="button"
             disabled={isPending}
-            onClick={handleReject}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-body-sm transition-colors"
+            onClick={(e) => handleReject(e.currentTarget)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
               // [F0925-25] --color-error-bg already defined (#2e0a0a); fallback was already dead, drop it.
               background: confirming ? 'var(--color-error-bg)' : 'var(--color-bg-input)',
@@ -194,7 +212,7 @@ export function ProposalsPage() {
   return (
     <div className="p-6 max-w-[900px] mx-auto">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
+        <h1 id="proposals-page-heading" tabIndex={-1} className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
           {t('knowledge.proposals.sectionTitle')}
         </h1>
       </div>
@@ -217,7 +235,7 @@ export function ProposalsPage() {
             aria-controls="tabpanel"
             onClick={() => setTab(t_)}
             onKeyDown={(e) => handleTabKeyDown(e, idx)}
-            className="px-4 py-1.5 rounded-md text-body-sm transition-colors"
+            className="px-4 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
               background: tab === t_ ? 'var(--color-accent-blue)' : 'transparent',
               color: tab === t_ ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
@@ -252,9 +270,16 @@ export function ProposalsPage() {
             ))}
           </div>
         ) : !proposals || proposals.length === 0 ? (
-          <EmptyState messageKey="proposals.allCaughtUp" />
+          // [F1224-753]
+          isError ? null : <EmptyState messageKey="proposals.allCaughtUp" />
         ) : (
           <div className="space-y-3">
+            {/* [F1224-755] */}
+            {tab !== 'pending' && reachesTypeLimit(proposals) && (
+              <p className="text-body-sm" style={{ color: 'var(--color-text-muted)' }}>
+                {t('proposals.truncated')}
+              </p>
+            )}
             {proposals.map((p) => (
               <ProposalCard key={p.id} proposal={p} />
             ))}

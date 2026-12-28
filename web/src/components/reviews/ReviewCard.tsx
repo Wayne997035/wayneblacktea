@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { uiLocale } from '../../utils/locale'
 import type { DueReview } from '../../types/api'
 import { useSubmitReview } from '../../hooks/useReviews'
+import { focusIfLost, neighbourCard } from '../../utils/focusIfLost'
 
 interface ReviewCardProps {
   review: DueReview
@@ -15,11 +16,11 @@ interface RatingButton {
   color: string
 }
 
-// [F0925-25]
+// [F0925-25] [F1224-750] Fills made for white text.
 const RATING_BUTTONS: RatingButton[] = [
   { rating: 1, labelKey: 'reviews.ratings.again', color: 'var(--color-rating-again)' },
-  { rating: 2, labelKey: 'reviews.ratings.hard',  color: 'var(--color-accent-orange)' },
-  { rating: 3, labelKey: 'reviews.ratings.good',  color: 'var(--color-accent-green)' },
+  { rating: 2, labelKey: 'reviews.ratings.hard',  color: 'var(--color-rating-hard)' },
+  { rating: 3, labelKey: 'reviews.ratings.good',  color: 'var(--color-rating-good)' },
   { rating: 4, labelKey: 'reviews.ratings.easy',  color: 'var(--color-rating-easy)' },
 ]
 
@@ -57,8 +58,11 @@ export function ReviewCard({ review }: ReviewCardProps) {
   // write — setRated moves into onSuccess so a failed submit stays on the
   // rating buttons with a visible, retryable error instead of a false
   // success state.
-  function handleRating(rating: 1 | 2 | 3 | 4) {
+  function handleRating(rating: 1 | 2 | 3 | 4, button: HTMLButtonElement) {
     setError(false)
+    // [F1224-754] Found now: once rated, this card is no longer one of the list's cards.
+    const card = button.closest('article')
+    const next = neighbourCard(card?.parentElement, card)
     submitReview(
       {
         scheduleId: review.schedule_id,
@@ -68,8 +72,14 @@ export function ReviewCard({ review }: ReviewCardProps) {
         review_count: review.review_count,
       },
       {
-        onSuccess: () => setRated({ nextDays: estimateNextDays(rating, review.review_count) }),
-        onError: () => setError(true),
+        onSuccess: () => {
+          setRated({ nextDays: estimateNextDays(rating, review.review_count) })
+          focusIfLost(() => (next?.isConnected ? next : document.getElementById('reviews-heading')))
+        },
+        onError: () => {
+          setError(true)
+          focusIfLost(() => button)
+        },
       },
     )
   }
@@ -100,6 +110,7 @@ export function ReviewCard({ review }: ReviewCardProps) {
 
   return (
     <article
+      tabIndex={-1}
       className="rounded-lg p-4 flex flex-col gap-3"
       style={{
         background: 'var(--color-bg-card)',
@@ -155,7 +166,7 @@ export function ReviewCard({ review }: ReviewCardProps) {
           <button
             key={rating}
             type="button"
-            onClick={() => handleRating(rating)}
+            onClick={(e) => handleRating(rating, e.currentTarget)}
             disabled={isPendingForThis}
             aria-label={t(labelKey)}
             className="flex items-center justify-center rounded-lg font-semibold transition-opacity active:scale-95"

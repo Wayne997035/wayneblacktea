@@ -104,6 +104,9 @@ export function PendingProposalCard({
   return (
     <article
       aria-labelledby={titleId}
+      tabIndex={-1}
+      // [F1224-754] Resolved here and still listed: the next read drops it.
+      data-leaving={optimisticStatus ? '' : undefined}
       className="rounded-md p-4 mb-3 flex gap-3"
       style={{
         background: selected ? 'var(--color-bg-hover)' : 'var(--color-bg-input)',
@@ -116,7 +119,8 @@ export function PendingProposalCard({
     >
       {/* Checkbox column — only show for pending cards in batch mode */}
       {!isResolved && (
-        <div className="flex items-start pt-0.5 shrink-0">
+        // [F1224-756] A 44 px target around the 16 px box on a phone.
+        <label className="flex items-start justify-center pt-0.5 shrink-0 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0">
           <input
             id={checkboxId}
             type="checkbox"
@@ -130,7 +134,7 @@ export function PendingProposalCard({
               accentColor: 'var(--color-accent-blue)',
             }}
           />
-        </div>
+        </label>
       )}
 
       {/* Card body */}
@@ -218,7 +222,7 @@ export function PendingProposalCard({
           >
             {errorKey
               ? t('knowledge.proposals.notProcessed', { reason: t(errorKey) })
-              : `${t('error.loadFailed')} — ${t('common.retry')}`}
+              : t('common.errors.saveFailed') /* [F1224-752] */}
           </p>
         )}
 
@@ -227,10 +231,11 @@ export function PendingProposalCard({
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              data-action="reject"
               onClick={openRejectDialog}
               disabled={isPending}
               aria-busy={isPending}
-              className="rounded-md px-4 py-2 text-body-sm transition-colors"
+              className="rounded-md px-4 py-2 text-body-sm transition-colors min-h-11 sm:min-h-0"
               style={{
                 background: 'transparent',
                 border: '1px solid var(--color-border)',
@@ -242,10 +247,11 @@ export function PendingProposalCard({
             </button>
             <button
               type="button"
+              data-action="accept"
               onClick={() => onAccept(proposal.id)}
               disabled={isPending}
               aria-busy={isPending}
-              className="rounded-md px-4 py-2 text-body-sm transition-opacity"
+              className="rounded-md px-4 py-2 text-body-sm transition-opacity min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',
@@ -292,7 +298,7 @@ export function PendingProposalCard({
             <button
               type="button"
               onClick={handleDialogCancel}
-              className="rounded-md px-4 py-2 text-body-sm"
+              className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'transparent',
                 border: '1px solid var(--color-border)',
@@ -305,10 +311,10 @@ export function PendingProposalCard({
             <button
               type="button"
               onClick={handleDialogConfirm}
-              className="rounded-md px-4 py-2 text-body-sm"
+              className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-error)',
-                color: 'var(--color-white)', // [F0925-25]
+                color: 'var(--color-bg-base)', // [F1224-750]
                 border: 'none',
                 cursor: 'pointer',
               }}

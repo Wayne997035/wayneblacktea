@@ -94,7 +94,7 @@ export function MonthGrid({ anchor, events, kindFilter, onDayClick }: MonthGridP
                 background: 'var(--color-bg-card)',
                 color: inMonth
                   ? 'var(--color-text-primary)'
-                  : 'var(--color-text-disabled)',
+                  : 'var(--color-text-muted)',
                 outline: isToday ? '2px solid var(--color-accent-blue)' : 'none',
                 outlineOffset: '-2px',
               }}

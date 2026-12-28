@@ -13,9 +13,9 @@ export function ImportanceBadge({ importance, dimmed = false }: ImportanceBadgeP
 
   // [F0925-25]
   const colorMap: Record<1 | 2 | 3, { bg: string; color: string }> = {
-    1: { bg: 'var(--color-error)',   color: 'var(--color-white)' },
+    1: { bg: 'var(--color-error)',   color: 'var(--color-bg-base)' }, // [F1224-750]
     2: { bg: 'var(--color-warning)', color: 'var(--color-bg-base)' },
-    3: { bg: 'var(--color-success)', color: 'var(--color-white)' },
+    3: { bg: 'var(--color-success)', color: 'var(--color-bg-base)' },
   }
 
   const { bg, color } = colorMap[level]
