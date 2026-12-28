@@ -388,13 +388,14 @@ func collectProposalCount(ctx context.Context, pool *pgxpool.Pool, ws *uuid.UUID
 	_ = pool.QueryRow(ctx, q, ws).Scan(&snap.PendingProposals)
 }
 
-// collectDueReviewCount counts the concepts the review list would show: due, and
-// still active. [F1224-707]
+// collectDueReviewCount counts the concepts the review list would show: due,
+// still active and not archived. [F1224-707] [F1224-774]
 func collectDueReviewCount(ctx context.Context, pool *pgxpool.Pool, ws *uuid.UUID, snap *DoctorSnapshot) {
 	const q = `SELECT COUNT(*) FROM concepts c
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= NOW()
 		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND ($1::uuid IS NULL OR c.workspace_id = $1)`
 	_ = pool.QueryRow(ctx, q, ws).Scan(&snap.DueReviews)
 }

@@ -340,6 +340,7 @@ func fetchDueReviewsPostgres(ctx context.Context, pool *pgxpool.Pool, wsID *uuid
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= NOW()
 		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND ($1::uuid IS NULL OR c.workspace_id = $1)
 		ORDER BY rs.due_date ASC
 		LIMIT $2`
@@ -379,6 +380,7 @@ func fetchDueReviewsSQLite(ctx context.Context, sdb *wbtsqlite.DB, limit int) []
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND (?1 IS NULL OR c.workspace_id = ?1)
 		ORDER BY rs.due_date ASC
 		LIMIT ?2`

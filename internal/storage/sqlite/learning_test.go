@@ -10,6 +10,7 @@ import (
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
 	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
 	"github.com/google/uuid"
 )
 
@@ -75,6 +76,50 @@ func TestLearningStore_CountDueReviews_ActiveOnly(t *testing.T) {
 	if len(reviews) != 1 || count != 1 {
 		t.Errorf("due reviews = %d, count = %d, want 1 and 1: only the active concept is due", len(reviews), count)
 	}
+}
+
+// conformanceConcepts is an empty SQLite learning store for the shared checks.
+func conformanceConcepts(t *testing.T) conformance.Concepts {
+	t.Helper()
+	ctx := context.Background()
+	d, err := sqlite.OpenTemplated(t, ctx, ":memory:", "")
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("preparing a concept: %v", err)
+		}
+	}
+	text := func(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05.000Z") }
+	return conformance.Concepts{
+		Store: sqlite.NewLearningStore(d),
+		Age: func(id uuid.UUID, created, due time.Time) {
+			must(d.ExecContext(ctx, `UPDATE concepts SET created_at = ?1 WHERE id = ?2`, text(created), id.String()))
+			must(d.ExecContext(ctx, `UPDATE review_schedule SET due_date = ?1 WHERE concept_id = ?2`, text(due), id.String()))
+		},
+		Reviewed: func(id uuid.UUID, count int, stability float64) {
+			must(d.ExecContext(ctx, `UPDATE review_schedule SET review_count = ?1, stability = ?2 WHERE concept_id = ?3`,
+				count, stability, id.String()))
+		},
+		Archive: func(id uuid.UUID) {
+			must(d.ExecContext(ctx, `UPDATE concepts SET archived_at = ?1 WHERE id = ?2`, text(time.Now()), id.String()))
+		},
+	}
+}
+
+// [F1224-774]
+func TestArchivedConceptsLeaveReviews_SQLite(t *testing.T) {
+	t.Parallel()
+	conformance.RunArchivedConceptsLeaveReviews(t, conformanceConcepts(t))
+}
+
+// [F1224-774]
+func TestPruneKeepsConceptsInUse_SQLite(t *testing.T) {
+	t.Parallel()
+	conformance.RunPruneKeepsConceptsInUse(t, conformanceConcepts(t))
 }
 
 func TestLearningStore_NilTagsBecomeEmptySlice(t *testing.T) {

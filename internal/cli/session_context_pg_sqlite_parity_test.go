@@ -140,6 +140,19 @@ func TestFetchDueReviews_PostgresSQLiteGoldenParity(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	// Due too, but archived: neither backend lists it. [F1224-774]
+	const archivedTitle = "archived concept"
+	if c, err := pgLearning.CreateConcept(ctx, archivedTitle, "fixture content", nil); err != nil {
+		t.Fatalf("pg CreateConcept(%q): %v", archivedTitle, err)
+	} else if _, err := pgPool.Exec(ctx, `UPDATE concepts SET archived_at = NOW() WHERE id = $1`, c.ID); err != nil {
+		t.Fatalf("pg archive: %v", err)
+	}
+	if c, err := sqliteLearning.CreateConcept(ctx, archivedTitle, "fixture content", nil); err != nil {
+		t.Fatalf("sqlite CreateConcept(%q): %v", archivedTitle, err)
+	} else if err := sdb.ExecContext(ctx,
+		`UPDATE concepts SET archived_at = ?1 WHERE id = ?2`, "2026-01-01T00:00:00.000Z", c.ID.String()); err != nil {
+		t.Fatalf("sqlite archive: %v", err)
+	}
 
 	pgTitles := fetchDueReviewsPostgres(ctx, pgPool, nil, dueReviewsLimit)
 	sqliteTitles := fetchDueReviewsSQLite(ctx, sdb, dueReviewsLimit)

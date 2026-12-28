@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Web: controls are at least 44 px high on a phone.
 - The AI cost card also works on SQLite, and cost rows are removed after their retention there too.
 - Finding completed tasks no longer needs a second database connection while it reads the first.
+- An archived concept is no longer up for review, sent to the model or counted as mastered. The history and the totals already left it out.
+- A concept is archived only when its review has been due, and left, for 90 days. Before, every concept older than 90 days was archived, also one reviewed the same day.
 
 ### Security — wbt-3.0
 

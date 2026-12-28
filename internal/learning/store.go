@@ -85,7 +85,8 @@ func (s *Store) CreateConcept(ctx context.Context, title, content string, tags [
 	return &concept, nil
 }
 
-// DueReviews returns concepts whose review is due, up to the given limit.
+// DueReviews returns concepts whose review is due, up to the given limit. An
+// archived concept is no longer reviewed. [F1224-774]
 func (s *Store) DueReviews(ctx context.Context, limit int) ([]DueReview, error) {
 	rows, err := s.q.ListDueReviews(ctx, db.ListDueReviewsParams{
 		LimitN:      int32(limit), //nolint:gosec // limit is bounded by caller
@@ -309,7 +310,10 @@ func (s *Store) LearningStats(ctx context.Context) (*LearningStatsResult, error)
 		  COUNT(*) FILTER (WHERE rs.last_review_at > NOW() - INTERVAL '7 days'
 		                    AND rs.review_count > 0)                              AS reviews_7d,
 		  COUNT(*) FILTER (WHERE rs.review_count >= 15
-		                    AND rs.stability * 9 > 30)                            AS mastered,
+		                    AND rs.stability * 9 > 30
+		                    AND EXISTS (SELECT 1 FROM concepts c
+		                                 WHERE c.id = rs.concept_id
+		                                   AND c.archived_at IS NULL))            AS mastered,
 		  (SELECT COUNT(*) FROM concepts c2
 		    WHERE c2.archived_at IS NULL
 		      AND ($1::uuid IS NULL OR c2.workspace_id = $1))                    AS total_concepts
@@ -409,13 +413,19 @@ func (s *Store) ReviewedSince(ctx context.Context, since time.Time, limit int) (
 //   - not already archived (archived_at IS NULL)
 //   - older than cutoff (created_at < cutoff)
 //   - Ebbinghaus strength < strengthThreshold
+//   - not in use: their review has been due, and left, since before cutoff
 //
+// The last condition is needed because a review moves review_schedule, not the
+// recall columns the strength is computed from. [F1224-774]
 // Decisions table is NEVER touched by this method.
 func (s *Store) SoftPruneDecayed(ctx context.Context, cutoff time.Time, strengthThreshold float64) (int64, error) {
 	const q = `UPDATE concepts
 		SET archived_at = NOW()
 		WHERE archived_at IS NULL
 		  AND created_at < $1
+		  AND NOT EXISTS (SELECT 1 FROM review_schedule rs
+		                   WHERE rs.concept_id = concepts.id
+		                     AND rs.due_date >= $1)
 		  AND GREATEST(0.0, LEAST(1.0,
 			importance
 			* EXP(-base_lambda * (1.0 - importance * 0.8)

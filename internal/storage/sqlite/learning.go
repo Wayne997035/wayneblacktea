@@ -127,6 +127,7 @@ func (s *LearningStore) CreateConceptTx(ctx context.Context, tx *sql.Tx, title, 
 }
 
 // DueReviews returns concepts whose review schedule is due and status is active.
+// An archived concept is no longer reviewed. [F1224-774]
 func (s *LearningStore) DueReviews(ctx context.Context, limit int) ([]learning.DueReview, error) {
 	const q = `SELECT c.id, rs.id, c.title, c.content, rs.stability, rs.difficulty,
 			rs.due_date, rs.review_count
@@ -134,6 +135,7 @@ func (s *LearningStore) DueReviews(ctx context.Context, limit int) ([]learning.D
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= ?1
 		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND (?2 IS NULL OR c.workspace_id = ?2)
 		ORDER BY rs.due_date ASC, rs.id ASC
 		LIMIT ?3`
@@ -230,6 +232,7 @@ func (s *LearningStore) CountDueReviews(ctx context.Context) (int, error) {
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE rs.due_date <= ?1
 		  AND c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND (?2 IS NULL OR c.workspace_id = ?2)`
 	var count int
 	if err := s.db.conn.QueryRowContext(ctx, q, sqliteNowMillis(), s.db.workspaceArg()).Scan(&count); err != nil {
@@ -245,6 +248,7 @@ func (s *LearningStore) ListForAIReview(ctx context.Context, minReviewCount int)
 		FROM concepts c
 		JOIN review_schedule rs ON rs.concept_id = c.id
 		WHERE c.status = 'active'
+		  AND c.archived_at IS NULL
 		  AND rs.review_count >= ?1
 		  AND (?2 IS NULL OR c.workspace_id = ?2)
 		ORDER BY rs.review_count DESC`
@@ -384,7 +388,10 @@ func (s *LearningStore) LearningStats(ctx context.Context) (*learning.LearningSt
 		       COUNT(CASE WHEN rs.last_review_at >= ?1
 		                   AND rs.review_count > 0 THEN 1 END) AS reviews_7d,
 		       COUNT(CASE WHEN rs.review_count >= 15
-		                   AND rs.stability * 9 > 30 THEN 1 END) AS mastered,
+		                   AND rs.stability * 9 > 30
+		                   AND EXISTS (SELECT 1 FROM concepts c
+		                                WHERE c.id = rs.concept_id
+		                                  AND c.archived_at IS NULL) THEN 1 END) AS mastered,
 		       (SELECT COUNT(*) FROM concepts c2
 		         WHERE c2.archived_at IS NULL
 		           AND (?2 IS NULL OR c2.workspace_id = ?2)) AS total_concepts
@@ -549,13 +556,19 @@ func (s *LearningStore) conceptByIDTx(ctx context.Context, tx *sql.Tx, id uuid.U
 //   - not already archived (archived_at IS NULL)
 //   - older than cutoff (created_at < cutoff, i.e. age > 90 days)
 //   - Ebbinghaus strength (computed app-side) < strengthThreshold
+//   - not in use: their review has been due, and left, since before cutoff
 //
+// The last condition is needed because a review moves review_schedule, not the
+// recall columns the strength is computed from. [F1224-774]
 // Decisions table is never touched.
 func (s *LearningStore) SoftPruneDecayed(ctx context.Context, cutoff time.Time, strengthThreshold float64) (int64, error) {
 	cutoffStr := cutoff.UTC().Format(sqliteMillisLayout)
 	const selQ = `SELECT ` + conceptsSelectCols + ` FROM concepts
 		WHERE archived_at IS NULL
 		  AND created_at < ?1
+		  AND NOT EXISTS (SELECT 1 FROM review_schedule rs
+		                   WHERE rs.concept_id = concepts.id
+		                     AND rs.due_date >= ?1)
 		  AND (?2 IS NULL OR workspace_id = ?2)`
 	rows, err := s.db.conn.QueryContext(ctx, selQ, cutoffStr, s.db.workspaceArg())
 	if err != nil {

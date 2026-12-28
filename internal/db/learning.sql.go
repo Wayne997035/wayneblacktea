@@ -163,6 +163,7 @@ SELECT c.id, c.title, c.content, rs.review_count, rs.stability
 FROM concepts c
 JOIN review_schedule rs ON rs.concept_id = c.id
 WHERE c.status = 'active'
+  AND c.archived_at IS NULL
   AND rs.review_count >= $1
   AND ($2::uuid IS NULL OR c.workspace_id = $2)
 ORDER BY rs.review_count DESC
@@ -214,6 +215,7 @@ FROM concepts c
 JOIN review_schedule rs ON rs.concept_id = c.id
 WHERE rs.due_date <= NOW()
   AND c.status = 'active'
+  AND c.archived_at IS NULL
   AND ($1::uuid IS NULL OR c.workspace_id = $1)
 ORDER BY rs.due_date ASC
 LIMIT $2
@@ -239,6 +241,7 @@ type ListDueReviewsRow struct {
 	ReviewCount int32              `json:"review_count"`
 }
 
+// [F1224-774] An archived concept is no longer reviewed.
 func (q *Queries) ListDueReviews(ctx context.Context, arg ListDueReviewsParams) ([]ListDueReviewsRow, error) {
 	rows, err := q.db.Query(ctx, listDueReviews, arg.WorkspaceID, arg.LimitN)
 	if err != nil {

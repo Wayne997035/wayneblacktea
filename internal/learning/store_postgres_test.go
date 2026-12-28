@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,6 +21,43 @@ func openTestPgPool(t *testing.T) *pgxpool.Pool {
 		t.Skip("skipping Postgres integration test in -short mode (requires Docker)")
 	}
 	return testPgPool
+}
+
+// conformanceConcepts is an empty Postgres learning store (its own workspace)
+// for the shared checks.
+func conformanceConcepts(t *testing.T) conformance.Concepts {
+	t.Helper()
+	pool := openTestPgPool(t)
+	wsID := uuid.New()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	return conformance.Concepts{
+		Store: learning.NewStore(pool, &wsID),
+		Age: func(id uuid.UUID, created, due time.Time) {
+			exec(`UPDATE concepts SET created_at = $1 WHERE id = $2`, created, id)
+			exec(`UPDATE review_schedule SET due_date = $1 WHERE concept_id = $2`, due, id)
+		},
+		Reviewed: func(id uuid.UUID, count int, stability float64) {
+			exec(`UPDATE review_schedule SET review_count = $1, stability = $2 WHERE concept_id = $3`, count, stability, id)
+		},
+		Archive: func(id uuid.UUID) {
+			exec(`UPDATE concepts SET archived_at = NOW() WHERE id = $1`, id)
+		},
+	}
+}
+
+// [F1224-774]
+func TestArchivedConceptsLeaveReviews_Postgres(t *testing.T) {
+	conformance.RunArchivedConceptsLeaveReviews(t, conformanceConcepts(t))
+}
+
+// [F1224-774]
+func TestPruneKeepsConceptsInUse_Postgres(t *testing.T) {
+	conformance.RunPruneKeepsConceptsInUse(t, conformanceConcepts(t))
 }
 
 // TestStore_SubmitReview_HappyPath verifies that SubmitReview advances the

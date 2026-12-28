@@ -135,6 +135,7 @@ type Querier interface {
 	// 0 at the Go layer (decision.ListParams zero value) so existing callers are
 	// unaffected.
 	ListDecisionsFiltered(ctx context.Context, arg ListDecisionsFilteredParams) ([]Decision, error)
+	// [F1224-774] An archived concept is no longer reviewed.
 	ListDueReviews(ctx context.Context, arg ListDueReviewsParams) ([]ListDueReviewsRow, error)
 	// [F170-06] row_limit/row_offset — same reasoning as gtd.sql's
 	// ListActiveProjects. The `id DESC` tiebreaker also brings this query into

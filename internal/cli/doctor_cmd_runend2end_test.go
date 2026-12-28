@@ -119,8 +119,8 @@ func runDoctorWiresAllFourCollectorsSeedTaskHealth(t *testing.T, ctx context.Con
 
 // runDoctorWiresAllFourCollectorsSeedProposalAndReview seeds one pending
 // proposal (collectProposalCount) and one concept due for review
-// (collectDueReviewCount, due_date in the past), next to a mastered one that is
-// not.
+// (collectDueReviewCount, due_date in the past), next to a mastered one and an
+// archived one that are not.
 func runDoctorWiresAllFourCollectorsSeedProposalAndReview(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ws uuid.UUID) {
 	t.Helper()
 	_, err := pool.Exec(ctx,
@@ -147,6 +147,14 @@ func runDoctorWiresAllFourCollectorsSeedProposalAndReview(t *testing.T, ctx cont
 		INSERT INTO review_schedule (concept_id, due_date, workspace_id) SELECT id, NOW() - INTERVAL '1 hour', $1 FROM done`, ws)
 	if err != nil {
 		t.Fatalf("seed mastered concept: %v", err)
+	}
+
+	// Due and active but archived: not reviewed any more, so not counted. [F1224-774]
+	_, err = pool.Exec(ctx,
+		`WITH old AS (INSERT INTO concepts (title, content, workspace_id, archived_at) VALUES ('a', 'body', $1, NOW()) RETURNING id)
+		INSERT INTO review_schedule (concept_id, due_date, workspace_id) SELECT id, NOW() - INTERVAL '1 hour', $1 FROM old`, ws)
+	if err != nil {
+		t.Fatalf("seed archived concept: %v", err)
 	}
 }
 
