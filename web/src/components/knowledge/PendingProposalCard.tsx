@@ -218,7 +218,7 @@ export function PendingProposalCard({
           >
             {errorKey
               ? t('knowledge.proposals.notProcessed', { reason: t(errorKey) })
-              : `${t('error.loadFailed')} — ${t('common.retry')}`}
+              : t('common.errors.saveFailed') /* [F1224-752] */}
           </p>
         )}
 

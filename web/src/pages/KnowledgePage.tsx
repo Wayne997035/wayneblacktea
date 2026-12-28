@@ -259,7 +259,8 @@ export function KnowledgePage() {
                 style={{ color: 'var(--color-error)' }}
                 role="alert"
               >
-                {t('error.loadFailed')}
+                {/* [F1224-752] */}
+                {t('common.errors.saveFailed')}
               </p>
             )}
 

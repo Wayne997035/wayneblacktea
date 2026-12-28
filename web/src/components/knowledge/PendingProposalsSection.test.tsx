@@ -475,12 +475,12 @@ describe('PendingProposalsSection single failure reasons', () => {
       'en',
       'Not processed: Its concept no longer exists.',
       'Not processed: Already handled or removed.',
-      'Failed to load — Retry',
+      'Could not save. Try again.',
     ],
     ['zh-TW', '沒有處理：對應的概念已經不存在。', '沒有處理：已經處理過或不存在。', undefined],
   ])('says why a single accept was refused (%s)', async (lng, missing, handled, fallback) => {
     await i18next.changeLanguage(lng)
-    const plain = fallback ?? `${i18next.t('error.loadFailed')} — ${i18next.t('common.retry')}`
+    const plain = fallback ?? i18next.t('common.errors.saveFailed')
     serveConfirm(
       [suggestion('s1', 'first'), suggestion('s2', 'second'), suggestion('s3', 'third')],
       new Map([
@@ -620,5 +620,26 @@ describe('PendingProposalsSection folding', () => {
     renderAt('/knowledge?status=pending')
     await screen.findByRole('article', { name: 'task 1' })
     expect(titleButton()).toHaveAttribute('aria-expanded', 'true')
+  })
+})
+
+// [F1224-752] [F1224-754] A batch says what failed and leaves the focus somewhere useful.
+describe('PendingProposalsSection batch focus', () => {
+  it('a batch keeps the focus', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) =>
+        Promise.resolve(
+          init?.method === 'POST'
+            ? new Response('{"error":"boom"}', { status: 500 })
+            : new Response(JSON.stringify(five), { status: 200 }),
+        ),
+      ),
+    )
+    await acceptAll(5)
+    const dialog = document.querySelector('dialog[open]') as HTMLElement
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Accept all' }))
+
+    await waitFor(() => expect(toasts()).toEqual([{ type: 'error', message: 'Could not save. Try again.' }]))
   })
 })

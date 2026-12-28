@@ -302,7 +302,7 @@ export function PendingProposalsSection() {
           }
         },
         onError: () => {
-          addToast({ type: 'error', message: t('error.loadFailed') })
+          addToast({ type: 'error', message: t('common.errors.saveFailed') }) // [F1224-752]
         },
       },
     )

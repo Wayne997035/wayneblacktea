@@ -432,8 +432,9 @@ export function ReviewsPage() {
               </div>
 
               {createConcept.isError && (
-                <p className="text-body-sm" style={{ color: 'var(--color-error)' }}>
-                  {t('error.loadFailed')}
+                // [F1224-752]
+                <p role="alert" className="text-body-sm" style={{ color: 'var(--color-error)' }}>
+                  {t('common.errors.saveFailed')}
                 </p>
               )}
             </div>

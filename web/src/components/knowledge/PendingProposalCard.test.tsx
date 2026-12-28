@@ -150,3 +150,21 @@ describe('PendingProposalCard long title', () => {
     expect(inDialog).toHaveClass('break-words')
   })
 })
+
+// [F1224-752] Accepting or rejecting is a save, not a read.
+describe('PendingProposalCard failure', () => {
+  it('a failed save says so', () => {
+    render(
+      <PendingProposalCard
+        proposal={makeProposal()}
+        onAccept={() => {}}
+        onReject={() => {}}
+        isPending={false}
+        error
+        selected={false}
+        onSelectChange={() => {}}
+      />,
+    )
+    expect(screen.getByRole('alert').textContent).toBe('Could not save. Try again.')
+  })
+})
