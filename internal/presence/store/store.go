@@ -28,6 +28,9 @@ type Turn struct {
 	// Image says the question carried a picture. The picture itself is never
 	// stored. [F1224-536]
 	Image bool `json:"image,omitempty"`
+	// Unfinished marks the last question when no page was told how its run
+	// ended. It has no answer and comes after every other turn. [F1224-789]
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // RecentRun is the outcome of one finished run.

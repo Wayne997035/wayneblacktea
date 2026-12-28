@@ -358,7 +358,7 @@ Each request is bounded to 5 seconds. Errors are `{"error":code}` and never carr
 
 Frames on the chat WebSocket are `{"type": ..., "payload": ...}`. The full conversation and its versions live in memory and end with the connection; a short redacted summary is stored and can be resumed (see below).
 
-A question whose reply failed stays in the live conversation, marked as unanswered with the code `model_error` or `runtime_error`, so that a later message such as "try again" can refer to it. It is not part of the stored summary or of `context.updated`. A refused (`model_refused`), cancelled or `rejected` question is not kept, and a refusal also forgets the unanswered questions before it.
+A question whose reply failed stays in the live conversation, marked as unanswered with the code `model_error` or `runtime_error`, so that a later message such as "try again" can refer to it. It is not part of the stored summary. The last question is stored separately, and comes back as `unfinished` in `context.updated`, when its reply failed, or was cancelled because the connection dropped, and no page received the result. A question whose failure the page did receive, one the user stopped, a refused (`model_refused`) one and a `rejected` one are not kept that way. A cancelled or `rejected` question is otherwise not kept at all, and a refusal also forgets the unanswered questions before it.
 
 | Client frame | Payload | Effect |
 |--------------|---------|--------|
@@ -468,7 +468,7 @@ A server without this message closes the socket with 1008, so deploy the server 
 
 ### Chat: resuming a conversation
 
-The server stores the last 3 exchanges of a session (redacted, then clipped), up to 4 server sentences on each, and the last 5 run outcomes, for 30 days.
+The server stores the last 3 exchanges of a session (redacted, then clipped), up to 4 server sentences on each, and the last 5 run outcomes, for 30 days. It also stores the last admitted question when no page received the result of its run (redacted, then clipped to 4,000 characters), until a newer question takes its place.
 
 `POST /api/presence/sessions` takes an optional body of at most 1 KB; an empty one starts a new conversation:
 
@@ -488,10 +488,12 @@ It answers 201 `{"id": "UUID", "resumed": true|false}`. A session that does not 
 A resumed session sends `presence.state` `RECONNECTING`, then `context.updated`, then `READY`:
 
 ```json
-{"summary": [{"user": "...", "assistant": "...", "proposal": false, "image": true}], "recent_runs": [{"run_id": "...", "status": "completed", "finished_at": "RFC3339"}]}
+{"summary": [{"user": "...", "assistant": "...", "proposal": false, "image": true}], "recent_runs": [{"run_id": "...", "status": "completed", "finished_at": "RFC3339"}], "unfinished": {"text": "...", "image": false}}
 ```
 
-`image` is present, and `true`, only on a turn whose question had an image.
+In `summary`, `image` is present, and `true`, only on a turn whose question had an image.
+
+`unfinished` is the last question when no page received the result of its run; `text` is redacted and `image` says the question had an image, which is not stored. It is not counted in `summary`. The key is absent when a page received the result, when the reply was completed or refused (`model_refused`), when the user stopped the run, and when the message was `rejected` (a `rejected` message leaves an earlier `unfinished` question as it was).
 
 ### Persona: /api/control/persona
 

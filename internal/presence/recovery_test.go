@@ -695,8 +695,12 @@ func TestHub_AppendHistory_DuringTeardown(t *testing.T) {
 	waitFor(t, "teardown", func() bool { _, ok := env.session(id); return !ok })
 	got, _ := row(t, st, id)
 	want := []string{"first done", "second done"}
-	if len(got.Turns) != 1 || !slices.Equal(got.Turns[0].Notes, want) || len(got.Runs) != 2 {
-		t.Fatalf("row = %+v runs %+v, want both sentences and both runs", got.Turns, got.Runs)
+	if len(got.Turns) != 2 || !slices.Equal(got.Turns[0].Notes, want) || len(got.Runs) != 2 {
+		t.Fatalf("row = %+v runs %+v, want both sentences, q2 and both runs", got.Turns, got.Runs)
+	}
+	// The line dropped before q2 was answered: it is kept, unfinished. [F1224-789]
+	if q2 := got.Turns[1]; q2.User != "q2" || !q2.Unfinished || len(q2.Notes) != 0 {
+		t.Fatalf("last = %+v, want the unfinished q2 without a sentence", q2)
 	}
 }
 

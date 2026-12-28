@@ -70,7 +70,38 @@ func summarize(history []historyEntry, lateNotes []string) []store.Turn {
 // session that is not in memory, so there is no history to derive from.
 // [F1224-425]
 func mergeNote(turns []store.Turn, note string) []store.Turn {
-	return finishSummary(addNote(slices.Clone(turns), note))
+	turns, unfinished := splitUnfinished(turns)
+	return withUnfinished(finishSummary(addNote(slices.Clone(turns), note)), unfinished)
+}
+
+// unfinishedTurn is the stored form of a question that has no answer yet: whole,
+// not cut to summaryUserRunes, because it can be sent again. It is nil when
+// nothing of the text can be kept. [F1224-789]
+func unfinishedTurn(question string, hasImage bool) *store.Turn {
+	text := clean(question, maxTextRunes)
+	if text == "" {
+		return nil
+	}
+	return &store.Turn{User: text, Image: hasImage, Unfinished: true}
+}
+
+// withUnfinished puts the unfinished question, if any, behind the groups of a
+// summary: it takes no group's place and gets no notes. [F1224-789]
+func withUnfinished(turns []store.Turn, unfinished *store.Turn) []store.Turn {
+	if unfinished == nil {
+		return turns
+	}
+	return append(turns, *unfinished)
+}
+
+// splitUnfinished undoes withUnfinished. [F1224-789]
+func splitUnfinished(turns []store.Turn) ([]store.Turn, *store.Turn) {
+	n := len(turns) - 1
+	if n < 0 || !turns[n].Unfinished {
+		return turns, nil
+	}
+	last := turns[n]
+	return turns[:n], &last
 }
 
 // turnSummary is the group of one turn, not yet redacted. The assistant text is
@@ -123,10 +154,15 @@ func finishSummary(turns []store.Turn) []store.Turn {
 
 // restoreHistory turns a stored summary back into history entries. A restored
 // turn gets an id that lives only in memory and is never sent to the client,
-// and it cannot be re-answered. [F1224-422] [F1224-427]
+// and it cannot be re-answered. The unfinished question comes back as one that
+// got no answer. [F1224-422] [F1224-427] [F1224-789]
 func restoreHistory(turns []store.Turn) []historyEntry {
 	var out []historyEntry
 	for _, t := range turns {
+		if t.Unfinished {
+			out = append(out, historyEntry{question: t.User, failed: errCodeRuntimeErr, hasImage: t.Image})
+			continue
+		}
 		if t.User != "" || t.Assistant != "" || t.Proposal != "" {
 			out = append(out, historyEntry{
 				turnID: uuid.New(), question: t.User, versions: []answerVersion{{text: t.Assistant}},

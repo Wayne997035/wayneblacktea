@@ -69,7 +69,7 @@ func (s *Session) checkpointLocked() {
 	ctx, cancel := dbContext()
 	defer cancel()
 	err := s.store.Upsert(ctx, s.workspace, store.Record{
-		ID: s.id, LastSeq: s.seq, Turns: summarize(s.history, s.lateNotes), Runs: s.runs,
+		ID: s.id, LastSeq: s.seq, Turns: withUnfinished(summarize(s.history, s.lateNotes), s.pending), Runs: s.runs,
 	})
 	if err != nil {
 		slog.Warn("presence: summary not stored", "session", s.id, "err", err)
@@ -90,6 +90,13 @@ func (s *Session) recordRunLocked(status string, run runtime.Run) {
 	}
 }
 
+// unfinishedEntry is the question of context.updated that got no answer.
+// [F1224-789]
+type unfinishedEntry struct {
+	Text  string `json:"text"`
+	Image bool   `json:"image"`
+}
+
 type summaryEntry struct {
 	User      string `json:"user"`
 	Assistant string `json:"assistant"`
@@ -98,8 +105,8 @@ type summaryEntry struct {
 }
 
 // contextLocked is the context.updated payload: the summary without the
-// proposal sentence and the notes, which the page never shows. Caller holds
-// s.mu. [F1224-422]
+// proposal sentence and the notes, which the page never shows, and the last
+// question when it got no answer. Caller holds s.mu. [F1224-422] [F1224-789]
 func (s *Session) contextLocked() map[string]any {
 	summary := []summaryEntry{}
 	for _, t := range summarize(s.history, s.lateNotes) {
@@ -107,7 +114,11 @@ func (s *Session) contextLocked() map[string]any {
 			User: t.User, Assistant: t.Assistant, Proposal: t.Proposal != "", Image: t.Image,
 		})
 	}
-	return map[string]any{"summary": summary, "recent_runs": append([]store.RecentRun{}, s.runs...)}
+	out := map[string]any{"summary": summary, "recent_runs": append([]store.RecentRun{}, s.runs...)}
+	if p := s.pending; p != nil {
+		out["unfinished"] = unfinishedEntry{Text: p.User, Image: p.Image}
+	}
+	return out
 }
 
 // addNote records a sentence the server said. A session that is being torn down
@@ -324,6 +335,7 @@ func (h *handler) resume(req resumeRequest) (bool, error) {
 	s := newSession()
 	s.id = rec.ID
 	s.history = restoreHistory(rec.Turns)
+	_, s.pending = splitUnfinished(rec.Turns) // a second reload keeps it [F1224-789]
 	s.runs = slices.Clone(rec.Runs)
 	s.seq = max(rec.LastSeq, req.lastSeq)
 	s.resumed = true

@@ -176,6 +176,9 @@ type Session struct {
 	// while the session was being torn down.
 	runs      []store.RecentRun
 	lateNotes []string
+	// pending is the last admitted question while no page has been told how its
+	// run ended, nil otherwise. It is already redacted. [F1224-789]
+	pending *store.Turn
 	// holder is the page that opened the socket; resumed says the page gets
 	// the summary when it connects. [F1224-424] [F1224-422]
 	holder  uuid.UUID
@@ -336,6 +339,7 @@ func (s *Session) handleText(
 	h.image = picture
 	h.codes = pictureCodes(starter) // [F1224-583]
 	hist := flattenHistory(s.history)
+	s.pending = unfinishedTurn(text, picture != uuid.Nil) // [F1224-789]
 	s.setStateLocked(StateReasoning)
 
 	wg.Add(1)
@@ -512,6 +516,7 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 		if proposal {
 			s.appendTurnLocked(text, answerVersion{text: run.FinalOutput, proposal: true}) // [F1224-500]
 		}
+		s.pending = nil // the user took it back [F1224-789]
 		s.dropRunLocked(run, proposal)
 		return
 	}
@@ -526,6 +531,11 @@ func (s *Session) finishRun(text string, run runtime.Run, err error) {
 	}
 	if status == string(runtime.StatusFailed) {
 		s.appendFailedLocked(text, code) // [F1224-721]
+	}
+	// Kept only when no page is left to be told, and never when the model refused
+	// it: it would get the later requests refused too. [F1224-789]
+	if s.conn != nil || status == string(runtime.StatusCompleted) || code == codeModelRefused {
+		s.pending = nil
 	}
 	s.addPerceptionLocked(p, status, run)
 	s.recordRunLocked(status, run)
