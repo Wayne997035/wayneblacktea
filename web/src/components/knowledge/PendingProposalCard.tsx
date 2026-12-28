@@ -119,7 +119,8 @@ export function PendingProposalCard({
     >
       {/* Checkbox column — only show for pending cards in batch mode */}
       {!isResolved && (
-        <div className="flex items-start pt-0.5 shrink-0">
+        // [F1224-756] A 44 px target around the 16 px box on a phone.
+        <label className="flex items-start justify-center pt-0.5 shrink-0 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0">
           <input
             id={checkboxId}
             type="checkbox"
@@ -133,7 +134,7 @@ export function PendingProposalCard({
               accentColor: 'var(--color-accent-blue)',
             }}
           />
-        </div>
+        </label>
       )}
 
       {/* Card body */}
@@ -234,7 +235,7 @@ export function PendingProposalCard({
               onClick={openRejectDialog}
               disabled={isPending}
               aria-busy={isPending}
-              className="rounded-md px-4 py-2 text-body-sm transition-colors"
+              className="rounded-md px-4 py-2 text-body-sm transition-colors min-h-11 sm:min-h-0"
               style={{
                 background: 'transparent',
                 border: '1px solid var(--color-border)',
@@ -250,7 +251,7 @@ export function PendingProposalCard({
               onClick={() => onAccept(proposal.id)}
               disabled={isPending}
               aria-busy={isPending}
-              className="rounded-md px-4 py-2 text-body-sm transition-opacity"
+              className="rounded-md px-4 py-2 text-body-sm transition-opacity min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',
@@ -297,7 +298,7 @@ export function PendingProposalCard({
             <button
               type="button"
               onClick={handleDialogCancel}
-              className="rounded-md px-4 py-2 text-body-sm"
+              className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'transparent',
                 border: '1px solid var(--color-border)',
@@ -310,7 +311,7 @@ export function PendingProposalCard({
             <button
               type="button"
               onClick={handleDialogConfirm}
-              className="rounded-md px-4 py-2 text-body-sm"
+              className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-error)',
                 color: 'var(--color-bg-base)', // [F1224-750]

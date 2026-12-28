@@ -458,7 +458,7 @@ export function PendingProposalsSection() {
               type="button"
               aria-selected={isActive}
               onClick={() => setActiveTab(tab.key)}
-              className="rounded-md px-3 py-1.5 text-body-sm transition-colors flex items-center gap-1.5"
+              className="rounded-md px-3 py-1.5 text-body-sm transition-colors flex items-center gap-1.5 min-h-11 sm:min-h-0"
               style={{
                 background: isActive ? 'var(--color-accent-blue)' : 'var(--color-bg-hover)',
                 color: isActive ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
@@ -507,7 +507,7 @@ export function PendingProposalsSection() {
               <button
                 type="button"
                 onClick={() => void refetch()}
-                className="rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80"
+                className="rounded px-2 py-1 text-body-sm transition-opacity hover:opacity-80 min-h-11 sm:min-h-0"
                 style={{
                   background: 'var(--color-error)',
                   color: 'var(--color-bg-base)', // [F1224-750]
@@ -531,7 +531,7 @@ export function PendingProposalsSection() {
               {activeTab === 'pending' && (
                 <div className="flex items-center gap-3 mb-4 flex-wrap">
                   {/* Select all checkbox */}
-                  <label className="flex items-center gap-2 text-body-sm" style={{ color: 'var(--color-text-muted)', cursor: 'pointer' }}>
+                  <label className="flex items-center gap-2 text-body-sm min-h-11 sm:min-h-0" style={{ color: 'var(--color-text-muted)', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       checked={allSelected}
@@ -554,7 +554,7 @@ export function PendingProposalsSection() {
                   <button
                     type="button"
                     onClick={() => selectAllOfType('concept')}
-                    className="rounded px-2 py-0.5 text-label transition-opacity hover:opacity-80"
+                    className="rounded px-2 py-0.5 text-label transition-opacity hover:opacity-80 min-h-11 sm:min-h-0"
                     style={{
                       background: 'var(--color-bg-hover)',
                       border: '1px solid var(--color-border)',
@@ -567,7 +567,7 @@ export function PendingProposalsSection() {
                   <button
                     type="button"
                     onClick={selectAllAutoSource}
-                    className="rounded px-2 py-0.5 text-label transition-opacity hover:opacity-80"
+                    className="rounded px-2 py-0.5 text-label transition-opacity hover:opacity-80 min-h-11 sm:min-h-0"
                     style={{
                       background: 'var(--color-bg-hover)',
                       border: '1px solid var(--color-border)',
@@ -600,7 +600,7 @@ export function PendingProposalsSection() {
                       type="button"
                       onClick={() => toggleGroup(type)}
                       aria-expanded={!isGroupCollapsed}
-                      className="flex items-center gap-2 mb-2 w-full text-left"
+                      className="flex items-center gap-2 mb-2 w-full text-left min-h-11 sm:min-h-0"
                       style={{
                         background: 'transparent',
                         border: 'none',
@@ -677,7 +677,7 @@ export function PendingProposalsSection() {
               ref={rejectBarRef}
               onClick={() => handleBatchAction('reject')}
               disabled={batchMutation.isPending}
-              className="rounded-md px-4 py-2 text-body-sm transition-opacity"
+              className="rounded-md px-4 py-2 text-body-sm transition-opacity min-h-11 sm:min-h-0"
               style={{
                 background: 'transparent',
                 border: '1px solid var(--color-error)',
@@ -693,7 +693,7 @@ export function PendingProposalsSection() {
               ref={acceptBarRef}
               onClick={() => handleBatchAction('accept')}
               disabled={batchMutation.isPending}
-              className="rounded-md px-4 py-2 text-body-sm transition-opacity"
+              className="rounded-md px-4 py-2 text-body-sm transition-opacity min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',
@@ -745,7 +745,7 @@ export function PendingProposalsSection() {
             <button
               type="button"
               onClick={handleBatchDialogCancel}
-              className="rounded-md px-4 py-2 text-body-sm"
+              className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'transparent',
                 border: '1px solid var(--color-border)',
@@ -758,7 +758,7 @@ export function PendingProposalsSection() {
             <button
               type="button"
               onClick={handleBatchDialogConfirm}
-              className="rounded-md px-4 py-2 text-body-sm"
+              className="rounded-md px-4 py-2 text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: pendingBatchAction === 'accept'
                   ? 'var(--color-accent-blue)'

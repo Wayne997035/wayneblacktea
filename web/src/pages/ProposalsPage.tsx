@@ -151,7 +151,7 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
             type="button"
             disabled={isPending}
             onClick={(e) => send('accept', e.currentTarget)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-body-sm transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
               background: 'var(--color-status-completed-bg)',
               color: 'var(--color-status-completed-text)',
@@ -168,7 +168,7 @@ function ProposalCard({ proposal }: { proposal: PendingProposal }) {
             type="button"
             disabled={isPending}
             onClick={(e) => handleReject(e.currentTarget)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-body-sm transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
               // [F0925-25] --color-error-bg already defined (#2e0a0a); fallback was already dead, drop it.
               background: confirming ? 'var(--color-error-bg)' : 'var(--color-bg-input)',
@@ -235,7 +235,7 @@ export function ProposalsPage() {
             aria-controls="tabpanel"
             onClick={() => setTab(t_)}
             onKeyDown={(e) => handleTabKeyDown(e, idx)}
-            className="px-4 py-1.5 rounded-md text-body-sm transition-colors"
+            className="px-4 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
               background: tab === t_ ? 'var(--color-accent-blue)' : 'transparent',
               color: tab === t_ ? 'var(--color-bg-base)' : 'var(--color-text-muted)',

@@ -79,9 +79,8 @@ function SuggestionItem({ suggestion, kind, onAdd, isPending }: SuggestionItemPr
         onClick={() => void handleAdd()}
         disabled={isPending || added}
         aria-label={t('reviews.suggestions.addAria', { title: suggestion.title })}
-        className="text-label rounded px-2 py-0.5 shrink-0 transition-opacity"
+        className="text-label rounded px-2 py-0.5 shrink-0 transition-opacity min-h-11 sm:min-h-7"
         style={{
-          minHeight: '28px',
           // [F0925-25]
           background: added ? 'var(--color-accent-green-bg)' : 'transparent',
           color: added ? 'var(--color-accent-green)' : 'var(--color-accent-blue)',
@@ -180,7 +179,7 @@ function SuggestionsPanel() {
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
-          className="text-body-sm mt-3 w-full text-center transition-colors"
+          className="text-body-sm mt-3 w-full text-center transition-colors min-h-11 sm:min-h-0"
           style={{
             background: 'transparent',
             border: 'none',
@@ -358,6 +357,7 @@ export function ReviewsPage() {
                 </label>
                 <input
                   id="concept-title"
+                  className="min-h-11 sm:min-h-0"
                   ref={titleRef}
                   type="text"
                   value={form.title}
@@ -382,6 +382,7 @@ export function ReviewsPage() {
                 </label>
                 <textarea
                   id="concept-content"
+                  className="min-h-11 sm:min-h-0"
                   value={form.content}
                   onChange={handleFormChange('content')}
                   placeholder={t('reviews.form.contentPlaceholder')}
@@ -404,6 +405,7 @@ export function ReviewsPage() {
                 </label>
                 <input
                   id="concept-tags"
+                  className="min-h-11 sm:min-h-0"
                   type="text"
                   value={form.tags}
                   onChange={handleFormChange('tags')}

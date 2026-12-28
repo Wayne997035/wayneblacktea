@@ -122,7 +122,7 @@ function VisionCard({ item, filter }: VisionCardProps) {
           value={item.status}
           onChange={handleStatusChange}
           disabled={isPending}
-          className="rounded-md px-2 py-1 text-body-sm"
+          className="rounded-md px-2 py-1 text-body-sm min-h-11 sm:min-h-0"
           style={{
             background: 'var(--color-bg-input)',
             border: '1px solid var(--color-border)',
@@ -268,7 +268,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               aria-required="true"
               aria-describedby={titleError ? 'vision-title-error' : undefined}
               maxLength={255}
-              className="w-full rounded-md px-3 py-2 text-body"
+              className="w-full rounded-md px-3 py-2 text-body min-h-11 sm:min-h-0"
               style={inputStyle}
             />
             {titleError && (
@@ -295,7 +295,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               aria-describedby={whyError ? 'vision-why-error' : undefined}
               rows={4}
               maxLength={2000}
-              className="w-full rounded-md px-3 py-2 text-body resize-none"
+              className="w-full rounded-md px-3 py-2 text-body resize-none min-h-11 sm:min-h-0"
               style={inputStyle}
               placeholder={t('vision.form.whyPlaceholder')}
             />
@@ -316,7 +316,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
             <button
               type="button"
               onClick={() => dialogRef.current?.close()}
-              className="px-4 py-2 rounded-md text-body-sm"
+              className="px-4 py-2 rounded-md text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-bg-input)',
                 border: '1px solid var(--color-border)',
@@ -330,7 +330,7 @@ function CreateVisionForm({ onClose }: CreateVisionFormProps) {
               ref={submitRef}
               type="submit"
               disabled={isPending}
-              className="px-4 py-2 rounded-md text-body-sm"
+              className="px-4 py-2 rounded-md text-body-sm min-h-11 sm:min-h-0"
               style={{
                 background: 'var(--color-accent-blue)',
                 color: 'var(--color-bg-base)',
@@ -374,7 +374,7 @@ export function VisionPage() {
           ref={newButtonRef}
           type="button"
           onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors"
+          className="flex items-center gap-2 px-4 py-2 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
           style={{
             background: 'var(--color-accent-blue)',
             color: 'var(--color-bg-base)',
@@ -408,7 +408,7 @@ export function VisionPage() {
             aria-selected={activeTab === tab}
             aria-controls="vision-tabpanel"
             onClick={() => setActiveTab(tab)}
-            className="px-4 py-1.5 rounded-md text-body-sm transition-colors"
+            className="px-4 py-1.5 rounded-md text-body-sm transition-colors min-h-11 sm:min-h-0"
             style={{
               background: activeTab === tab ? 'var(--color-accent-blue)' : 'transparent',
               color: activeTab === tab ? 'var(--color-bg-base)' : 'var(--color-text-muted)',
