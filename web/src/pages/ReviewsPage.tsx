@@ -265,7 +265,7 @@ export function ReviewsPage() {
           <h1 className="text-page-title" style={{ color: 'var(--color-text-primary)' }}>
             {t('reviews.title')}
           </h1>
-          {!isLoading && (
+          {!isLoading && !(isError && dueCount === 0) && ( // [F1224-753]
             <p className="text-body-sm mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
               {t('reviews.dueCount', { count: dueCount })}
             </p>
@@ -454,6 +454,7 @@ export function ReviewsPage() {
             border: '1px solid var(--color-error)',
             color: 'var(--color-error)',
           }}
+          role="alert"
         >
           {t('error.loadFailed')}
         </div>
@@ -467,7 +468,8 @@ export function ReviewsPage() {
           ))}
         </div>
       ) : dueCount === 0 ? (
-        <EmptyState
+        // [F1224-753]
+        isError ? null : <EmptyState
           icon={GraduationCap}
           messageKey="reviews.noDue"
           ctaLabelKey="reviews.addConcept"

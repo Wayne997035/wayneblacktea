@@ -325,7 +325,8 @@ export function KnowledgePage() {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <EmptyState
+        // [F1224-753] A failed read with nothing on hand is not an empty list.
+        isError ? null : <EmptyState
           messageKey="knowledge.noItems"
           ctaLabelKey="knowledge.addEntry"
           onCta={openForm}

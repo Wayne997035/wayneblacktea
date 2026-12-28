@@ -217,3 +217,19 @@ describe('ProposalsPage proposal handled elsewhere', () => {
     ])
   })
 })
+
+// [F1224-753]
+describe('ProposalsPage failed read', () => {
+  it('a failed read is not an empty list', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('boom', { status: 500 }))))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <ProposalsPage />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
+    expect(screen.queryByText(i18next.t('proposals.allCaughtUp'))).toBeNull()
+  })
+})

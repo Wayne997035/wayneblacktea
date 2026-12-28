@@ -252,7 +252,8 @@ export function ProposalsPage() {
             ))}
           </div>
         ) : !proposals || proposals.length === 0 ? (
-          <EmptyState messageKey="proposals.allCaughtUp" />
+          // [F1224-753]
+          isError ? null : <EmptyState messageKey="proposals.allCaughtUp" />
         ) : (
           <div className="space-y-3">
             {proposals.map((p) => (

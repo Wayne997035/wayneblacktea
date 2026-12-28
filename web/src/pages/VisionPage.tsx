@@ -428,7 +428,8 @@ export function VisionPage() {
             ))}
           </div>
         ) : !items || items.length === 0 ? (
-          <EmptyState messageKey="vision.empty" />
+          // [F1224-753]
+          isError ? null : <EmptyState messageKey="vision.empty" />
         ) : (
           <div className="space-y-3">
             {items.map((item) => (

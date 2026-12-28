@@ -85,6 +85,15 @@ describe('KnowledgePage against a server', () => {
     vi.unstubAllGlobals()
   })
 
+  // [F1224-753]
+  it('a failed read is not an empty list', async () => {
+    listStatus = 500
+    renderWithServer()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
+    expect(screen.queryByText(i18next.t('knowledge.noItems'))).toBeNull()
+  })
+
   // [F1224-752]
   it('a failed save says so', async () => {
     writeStatus = 500

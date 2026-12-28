@@ -210,3 +210,14 @@ describe('VisionPage', () => {
     expect(screen.getByText('Mar 5')).toBeInTheDocument()
   })
 })
+
+// [F1224-753]
+describe('VisionPage failed read', () => {
+  it('a failed read is not an empty list', async () => {
+    listFails = true
+    renderPage()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18next.t('vision.loadFailed'))
+    expect(screen.queryByText(i18next.t('vision.empty'))).toBeNull()
+  })
+})
