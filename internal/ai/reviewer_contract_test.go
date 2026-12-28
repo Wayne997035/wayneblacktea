@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/ai"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/ai"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
 	"github.com/google/uuid"
 )
 

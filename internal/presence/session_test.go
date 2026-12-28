@@ -18,11 +18,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/risk"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/capability"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/risk"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
 )
 
 // recorder is a fake starter that records the history of every call.

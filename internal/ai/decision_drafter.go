@@ -13,8 +13,8 @@ import (
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 // ErrInjectionDetected is returned by enforceDraftCaps (and surfaced by

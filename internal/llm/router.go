@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
 )
 
 // [F1124-50] Deterministic router over GenerateClient candidates. The nine

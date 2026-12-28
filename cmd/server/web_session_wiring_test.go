@@ -26,12 +26,12 @@ import (
 	"github.com/labstack/echo/v4"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/presence"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/scheduler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
 )
 
 const wiringOrigin = "http://a"

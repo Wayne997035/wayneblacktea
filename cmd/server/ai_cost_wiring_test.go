@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
 )
 
 const insertCostRow = `INSERT INTO ai_cost_ledger

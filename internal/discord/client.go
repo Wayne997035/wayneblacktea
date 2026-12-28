@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/httpguard"
 )
 
 // ErrClientNotConfigured indicates post was invoked on a nil receiver, i.e.

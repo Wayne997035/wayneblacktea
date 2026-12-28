@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/risk"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/risk"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
 )
 
 const (

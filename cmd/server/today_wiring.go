@@ -5,9 +5,9 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
 )
 
 // todaySetup lists what the user has to configure or repair, from state the

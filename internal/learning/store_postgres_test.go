@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/conformance"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

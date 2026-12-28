@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
 )
 
 const geminiEmbedURL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent"

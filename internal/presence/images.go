@@ -22,8 +22,8 @@ import (
 	echomw "github.com/labstack/echo/v4/middleware"
 	"golang.org/x/time/rate"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/perception"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
 )
 
 const (

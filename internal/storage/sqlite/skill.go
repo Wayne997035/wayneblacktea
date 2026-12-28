@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/likeescape"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/likeescape"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
 	"github.com/google/uuid"
 )
 

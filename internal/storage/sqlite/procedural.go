@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/likeescape"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/likeescape"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 	"github.com/google/uuid"
 )
 

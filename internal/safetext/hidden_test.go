@@ -3,7 +3,7 @@ package safetext_test
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 // [F1224-299]

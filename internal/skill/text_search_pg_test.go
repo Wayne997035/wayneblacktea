@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/conformance"
 )
 
 func TestSkillTextSearch_Postgres(t *testing.T) { // [F1224-735]

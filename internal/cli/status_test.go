@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/cli"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/cli"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/lifecycle"
 )
 
 // osWindowsName is reused across test skip guards.

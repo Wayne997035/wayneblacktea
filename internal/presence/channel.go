@@ -14,8 +14,8 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/presence/store"
 )
 
 // Limits of the control channel (spec sprint-talk-c "Limits"). [F1209-30]

@@ -9,12 +9,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/playbook"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/server"
 )

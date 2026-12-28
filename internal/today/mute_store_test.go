@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v3/migrations/sqlite"
 	"github.com/google/uuid"
 )
 

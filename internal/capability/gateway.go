@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/risk"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/risk"
 	"github.com/google/uuid"
 )
 

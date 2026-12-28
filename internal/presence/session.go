@@ -17,10 +17,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/perception"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/presence/store"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
 )
 
 // Presence states of the text slice. Only these are entered here.

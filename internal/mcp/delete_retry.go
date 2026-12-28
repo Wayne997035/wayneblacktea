@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
 )
 
 // deleteDeadlockRetries is how many times a confirmed delete is run again after PostgreSQL picked it as a

@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/trace"
 )
 
 // RecordedCall is one model call of a run that did not go through RunLoop.

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
 )
 
 // When a due task is due, counted in days of Taipei.

@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
 )
 
 const (

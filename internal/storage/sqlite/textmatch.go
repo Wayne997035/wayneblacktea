@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
 )
 
 // hitsQ mirrors the query of the same name in internal/textmatch. The hits are

@@ -5,9 +5,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
 )
 
 // itemSource mirrors the one in internal/knowledge. [F1224-714] [F1224-732]

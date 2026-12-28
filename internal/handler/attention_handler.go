@@ -13,7 +13,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
 )
 
 // attentionBodyLimit caps the POST body; a key and a mode fit many times over.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
 )
 
 // [F1127-79]

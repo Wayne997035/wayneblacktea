@@ -9,8 +9,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/arch"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/arch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
 	"github.com/google/uuid"
 )
 

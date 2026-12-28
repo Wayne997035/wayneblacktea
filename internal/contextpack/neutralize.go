@@ -1,7 +1,7 @@
 package contextpack
 
 import (
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 // ModelFieldMaxRunes is the per-field rune cap NeutralizeForModel applies to

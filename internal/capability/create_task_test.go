@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/capability"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 // taipeiNoon is 2026-12-24 12:00 in Taipei.

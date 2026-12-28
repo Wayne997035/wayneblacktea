@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/skill"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/skill"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/conformance"
 )
 
 // textSearchOf is store seen from workspace ws, and other from otherWS.

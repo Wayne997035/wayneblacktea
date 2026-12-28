@@ -17,7 +17,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
 )
 
 // Bot listens for commands and bridges Discord → wayneblacktea REST API.

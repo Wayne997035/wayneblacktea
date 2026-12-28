@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/conformance"
 )
 
 // textSearchOf names an atom by its keyword.

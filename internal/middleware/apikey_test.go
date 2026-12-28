@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )

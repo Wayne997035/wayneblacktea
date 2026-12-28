@@ -20,12 +20,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/capability"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/presence"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 )
 
 // reanswerBackends are the two backends of the re-answer wiring tests.

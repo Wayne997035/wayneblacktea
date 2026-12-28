@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
 	"github.com/google/uuid"
 )
 

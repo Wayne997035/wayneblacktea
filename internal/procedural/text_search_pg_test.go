@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
 )
 
 func TestProceduralTextSearch_Postgres(t *testing.T) { // [F1224-734]

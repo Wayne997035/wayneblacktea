@@ -3,7 +3,7 @@ package runtime
 import (
 	"fmt"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/trace"
 	"github.com/google/uuid"
 )
 

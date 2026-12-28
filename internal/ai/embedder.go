@@ -30,7 +30,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/search"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/search"
 )
 
 const (

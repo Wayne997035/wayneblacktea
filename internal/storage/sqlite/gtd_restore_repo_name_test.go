@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
 )
 
 // TestRestoreProject_RepoNameRule pins [F0925-30]: RestoreProject copies the

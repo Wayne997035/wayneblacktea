@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
 )
 
 // fakeStripePrefix / fakeGhPrefix / fakeAwsPrefix are split-literal helpers

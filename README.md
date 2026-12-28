@@ -22,7 +22,7 @@
 
 Prerequisites: Go **1.26.12+** (tracks the `go` directive in [`go.mod`](./go.mod) — check that file if this number looks stale), Node.js 22+, [Task](https://taskfile.dev/) (`go install github.com/go-task/task/v3/cmd/task@latest`).
 
-Build `wbt` and `wayneblacktea-server` from the same clone. `go install .../v2/cmd/wbt@latest` resolves to the latest tagged release from the Go module proxy — mixing that with a server built from your clone (whatever commit that is) gives you two binaries from two different versions with no warning:
+Build `wbt` and `wayneblacktea-server` from the same clone. `go install .../v3/cmd/wbt@latest` resolves to the latest tagged release from the Go module proxy — mixing that with a server built from your clone (whatever commit that is) gives you two binaries from two different versions with no warning:
 
 ```bash
 git clone https://github.com/Wayne997035/wayneblacktea.git
@@ -211,7 +211,7 @@ fields matter:
   `version` never report the raw `"dev"` sentinel for a build that knows its
   own commit — the equality was a side effect of the first fix, not the goal.
 - `version` is the release tag when the binary carries one. There are two ways
-  it can: `go install …@v2.0.216` bakes the module version into the build info,
+  it can: `go install …@<tag>` bakes the module version into the build info,
   and `build/Dockerfile` can inject one through `-ldflags` (Railway production
   deploys take it from the `WBT_VERSION` service variable, set at every PR
   merge to `v<generation>.<minor>.<PR number>+<merge date YYYYMMDD>`; the git

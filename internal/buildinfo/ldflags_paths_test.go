@@ -40,7 +40,7 @@ func modulePath(t *testing.T) string {
 // [F1130-01] Generation 2 (GTD decisions 7a414844 / 79a491b4) means the module
 // path MUST end in /v2; Go refuses v2+ tags on a path without the suffix.
 func TestGoMod_ModulePathIsV2(t *testing.T) {
-	const want = "github.com/Wayne997035/wayneblacktea/v2"
+	const want = "github.com/Wayne997035/wayneblacktea/v3"
 	if got := modulePath(t); got != want {
 		t.Errorf("go.mod module path = %q, want %q", got, want)
 	}

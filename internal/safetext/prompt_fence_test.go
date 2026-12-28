@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 // variantCases is shared by the Variants and Idempotent tests.

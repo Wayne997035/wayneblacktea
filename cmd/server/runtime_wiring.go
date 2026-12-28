@@ -8,17 +8,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/aicost"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/capability"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/contextpack"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/aicost"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/capability"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/contextpack"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/presence"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
 )
 
 // wireRuntime assembles the conversation Runner: router over cands, the

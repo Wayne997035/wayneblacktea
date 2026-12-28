@@ -11,11 +11,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/risk"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/risk"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 const (

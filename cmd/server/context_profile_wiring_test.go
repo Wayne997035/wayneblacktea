@@ -9,15 +9,15 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/atom"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/outcome"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/atom"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/outcome"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 )
 
 // keptMarkers are what a compact context carries; droppedMarker is only in the

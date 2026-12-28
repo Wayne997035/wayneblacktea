@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/procedural"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/session"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/vision"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/procedural"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/session"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/vision"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
 )
 
 // badRepoName is the canonical rejected value for the store-layer repo_name

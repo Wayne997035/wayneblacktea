@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed — wbt-3.0 (breaking for some callers)
 
+- The Go module path ends in `/v3`: `go install github.com/Wayne997035/wayneblacktea/v3/cmd/wbt@latest`. `…/v2/cmd/wbt@latest` stays at the last 2.x version.
 - The weekly concept review no longer changes concepts by itself: it raises `concept_status` proposals, and a concept changes only when one is accepted. `GET /api/proposals` lists them and accepts `type=concept_status`.
 - Four weekly scheduler jobs (reflection, consolidation, knowledge consolidation, playbook promotion) are now run by the standing operators at the same times.
 - Signing in on the web creates a session of 30 days that can be ended from the workspace page. Everyone signs in once more after the upgrade.

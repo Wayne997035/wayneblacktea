@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/presence/store"
 )
 
 // fakeKey has the shape the redaction patterns look for; it is no real key.

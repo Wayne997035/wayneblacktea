@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/lifecycle"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/lifecycle"
 	"gopkg.in/yaml.v3"
 )
 

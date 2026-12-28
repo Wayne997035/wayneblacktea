@@ -16,8 +16,8 @@ import (
 	"github.com/makiuchi-d/gozxing/oned"
 	"github.com/makiuchi-d/gozxing/qrcode"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/perception"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/perception"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
 )
 
 // codeJPEG is an uploadable picture of one code.

@@ -6,8 +6,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
 )
 
 // TestOpError guards [F1208-120]: text parity with the former fmt.Errorf,

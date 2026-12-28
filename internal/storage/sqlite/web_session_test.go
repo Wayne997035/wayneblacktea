@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v3/migrations/sqlite"
 )
 
 // Timestamps are fixed-width TEXT, so a millisecond difference orders

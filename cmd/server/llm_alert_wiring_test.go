@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/discord"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/discord"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
 	"github.com/labstack/echo/v4"
 )
 

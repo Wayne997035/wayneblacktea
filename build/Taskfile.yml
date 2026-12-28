@@ -172,8 +172,8 @@ tasks:
       # release.
       # [F1130-02] The -X symbol paths below must carry the go.mod module path; TestLdflagsXPaths_MatchModulePath fails when they drift.
       - >-
-        go build -ldflags "-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Commit={{.BUILD_COMMIT}}
-        -X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Date={{.BUILD_DATE}}"
+        go build -ldflags "-X github.com/Wayne997035/wayneblacktea/v3/internal/buildinfo.Commit={{.BUILD_COMMIT}}
+        -X github.com/Wayne997035/wayneblacktea/v3/internal/buildinfo.Date={{.BUILD_DATE}}"
         -o bin/wayneblacktea-server ./cmd/server/
     dir: ..
 

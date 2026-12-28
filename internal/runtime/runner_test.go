@@ -14,9 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/policy"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/trace"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/policy"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/trace"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
 )
 
 // [F1209-17]

@@ -3,7 +3,7 @@ package workspace_test
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/workspace"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/workspace"
 )
 
 // [F1210-03] haiku-5-5 is selectable, haiku-4-5 stays valid (stored

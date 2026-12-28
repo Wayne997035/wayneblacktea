@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/decision"
-	sqlitestore "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/decision"
+	sqlitestore "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
 )
 
 const r2LeakProbeSessionID = "mcp-session-r2-leak-probe-decision-package"

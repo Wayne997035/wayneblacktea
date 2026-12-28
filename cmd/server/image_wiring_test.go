@@ -11,12 +11,12 @@ import (
 	"slices"
 	"testing"
 
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/presence"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
 )
 
 // uploadPicture posts one JPEG as the logged-in page and returns its id.

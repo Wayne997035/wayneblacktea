@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	wbtruntime "github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	wbtruntime "github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
 )
 
 // failingFor is proposeCand that fails every call for one message, the way a

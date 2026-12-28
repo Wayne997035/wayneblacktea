@@ -6,9 +6,9 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 )
 
 // wiringLLMEnvKeys repeats allLLMEnvKeys from capabilities_test.go, which is in

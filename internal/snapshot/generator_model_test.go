@@ -3,7 +3,7 @@ package snapshot
 import (
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/llm"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/llm"
 )
 
 // [F1210-02] the snapshot generator follows the single default model source.

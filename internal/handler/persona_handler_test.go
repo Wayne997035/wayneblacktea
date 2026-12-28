@@ -15,10 +15,10 @@ import (
 	"github.com/labstack/echo/v4"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/handler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/handler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
 )
 
 // personaProbe wraps a store, counting writes and recording the deadlines the

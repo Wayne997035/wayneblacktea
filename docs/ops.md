@@ -15,7 +15,7 @@ MCP 設定裡寫的是 `http://127.0.0.1:<port>/mcp`,很容易看到就一路追
 
 版號 = `v<世代>.<x>.<PR 號>+<merge 日期 YYYYMMDD,台北時間>`,例 `v2.1.230+20261205`。
 
-- **世代**(第一位)= master 目前的世代,現在是 2;WBT 3.0 全部開發完的那支 PR 才升 3,升了不回頭。Go 規定主版號 ≥2 的 tag 要配 module path 尾巴 `/vN`(https://go.dev/ref/mod#major-version-suffixes),所以升世代的那支 PR 要同時改 module path。
+- **世代**(第一位)= master 目前的世代,現在是 3,升了不回頭。Go 規定主版號 ≥2 的 tag 要配 module path 尾巴 `/vN`(https://go.dev/ref/mod#major-version-suffixes),所以升世代的那支 PR 要同時改 module path。
 - **x**(第二位):`feat` PR 讓 x +1;`fix` / `chore` / `docs` / `refactor` 只換 PR 號,x 不動。類型看 PR 標題的 Conventional Commits 前綴(https://www.conventionalcommits.org/)。
 - **第三位 = PR 號**,版號一看就知道是哪支 PR。
 - `+` 後面是 semver 的 build metadata(https://semver.org/#spec-item-10),只給人看、不影響排序。

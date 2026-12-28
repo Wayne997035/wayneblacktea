@@ -7,7 +7,7 @@ import (
 	echolog "github.com/labstack/echo/v4/middleware"
 	"golang.org/x/time/rate"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/voice"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/voice"
 )
 
 // newVoiceTranscriber builds the speech-to-text client. A blank key gives an

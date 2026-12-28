@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/operator"
-	wbtsqlite "github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	migrationfs "github.com/Wayne997035/wayneblacktea/v2/migrations"
-	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v2/migrations/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/operator"
+	wbtsqlite "github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	migrationfs "github.com/Wayne997035/wayneblacktea/v3/migrations"
+	sqlitemigrations "github.com/Wayne997035/wayneblacktea/v3/migrations/sqlite"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

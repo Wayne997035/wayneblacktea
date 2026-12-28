@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/httpguard"
 )
 
 // TestIsBlockedIP_RFC1918 verifies that all three RFC-1918 private ranges are blocked.

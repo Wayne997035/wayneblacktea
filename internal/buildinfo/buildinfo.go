@@ -36,7 +36,7 @@ const devModuleVersion = "(devel)"
 //
 // This is the distribution model this project actually uses: the git tag is
 // the release, the module proxy does the delivery, and `go install
-// github.com/Wayne997035/wayneblacktea/v2/cmd/wbt@latest` is the install command. [F1130-03]
+// github.com/Wayne997035/wayneblacktea/v3/cmd/wbt@latest` is the install command. [F1130-03]
 // Nothing injects ldflags on that path — the version arrives inside the binary
 // instead, put there by the toolchain, along with the module's h1 sum, which
 // the checksum database verifies at install time.
@@ -59,9 +59,9 @@ func moduleIdentity() (string, string) {
 
 // Version, Commit, and Date are set at link time via:
 //
-//	-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Version=<tag>
-//	-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Commit=<sha>
-//	-X github.com/Wayne997035/wayneblacktea/v2/internal/buildinfo.Date=<iso8601>
+//	-X github.com/Wayne997035/wayneblacktea/v3/internal/buildinfo.Version=<tag>
+//	-X github.com/Wayne997035/wayneblacktea/v3/internal/buildinfo.Commit=<sha>
+//	-X github.com/Wayne997035/wayneblacktea/v3/internal/buildinfo.Date=<iso8601>
 //
 // build/Dockerfile sets all three for the Railway production image: Commit/Date
 // via WBT_COMMIT/WBT_BUILD_DATE build args [F1124-41] (see that file's builder

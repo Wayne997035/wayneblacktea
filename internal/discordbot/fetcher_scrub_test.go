@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/httpguard"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/httpguard"
 )
 
 // fetchBRoundTripper answers every request with fn.

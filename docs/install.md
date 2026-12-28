@@ -13,7 +13,7 @@
 
 ## Quick start
 
-Build `wbt` and `wayneblacktea-server` from the same clone. `go install .../v2/cmd/wbt@latest` resolves to the latest tagged release from the Go module proxy — mixing that with a server built from your clone (whatever commit that is) gives you two binaries from two different versions with no warning:
+Build `wbt` and `wayneblacktea-server` from the same clone. `go install .../v3/cmd/wbt@latest` resolves to the latest tagged release from the Go module proxy — mixing that with a server built from your clone (whatever commit that is) gives you two binaries from two different versions with no warning:
 
 ```bash
 git clone https://github.com/Wayne997035/wayneblacktea.git
@@ -169,7 +169,7 @@ Set them in your shell environment, or in a `.env` file in the directory you sta
 |--------|-----------|-------|
 | Claude Code | HTTP (auto-registered by `wbt setup`) | Run `wbt setup`; no further config needed |
 | Claude Code (legacy stdio) | stdio | Use `wbt setup --no-mcp`, then add manually: `wbt mcp` as the command in `.mcp.json` |
-| Claude Desktop | stdio | `go install …/v2/cmd/wbt@latest`, then add `wbt mcp` as the command in Claude Desktop's MCP config. There is no DXT package — this project ships no binaries. |
+| Claude Desktop | stdio | `go install …/v3/cmd/wbt@latest`, then add `wbt mcp` as the command in Claude Desktop's MCP config. There is no DXT package — this project ships no binaries. |
 | Cursor | HTTP | Manual config — run `wbt status --format json` to get the current URL, then point Cursor at `http://localhost:<port>/mcp` |
 | Other MCP clients | varies | Run `wbt status --format json` to discover the current URL |
 
@@ -252,7 +252,7 @@ If missing, add the appropriate directory to your shell profile and restart your
 | **Build from source (full dev setup)** | See [Build from source](#build-from-source) below | Requires Go 1.26.12+, Node.js 22+, Task. |
 
 There is no pre-built-binary channel. Distribution is the git tag plus the Go module proxy —
-`go install …/v2/cmd/wbt@v2.0.216` fetches, verifies against the checksum database, and builds. Homebrew
+`go install …/v3/cmd/wbt@<tag>` fetches, verifies against the checksum database, and builds. Homebrew
 casks, DXT packages, `curl | bash` installers, and cosign signing were all removed once
 `go install` was shown to cover every case they were built for; the removed pipeline had
 never successfully produced a release.
@@ -353,10 +353,10 @@ go version -m $(command -v wbt)
 The `mod` line carries the module path, the version, and the `h1:` sum:
 
 ```
-mod  github.com/Wayne997035/wayneblacktea/v2  v2.0.216  h1:8W9JK2YA8vgxAs5v7FGTzhtvxS0d8O9ESxRQMeQXzt0=
+mod  github.com/Wayne997035/wayneblacktea/v3  <tag>  h1:<hash>
 ```
 
-The module path on the `mod` line must end in `/v2`; a path without it means a v1 binary was installed.
+The module path on the `mod` line must end in `/v3`; any other path means a binary of an older major version was installed.
 
 `wbt version` reads the same build info, so a proxy-installed binary reports its real version
 without any link-time injection.

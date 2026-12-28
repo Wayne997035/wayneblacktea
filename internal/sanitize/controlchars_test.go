@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/sanitize"
 )
 
 func TestRejectControlChars(t *testing.T) {

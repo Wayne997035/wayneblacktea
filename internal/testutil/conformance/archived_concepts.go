@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/learning"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/learning"
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
 )
 
 // conceptStore is what both backends' learning stores offer for these checks.

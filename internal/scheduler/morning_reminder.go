@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/today"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/today"
 )
 
 // MorningSource collects what the morning message reports; *today.Service

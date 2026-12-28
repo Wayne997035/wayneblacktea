@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/operator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/operator"
 	"github.com/google/uuid"
 )
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/safetext"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/safetext"
 )
 
 // [F1124-15] [SEC171-19] End to end through the tool seam: update_task stores

@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/sanitize"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/validator"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/worksession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/sanitize"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/validator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/worksession"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 )

@@ -13,11 +13,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/completioncandidate"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/mergedprs"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/scheduler"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/snapshot"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/completioncandidate"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/mergedprs"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/scheduler"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/snapshot"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 )
 
 type fakeSnapStore struct{ snapshot.StoreIface }

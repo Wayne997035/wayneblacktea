@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	localai "github.com/Wayne997035/wayneblacktea/v2/internal/ai"
+	localai "github.com/Wayne997035/wayneblacktea/v3/internal/ai"
 )
 
 func TestHashedEmbedding_NilAndEmpty(t *testing.T) {

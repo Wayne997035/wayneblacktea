@@ -1,5 +1,5 @@
-// [F1130-01] Major version 2 needs the /v2 suffix: https://go.dev/ref/mod#major-version-suffixes
-module github.com/Wayne997035/wayneblacktea/v2
+// [F1130-01] Major version 3 needs the /v3 suffix: https://go.dev/ref/mod#major-version-suffixes
+module github.com/Wayne997035/wayneblacktea/v3
 
 go 1.26.12
 

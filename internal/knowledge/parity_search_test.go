@@ -6,10 +6,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/knowledge"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/sqlitetemplate"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/knowledge"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/conformance"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/sqlitetemplate"
 )
 
 // openSearchDB returns how to open one new database, each time with a workspace

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/textmatch"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/textmatch"
 )
 
 // score computes a relevance score and the human-readable reasons behind it

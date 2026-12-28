@@ -14,10 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 
-	apimw "github.com/Wayne997035/wayneblacktea/v2/internal/middleware"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/presence"
-	presencestore "github.com/Wayne997035/wayneblacktea/v2/internal/presence/store"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage"
+	apimw "github.com/Wayne997035/wayneblacktea/v3/internal/middleware"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/presence"
+	presencestore "github.com/Wayne997035/wayneblacktea/v3/internal/presence/store"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage"
 )
 
 const recoveryKey = "recovery-wiring-key"

@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/db"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/gtd"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/storage/sqlite"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/conformance"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/testutil/sqlitetemplate"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/db"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/gtd"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/storage/sqlite"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/conformance"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/testutil/sqlitetemplate"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )

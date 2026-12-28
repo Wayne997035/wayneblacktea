@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/playbook"
-	"github.com/Wayne997035/wayneblacktea/v2/internal/proposal"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/playbook"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/proposal"
 	"github.com/labstack/echo/v4"
 )
 

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/redact"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/redact"
 )
 
 // [F1214-07] ForLLM returns a fixed point: running it again changes nothing.

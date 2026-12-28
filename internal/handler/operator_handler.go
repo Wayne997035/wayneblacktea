@@ -9,7 +9,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/operator"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/operator"
 )
 
 // operatorTimeout bounds each request of the operator routes.

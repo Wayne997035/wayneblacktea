@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/websession"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/websession"
 	"github.com/google/uuid"
 )
 

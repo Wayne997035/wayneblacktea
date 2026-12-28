@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Wayne997035/wayneblacktea/v2/internal/runtime"
+	"github.com/Wayne997035/wayneblacktea/v3/internal/runtime"
 )
 
 func userMsg(s string) runtime.ChatMessage { return runtime.ChatMessage{Role: "user", Content: s} }
