@@ -6,26 +6,39 @@ interface LoadFailedProps {
   onRetry: () => void;
 }
 
-/** The heading nearest to el, looking outwards but never out of a dialog. */
-function nearestHeading(el: Element): HTMLElement | null {
-  for (let around = el.parentElement; around; around = around.parentElement) {
-    const heading = around.querySelector<HTMLElement>('h1, h2, h3')
-    if (heading || around.matches('dialog, [role="dialog"]')) return heading
+const REGION = 'section, main, dialog, [role="dialog"]'
+
+/**
+ * Where the focus may go from el, best first: the title of the region around it, that
+ * region, then the same further out. The elements in between are no use: a card is
+ * another element once it has its rows. [F1224-792]
+ */
+function placesAround(el: Element): HTMLElement[] {
+  const places: HTMLElement[] = []
+  let region = el.closest<HTMLElement>(REGION)
+  while (region) {
+    const headings = Array.from(region.querySelectorAll<HTMLElement>('h1, h2, h3'))
+    const title = headings.find((h) => h.closest(REGION) === region)
+    if (title) places.push(title)
+    places.push(region)
+    region = region.parentElement?.closest<HTMLElement>(REGION) ?? null
   }
-  return null
+  return places
 }
 
 // [F1224-760] A read that failed says so and can be tried again; it is never shown as "nothing there".
 export function LoadFailed({ onRetry }: LoadFailedProps) {
   const { t } = useTranslation()
   // [F1224-788] What was asked for takes the place of the button that had the focus.
-  const heading = useRef<HTMLElement | null>(null)
+  const places = useRef<HTMLElement[]>([])
   useEffect(
     () => () => {
-      const target = heading.current
-      if (!target) return
-      if (!target.hasAttribute('tabindex')) target.tabIndex = -1
-      focusIfLost(() => target)
+      const around = places.current
+      focusIfLost(() => {
+        const place = around.find((el) => el.isConnected)
+        if (place && !place.hasAttribute('tabindex')) place.tabIndex = -1
+        return place
+      })
     },
     [],
   )
@@ -44,7 +57,7 @@ export function LoadFailed({ onRetry }: LoadFailedProps) {
       <button
         type="button"
         onClick={(e) => {
-          heading.current = nearestHeading(e.currentTarget)
+          places.current = placesAround(e.currentTarget)
           onRetry()
         }}
         className="min-h-11 shrink-0 rounded-md px-4 text-body-sm transition-opacity hover:opacity-80"

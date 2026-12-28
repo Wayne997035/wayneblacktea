@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -9,14 +9,27 @@ afterEach(async () => {
   await i18next.changeLanguage('en')
 })
 
-/** A card whose list could not be read, until Retry is pressed or it comes back alone. */
-function Card({ title = 'Goals' }: { title?: string }) {
-  const [read, setRead] = useState(false)
+/**
+ * A card that could not be read. Tried again it shows that it loads, then its rows in
+ * another element, as the cards of the start page do. With own, the failure has a
+ * section to itself that goes with it.
+ */
+function Card({ own = false }: { own?: boolean }) {
+  const [state, setState] = useState<'failed' | 'loading' | 'read'>('failed')
+  useEffect(() => {
+    if (state !== 'loading') return
+    const timer = setTimeout(() => setState('read'), 60)
+    return () => clearTimeout(timer)
+  }, [state])
+
+  if (state === 'read') return <article>rows</article>
+  if (state === 'loading') return <div>loading</div>
+  const failed = <LoadFailed onRetry={() => setState('loading')} />
+  if (!own) return <div>{failed}</div>
   return (
     <section>
-      {title && <h2>{title}</h2>}
-      {read ? <p>rows</p> : <LoadFailed onRetry={() => setRead(true)} />}
-      <span onClick={() => setRead(true)}>comes back alone</span>
+      <h3>Goes with it</h3>
+      {failed}
     </section>
   )
 }
@@ -25,39 +38,86 @@ function Card({ title = 'Goals' }: { title?: string }) {
 const settled = () => new Promise((resolve) => setTimeout(resolve, 60))
 
 describe('LoadFailed', () => {
-  // [F1224-788]
-  it('leaves the focus on the heading of what was read again', async () => {
-    render(
+  // [F1224-788][F1224-792]
+  it.each([
+    [
+      'the title of its section',
       <main>
         <h1>Page</h1>
+        <section>
+          <h2 data-testid="place">Goals</h2>
+          <Card />
+        </section>
+      </main>,
+    ],
+    [
+      'its section when that has no title, not on the title next door',
+      <main>
+        <h1>Page</h1>
+        <div>
+          <section data-testid="place">
+            <Card />
+          </section>
+          <section>
+            <h3>An old decision</h3>
+          </section>
+        </div>
+      </main>,
+    ],
+    [
+      'the title of the page',
+      <main>
+        <h1 data-testid="place">Page</h1>
         <Card />
       </main>,
-    )
+    ],
+    [
+      'the page when that has no title',
+      <main data-testid="place">
+        <section>
+          <h2>Another</h2>
+        </section>
+        <Card />
+      </main>,
+    ],
+    [
+      'what is around a section that went with it',
+      <main>
+        <h1>Page</h1>
+        <section data-testid="place">
+          <Card own />
+        </section>
+      </main>,
+    ],
+    [
+      'the dialog, not on the page behind it',
+      <main>
+        <h1>Page</h1>
+        <div role="dialog" data-testid="place">
+          <Card />
+        </div>
+      </main>,
+    ],
+  ])('leaves the focus on %s', async (_name, page) => {
+    render(page)
     screen.getByRole('button', { name: 'Retry' }).focus()
     await userEvent.keyboard('{Enter}')
-    expect(screen.getByText('rows')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Goals' })).toHaveFocus())
+    expect(await screen.findByText('rows')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveFocus())
   })
 
   // [F1224-788]
-  it('does not move the focus out of a dialog, nor when nobody pressed it', async () => {
-    const { unmount } = render(
+  it('leaves the focus alone when nobody pressed it', async () => {
+    const page = (list: ReactNode) => (
       <main>
         <h1>Page</h1>
-        <div role="dialog">
-          <Card title="" />
-        </div>
-      </main>,
+        {list}
+      </main>
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    const { rerender } = render(page(<LoadFailed onRetry={() => {}} />))
+    rerender(page(<p>rows</p>))
     await settled()
-    expect(document.body).toHaveFocus()
-    unmount()
-
-    render(<Card />)
-    await userEvent.click(screen.getByText('comes back alone'))
-    await settled()
-    expect(screen.getByText('rows')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(document.body).toHaveFocus()
   })
 

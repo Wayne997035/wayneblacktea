@@ -100,6 +100,17 @@ const signOutDevice = async (user: UserEvent) => {
   show(<SignedInDevices />)
   return press(user, await screen.findByRole('button', { name: /^Sign out (other|Unknown)/ }))
 }
+const switchReminders = async (user: UserEvent) => {
+  show(<NoticeSettings />)
+  const box = await screen.findByRole('checkbox')
+  box.focus()
+  await user.keyboard(' ')
+  return box
+}
+const signOutHere = async (user: UserEvent) => {
+  show(<SignedInDevices />)
+  return press(user, button('Sign out on this device'))
+}
 const savePersona = async (user: UserEvent) => {
   show(<PersonaSettings />)
   const save = await screen.findByRole('button', { name: 'Save' })
@@ -158,7 +169,9 @@ const cases: [string, (user: UserEvent) => Promise<HTMLElement>][] = [
     },
   ],
   ['reopen a reminder', reopen],
+  ['switch the reminders', switchReminders],
   ['sign out a device', signOutDevice],
+  ['sign out here', signOutHere],
   ['save the persona', savePersona],
   [
     'model preference',
@@ -204,8 +217,8 @@ describe('focus after a slow failure', () => {
     await waitFor(() => expect(control).toHaveFocus())
   })
 
-  // [F1224-704] Control: someone who moved on is left where they are.
-  it.each([cases[0], cases[cases.length - 1]])(
+  // [F1224-704][F1224-783] Control: someone who moved on is left where they are.
+  it.each(cases)(
     'a slow failure leaves the focus on the button unless it moved: %s',
     async (_name, start) => {
       const control = await start(userEvent.setup())
@@ -214,6 +227,7 @@ describe('focus after a slow failure', () => {
       elsewhere.focus()
       await fail()
       await waitFor(() => expect(control).toBeEnabled())
+      await new Promise((resolve) => setTimeout(resolve, 60)) // the focus moves a frame later
       expect(elsewhere).toHaveFocus()
       elsewhere.remove()
     },
