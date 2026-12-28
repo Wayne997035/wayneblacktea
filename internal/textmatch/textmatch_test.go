@@ -52,6 +52,23 @@ func TestSplit(t *testing.T) { // [F1224-710] [F1224-730]
 	}
 }
 
+// [F1224-786] Whole documents get searched for too.
+func TestWords_LongText(t *testing.T) {
+	var text strings.Builder
+	for i := range 100_000 {
+		fmt.Fprintf(&text, "w%06d ", i)
+	}
+	start := time.Now()
+	words := Words(text.String() + text.String())
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if len(words) != maxTerms || words[0] != "w000000" || words[31] != "w000031" ||
+		words[32] != "w099968" || words[63] != "w099999" {
+		t.Errorf("words = %q, want the first 32 and the last 32, each once", words)
+	}
+}
+
 func TestTerms(t *testing.T) { // [F1224-731]
 	for name, tc := range map[string]struct {
 		text string

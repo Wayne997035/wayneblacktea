@@ -122,10 +122,12 @@ var stopWords = strings.Fields(`
 func Words(text string) []string {
 	_, rest := Split(text)
 	var words []string
+	seen := map[string]bool{} // [F1224-786] a text may hold very many words
 	for _, w := range strings.FieldsFunc(strings.ToLower(rest), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	}) {
-		if utf8.RuneCountInString(w) >= 3 && !slices.Contains(stopWords, w) && !slices.Contains(words, w) {
+		if utf8.RuneCountInString(w) >= 3 && !seen[w] && !slices.Contains(stopWords, w) {
+			seen[w] = true
 			words = append(words, w)
 		}
 	}
